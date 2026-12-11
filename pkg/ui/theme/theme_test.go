@@ -40,3 +40,14 @@ func TestParseLengthSI(t *testing.T) {
 		t.Fatalf("expected 0.25 m, got %v err=%v", mm, err)
 	}
 }
+
+func TestAIGhostAccentNeutralSteel(t *testing.T) {
+	dark := theme.PrecisionDark().AIGhostAccent
+	if dark.R != 0x8B || dark.G != 0x95 || dark.B != 0xA5 || dark.A != 0xFF {
+		t.Fatalf("PrecisionDark AIGhostAccent = %#v, want #8B95A5", dark)
+	}
+	light := theme.TechnicalDaylight().AIGhostAccent
+	if light.R != 0x47 || light.G != 0x55 || light.B != 0x69 || light.A != 0xFF {
+		t.Fatalf("TechnicalDaylight AIGhostAccent = %#v, want #475569", light)
+	}
+}

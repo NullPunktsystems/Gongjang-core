@@ -392,50 +392,47 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	gtx.Constraints.Min.Y = barH
 	gtx.Constraints.Max.Y = barH
-	children := make([]layout.FlexChild, 0, len(n.Tabs))
-	for i, pid := range n.Tabs {
-		idx := i
-		id := pid
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			for n.tabClicks[idx].Clicked(gtx) {
-				n.Active = idx
-			}
-			title := string(id)
-			if p, ok := registry[id]; ok && p != nil {
-				title = p.Title()
-			}
-			return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Stack{Alignment: layout.S}.Layout(gtx,
-					layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.Y = barH
-						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min = image.Point{}
-								lbl := material.Body2(th.Mat, title)
-								lbl.TextSize = unit.Sp(12.5)
-								lbl.MaxLines = 1
-								if idx == n.Active {
-									lbl.Font.Weight = font.SemiBold
-									lbl.Color = th.Pal.TextPrimary
-								} else {
-									lbl.Color = th.Pal.TextSecondary
-								}
-								return lbl.Layout(gtx)
-							})
+	var list layout.List
+	list.Axis = layout.Horizontal
+	return list.Layout(gtx, len(n.Tabs), func(gtx layout.Context, idx int) layout.Dimensions {
+		id := n.Tabs[idx]
+		for n.tabClicks[idx].Clicked(gtx) {
+			n.Active = idx
+		}
+		title := string(id)
+		if p, ok := registry[id]; ok && p != nil {
+			title = p.Title()
+		}
+		return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Stack{Alignment: layout.S}.Layout(gtx,
+				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = barH
+					return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min = image.Point{}
+							lbl := material.Body2(th.Mat, title)
+							lbl.TextSize = unit.Sp(12.5)
+							lbl.MaxLines = 1
+							if idx == n.Active {
+								lbl.Font.Weight = font.SemiBold
+								lbl.Color = th.Pal.TextPrimary
+							} else {
+								lbl.Color = th.Pal.TextSecondary
+							}
+							return lbl.Layout(gtx)
 						})
-					}),
-					layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-						if idx == n.Active {
-							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-								Min: image.Pt(0, gtx.Constraints.Min.Y-2),
-								Max: image.Pt(gtx.Constraints.Min.X, gtx.Constraints.Min.Y),
-							}.Op())
-						}
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					}),
-				)
-			})
-		}))
-	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+					})
+				}),
+				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+					if idx == n.Active {
+						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+							Min: image.Pt(0, gtx.Constraints.Min.Y-2),
+							Max: image.Pt(gtx.Constraints.Min.X, gtx.Constraints.Min.Y),
+						}.Op())
+					}
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				}),
+			)
+		})
+	})
 }

@@ -37,14 +37,12 @@ func ToneColors(th *theme.Theme, tone Tone) (color.NRGBA, color.NRGBA) {
 	switch tone {
 	case ToneAccent:
 		return withAlpha(th.Pal.AccentPrimary, 48), th.Pal.AccentPrimary
-	case ToneNominal:
-		return withAlpha(th.Pal.StatusNominal, 44), th.Pal.StatusNominal
 	case ToneCaution:
 		return withAlpha(th.Pal.StatusCaution, 48), th.Pal.StatusCaution
 	case ToneCritical:
 		return withAlpha(th.Pal.StatusCritical, 48), th.Pal.StatusCritical
-	case TonePurple:
-		return withAlpha(th.Pal.AIGhostAccent, 48), th.Pal.AIGhostAccent
+	case ToneNominal, TonePurple:
+		return th.Pal.BgElevated, th.Pal.TextPrimary
 	default:
 		return th.Pal.BgElevated, th.Pal.TextSecondary
 	}
@@ -63,30 +61,26 @@ func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg col
 		switch tone {
 		case ToneAccent:
 			return bg, th.Pal.AccentPrimary, th.Pal.AccentPrimary, th.Pal.TextPrimary
-		case ToneNominal:
-			return bg, color.NRGBA{R: 0x3A, G: 0x6E, B: 0x4E, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0xB8, G: 0xE6, B: 0xC8, A: 0xFF}
 		case ToneCaution:
 			return bg, color.NRGBA{R: 0x7D, G: 0x63, B: 0x2A, A: 0xFF}, th.Pal.StatusCaution, color.NRGBA{R: 0xF2, G: 0xD2, B: 0x8B, A: 0xFF}
 		case ToneCritical:
 			return bg, color.NRGBA{R: 0x8A, G: 0x3D, B: 0x3D, A: 0xFF}, th.Pal.StatusCritical, color.NRGBA{R: 0xF5, G: 0xA6, B: 0xA6, A: 0xFF}
-		case TonePurple:
-			return bg, color.NRGBA{R: 0x63, G: 0x4F, B: 0x8C, A: 0xFF}, th.Pal.AIGhostAccent, color.NRGBA{R: 0xCE, G: 0xBF, B: 0xF2, A: 0xFF}
+		case ToneNominal, TonePurple:
+			return bg, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextPrimary
 		default:
-			return th.Pal.BgElevated, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextSecondary
+			return bg, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextSecondary
 		}
 	}
 	bg = th.Pal.BgElevated
 	switch tone {
 	case ToneAccent:
 		return th.Pal.BgPanel, th.Pal.AccentPrimary, th.Pal.AccentPrimary, th.Pal.TextPrimary
-	case ToneNominal:
-		return bg, color.NRGBA{R: 0x2F, G: 0x85, B: 0x50, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0x14, G: 0x53, B: 0x2D, A: 0xFF}
 	case ToneCaution:
 		return bg, color.NRGBA{R: 0xB4, G: 0x69, B: 0x0E, A: 0xFF}, th.Pal.StatusCaution, color.NRGBA{R: 0x78, G: 0x35, B: 0x0F, A: 0xFF}
 	case ToneCritical:
 		return bg, color.NRGBA{R: 0xC5, G: 0x30, B: 0x30, A: 0xFF}, th.Pal.StatusCritical, color.NRGBA{R: 0x8B, G: 0x1A, B: 0x1A, A: 0xFF}
-	case TonePurple:
-		return bg, color.NRGBA{R: 0x6B, G: 0x46, B: 0xC1, A: 0xFF}, th.Pal.AIGhostAccent, color.NRGBA{R: 0x55, G: 0x21, B: 0x96, A: 0xFF}
+	case ToneNominal, TonePurple:
+		return bg, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextPrimary
 	default:
 		return th.Pal.BgHeader, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextSecondary
 	}
@@ -261,52 +255,57 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 
 	macro := op.Record(gtx.Ops)
 	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, len(labels))
-		for i, text := range labels {
-			idx := i
-			lblText := text
-			if idx >= len(clicks) {
-				break
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				for clicks[idx].Clicked(gtx) {
-					if onSelect != nil {
-						onSelect(idx)
-					}
+		n := min(len(labels), len(clicks))
+		curX := 0
+		maxH := 0
+		for idx := 0; idx < n; idx++ {
+			lblText := labels[idx]
+			for clicks[idx].Clicked(gtx) {
+				if onSelect != nil {
+					onSelect(idx)
 				}
-				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					isActive := idx == activeIdx
-					hovered := clicks[idx].Hovered()
-					innerMacro := op.Record(gtx.Ops)
-					innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, lblText)
-						lbl.TextSize = unit.Sp(12.5)
-						lbl.MaxLines = 1
-						if isActive {
-							lbl.Font.Weight = font.SemiBold
-							lbl.Color = th.Pal.TextPrimary
-						} else {
-							lbl.Color = th.Pal.TextSecondary
-						}
-						return lbl.Layout(gtx)
-					})
-					innerCall := innerMacro.Stop()
-					thumbRect := image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y)
+			}
+			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
+			segGtx := gtx
+			segGtx.Constraints.Min = image.Point{}
+			segGtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-curX)
+			d := clicks[idx].Layout(segGtx, func(gtx layout.Context) layout.Dimensions {
+				isActive := idx == activeIdx
+				hovered := clicks[idx].Hovered()
+				innerMacro := op.Record(gtx.Ops)
+				innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, lblText)
+					lbl.TextSize = unit.Sp(12.5)
+					lbl.MaxLines = 1
 					if isActive {
-						paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
-					} else if hovered {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+					} else {
+						lbl.Color = th.Pal.TextSecondary
 					}
-					if idx > 0 {
-						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
-					}
-					innerCall.Add(gtx.Ops)
-					return innerDims
+					return lbl.Layout(gtx)
 				})
-			}))
+				innerCall := innerMacro.Stop()
+				thumbRect := image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y)
+				if isActive {
+					paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
+				} else if hovered {
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
+				}
+				if idx > 0 {
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
+				}
+				innerCall.Add(gtx.Ops)
+				return innerDims
+			})
+			off.Pop()
+			curX += d.Size.X
+			if d.Size.Y > maxH {
+				maxH = d.Size.Y
+			}
 		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		return layout.Dimensions{Size: image.Pt(curX, maxH)}
 	})
 	call := macro.Stop()
 
@@ -331,56 +330,68 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 
 	macro := op.Record(gtx.Ops)
 	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		children := make([]layout.FlexChild, 0, len(labels))
-		for i, text := range labels {
-			idx := i
-			lblText := text
-			if idx >= len(clicks) {
-				break
-			}
-			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				for clicks[idx].Clicked(gtx) {
-					if onSelect != nil {
-						onSelect(idx)
-					}
-				}
-				return clicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					isActive := idx == activeIdx
-					hovered := clicks[idx].Hovered()
-					innerMacro := op.Record(gtx.Ops)
-					innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, lblText)
-							lbl.TextSize = unit.Sp(12.5)
-							lbl.MaxLines = 1
-							if isActive {
-								lbl.Font.Weight = font.SemiBold
-								lbl.Color = th.Pal.TextPrimary
-							} else {
-								lbl.Color = th.Pal.TextSecondary
-							}
-							return lbl.Layout(gtx)
-						})
-					})
-					innerCall := innerMacro.Stop()
-					segW := max(innerDims.Size.X, gtx.Constraints.Max.X)
-					thumbRect := image.Rect(0, 0, segW, innerDims.Size.Y)
-					if isActive {
-						paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
-					} else if hovered {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
-					}
-					if idx > 0 {
-						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
-					}
-					innerCall.Add(gtx.Ops)
-					return layout.Dimensions{Size: image.Pt(segW, innerDims.Size.Y)}
-				})
-			}))
+		n := min(len(labels), len(clicks))
+		if n == 0 {
+			return layout.Dimensions{}
 		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		totalW := gtx.Constraints.Max.X
+		curX := 0
+		maxH := 0
+		for idx := 0; idx < n; idx++ {
+			lblText := labels[idx]
+			for clicks[idx].Clicked(gtx) {
+				if onSelect != nil {
+					onSelect(idx)
+				}
+			}
+			segW := totalW / n
+			if idx == n-1 {
+				segW = max(0, totalW-curX)
+			}
+			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
+			segGtx := gtx
+			segGtx.Constraints.Min = image.Pt(segW, 0)
+			segGtx.Constraints.Max.X = segW
+			d := clicks[idx].Layout(segGtx, func(gtx layout.Context) layout.Dimensions {
+				isActive := idx == activeIdx
+				hovered := clicks[idx].Hovered()
+				innerMacro := op.Record(gtx.Ops)
+				innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, lblText)
+						lbl.TextSize = unit.Sp(12.5)
+						lbl.MaxLines = 1
+						if isActive {
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+						} else {
+							lbl.Color = th.Pal.TextSecondary
+						}
+						return lbl.Layout(gtx)
+					})
+				})
+				innerCall := innerMacro.Stop()
+				w := max(innerDims.Size.X, segW)
+				thumbRect := image.Rect(0, 0, w, innerDims.Size.Y)
+				if isActive {
+					paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
+				} else if hovered {
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
+				}
+				if idx > 0 {
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
+				}
+				innerCall.Add(gtx.Ops)
+				return layout.Dimensions{Size: image.Pt(w, innerDims.Size.Y)}
+			})
+			off.Pop()
+			curX += segW
+			if d.Size.Y > maxH {
+				maxH = d.Size.Y
+			}
+		}
+		return layout.Dimensions{Size: image.Pt(totalW, maxH)}
 	})
 	call := macro.Stop()
 
@@ -443,8 +454,15 @@ func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl 
 				usableW := max(0, trackW-thumbW)
 				thumbX := int(val * float32(usableW))
 				fillEnd := min(trackW, thumbX+thumbW/2)
+				fillCol := th.Pal.BorderStrong
+				if !th.Dark {
+					fillCol = th.Pal.TextMuted
+				}
+				if fl.Dragging() {
+					fillCol = th.Pal.AccentPrimary
+				}
 				if fillEnd > 0 {
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)).Op())
+					paint.FillShape(gtx.Ops, fillCol, clip.Rect(image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)).Op())
 				}
 
 				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
@@ -513,65 +531,77 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 	headerBg := th.Pal.BgHeader
 	altBg := th.Pal.BgRowAlt
 
-	var flexRows []layout.FlexChild
-	// Header row
-	flexRows = append(flexRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			cols := make([]layout.FlexChild, len(headers))
-			for i, h := range headers {
-				txt := h
-				cols[i] = layout.Flexed(weights[i], func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, txt)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.SemiBold
-					lbl.Color = th.Pal.TextSecondary
-					return lbl.Layout(gtx)
-				})
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, cols...)
-		})
-		call := macro.Stop()
-		paint.FillShape(gtx.Ops, headerBg, clip.Rect{Max: image.Pt(max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)}.Op())
-		call.Add(gtx.Ops)
-		return dims
-	}))
-
-	// Data rows
-	for rIdx, row := range rows {
-		r := row
-		even := rIdx%2 == 1
-		flexRows = append(flexRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	var list layout.List
+	list.Axis = layout.Vertical
+	return list.Layout(gtx, len(rows)+1, func(gtx layout.Context, idx int) layout.Dimensions {
+		if idx == 0 {
 			macro := op.Record(gtx.Ops)
 			dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				cols := make([]layout.FlexChild, len(headers))
-				for cIdx := range headers {
-					var cell TableCell
-					if cIdx < len(r) {
-						cell = r[cIdx]
-					}
-					cols[cIdx] = layout.Flexed(weights[cIdx], func(gtx layout.Context) layout.Dimensions {
-						if cell.IsBadge {
-							return Badge(gtx, th, cell.Text, cell.Tone)
-						}
-						lbl := material.Body2(th.Mat, cell.Text)
-						lbl.TextSize = unit.Sp(12.5)
-						lbl.Color = th.Pal.TextPrimary
+				for i, h := range headers {
+					txt := h
+					cols[i] = layout.Flexed(weights[i], func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, txt)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
 					})
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, cols...)
 			})
 			call := macro.Stop()
-			if even {
-				paint.FillShape(gtx.Ops, altBg, clip.Rect{Max: image.Pt(max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)}.Op())
-			}
+			paint.FillShape(gtx.Ops, headerBg, clip.Rect{Max: image.Pt(max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)}.Op())
 			call.Add(gtx.Ops)
 			return dims
-		}))
-	}
+		}
+		rIdx := idx - 1
+		r := rows[rIdx]
+		even := rIdx%2 == 1
+		macro := op.Record(gtx.Ops)
+		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			cols := make([]layout.FlexChild, len(headers))
+			for cIdx := range headers {
+				var cell TableCell
+				if cIdx < len(r) {
+					cell = r[cIdx]
+				}
+				cols[cIdx] = layout.Flexed(weights[cIdx], func(gtx layout.Context) layout.Dimensions {
+					if cell.IsBadge {
+						return Badge(gtx, th, cell.Text, cell.Tone)
+					}
+					lbl := material.Body2(th.Mat, cell.Text)
+					lbl.TextSize = unit.Sp(12.5)
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				})
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, cols...)
+		})
+		call := macro.Stop()
+		if even {
+			paint.FillShape(gtx.Ops, altBg, clip.Rect{Max: image.Pt(max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)}.Op())
+		}
+		call.Add(gtx.Ops)
+		return dims
+	})
+}
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, flexRows...)
+// contrastInk selects dark ink (#111213) or pure white (#FFFFFF) for WCAG AA+
+// text contrast against an arbitrary opaque fill color.
+func contrastInk(bg color.NRGBA) color.NRGBA {
+	lin := func(c uint8) float64 {
+		v := float64(c) / 255.0
+		if v <= 0.03928 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	l := 0.2126*lin(bg.R) + 0.7152*lin(bg.G) + 0.0722*lin(bg.B)
+	if (l+0.05)/0.0556 >= 1.05/(l+0.05) {
+		return color.NRGBA{R: 0x11, G: 0x12, B: 0x13, A: 0xFF}
+	}
+	return color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
 }
 
 // ActionButton renders a crisp single-line machined CAD button (2dp bevel, 1px hairline border).
@@ -587,7 +617,7 @@ func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 		border := th.Pal.BorderStrong
 		if bgOverride.A > 0 {
 			bg = bgOverride
-			fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+			fg = contrastInk(bgOverride)
 			border = bgOverride
 		} else if primary {
 			bg = th.Pal.AccentPrimary

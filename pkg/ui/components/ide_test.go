@@ -2,6 +2,7 @@ package components_test
 
 import (
 	"image"
+	"image/color"
 	"testing"
 
 	"gioui.org/layout"
@@ -107,6 +108,39 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		}
 		if d := components.FloatingContextMenu(gtx, th, nil); d.Size != (image.Point{}) {
 			t.Fatalf("empty FloatingContextMenu dims = %v, want zero", d.Size)
+		}
+
+		// Kit widgets & anti-slop invariants
+		for _, tone := range []components.Tone{components.ToneNominal, components.TonePurple} {
+			bg, fg := components.ToneColors(th, tone)
+			if bg != th.Pal.BgElevated || fg != th.Pal.TextPrimary {
+				t.Fatalf("ToneColors(%d) dark=%v = (%v, %v), want neutral machined graphite", tone, dark, bg, fg)
+			}
+			ibg, iborder, iaccent, ifg := components.IndustrialToneStyle(th, tone)
+			if ibg != th.Pal.BgElevated || iborder != th.Pal.BorderSubtle || iaccent.A != 0 || ifg != th.Pal.TextPrimary {
+				t.Fatalf("IndustrialToneStyle(%d) dark=%v = (%v,%v,%v,%v), want neutral graphite", tone, dark, ibg, iborder, iaccent, ifg)
+			}
+		}
+		if d := components.StatusDot(gtx, th.Pal.StatusCaution, unit.Dp(8)); d.Size.X != 2 || d.Size.Y != 8 {
+			t.Fatalf("StatusDot dims = %v, want (2, 8) vertical hairline", d.Size)
+		}
+		if d := components.SegmentedControl(gtx, th, []string{"A", "B", "C"}, 1, clicks, nil); d.Size.X <= 0 || d.Size.Y <= 0 {
+			t.Fatalf("SegmentedControl dims = %v, want non-zero", d.Size)
+		}
+		if d := components.SegmentedControlFull(gtx, th, []string{"A", "B", "C"}, 1, clicks, nil); d.Size.X != 320 || d.Size.Y <= 0 {
+			t.Fatalf("SegmentedControlFull dims = %v, want width 320", d.Size)
+		}
+		if d, _ := components.SliderRow(gtx, th, "Sweep", "28 deg", &fl, 0, 60); d.Size.Y <= 0 {
+			t.Fatalf("SliderRow dims = %v, want height > 0", d.Size)
+		}
+		if d := components.DataTable(gtx, th, []string{"Metric", "Value", "Status"}, []float32{1.2, 1, 0.8}, rows); d.Size.Y <= 0 {
+			t.Fatalf("DataTable dims = %v, want height > 0", d.Size)
+		}
+		if d := components.ActionButton(gtx, th, &clk, "Confirm", false, color.NRGBA{R: 0xE8, G: 0x6F, B: 0x3A, A: 0xFF}, nil); d.Size.Y <= 0 {
+			t.Fatalf("ActionButton(bgOverride) dims = %v, want height > 0", d.Size)
+		}
+		if d := components.ActionButton(gtx, th, &clk, "Abort", false, color.NRGBA{R: 0x8B, G: 0x1A, B: 0x1A, A: 0xFF}, nil); d.Size.Y <= 0 {
+			t.Fatalf("ActionButton(dark bgOverride) dims = %v, want height > 0", d.Size)
 		}
 	}
 }
