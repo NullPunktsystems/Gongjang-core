@@ -1,0 +1,54 @@
+name: Gongjang Core CI & Aperture Golden Check
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  core-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Install Linux UI/Vulkan dev headers
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev libwayland-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev pkg-config
+      - name: Vet & Race Test Gongjang Core
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Verify Starter Plugin Headless Blueprint Export
+        run: go run ./cmd/gongjang-starter -export-svg /tmp/ci_sample.svg && test -s /tmp/ci_sample.svg
+
+  aperture-golden-test:
+    needs: core-test
+    if: env.APERTURE_CI_TOKEN != ''
+    runs-on: ubuntu-latest
+    env:
+      APERTURE_CI_TOKEN: ${{ secrets.APERTURE_CI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: gongjang-core
+      - uses: actions/checkout@v4
+        with:
+          repository: cinderflaer/aperture
+          token: ${{ secrets.APERTURE_CI_TOKEN }}
+          path: aperture
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+      - name: Install Linux UI/Vulkan dev headers
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev libwayland-dev libx11-dev libxkbcommon-dev libgl1-mesa-dev pkg-config
+      - name: Golden Check — Build & Test Aperture against HEAD of Gongjang Core
+        run: |
+          go work init ./gongjang-core ./aperture
+          cd aperture
+          go vet ./...
+          CGO_ENABLED=0 go build ./cmd/aperture-cli ./cmd/aperture-mcp ./cmd/aperture-server ./cmd/aperture-datagen
+          go build ./cmd/aperture
+          go test -race -count=1 ./internal/archcheck/... ./pkg/blueprint/... ./pkg/evo/neural/... ./pkg/mcp/...

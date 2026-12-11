@@ -24,6 +24,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
+	"github.com/cinderflaer/gongjang-core/pkg/ext"
 	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
 	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
@@ -35,7 +36,8 @@ import (
 // 4-zone industrial docking shell, orbit/pan/zoom/pick viewport controller,
 // Blueprint viewer, and status strip for any IndustryPlugin.
 type Host struct {
-	Plugin IndustryPlugin
+	Plugin PluginRef
+	Ext    *ext.Registry
 	Theme  *theme.Theme
 	VK     *gpuvk.Renderer
 
@@ -49,6 +51,11 @@ type Host struct {
 	lastFrameMS float64
 	gpuLabel    string
 	exportNote  string
+
+	// Declarative GongjangPanel widget state owned by Core (plugins never import Gio)
+	panelSliders map[string]*widget.Float
+	panelToggles map[string]*widget.Clickable
+	panelActions map[string]*widget.Clickable
 
 	// Interactive widgets owned by Core chrome
 	tabClicks      []widget.Clickable
@@ -68,23 +75,41 @@ type Host struct {
 	lastPos     f32.Point
 }
 
-// NewHost initializes a Gongjang Core Host around plugin without opening a window yet.
-func NewHost(plugin IndustryPlugin, opts LaunchOptions) *Host {
+// PluginRef aliases IndustryPlugin on Host.
+type PluginRef = IndustryPlugin
+
+// NewHost initializes a Gongjang Core Host around plugin, enforcing ext.APIVersion
+// compatibility and registering all plugin extension points.
+func NewHost(plugin IndustryPlugin, opts LaunchOptions) (*Host, error) {
+	if plugin == nil {
+		return nil, fmt.Errorf("gongjang-core/app: nil IndustryPlugin")
+	}
 	m := plugin.Manifest()
+	if m.CoreAPIVersion != 0 {
+		if err := ext.ValidateAPIVersion(m.Name, m.CoreAPIVersion); err != nil {
+			return nil, err
+		}
+	}
+	reg := ext.NewRegistry()
+	if err := plugin.RegisterExtensions(reg); err != nil {
+		return nil, fmt.Errorf("gongjang-core/app: register extensions for %q: %w", m.Name, err)
+	}
 	th := theme.New()
 	if opts.DarkTheme != nil && !*opts.DarkTheme {
 		th.ToggleTheme()
-	} else if opts.DarkTheme == nil && !m.DefaultDark && m.Name != "" {
-		// Default to dark precision theme unless explicitly light.
 	}
 
 	h := &Host{
 		Plugin:         plugin,
+		Ext:            reg,
 		Theme:          th,
 		ShowLeftDock:   m.ShowLeftDock,
 		ShowRightDock:  m.ShowRightDock,
 		ShowBottomDock: m.ShowBottomDock,
 		shadingClicks:  make([]widget.Clickable, 3),
+		panelSliders:   make(map[string]*widget.Float),
+		panelToggles:   make(map[string]*widget.Clickable),
+		panelActions:   make(map[string]*widget.Clickable),
 		gpuLabel:       "CPU swrast",
 	}
 
@@ -108,7 +133,7 @@ func NewHost(plugin IndustryPlugin, opts LaunchOptions) *Host {
 	} else {
 		log.Printf("gongjang-core: Vulkan unavailable (%v), using pure-Go swrast fallback", err)
 	}
-	return h
+	return h, nil
 }
 
 // Close releases GPU resources held by Host.
@@ -151,7 +176,11 @@ func Run(plugin IndustryPlugin, opts LaunchOptions) error {
 			gioapp.Title(title),
 			gioapp.Size(unit.Dp(wPx), unit.Dp(hPx)),
 		)
-		host := NewHost(plugin, opts)
+		host, err := NewHost(plugin, opts)
+		if err != nil {
+			errCh <- err
+			os.Exit(1)
+		}
 		defer host.Close()
 		errCh <- host.runWindow(win)
 		os.Exit(0)
@@ -305,7 +334,15 @@ func (h *Host) LayoutFrame(gtx layout.Context) layout.Dimensions {
 					sz := image.Pt(w, gtx.Constraints.Max.Y)
 					paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: sz}.Op())
 					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, sz.Y)}.Op())
-					_ = h.Plugin.RenderInspector(gtx, th)
+					if panels := h.Ext.PanelsForZone(ext.ZoneInspector); len(panels) > 0 {
+						pb := newGioPanelBuilder(th, h.panelSliders, h.panelToggles, h.panelActions)
+						for _, p := range panels {
+							p.Build(pb)
+						}
+						_ = pb.layout(gtx)
+					} else {
+						_ = h.Plugin.RenderInspector(gtx, th)
+					}
 					return layout.Dimensions{Size: sz}
 				}),
 			)

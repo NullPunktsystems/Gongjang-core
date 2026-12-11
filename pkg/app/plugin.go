@@ -8,6 +8,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
+	"github.com/cinderflaer/gongjang-core/pkg/ext"
 	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
 	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
 	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
@@ -29,6 +30,7 @@ type AppManifest struct {
 	Name           string
 	DisplayTitle   string
 	Version        string
+	CoreAPIVersion int    // Must match ext.APIVersion (defaults to ext.APIVersion if 0 in dev)
 	FileExtension  string // e.g., ".aperture", ".cnc", ".rocket"
 	DefaultWidth   int
 	DefaultHeight  int
@@ -73,6 +75,10 @@ type LaunchOptions struct {
 type IndustryPlugin interface {
 	Manifest() AppManifest
 	Tabs() []TabSpec
+
+	// RegisterExtensions attaches menus, renderers, physics solvers, exporters,
+	// and backend-agnostic GongjangPanel UI panels to Core's explicit Extension Points.
+	RegisterExtensions(reg *ext.Registry) error
 
 	// 3D Scene & Camera state rendered by Core's Hardware Vulkan 4x MSAA viewport.
 	Scene() *scene.Scene
@@ -139,6 +145,7 @@ func (b *BasePlugin) RenderOverlay(_ layout.Context, _ *theme.Theme) (bool, layo
 	return false, layout.Dimensions{}
 }
 
+func (b *BasePlugin) RegisterExtensions(_ *ext.Registry) error { return nil }
 func (b *BasePlugin) BlueprintSheets() []*vector.SheetDocument { return nil }
 func (b *BasePlugin) OnTick(_ float64)                         {}
 func (b *BasePlugin) OnPick(_, _ uint32)                       {}

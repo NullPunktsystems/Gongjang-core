@@ -1,28 +1,21 @@
 // Command gongjang-starter demonstrates a complete vertical industrial CAD app
-// built as a tiny ~100-line IndustryPlugin on top of Gongjang Core.
-// Core automatically provides the 4-zone industrial chrome, Hardware Vulkan
-// 4x MSAA PBR / SHADED+EDGES / WIRE viewport, orbit controls, Dark/Light themes,
-// ASME Y14.5 Blueprint Studio, and encrypted vault memory hardening.
+// built strictly through Gongjang Core's versioned Extension Points (pkg/ext)
+// and IndustryPlugin host (pkg/app) — importing ZERO gioui.org packages!
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
-
 	gjapp "github.com/cinderflaer/gongjang-core/pkg/app"
 	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
+	"github.com/cinderflaer/gongjang-core/pkg/ext"
 	"github.com/cinderflaer/gongjang-core/pkg/livery"
 	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
 	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
 )
 
 type cncDrivePlugin struct {
@@ -30,7 +23,6 @@ type cncDrivePlugin struct {
 	lengthM, flangeM, boreM float64
 	mesh                    *scene.MeshBuffer
 	liv                     livery.LiverySpec
-	slLen, slFlange, slBore widget.Float
 }
 
 func newCNCDrivePlugin() *cncDrivePlugin {
@@ -40,9 +32,6 @@ func newCNCDrivePlugin() *cncDrivePlugin {
 		boreM:   0.14,
 		liv:     livery.DefaultLivery(),
 	}
-	p.slLen.Value = float32(p.lengthM)
-	p.slFlange.Value = float32(p.flangeM)
-	p.slBore.Value = float32(p.boreM)
 	p.SetViewportShading(gpuvk.ShadingPBRWithEdges)
 	p.Camera().Distance = 1.45
 	p.rebuild()
@@ -55,15 +44,16 @@ func (p *cncDrivePlugin) rebuild() {
 
 func (p *cncDrivePlugin) Manifest() gjapp.AppManifest {
 	return gjapp.AppManifest{
-		ID:            "cnc-starter",
-		Name:          "GONGJANG STARTER",
-		DisplayTitle:  "Gongjang Starter — Industrial CAD Template",
-		Version:       "0.2.0",
-		FileExtension: ".gj",
-		DefaultWidth:  1360,
-		DefaultHeight: 840,
-		DefaultDark:   true,
-		ShowRightDock: true,
+		ID:             "cnc-starter",
+		Name:           "GONGJANG STARTER",
+		DisplayTitle:   "Gongjang Starter — Industrial CAD Template",
+		Version:        "0.3.0",
+		CoreAPIVersion: ext.APIVersion,
+		FileExtension:  ".gj",
+		DefaultWidth:   1360,
+		DefaultHeight:  840,
+		DefaultDark:    true,
+		ShowRightDock:  true,
 	}
 }
 
@@ -74,50 +64,19 @@ func (p *cncDrivePlugin) Tabs() []gjapp.TabSpec {
 	}
 }
 
+func (p *cncDrivePlugin) RegisterExtensions(reg *ext.Registry) error {
+	if err := reg.RegisterUIPanel(&cncParamsPanel{p: p}); err != nil {
+		return err
+	}
+	return reg.RegisterExporter(&cncSVGExporter{p: p})
+}
+
 func (p *cncDrivePlugin) Scene() *scene.Scene {
 	return &scene.Scene{
 		Primary:   p.mesh,
 		CompNames: map[uint32]string{1: "base_plate", 2: "housing", 3: "flange", 4: "shaft", 5: "gusset"},
 		Livery:    &p.liv,
 	}
-}
-
-func (p *cncDrivePlugin) RenderInspector(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	return layout.Inset{Top: unit.Dp(10), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, "CNC DRIVE HOUSING PARAMS")
-				lbl.Color = th.Pal.TextPrimary
-				lbl.TextSize = unit.Sp(12)
-				return lbl.Layout(gtx)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, changed := components.SliderRow(gtx, th, "Housing Length", fmt.Sprintf("%.0f mm", p.lengthM*1000), &p.slLen, 0.30, 1.20)
-				if changed {
-					p.lengthM = float64(p.slLen.Value)
-					p.rebuild()
-				}
-				return d
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, changed := components.SliderRow(gtx, th, "Flange Dia", fmt.Sprintf("%.0f mm", p.flangeM*1000), &p.slFlange, 0.20, 0.65)
-				if changed {
-					p.flangeM = float64(p.slFlange.Value)
-					p.rebuild()
-				}
-				return d
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, changed := components.SliderRow(gtx, th, "Bore Dia", fmt.Sprintf("%.0f mm", p.boreM*1000), &p.slBore, 0.06, float32(p.flangeM*0.65))
-				if changed {
-					p.boreM = float64(p.slBore.Value)
-					p.rebuild()
-				}
-				return d
-			}),
-		)
-	})
 }
 
 func (p *cncDrivePlugin) BlueprintSheets() []*vector.SheetDocument {
@@ -138,21 +97,58 @@ func (p *cncDrivePlugin) StatusBar() gjapp.StatusBarSnapshot {
 	}
 }
 
+// cncParamsPanel implements ext.GongjangPanel with ZERO Gio imports.
+type cncParamsPanel struct{ p *cncDrivePlugin }
+
+func (c *cncParamsPanel) ID() string          { return "cnc_params" }
+func (c *cncParamsPanel) Title() string       { return "CNC DRIVE HOUSING" }
+func (c *cncParamsPanel) Zone() ext.PanelZone { return ext.ZoneInspector }
+func (c *cncParamsPanel) Build(b ext.PanelBuilder) {
+	b.Section("CNC DRIVE HOUSING PARAMS")
+	b.Metric("STATUS", "BUILDABLE", true)
+	b.Metric("TRIANGLES", fmt.Sprintf("%d", c.p.mesh.TriangleCount()), true)
+	b.Slider("len", "Housing Length", c.p.lengthM*1000, 300, 1200, "mm", func(v float64) {
+		c.p.lengthM = v / 1000.0
+		c.p.rebuild()
+	})
+	b.Slider("flange", "Flange Dia", c.p.flangeM*1000, 200, 650, "mm", func(v float64) {
+		c.p.flangeM = v / 1000.0
+		c.p.rebuild()
+	})
+	b.Slider("bore", "Bore Dia", c.p.boreM*1000, 60, c.p.flangeM*650, "mm", func(v float64) {
+		c.p.boreM = v / 1000.0
+		c.p.rebuild()
+	})
+}
+
+type cncSVGExporter struct{ p *cncDrivePlugin }
+
+func (e *cncSVGExporter) ID() string            { return "svg_blueprint" }
+func (e *cncSVGExporter) Label() string         { return "ASME Y14.5 Blueprint SVG" }
+func (e *cncSVGExporter) FileExtension() string { return ".svg" }
+func (e *cncSVGExporter) Export(_ context.Context, targetPath string) error {
+	sheets := e.p.BlueprintSheets()
+	if len(sheets) == 0 {
+		return fmt.Errorf("no sheets")
+	}
+	svgBytes, err := vector.ExportSVG(sheets[0])
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(targetPath, svgBytes, 0o644)
+}
+
 func main() {
 	exportSVG := flag.String("export-svg", "", "Headless mode: export sample ASME Y14.5 blueprint SVG and exit")
 	flag.Parse()
 
 	plugin := newCNCDrivePlugin()
 	if *exportSVG != "" {
-		sheets := plugin.BlueprintSheets()
-		svgBytes, err := vector.ExportSVG(sheets[0])
-		if err != nil {
+		exp := &cncSVGExporter{p: plugin}
+		if err := exp.Export(context.Background(), *exportSVG); err != nil {
 			log.Fatal(err)
 		}
-		if err := os.WriteFile(*exportSVG, svgBytes, 0o644); err != nil {
-			log.Fatal(err)
-		}
-		fmt.Printf("Exported ASME Y14.5 3D-HLR blueprint: %s (%d bytes)\n", *exportSVG, len(svgBytes))
+		fmt.Printf("Exported ASME Y14.5 3D-HLR blueprint: %s\n", *exportSVG)
 		return
 	}
 
