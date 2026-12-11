@@ -160,49 +160,69 @@ void evalStealthAerospaceTexture(
 
     // 2. Have Glass V Directional Airflow Satin Sheen & Multi-Octave Metallic Flake Texture
     //    (anti-aliased via analytic pixel footprint so it is crisp at every zoom, zero shimmer)
-    float streakFade = 1.0 - smoothstep(0.15, 0.65, pxWorld * 22.0);
-    float airflowStreak = fbmGrain3D(vec3(pos.x * 0.85, pos.y * 14.0, pos.z * 14.0)) * streakFade;
-    float macroMottle = fbmGrain3D(pos * 1.45 + vec3(4.2, 1.7, 9.3));
+    float streakFade = 1.0 - smoothstep(0.15, 0.72, pxWorld * 18.0);
+    float airflowStreak = fbmGrain3D(vec3(pos.x * 0.95, pos.y * 16.0, pos.z * 16.0)) * streakFade;
+    float macroMottle = fbmGrain3D(pos * 1.65 + vec3(4.2, 1.7, 9.3));
+    float mesoSatin = fbmGrain3D(vec3(pos.x * 4.5, pos.y * 8.5, pos.z * 8.5) + vec3(11.3, 2.9, 6.1)) * streakFade;
 
-    albedo *= (1.0 + macroMottle * 0.095 + airflowStreak * 0.085);
-    roughness = clamp(roughness * 0.76 + macroMottle * 0.11 + airflowStreak * 0.085, 0.12, 0.72);
+    albedo *= (1.0 + macroMottle * 0.13 + mesoSatin * 0.09 + airflowStreak * 0.12);
+    roughness = clamp(roughness * 0.78 + macroMottle * 0.14 + mesoSatin * 0.09 + airflowStreak * 0.11, 0.13, 0.76);
 
     if (isPrimary) {
-        // Fine anodized metallic-flake / micro-machined surface grain + crisp micro-normal bump
-        float flakeFade = 1.0 - smoothstep(0.18, 0.75, pxWorld * 85.0);
+        // Fine anodized metallic-flake / composite-weave micro-surface grain + crisp tactile normal bump
+        float flakeFade = 1.0 - smoothstep(0.18, 0.80, pxWorld * 65.0);
         if (flakeFade > 0.001) {
-            vec3 q = vec3(pos.x * 48.0, pos.y * 92.0, pos.z * 92.0);
+            vec3 q = vec3(pos.x * 54.0, pos.y * 104.0, pos.z * 104.0);
             float g0 = valueNoise3D(q) - 0.5;
-            float gx = valueNoise3D(q + vec3(0.35, 0.0, 0.0)) - 0.5;
-            float gy = valueNoise3D(q + vec3(0.0, 0.35, 0.0)) - 0.5;
-            float gz = valueNoise3D(q + vec3(0.0, 0.0, 0.35)) - 0.5;
+            float gx = valueNoise3D(q + vec3(0.32, 0.0, 0.0)) - 0.5;
+            float gy = valueNoise3D(q + vec3(0.0, 0.32, 0.0)) - 0.5;
+            float gz = valueNoise3D(q + vec3(0.0, 0.0, 0.32)) - 0.5;
             vec3 grad = vec3(gx - g0, gy - g0, gz - g0);
             vec3 tangGrad = grad - N * dot(grad, N);
-            normalPerturb += tangGrad * (0.14 * flakeFade);
-            albedo *= (1.0 + g0 * 0.065 * flakeFade);
-            roughness = clamp(roughness + g0 * 0.085 * flakeFade, 0.11, 0.76);
+            normalPerturb += tangGrad * (0.28 * flakeFade);
+            albedo *= (1.0 + g0 * 0.095 * flakeFade);
+            roughness = clamp(roughness + g0 * 0.12 * flakeFade, 0.12, 0.78);
+        }
+
+        // Meso-scale brushed aluminum / Have Glass V skin-oil canning undulation so flat spine panels catch light organically
+        float mesoFade = 1.0 - smoothstep(0.04, 0.22, pxWorld * 6.0);
+        if (mesoFade > 0.001) {
+            vec3 mq = vec3(pos.x * 5.2, pos.y * 7.8, pos.z * 7.8);
+            float m0 = fbmGrain3D(mq);
+            float mx = fbmGrain3D(mq + vec3(0.18, 0.0, 0.0));
+            float my = fbmGrain3D(mq + vec3(0.0, 0.18, 0.0));
+            float mz = fbmGrain3D(mq + vec3(0.0, 0.0, 0.18));
+            vec3 mGrad = vec3(mx - m0, my - m0, mz - m0);
+            normalPerturb += (mGrad - N * dot(mGrad, N)) * (0.14 * mesoFade);
         }
 
         // Subtle crisp stealth RAM edge-tape band along sharp wing/fuselage leading edges & chines
-        // (slightly darker, slightly higher-roughness radar-absorbent elastomeric edge sealant)
         float chineMask = smoothstep(0.68, 0.94, abs(N.y)) * smoothstep(0.16, 0.24, xFrac);
-        albedo *= (1.0 - chineMask * 0.08);
+        albedo *= (1.0 - chineMask * 0.09);
 
-        // Sparse flush stealth diamond/chevron maintenance hatches on dorsal fuselage & wings (NOT a brick wall!)
-        if (xFrac > 0.34 && xFrac < 0.86 && N.z > 0.55) {
-            // Rotate UV 45° for authentic stealth sawtooth/diamond inspection panels aligned to radar scatter angles
-            vec2 duv = vec2(pos.x + pos.y, pos.x - pos.y) * 0.36;
+        // Authentic 5th/6th-gen Have Glass V stealth RAM elastomeric tape & flush sawtooth service hatches
+        // on dorsal fuselage spine & wing roots (light-grey caulk tape border + crisp recessed micro-groove, NOT brick walls)
+        if (xFrac > 0.26 && xFrac < 0.88 && N.z > 0.42) {
+            vec2 duv = vec2(pos.x + pos.y, pos.x - pos.y) * 0.42;
             vec2 cell = floor(duv);
             float hCell = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
-            if (hCell > 0.72) {
+            if (hCell > 0.56) {
                 vec2 f = abs(fract(duv) - 0.5);
-                float boxD = max(f.x, f.y) - 0.24;
+                float boxD = max(f.x, f.y) - 0.27;
                 float aaH = max(pxWorld * 0.65, 0.0022);
-                float hatchRim = (1.0 - smoothstep(0.0028, 0.0028 + aaH, abs(boxD)))
-                               * (1.0 - smoothstep(0.04, 0.14, pxWorld * 0.36));
-                float insideHatch = 1.0 - smoothstep(-aaH, aaH, boxD);
-                albedo *= (1.0 - hatchRim * 0.36) * (1.0 + insideHatch * ((hCell - 0.86) * 0.18));
-                roughness = clamp(roughness + hatchRim * 0.18 + insideHatch * 0.03, 0.11, 0.82);
+                float visFade = 1.0 - smoothstep(0.04, 0.16, pxWorld * 0.42);
+                // Crisp dark recessed access seam + flanking light-grey stealth RAM sealant tape (F-35/F-22 style)
+                float hatchRim = (1.0 - smoothstep(0.0032, 0.0032 + aaH, abs(boxD))) * visFade;
+                float ramTape = (1.0 - smoothstep(0.018, 0.018 + aaH * 1.4, abs(boxD))) * (1.0 - hatchRim) * visFade;
+                float insideHatch = (1.0 - smoothstep(-aaH, aaH, boxD)) * visFade;
+
+                // Subtle panel-to-panel sheen & tone variation + visible RAM sealant tape border
+                albedo = mix(albedo, albedo * 1.24 + vec3(0.014, 0.016, 0.019), ramTape * 0.62);
+                albedo *= (1.0 - hatchRim * 0.52) * (1.0 + insideHatch * ((hCell - 0.78) * 0.24));
+                roughness = clamp(roughness + hatchRim * 0.24 + ramTape * 0.14 + insideHatch * ((hCell - 0.75) * 0.14), 0.12, 0.85);
+                // Tactile normal step along the recessed panel seam
+                vec2 gDir = (f.x > f.y) ? vec2(1.0, 1.0) : vec2(1.0, -1.0);
+                normalPerturb += vec3(gDir.x, gDir.y, 0.0) * (sign(boxD) * hatchRim * 0.14);
             }
         }
     }
