@@ -63,6 +63,116 @@ layout(set = 1, binding = 0, std140) uniform DecalUBO {
 
 layout(set = 1, binding = 1) uniform sampler2D uDecalAtlas;
 
+float hash31(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise3D(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+}
+
+// Analytic ray-footprint anti-aliased staggered running-bond aerospace panel seams,
+// dual-bevel V-groove normal slope, and countersunk fastener/rivet rows.
+vec4 evalPanelPlanePT(vec2 uv, vec2 fw, out float cellHash) {
+    fw = max(fw, vec2(1e-4));
+    float maxFw = max(fw.x, fw.y);
+
+    float rowIdx = floor(uv.y);
+    float rowRand = fract(sin(rowIdx * 127.1 + 311.7) * 43758.5453);
+    float stagger = mix(0.24, 0.76, rowRand);
+    float uStag = uv.x + stagger;
+
+    vec2 cellID = vec2(floor(uStag), rowIdx);
+    cellHash = fract(sin(dot(cellID, vec2(127.1, 311.7))) * 43758.5453) * 2.0 - 1.0;
+
+    vec2 d = vec2(fract(uStag - 0.5) - 0.5, fract(uv.y - 0.5) - 0.5);
+    vec2 distToEdge = abs(d);
+
+    const float seamW = 0.0048;
+    vec2 aa = max(fw * 0.85, vec2(seamW * 0.45));
+    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.28), vec2(seamW * 0.28) + aa, distToEdge);
+    float distFade = 1.0 - smoothstep(0.11, 0.28, maxFw);
+    float seam = max(lineMask.x, lineMask.y) * distFade;
+
+    float bevelFade = 1.0 - smoothstep(0.055, 0.16, maxFw);
+    const float bevelW = 0.026;
+    vec2 bOut = 1.0 - smoothstep(vec2(seamW * 0.75), vec2(bevelW) + aa, distToEdge);
+    vec2 bIn  = smoothstep(vec2(seamW * 0.20), vec2(seamW * 1.05) + fw * 0.42, distToEdge);
+    vec2 bevel = -sign(d) * bOut * bIn * bevelFade;
+
+    float rivetFade = 1.0 - smoothstep(0.020, 0.062, maxFw);
+    float rivet = 0.0;
+    if (rivetFade > 0.001) {
+        vec2 cell = vec2(fract(uStag), fract(uv.y));
+        const float edgeOff = 0.042;
+        const float pitch = 10.0;
+
+        float dyA = cell.y - edgeOff;
+        float dyB = cell.y - (1.0 - edgeOff);
+        float dyRow = (abs(dyA) < abs(dyB)) ? dyA : dyB;
+        float dxDot = (fract(cell.x * pitch) - 0.5) / pitch;
+        vec2 rVec1 = vec2(dxDot, dyRow);
+        float r1 = length(rVec1);
+
+        float dxA = cell.x - edgeOff;
+        float dxB = cell.x - (1.0 - edgeOff);
+        float dxRow = (abs(dxA) < abs(dxB)) ? dxA : dxB;
+        float dyDot = (fract(cell.y * pitch) - 0.5) / pitch;
+        vec2 rVec2 = vec2(dxRow, dyDot);
+        float r2 = length(rVec2);
+
+        vec2 rVec = (r1 < r2) ? rVec1 : rVec2;
+        float rDist = min(r1, r2);
+        const float rRad = 0.0098;
+        float rAA = max(maxFw * 0.78, 0.0026);
+        rivet = (1.0 - smoothstep(rRad * 0.70, rRad + rAA, rDist)) * rivetFade;
+
+        if (rDist > 1e-5 && rDist < rRad + rAA) {
+            float rimProfile = smoothstep(0.0, rRad * 0.42, rDist)
+                             * (1.0 - smoothstep(rRad * 0.55, rRad + rAA, rDist));
+            bevel += -(rVec / rDist) * rimProfile * rivetFade * 0.96;
+        }
+    }
+    return vec4(seam, rivet, bevel.x, bevel.y);
+}
+
+vec2 evalTriplanarPanelsPT(vec3 pos, vec3 N, float pxWorld, out vec3 bevelPerturb, out float panelHash) {
+    const vec3 cellScale = vec3(1.15, 1.05, 0.85);
+    vec3 p = pos / cellScale;
+    vec3 fw3 = vec3(pxWorld) / cellScale;
+    vec3 w = pow(abs(N), vec3(4.0));
+    w /= (w.x + w.y + w.z + 1e-5);
+
+    float hXY, hXZ, hYZ;
+    vec4 dXY = evalPanelPlanePT(p.xy, fw3.xy, hXY);
+    vec4 dXZ = evalPanelPlanePT(p.xz, fw3.xz, hXZ);
+    vec4 dYZ = evalPanelPlanePT(p.yz, fw3.yz, hYZ);
+
+    vec3 pert = vec3(dXY.z, dXY.w, 0.0) * w.z
+              + vec3(dXZ.z, 0.0, dXZ.w) * w.y
+              + vec3(0.0, dYZ.z, dYZ.w) * w.x;
+    bevelPerturb = pert - N * dot(pert, N);
+    panelHash = hXY * w.z + hXZ * w.y + hYZ * w.x;
+    return dXY.xy * w.z + dXZ.xy * w.y + dYZ.xy * w.x;
+}
+
 float applyPTGPUDecals(vec3 pos, vec3 Ngeom, int roleClass, inout vec3 baseLinear, inout float metallic, inout float roughness) {
     int n = min(uDecals.header.x, 4);
     if (n <= 0 || roleClass == 4) {
@@ -273,7 +383,7 @@ bool intersectTri(vec3 ro, vec3 rd, uint triIdx, inout float bestT, out float ou
     return true;
 }
 
-HitInfo traceScene(vec3 ro, vec3 rd) {
+HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
     HitInfo hit;
     hit.t = FAR_T;
     hit.surfaceTag = 0;
@@ -399,12 +509,92 @@ HitInfo traceScene(vec3 ro, vec3 rd) {
         hit.emission = vec3(tri.n1EmR.w, tri.n2EmG.w, tri.extra.x);
         hit.coatWeight = clamp(tri.extra.y, 0.0, 1.0);
         hit.surfaceTag = 1;
-        if (hit.transmission < 0.5 && uDecals.header.x > 0) {
+
+        if (hit.transmission < 0.5) {
             int roleClass = int(tri.extra.z + 0.5);
-            float dAlpha = applyPTGPUDecals(hit.pos, hit.geoNormal, roleClass, hit.albedo, hit.metallic, hit.roughness);
-            if (dAlpha > 0.05) {
-                hit.surfaceTag = 4;
-                hit.coatWeight = mix(hit.coatWeight, 0.04, dAlpha);
+            float basePx = (u.up.w > 0.5)
+                ? (2.0 * u.eye.w / float(max(u.height, 1)))
+                : (hit.t * (2.0 * u.eye.w / float(max(u.height, 1))));
+            float cosView = max(sqrt(abs(dot(gn, -rd))), 0.42);
+            float pxWorld = isPrimary ? max(1e-4, basePx / cosView) : max(0.055, basePx * 2.5);
+
+            float metalFactor = smoothstep(0.20, 0.65, hit.metallic);
+            float ramFactor = (1.0 - smoothstep(0.15, 0.35, hit.metallic)) * smoothstep(0.42, 0.64, hit.roughness);
+
+            // Airframe outer mold line & control surfaces get staggered aerospace skin panels,
+            // dual-bevel normal maps, countersunk rivets, and brushed alloy/RAM micro-texture.
+            if (roleClass != 4) {
+                vec3 bevelPerturb;
+                float cellRand;
+                vec2 panelDR = evalTriplanarPanelsPT(hit.pos, sn, pxWorld, bevelPerturb, cellRand);
+                float seam = panelDR.x;
+                float rivet = panelDR.y;
+
+                // Per-panel anodized/titanium sheet tonal & roughness variation
+                float toneAmp = mix(0.030, 0.065, metalFactor);
+                toneAmp = mix(toneAmp, 0.036, ramFactor);
+                hit.albedo *= (1.0 + cellRand * toneAmp);
+                hit.roughness = clamp(hit.roughness + cellRand * mix(0.022, 0.042, metalFactor), 0.08, 0.96);
+
+                if (isPrimary) {
+                    // Directional brushed aerospace alloy grain along fuselage longitudinal X
+                    if (metalFactor > 0.01) {
+                        vec2 grainUV = vec2(hit.pos.x * 2.4, (hit.pos.y + hit.pos.z) * 44.0);
+                        float grainFw = pxWorld * 44.0;
+                        float grainFade = 1.0 - smoothstep(0.18, 0.65, grainFw);
+                        float brush = (valueNoise3D(vec3(grainUV, 0.5)) - 0.5) * grainFade * metalFactor;
+                        hit.albedo *= (1.0 + brush * 0.085);
+                        hit.roughness = clamp(hit.roughness + brush * 0.075, 0.08, 0.96);
+                    }
+                    // Fine composite RAM / satin paint micro-grain so matte skins never look like plastic
+                    if (ramFactor > 0.01 || metalFactor < 0.5) {
+                        vec3 ramCoord = hit.pos * 18.0;
+                        float ramFw = pxWorld * 18.0;
+                        float ramFade = 1.0 - smoothstep(0.22, 0.72, ramFw);
+                        float micro = (valueNoise3D(ramCoord) - 0.5) * ramFade * max(ramFactor, 1.0 - metalFactor);
+                        hit.albedo *= (1.0 + micro * 0.038);
+                        hit.roughness = clamp(hit.roughness + micro * 0.075, 0.16, 0.96);
+                    }
+                }
+
+                // Apply crisp 512x512 GPU decal atlas over skin tone before panel seam occlusion
+                float dAlpha = 0.0;
+                if (uDecals.header.x > 0) {
+                    dAlpha = applyPTGPUDecals(hit.pos, hit.geoNormal, roleClass, hit.albedo, hit.metallic, hit.roughness);
+                    if (dAlpha > 0.05) {
+                        hit.surfaceTag = 4;
+                        hit.coatWeight = mix(hit.coatWeight, 0.04, dAlpha);
+                    }
+                }
+
+                // Perturb shading normal along dual-bevel panel gaps & countersunk rivet dimples
+                // so ray-traced studio softboxes catch crisp metallic edge highlights
+                float bevelStr = mix(0.36, 0.54, metalFactor);
+                vec3 pertN = normalize(sn + bevelPerturb * bevelStr);
+                if (dot(pertN, gn) < 0.08) {
+                    pertN = normalize(mix(gn, pertN, 0.45));
+                }
+                hit.normal = pertN;
+
+                // Recessed panel gap floor & rivet countersink micro-occlusion
+                float seamDark = mix(0.34, 0.48, metalFactor);
+                seamDark = mix(seamDark, 0.30, ramFactor);
+                float decalDamp = mix(1.0, 0.58, dAlpha);
+                float panelOcc = (1.0 - seam * seamDark * decalDamp) * (1.0 - rivet * 0.30 * decalDamp);
+                hit.albedo *= panelOcc;
+                hit.roughness = clamp(hit.roughness + seam * 0.24 + rivet * 0.12, 0.08, 0.96);
+
+                // Tag crisp panel seams & rivets so A-Trous denoising never smears them into adjacent panels
+                if (hit.surfaceTag == 1 && (seam > 0.22 || rivet > 0.22)) {
+                    hit.surfaceTag = 5;
+                }
+            } else if (isPrimary && metalFactor > 0.25) {
+                // Machined hardware parts (nozzles, struts, fan blades): fine directional brushed metal grain
+                vec2 hwUV = vec2(hit.pos.x * 16.0, (hit.pos.y + hit.pos.z) * 60.0);
+                float hwFade = 1.0 - smoothstep(0.20, 0.70, pxWorld * 60.0);
+                float brush = (valueNoise3D(vec3(hwUV, 1.3)) - 0.5) * hwFade * metalFactor;
+                hit.albedo *= (1.0 + brush * 0.09);
+                hit.roughness = clamp(hit.roughness + brush * 0.07, 0.08, 0.96);
             }
         }
     }
@@ -843,7 +1033,7 @@ void runPathTrace(ivec2 pix) {
     bool hitSolidPrimary = false;
 
     for (int iter = 0; iter < MAX_BOUNCES + MAX_GLASS_PASSES + 2; iter++) {
-        HitInfo h = traceScene(ro, rd);
+        HitInfo h = traceScene(ro, rd, solidBounce == 0);
         if (h.surfaceTag == 0) {
             vec3 dome = throughput * evalStudioDome(rd, solidBounce == 0 && glassPasses == 0);
             if (solidBounce >= 1) {
@@ -895,8 +1085,8 @@ void runPathTrace(ivec2 pix) {
             }
         }
 
-        // Smooth roughness floor for brushed aerospace alloy/paint so studio reflections are broad and silky
-        h.roughness = max(h.roughness, 0.14);
+        // Crisp roughness floor so machined aerospace metals & panel bevels keep studio contrast
+        h.roughness = max(h.roughness, mix(0.14, 0.10, smoothstep(0.35, 0.80, h.metallic)));
 
         vec3 bounceDirect = throughput * (h.emission + sampleStudioLights(h, V, solidBounce, rng));
         if (solidBounce >= 1) {
@@ -983,22 +1173,24 @@ void runATrousDenoise(ivec2 pix, int passIdx) {
     vec3 filtered = centerCol;
     if (centerTag > 0.5 && centerTag < 3.5 && u.sampleCount < 256) {
         bool isGlass = (centerTag > 2.5);
-        float sppFactor = clamp(1.0 - float(u.sampleCount - 1) / 140.0, 0.42, 1.0);
+        bool isFloor = (centerTag > 1.5 && centerTag < 2.5);
+        float sppFactor = clamp(1.0 - float(u.sampleCount - 1) / 96.0, 0.22, 1.0);
         int stepSize = (passIdx == 1) ? 1 : 2;
         if (isGlass && passIdx == 2) {
             stepSize = 1;
         }
 
-        float centerLum = max(dot(centerCol, vec3(0.2126, 0.7152, 0.0722)), 0.18);
-        float baseSigma = (passIdx == 1) ? mix(0.26, 0.62, sppFactor) : mix(0.18, 0.42, sppFactor);
+        float centerLum = max(dot(centerCol, vec3(0.2126, 0.7152, 0.0722)), 0.14);
+        float baseSigma = isFloor
+            ? ((passIdx == 1) ? mix(0.26, 0.62, sppFactor) : mix(0.18, 0.42, sppFactor))
+            : ((passIdx == 1) ? mix(0.14, 0.36, sppFactor) : mix(0.09, 0.22, sppFactor));
         if (isGlass) {
             baseSigma *= 0.45;
         }
-        float sigmaCol = baseSigma * (0.45 + 0.85 * centerLum);
+        float sigmaCol = baseSigma * (0.42 + 0.80 * centerLum);
         float invSigmaCol2 = 1.0 / (2.0 * sigmaCol * sigmaCol);
-        bool isFloor = (centerTag > 1.5 && centerTag < 2.5);
-        float depthScale = isFloor ? max(centerDepth * 0.18, 0.25) : max(centerDepth * 0.032, 0.06);
-        float normPower = isGlass ? 48.0 : 30.0;
+        float depthScale = isFloor ? max(centerDepth * 0.18, 0.25) : max(centerDepth * 0.025, 0.045);
+        float normPower = isGlass ? 48.0 : 42.0;
 
         float centerW = kWeights[2] * kWeights[2];
         vec3 sumCol = centerCol * centerW;
