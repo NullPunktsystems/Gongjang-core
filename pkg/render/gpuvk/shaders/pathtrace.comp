@@ -123,36 +123,38 @@ void evalStealthAerospaceTexture(
 
     // 1. Stealth Sawtooth Radome Splice + 6 Longitudinal Metallic Lightning-Diverter Strips
     if (xFrac < 0.22) {
-        float ang = atan(pos.y, pos.z - (bboxMin.z + 0.48 * bboxSpan.z));
-        // 12 crisp sawtooth stealth RAM teeth around the radome bulkhead circumference
-        float tooth = abs(fract(ang * (12.0 / (2.0 * PI))) * 2.0 - 1.0);
-        float spliceX = bboxMin.x + bboxSpan.x * (0.132 + 0.016 * tooth);
+        // Center angular coordinate on nose-cone centerline (Z ≈ 0.02), independent of tall dorsal fins
+        float noseZ = pos.z - 0.02;
+        float ang = atan(pos.y, noseZ);
+        // 10 crisp radially symmetric sawtooth stealth RAM teeth around the radome bulkhead
+        float tooth = abs(fract(ang * (10.0 / (2.0 * PI))) * 2.0 - 1.0);
+        float spliceX = bboxMin.x + bboxSpan.x * (0.130 + 0.015 * tooth);
         float dSplice = pos.x - spliceX;
         float aaSplice = max(pxWorld * 1.1, 0.004);
         float isRadome = 1.0 - smoothstep(-aaSplice, aaSplice, dSplice);
         float spliceGroove = 1.0 - smoothstep(0.004, 0.004 + aaSplice * 1.3, abs(dSplice));
 
-        // Subtle composite dielectric radome finish ahead of the sawtooth splice
+        // Matte composite dielectric radome finish ahead of the sawtooth splice
         vec3 radomeCol = vec3(0.115, 0.125, 0.145);
         albedo = mix(albedo, radomeCol, isRadome * 0.85);
         metallic = mix(metallic, 0.08, isRadome * 0.85);
-        roughness = mix(roughness, 0.34, isRadome * 0.85);
+        roughness = mix(roughness, 0.36, isRadome * 0.85);
 
         // Recessed dark conductive RAM tape seam along the sawtooth splice
-        albedo *= (1.0 - spliceGroove * 0.42);
+        albedo *= (1.0 - spliceGroove * 0.44);
         roughness = mix(roughness, 0.58, spliceGroove * 0.7);
-        normalPerturb += vec3(sign(dSplice) * spliceGroove * 0.28, 0.0, 0.0);
+        normalPerturb += vec3(sign(dSplice) * spliceGroove * 0.20, 0.0, 0.0);
 
-        // 6 crisp metallic radome lightning-diverter strips running aft from near the nose tip
+        // 6 crisp radial metallic radome lightning-diverter strips running aft from near the nose tip
         if (isRadome > 0.5 && xFrac > 0.025 && isPrimary) {
             float stripAng = abs(fract(ang * (6.0 / (2.0 * PI)) + 0.5) - 0.5) * (2.0 * PI / 6.0);
-            float rLocal = max(length(vec2(pos.y, pos.z - (bboxMin.z + 0.48 * bboxSpan.z))), 0.08);
+            float rLocal = max(length(vec2(pos.y, noseZ)), 0.08);
             float stripDist = stripAng * rLocal;
-            float stripMask = (1.0 - smoothstep(0.006, 0.006 + max(pxWorld, 0.003), stripDist))
-                            * smoothstep(0.025, 0.040, xFrac);
-            albedo = mix(albedo, vec3(0.46, 0.49, 0.54), stripMask * 0.78);
-            metallic = mix(metallic, 0.90, stripMask);
-            roughness = mix(roughness, 0.20, stripMask);
+            float stripMask = (1.0 - smoothstep(0.0045, 0.0045 + max(pxWorld, 0.0025), stripDist))
+                            * smoothstep(0.025, 0.042, xFrac);
+            albedo = mix(albedo, vec3(0.42, 0.45, 0.50), stripMask * 0.72);
+            metallic = mix(metallic, 0.88, stripMask);
+            roughness = mix(roughness, 0.22, stripMask);
         }
     }
 
@@ -176,9 +178,9 @@ void evalStealthAerospaceTexture(
             float gz = valueNoise3D(q + vec3(0.0, 0.0, 0.35)) - 0.5;
             vec3 grad = vec3(gx - g0, gy - g0, gz - g0);
             vec3 tangGrad = grad - N * dot(grad, N);
-            normalPerturb += tangGrad * (0.28 * flakeFade);
-            albedo *= (1.0 + g0 * 0.075 * flakeFade);
-            roughness = clamp(roughness + g0 * 0.09 * flakeFade, 0.11, 0.76);
+            normalPerturb += tangGrad * (0.14 * flakeFade);
+            albedo *= (1.0 + g0 * 0.065 * flakeFade);
+            roughness = clamp(roughness + g0 * 0.085 * flakeFade, 0.11, 0.76);
         }
 
         // Subtle crisp stealth RAM edge-tape band along sharp wing/fuselage leading edges & chines
