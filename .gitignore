@@ -1,0 +1,23 @@
+# Go build & test artifacts
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.txt
+
+# Nix
+result
+result-*
+.direnv/
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/
+
+# Runtime / scratch
+*.log
+/tmp/

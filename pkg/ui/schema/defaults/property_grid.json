@@ -1,0 +1,189 @@
+{
+  "wing": [
+    {
+      "title": "General",
+      "expanded": true,
+      "rows": [
+        { "key": "wing.name", "label": "Name", "editor": "readonly" },
+        { "key": "wing.role", "label": "Role", "editor": "readonly" },
+        { "key": "wing.symmetric", "label": "Symmetric", "editor": "toggle" },
+        { "key": "wing.sections", "label": "Sections", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Planform Geometry",
+      "expanded": true,
+      "rows": [
+        { "key": "wing.span", "label": "Semi-Span", "unit": "length", "editor": "stepper", "min": 0.6, "max": 25.0, "step": 0.25 },
+        { "key": "wing.root_chord", "label": "Root Chord", "unit": "length", "editor": "stepper", "min": 0.4, "max": 12.0, "step": 0.2 },
+        { "key": "wing.tip_chord", "label": "Tip Chord", "unit": "length", "editor": "stepper", "min": 0.2, "max": 8.0, "step": 0.15 },
+        { "key": "wing.sweep_deg", "label": "LE Sweep", "unit": "deg", "editor": "slider", "min": -20.0, "max": 68.0, "step": 1.0 },
+        { "key": "wing.dihedral_deg", "label": "Dihedral", "unit": "deg", "editor": "slider", "min": -15.0, "max": 90.0, "step": 1.0 },
+        { "key": "wing.twist_deg", "label": "Tip Twist", "unit": "deg", "editor": "slider", "min": -12.0, "max": 12.0, "step": 0.5 },
+        { "key": "wing.taper", "label": "Taper Ratio", "editor": "readonly" },
+        { "key": "wing.airfoil", "label": "Airfoil Code", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Position & Orientation",
+      "expanded": true,
+      "rows": [
+        { "key": "wing.origin_x", "label": "Origin X", "unit": "length", "editor": "stepper", "min": 0.0, "max": 35.0, "step": 0.25 },
+        { "key": "wing.origin_y", "label": "Origin Y", "unit": "length", "editor": "stepper", "min": 0.0, "max": 5.0, "step": 0.1 },
+        { "key": "wing.origin_z", "label": "Origin Z", "unit": "length", "editor": "stepper", "min": -3.0, "max": 3.0, "step": 0.1 }
+      ]
+    },
+    {
+      "title": "Aerodynamics (Live)",
+      "expanded": true,
+      "rows": [
+        { "key": "aero.mach", "label": "Design Mach", "editor": "readonly" },
+        { "key": "aero.ld_max", "label": "L/D Max", "editor": "readonly" },
+        { "key": "aero.cd0", "label": "CD0 Total", "editor": "readonly" },
+        { "key": "aero.static_margin", "label": "Static Margin", "unit": "%", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Mass & Balance",
+      "expanded": true,
+      "rows": [
+        { "key": "mass.total", "label": "Gross Mass", "unit": "mass", "editor": "readonly" },
+        { "key": "mass.wingspan", "label": "Ref Wingspan", "unit": "length", "editor": "readonly" },
+        { "key": "mass.cg_x", "label": "CG X-Station", "unit": "length", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Stealth & RCS",
+      "expanded": false,
+      "rows": [
+        { "key": "rcs.frontal", "label": "Frontal RCS", "unit": "dBsm", "editor": "readonly" },
+        { "key": "rcs.ram", "label": "RAM Coating", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Material & Coating",
+      "expanded": false,
+      "rows": [
+        { "key": "mat.structure", "label": "Primary Alloy", "editor": "readonly" },
+        { "key": "mat.livery", "label": "Livery Scheme", "editor": "readonly" }
+      ]
+    }
+  ],
+  "fuselage": [
+    {
+      "title": "General",
+      "expanded": true,
+      "rows": [
+        { "key": "fus.name", "label": "Name", "editor": "readonly" },
+        { "key": "fus.id", "label": "Component ID", "editor": "readonly" },
+        { "key": "fus.stations", "label": "Cross-Sections", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Planform Geometry",
+      "expanded": true,
+      "rows": [
+        { "key": "fus.length", "label": "Overall Length", "unit": "length", "editor": "stepper", "min": 3.0, "max": 60.0, "step": 0.5 },
+        { "key": "fus.max_radius", "label": "Max Radius", "unit": "length", "editor": "stepper", "min": 0.2, "max": 4.5, "step": 0.1 },
+        { "key": "fus.fineness", "label": "Fineness Ratio", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Position & Orientation",
+      "expanded": true,
+      "rows": [
+        { "key": "fus.nose_x", "label": "Nose Station X", "unit": "length", "editor": "readonly" },
+        { "key": "fus.tail_x", "label": "Tail Station X", "unit": "length", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Aerodynamics (Live)",
+      "expanded": true,
+      "rows": [
+        { "key": "aero.mach", "label": "Design Mach", "editor": "readonly" },
+        { "key": "aero.ld_max", "label": "L/D Max", "editor": "readonly" },
+        { "key": "aero.cd0", "label": "CD0 Total", "editor": "readonly" },
+        { "key": "aero.static_margin", "label": "Static Margin", "unit": "%", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Mass & Balance",
+      "expanded": true,
+      "rows": [
+        { "key": "mass.total", "label": "Gross Mass", "unit": "mass", "editor": "readonly" },
+        { "key": "mass.wingspan", "label": "Ref Wingspan", "unit": "length", "editor": "readonly" },
+        { "key": "mass.cg_x", "label": "CG X-Station", "unit": "length", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Stealth & RCS",
+      "expanded": true,
+      "rows": [
+        { "key": "rcs.frontal", "label": "Frontal RCS", "unit": "dBsm", "editor": "readonly" },
+        { "key": "rcs.ram", "label": "RAM Coating", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Material & Coating",
+      "expanded": false,
+      "rows": [
+        { "key": "mat.structure", "label": "Primary Alloy", "editor": "readonly" },
+        { "key": "mat.livery", "label": "Livery Scheme", "editor": "readonly" }
+      ]
+    }
+  ],
+  "aircraft": [
+    {
+      "title": "General",
+      "expanded": true,
+      "rows": [
+        { "key": "ac.name", "label": "Aircraft Name", "editor": "readonly" },
+        { "key": "ac.class", "label": "Classification", "editor": "readonly" },
+        { "key": "ac.fcs", "label": "FCS Law", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Planform Geometry",
+      "expanded": true,
+      "rows": [
+        { "key": "mass.wingspan", "label": "Ref Wingspan", "unit": "length", "editor": "readonly" },
+        { "key": "ac.sref", "label": "Ref Wing Area", "unit": "m²", "editor": "readonly" },
+        { "key": "ac.cref", "label": "Mean Aero Chord", "unit": "length", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Aerodynamics (Live)",
+      "expanded": true,
+      "rows": [
+        { "key": "aero.mach", "label": "Design Mach", "editor": "readonly" },
+        { "key": "aero.ld_max", "label": "L/D Max", "editor": "readonly" },
+        { "key": "aero.cd0", "label": "CD0 Total", "editor": "readonly" },
+        { "key": "aero.static_margin", "label": "Static Margin", "unit": "%", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Mass & Balance",
+      "expanded": true,
+      "rows": [
+        { "key": "mass.total", "label": "Gross Mass", "unit": "mass", "editor": "readonly" },
+        { "key": "mass.cg_x", "label": "CG X-Station", "unit": "length", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Stealth & RCS",
+      "expanded": true,
+      "rows": [
+        { "key": "rcs.frontal", "label": "Frontal RCS", "unit": "dBsm", "editor": "readonly" },
+        { "key": "rcs.ram", "label": "RAM Coating", "editor": "readonly" }
+      ]
+    },
+    {
+      "title": "Material & Coating",
+      "expanded": true,
+      "rows": [
+        { "key": "mat.structure", "label": "Primary Alloy", "editor": "readonly" },
+        { "key": "mat.livery", "label": "Livery Scheme", "editor": "readonly" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "doc_tabs": [
+    { "id": "3d", "label": "3D", "command_id": "view_3d", "layout_key": "cad_viewport_only" },
+    { "id": "aero", "label": "Aero", "command_id": "view_aero", "layout_key": "aero" },
+    { "id": "prop", "label": "Prop", "command_id": "view_prop", "layout_key": "prop" },
+    { "id": "struct", "label": "Struct", "command_id": "view_struct", "layout_key": "struct_only" },
+    { "id": "stealth", "label": "Stealth", "command_id": "view_stealth", "layout_key": "stealth_radar" },
+    { "id": "fly", "label": "Flight", "command_id": "view_fly", "layout_key": "flight_fbw" },
+    { "id": "optimize", "label": "Optimize", "command_id": "view_optimize", "layout_key": "evo" },
+    { "id": "blueprint", "label": "Blueprints", "command_id": "view_blueprint", "layout_key": "blueprint" },
+    { "id": "plm", "label": "PLM", "command_id": "view_plm", "layout_key": "export_plm" }
+  ],
+  "docks": {
+    "show_left": true,
+    "show_bottom": true,
+    "show_right": true,
+    "left_width_dp": 224,
+    "right_width_dp": 276,
+    "bottom_height_dp": 148
+  }
+}

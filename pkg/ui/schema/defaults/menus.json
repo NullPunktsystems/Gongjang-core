@@ -1,0 +1,121 @@
+[
+  {
+    "label": "File",
+    "items": [
+      { "label": "Start Screen / New Project", "command_id": "start_screen" },
+      { "label": "Save Project (.aperture)", "shortcut": "Ctrl+S", "command_id": "save_project" },
+      { "label": "Lock / Change Vault Password", "command_id": "lock_vault_password" },
+      { "label": "Lock Vault & Return to Start", "command_id": "lock_and_return_start" },
+      { "divider": true },
+      { "label": "New Blank Aircraft", "shortcut": "Ctrl+N", "command_id": "new_blank" },
+      { "divider": true },
+      { "label": "Load 5th-Gen Stealth Fighter", "command_id": "load_5thgen" },
+      { "label": "Load F-16 Supersonic Fighter", "command_id": "load_f16" },
+      { "label": "Load Boeing 747 Airliner", "command_id": "load_b747" },
+      { "label": "Load Cessna 172 Trainer", "command_id": "load_c172" },
+      { "label": "Load HALE UAV", "command_id": "load_hale" },
+      { "divider": true },
+      { "label": "Export Technical Data Package (TDP)", "shortcut": "Ctrl+E", "command_id": "export_tdp" }
+    ]
+  },
+  {
+    "label": "Edit",
+    "items": [
+      { "label": "Undo", "shortcut": "Ctrl+Z", "command_id": "undo" },
+      { "label": "Redo", "shortcut": "Ctrl+Y", "command_id": "redo" },
+      { "divider": true },
+      { "label": "Delete Selected", "shortcut": "Del", "command_id": "delete_selected" },
+      { "divider": true },
+      { "label": "Auto-Repair DFM Findings", "command_id": "auto_repair_dfm" }
+    ]
+  },
+  {
+    "label": "View",
+    "items": [
+      { "label": "Precision Dark Theme", "command_id": "theme_dark" },
+      { "label": "Technical Daylight Theme", "command_id": "theme_light" },
+      { "divider": true },
+      { "label": "Units: SI (m, kg, m/s)", "command_id": "units_si" },
+      { "label": "Units: Aviation (ft, kt)", "command_id": "units_aviation" },
+      { "label": "Units: Imperial (ft, lbm)", "command_id": "units_imperial" },
+      { "divider": true },
+      { "label": "Shading: Solid Matte", "command_id": "shade_solid" },
+      { "label": "Shading: Wireframe HLR", "command_id": "shade_wire" },
+      { "label": "Shading: Cp Pressure Colormap", "command_id": "shade_cp" },
+      { "label": "Shading: RCS Hotspot Map", "command_id": "shade_rcs" },
+      { "divider": true },
+      { "label": "Camera: Isometric", "command_id": "cam_iso" },
+      { "label": "Camera: Top Planform", "command_id": "cam_top" },
+      { "label": "Camera: Front", "command_id": "cam_front" },
+      { "label": "Camera: Side Profile", "command_id": "cam_side" },
+      { "label": "Camera: Fit to Aircraft", "shortcut": "F", "command_id": "cam_fit" },
+      { "divider": true },
+      { "label": "Toggle X-Slice Plane", "command_id": "toggle_slice" },
+      { "label": "Toggle Supersonic Mach Cone", "command_id": "toggle_mach" },
+      { "divider": true },
+      { "label": "Reload UI Schema", "command_id": "reload_schema" }
+    ]
+  },
+  {
+    "label": "Geometry",
+    "items": [
+      { "label": "Add Trapezoidal Wing", "command_id": "add_wing" },
+      { "label": "Add Vertical Tail", "command_id": "add_tail" },
+      { "label": "Add Fuselage Pod", "command_id": "add_fuselage" },
+      { "divider": true },
+      { "label": "Add Delta Wing", "command_id": "add_delta_wing" },
+      { "label": "Add Horizontal Stabilator", "command_id": "add_hstab" },
+      { "label": "Add Twin V-Tail", "command_id": "add_vtail" },
+      { "label": "Add Forward Canard", "command_id": "add_canard" }
+    ]
+  },
+  {
+    "label": "Analysis",
+    "items": [
+      { "label": "Solve All Physics Now", "shortcut": "F5", "command_id": "solve_now" },
+      { "divider": true },
+      { "label": "Aerodynamics & VLM Polars", "command_id": "view_aero" },
+      { "label": "Propulsion & Brayton Cycle", "command_id": "view_prop" },
+      { "label": "Structures, V-n & FSI", "command_id": "view_struct" },
+      { "label": "Stealth, RCS & BVR Audit", "command_id": "view_stealth" }
+    ]
+  },
+  {
+    "label": "Simulation",
+    "items": [
+      { "label": "6-DOF Flight & FBW Studio", "command_id": "view_fly" },
+      { "label": "Evolutionary / GPU Optimizer", "command_id": "view_optimize" },
+      { "divider": true },
+      { "label": "Trigger Pitch Doublet", "command_id": "sim_pitch_doublet" },
+      { "label": "Reset Flight Trim", "command_id": "sim_reset_trim" }
+    ]
+  },
+  {
+    "label": "Blueprint",
+    "items": [
+      { "label": "Engineering Blueprints & DFM", "command_id": "view_blueprint" },
+      { "label": "Requirements & PLM Governance", "command_id": "view_plm" }
+    ]
+  },
+  {
+    "label": "Tools",
+    "items": [
+      { "label": "3D CAD Viewport", "command_id": "view_3d" },
+      { "label": "AI Sweep-Opt Proposal (MCP)", "command_id": "mcp_propose_sweep" }
+    ]
+  },
+  {
+    "label": "Window",
+    "items": [
+      { "label": "Toggle Left Dock (Explorer)", "command_id": "toggle_left_dock" },
+      { "label": "Toggle Bottom Dock (Utility)", "command_id": "toggle_bottom_dock" },
+      { "label": "Toggle Right Dock (Inspector)", "command_id": "toggle_right_dock" }
+    ]
+  },
+  {
+    "label": "Help",
+    "items": [
+      { "label": "Log System Diagnostics to Console", "command_id": "help_diagnostics" }
+    ]
+  }
+]

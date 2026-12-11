@@ -1,0 +1,943 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const float PI      = 3.14159265359;
+const float INV_PI  = 0.31830988618;
+const float EPS     = 1e-4;
+const float FAR_T   = 1e20;
+
+struct BVHNode {
+    vec4 bminLeft;  // xyz = bmin, w = uintBitsToFloat(leftFirst)
+    vec4 bmaxCount; // xyz = bmax, w = uintBitsToFloat(triCount)
+};
+
+struct PTTri {
+    vec4 v0Met;     // xyz = v0, w = metallic
+    vec4 e1Rough;   // xyz = e1, w = roughness
+    vec4 e2Trans;   // xyz = e2, w = transmission
+    vec4 n0IOR;     // xyz = n0, w = ior
+    vec4 n1EmR;     // xyz = n1, w = emission.r
+    vec4 n2EmG;     // xyz = n2, w = emission.g
+    vec4 albedo;    // rgb = linear albedo, a = alpha
+    vec4 extra;     // x = emission.b, y = coatWeight, z = flags, w = pad
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer BVHNodesBuf {
+    BVHNode nodes[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer PTTrianglesBuf {
+    PTTri tris[];
+};
+
+layout(std430, set = 0, binding = 2) buffer AccumBuf {
+    vec4 accum[]; // rgb = accumulated linear radiance, a = primary hit depth (0 = sky)
+};
+
+layout(std430, set = 0, binding = 3) buffer GuideBuf {
+    vec4 guide[]; // xyz = primary smooth normal, w = surface tag (0=sky, 1=mesh, 2=floor, 3=glass)
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer OutBuf {
+    uint outPixels[];
+};
+
+layout(std430, set = 0, binding = 6) buffer DenoiseBuf {
+    vec4 denoiseBuf[]; // rgb = intermediate linear denoised radiance, a = unused
+};
+
+layout(std140, set = 0, binding = 5) uniform PTUniforms {
+    vec4 eye;          // xyz = eye, w = tanHalfVFov (or orthoHalfH)
+    vec4 right;        // xyz = right, w = aspect
+    vec4 up;           // xyz = up, w = isOrtho
+    vec4 fwd;          // xyz = fwd, w = floorZ
+    vec4 sceneCenter;  // xyz = bbox center, w = span
+    vec4 slicePlane;   // xyz = normal, w = d
+    int  width;
+    int  height;
+    int  sampleIndex;
+    int  sampleCount;
+    uint nodeCount;
+    uint triCount;
+    int  darkTheme;
+    int  sliceEnabled;
+} u;
+
+layout(push_constant) uniform PTPush {
+    int passMode; // 0 = path trace + accumulate, 1 = A-Trous step 1, 2 = A-Trous step 2 + AgX tonemap
+} pc;
+
+// PCG hash RNG
+uint pcgNext(inout uint state) {
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float rand01(inout uint state) {
+    return float(pcgNext(state)) * (1.0 / 4294967296.0);
+}
+
+// Orthonormal tangent basis (Frisvad)
+void buildONB(vec3 n, out vec3 t, out vec3 b) {
+    if (n.z < -0.9999999) {
+        t = vec3(0.0, -1.0, 0.0);
+        b = vec3(-1.0, 0.0, 0.0);
+        return;
+    }
+    float a = 1.0 / (1.0 + n.z);
+    float d = -n.x * n.y * a;
+    t = vec3(1.0 - n.x * n.x * a, d, -n.x);
+    b = vec3(d, 1.0 - n.y * n.y * a, -n.y);
+}
+
+// Ray-AABB slab test
+float intersectAABB(vec3 ro, vec3 invDir, vec3 bmin, vec3 bmax, float maxT) {
+    vec3 t0 = (bmin - ro) * invDir;
+    vec3 t1 = (bmax - ro) * invDir;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float tn = max(max(tmin.x, tmin.y), tmin.z);
+    float tf = min(min(tmax.x, tmax.y), tmax.z);
+    if (tf >= max(tn, 0.0) && tn < maxT) {
+        return max(tn, 0.0);
+    }
+    return FAR_T;
+}
+
+struct HitInfo {
+    float t;
+    vec3  pos;
+    vec3  normal;
+    vec3  geoNormal;
+    vec3  albedo;
+    vec3  emission;
+    float metallic;
+    float roughness;
+    float transmission;
+    float ior;
+    float coatWeight;
+    int   surfaceTag; // 0 = miss, 1 = mesh, 2 = studio floor
+};
+
+bool intersectTri(vec3 ro, vec3 rd, uint triIdx, inout float bestT, out float outU, out float outV) {
+    PTTri tri = tris[triIdx];
+    vec3 v0 = tri.v0Met.xyz;
+    vec3 e1 = tri.e1Rough.xyz;
+    vec3 e2 = tri.e2Trans.xyz;
+
+    vec3 pvec = cross(rd, e2);
+    float det = dot(e1, pvec);
+    if (abs(det) < 1e-8) {
+        return false;
+    }
+    float invDet = 1.0 / det;
+    vec3 tvec = ro - v0;
+    float uVal = dot(tvec, pvec) * invDet;
+    if (uVal < 0.0 || uVal > 1.0) {
+        return false;
+    }
+    vec3 qvec = cross(tvec, e1);
+    float vVal = dot(rd, qvec) * invDet;
+    if (vVal < 0.0 || uVal + vVal > 1.0) {
+        return false;
+    }
+    float tVal = dot(e2, qvec) * invDet;
+    if (tVal <= EPS || tVal >= bestT) {
+        return false;
+    }
+    if (u.sliceEnabled != 0) {
+        vec3 hitP = ro + rd * tVal;
+        if (dot(u.slicePlane.xyz, hitP) + u.slicePlane.w < 0.0) {
+            return false;
+        }
+    }
+    bestT = tVal;
+    outU = uVal;
+    outV = vVal;
+    return true;
+}
+
+HitInfo traceScene(vec3 ro, vec3 rd) {
+    HitInfo hit;
+    hit.t = FAR_T;
+    hit.surfaceTag = 0;
+
+    uint hitTri = 0xffffffffu;
+    float hitU = 0.0;
+    float hitV = 0.0;
+
+    if (u.nodeCount > 0u && u.triCount > 0u) {
+        vec3 safeRd = vec3(
+            abs(rd.x) < 1e-8 ? (rd.x < 0.0 ? -1e-8 : 1e-8) : rd.x,
+            abs(rd.y) < 1e-8 ? (rd.y < 0.0 ? -1e-8 : 1e-8) : rd.y,
+            abs(rd.z) < 1e-8 ? (rd.z < 0.0 ? -1e-8 : 1e-8) : rd.z
+        );
+        vec3 invDir = 1.0 / safeRd;
+
+        uint stack[64];
+        int sp = 0;
+        if (intersectAABB(ro, invDir, nodes[0].bminLeft.xyz, nodes[0].bmaxCount.xyz, hit.t) < FAR_T) {
+            stack[sp++] = 0u;
+        }
+
+        while (sp > 0) {
+            uint idx = stack[--sp];
+            if (idx >= u.nodeCount) {
+                continue;
+            }
+            BVHNode node = nodes[idx];
+            uint triCnt = floatBitsToUint(node.bmaxCount.w);
+            uint leftFirst = floatBitsToUint(node.bminLeft.w);
+
+            if (triCnt > 0u) {
+                for (uint i = 0u; i < triCnt; i++) {
+                    uint ti = leftFirst + i;
+                    if (ti >= u.triCount) {
+                        break;
+                    }
+                    float tu, tv;
+                    if (intersectTri(ro, rd, ti, hit.t, tu, tv)) {
+                        hitTri = ti;
+                        hitU = tu;
+                        hitV = tv;
+                    }
+                }
+            } else {
+                uint cL = leftFirst;
+                uint cR = leftFirst + 1u;
+                if (cR >= u.nodeCount) {
+                    continue;
+                }
+                float tL = intersectAABB(ro, invDir, nodes[cL].bminLeft.xyz, nodes[cL].bmaxCount.xyz, hit.t);
+                float tR = intersectAABB(ro, invDir, nodes[cR].bminLeft.xyz, nodes[cR].bmaxCount.xyz, hit.t);
+                if (tL < FAR_T && tR < FAR_T) {
+                    if (tL < tR) {
+                        if (sp < 62) { stack[sp++] = cR; stack[sp++] = cL; }
+                    } else {
+                        if (sp < 62) { stack[sp++] = cL; stack[sp++] = cR; }
+                    }
+                } else if (tL < FAR_T) {
+                    if (sp < 63) { stack[sp++] = cL; }
+                } else if (tR < FAR_T) {
+                    if (sp < 63) { stack[sp++] = cR; }
+                }
+            }
+        }
+    }
+
+    // Intersect Studio Infinity Floor at z = u.fwd.w (true infinite studio cyclorama)
+    float floorZ = u.fwd.w;
+    if (abs(rd.z) > 1e-6) {
+        float tf = (floorZ - ro.z) / rd.z;
+        if (tf > EPS && tf < hit.t) {
+            vec3 fp = ro + rd * tf;
+            float dist2 = dot(fp.xy - u.sceneCenter.xy, fp.xy - u.sceneCenter.xy);
+            float maxRad = max(u.sceneCenter.w * 24.0, 220.0);
+            if (dist2 < maxRad * maxRad) {
+                hit.t = tf;
+                hit.pos = fp;
+                hit.normal = vec3(0.0, 0.0, rd.z < 0.0 ? 1.0 : -1.0);
+                hit.geoNormal = hit.normal;
+                if (u.darkTheme != 0) {
+                    hit.albedo = vec3(0.020, 0.024, 0.032);
+                    hit.roughness = 0.42;
+                    hit.coatWeight = 0.25;
+                } else {
+                    hit.albedo = vec3(0.22, 0.24, 0.27);
+                    hit.roughness = 0.50;
+                    hit.coatWeight = 0.16;
+                }
+                hit.metallic = 0.05;
+                hit.transmission = 0.0;
+                hit.ior = 1.48;
+                hit.emission = vec3(0.0);
+                hit.surfaceTag = 2;
+                return hit;
+            }
+        }
+    }
+
+    if (hitTri != 0xffffffffu) {
+        PTTri tri = tris[hitTri];
+        hit.pos = ro + rd * hit.t;
+        vec3 gn = normalize(cross(tri.e1Rough.xyz, tri.e2Trans.xyz));
+        float w0 = 1.0 - hitU - hitV;
+        vec3 sn = w0 * tri.n0IOR.xyz + hitU * tri.n1EmR.xyz + hitV * tri.n2EmG.xyz;
+        float snLen = length(sn);
+        sn = (snLen > 1e-5) ? (sn / snLen) : gn;
+
+        if (dot(gn, rd) > 0.0) {
+            gn = -gn;
+        }
+        if (dot(sn, gn) < 0.0) {
+            sn = -sn;
+        }
+
+        hit.normal = sn;
+        hit.geoNormal = gn;
+        hit.albedo = tri.albedo.rgb;
+        hit.metallic = clamp(tri.v0Met.w, 0.0, 1.0);
+        hit.roughness = clamp(tri.e1Rough.w, 0.01, 0.96);
+        hit.transmission = clamp(tri.e2Trans.w, 0.0, 1.0);
+        hit.ior = max(tri.n0IOR.w, 1.05);
+        hit.emission = vec3(tri.n1EmR.w, tri.n2EmG.w, tri.extra.x);
+        hit.coatWeight = clamp(tri.extra.y, 0.0, 1.0);
+        hit.surfaceTag = 1;
+    }
+
+    return hit;
+}
+
+// Shadow ray occlusion test (returns transmittance in [0..1]; glass partially transmits)
+float traceShadow(vec3 ro, vec3 rd, float maxT) {
+    if (u.nodeCount == 0u || u.triCount == 0u) {
+        return 1.0;
+    }
+    vec3 safeRd = vec3(
+        abs(rd.x) < 1e-8 ? (rd.x < 0.0 ? -1e-8 : 1e-8) : rd.x,
+        abs(rd.y) < 1e-8 ? (rd.y < 0.0 ? -1e-8 : 1e-8) : rd.y,
+        abs(rd.z) < 1e-8 ? (rd.z < 0.0 ? -1e-8 : 1e-8) : rd.z
+    );
+    vec3 invDir = 1.0 / safeRd;
+
+    uint stack[64];
+    int sp = 0;
+    if (intersectAABB(ro, invDir, nodes[0].bminLeft.xyz, nodes[0].bmaxCount.xyz, maxT) < FAR_T) {
+        stack[sp++] = 0u;
+    }
+
+    float transmittance = 1.0;
+    while (sp > 0) {
+        uint idx = stack[--sp];
+        if (idx >= u.nodeCount) {
+            continue;
+        }
+        BVHNode node = nodes[idx];
+        uint triCnt = floatBitsToUint(node.bmaxCount.w);
+        uint leftFirst = floatBitsToUint(node.bminLeft.w);
+
+        if (triCnt > 0u) {
+            for (uint i = 0u; i < triCnt; i++) {
+                uint ti = leftFirst + i;
+                if (ti >= u.triCount) {
+                    break;
+                }
+                float tTest = maxT;
+                float tu, tv;
+                if (intersectTri(ro, rd, ti, tTest, tu, tv)) {
+                    float tr = tris[ti].e2Trans.w;
+                    if (tr < 0.15) {
+                        return 0.0;
+                    }
+                    transmittance *= mix(0.68, 0.94, tr);
+                    if (transmittance < 0.02) {
+                        return 0.0;
+                    }
+                }
+            }
+        } else {
+            uint cL = leftFirst;
+            uint cR = leftFirst + 1u;
+            if (cR >= u.nodeCount) {
+                continue;
+            }
+            float tL = intersectAABB(ro, invDir, nodes[cL].bminLeft.xyz, nodes[cL].bmaxCount.xyz, maxT);
+            float tR = intersectAABB(ro, invDir, nodes[cR].bminLeft.xyz, nodes[cR].bmaxCount.xyz, maxT);
+            if (tL < FAR_T && sp < 63) { stack[sp++] = cL; }
+            if (tR < FAR_T && sp < 63) { stack[sp++] = cR; }
+        }
+    }
+    return transmittance;
+}
+
+// Studio gradient dome + overhead softbox strip emission
+vec3 evalStudioDome(vec3 rd, bool isPrimary) {
+    float up = clamp(rd.z, -1.0, 1.0);
+    if (u.darkTheme != 0) {
+        vec3 nadir   = vec3(0.014, 0.017, 0.024);
+        vec3 horizon = vec3(0.055, 0.068, 0.090);
+        vec3 zenith  = vec3(0.028, 0.036, 0.052);
+        vec3 col = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
+                               : mix(horizon * 0.7, nadir, pow(-up, 0.50));
+        if (!isPrimary) {
+            // Bright studio reflection cards visible in metallic/glass reflections
+            float stripZ = smoothstep(0.70, 0.90, rd.z);
+            float stripY = smoothstep(0.28, 0.02, abs(rd.y));
+            col += vec3(3.4, 3.5, 3.8) * stripZ * stripY;
+
+            const vec3 warmDir = normalize(vec3(-0.55, -0.58, 0.60));
+            col += vec3(2.8, 2.55, 2.15) * pow(max(0.0, dot(rd, warmDir)), 18.0);
+
+            const vec3 coolDir = normalize(vec3(0.62, 0.54, 0.56));
+            col += vec3(1.6, 2.2, 3.1) * pow(max(0.0, dot(rd, coolDir)), 14.0);
+
+            float horizBand = exp(-abs(up) * 9.0);
+            col += vec3(0.28, 0.34, 0.44) * horizBand;
+        }
+        return col;
+    }
+
+    vec3 tarmac  = vec3(0.22, 0.24, 0.27);
+    vec3 horizon = vec3(0.70, 0.78, 0.88);
+    vec3 zenith  = vec3(0.16, 0.36, 0.70);
+    vec3 col = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
+                           : mix(horizon * 0.6, tarmac, pow(-up, 0.50));
+    if (!isPrimary) {
+        const vec3 sunDir = normalize(vec3(-0.45, -0.45, 0.77));
+        col += vec3(4.2, 3.9, 3.3) * pow(max(0.0, dot(rd, sunDir)), 28.0);
+    }
+    return col;
+}
+
+// Hue-preserving luminance clamp for indirect/glossy firefly suppression
+vec3 clampLuminance(vec3 c, float maxLum) {
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    if (lum > maxLum && lum > 1e-6) {
+        c *= (maxLum / lum);
+    }
+    return c;
+}
+
+// Cook-Torrance GGX BSDF evaluation split into diffuse & representative-point specular
+vec3 evalBRDFDiffuse(HitInfo h, vec3 V, vec3 L) {
+    float ndotl = max(0.0, dot(h.normal, L));
+    if (ndotl <= 1e-4) {
+        return vec3(0.0);
+    }
+    vec3 H = normalize(V + L);
+    float vdoth = max(0.0, dot(V, H));
+    float dielecF0 = pow((1.0 - h.ior) / (1.0 + h.ior), 2.0);
+    vec3 F0 = mix(vec3(dielecF0), h.albedo, h.metallic);
+    vec3 F  = F0 + (vec3(1.0) - F0) * pow(1.0 - vdoth, 5.0);
+    vec3 kd = (vec3(1.0) - F) * (1.0 - h.metallic) * (1.0 - h.transmission);
+    return kd * h.albedo * INV_PI * ndotl;
+}
+
+vec3 evalBRDFSpecularArea(HitInfo h, vec3 V, vec3 L, float lightRadius, float lightDist) {
+    float ndotl = max(0.0, dot(h.normal, L));
+    float ndotv = max(1e-4, dot(h.normal, V));
+    if (ndotl <= 1e-4) {
+        return vec3(0.0);
+    }
+    vec3 H = normalize(V + L);
+    float ndoth = max(0.0, dot(h.normal, H));
+    float vdoth = max(0.0, dot(V, H));
+
+    float a = max(h.roughness * h.roughness, 0.002);
+    // Karis representative-point area-light roughness broadening & energy normalization
+    float aPrime = clamp(a + 0.5 * lightRadius / max(lightDist, 0.25), a, 1.0);
+    float normFactor = (a / aPrime) * (a / aPrime);
+    float a2 = aPrime * aPrime;
+    float dDenom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    float D = (a2 / (PI * dDenom * dDenom)) * normFactor;
+
+    float k = (h.roughness + 1.0);
+    k = (k * k) * 0.125;
+    float G = (ndotv / (ndotv * (1.0 - k) + k)) * (ndotl / (ndotl * (1.0 - k) + k));
+
+    float dielecF0 = pow((1.0 - h.ior) / (1.0 + h.ior), 2.0);
+    vec3 F0 = mix(vec3(dielecF0), h.albedo, h.metallic);
+    vec3 F  = F0 + (vec3(1.0) - F0) * pow(1.0 - vdoth, 5.0);
+
+    vec3 spec = (D * G * F) / max(4.0 * ndotv * ndotl, 0.002);
+
+    // Optional aerospace clearcoat lobe
+    if (h.coatWeight > 0.01) {
+        float ca = 0.06;
+        float caPrime = clamp(ca + 0.35 * lightRadius / max(lightDist, 0.25), ca, 1.0);
+        float cNorm = (ca / caPrime) * (ca / caPrime);
+        float ca2 = caPrime * caPrime;
+        float cd = ndoth * ndoth * (ca2 - 1.0) + 1.0;
+        float cD = (ca2 / (PI * cd * cd)) * cNorm;
+        float cF = 0.04 + 0.96 * pow(1.0 - vdoth, 5.0);
+        spec += vec3(cD * cF * h.coatWeight * 0.22);
+    }
+
+    return spec * ndotl;
+}
+
+// Evaluate direct lighting from a rectangular studio softbox area light (analytical specular + soft shadow NEE)
+vec3 evalAreaLight(
+    HitInfo h,
+    vec3 V,
+    vec3 lightPos,
+    vec3 lightTarget,
+    float sizeX,
+    float sizeY,
+    vec3 radiance,
+    inout uint rng
+) {
+    vec3 lFwd = normalize(lightTarget - lightPos);
+    vec3 lRight, lUp;
+    buildONB(lFwd, lRight, lUp);
+
+    float rx = rand01(rng) - 0.5;
+    float ry = rand01(rng) - 0.5;
+    vec3 samplePos = lightPos + lRight * (rx * sizeX) + lUp * (ry * sizeY);
+
+    vec3 toLight = samplePos - h.pos;
+    float dist2 = dot(toLight, toLight);
+    float dist = sqrt(dist2);
+    vec3 L = toLight / max(dist, 1e-4);
+
+    float ndotl = dot(h.normal, L);
+    float lightCos = max(0.0, dot(lFwd, -L));
+
+    // Representative point on rectangular softbox closest to reflection ray R for silky zero-noise metal specular
+    vec3 R = reflect(-V, h.normal);
+    float rDotF = dot(R, lFwd);
+    vec3 specPos = lightPos;
+    if (rDotF < -1e-4) {
+        float tPlane = dot(lightPos - h.pos, lFwd) / rDotF;
+        if (tPlane > 0.0) {
+            vec3 dPlane = (h.pos + R * tPlane) - lightPos;
+            float px = clamp(dot(dPlane, lRight), -0.5 * sizeX, 0.5 * sizeX);
+            float py = clamp(dot(dPlane, lUp),    -0.5 * sizeY, 0.5 * sizeY);
+            specPos = lightPos + lRight * px + lUp * py;
+        }
+    }
+    vec3 toSpec = specPos - h.pos;
+    float specDist2 = dot(toSpec, toSpec);
+    float specDist = sqrt(specDist2);
+    vec3 Lspec = toSpec / max(specDist, 1e-4);
+    float ndotLspec = dot(h.normal, Lspec);
+    float specLightCos = max(0.0, dot(lFwd, -Lspec));
+
+    if (ndotl <= 1e-4 && ndotLspec <= 1e-4) {
+        return vec3(0.0);
+    }
+    if (lightCos <= 1e-4 && specLightCos <= 1e-4) {
+        return vec3(0.0);
+    }
+
+    vec3 shadowOrig = h.pos + h.geoNormal * (EPS * 2.5);
+    vec3 shadowDir = (ndotl > 1e-4) ? L : Lspec;
+    float shadowDist = (ndotl > 1e-4) ? dist : specDist;
+    float vis = traceShadow(shadowOrig, shadowDir, shadowDist - EPS * 4.0);
+    if (vis <= 0.0) {
+        return vec3(0.0);
+    }
+
+    float area = sizeX * sizeY;
+    float lightRadius = 0.5 * sqrt(sizeX * sizeY);
+    vec3 diffContrib = vec3(0.0);
+    if (ndotl > 1e-4 && lightCos > 1e-4) {
+        float solidAngle = (area * lightCos) / max(dist2, 0.25);
+        diffContrib = evalBRDFDiffuse(h, V, L) * solidAngle;
+    }
+    vec3 specContrib = vec3(0.0);
+    if (ndotLspec > 1e-4 && specLightCos > 1e-4) {
+        float specSolidAngle = (area * specLightCos) / max(specDist2, 0.25);
+        specContrib = evalBRDFSpecularArea(h, V, Lspec, lightRadius, specDist) * specSolidAngle;
+    }
+    return (diffContrib + specContrib) * radiance * vis;
+}
+
+// Crisp analytical studio softbox specular reflection for thin-walled glossy fighter canopy glass
+vec3 evalGlassSoftboxSpecular(vec3 pos, vec3 N, vec3 V, float rough) {
+    vec3 c = u.sceneCenter.xyz;
+    float s = max(u.sceneCenter.w, 4.0);
+    vec3 R = reflect(-V, N);
+    float a = max(rough * rough, 0.0004);
+    vec3 sum = vec3(0.0);
+
+    vec3 lPos[3];
+    vec2 lSize[3];
+    vec3 lRad[3];
+    lPos[0] = c + vec3(0.0, 0.0, 1.15 * s);
+    lSize[0] = vec2(1.20 * s, 0.26 * s);
+    lRad[0] = (u.darkTheme != 0) ? vec3(5.0, 5.2, 5.6) : vec3(6.8, 7.0, 7.2);
+
+    lPos[1] = c + vec3(-0.78 * s, -0.85 * s, 0.85 * s);
+    lSize[1] = vec2(0.80 * s, 0.50 * s);
+    lRad[1] = (u.darkTheme != 0) ? vec3(6.0, 5.5, 4.7) : vec3(7.2, 6.6, 5.8);
+
+    lPos[2] = c + vec3(0.85 * s, 0.78 * s, 0.60 * s);
+    lSize[2] = vec2(0.90 * s, 0.35 * s);
+    lRad[2] = (u.darkTheme != 0) ? vec3(3.4, 4.5, 6.0) : vec3(3.0, 4.2, 5.8);
+
+    for (int i = 0; i < 3; i++) {
+        vec3 lFwd = normalize(c - lPos[i]);
+        float rDotF = dot(R, lFwd);
+        if (rDotF >= -1e-4) {
+            continue;
+        }
+        float tPlane = dot(lPos[i] - pos, lFwd) / rDotF;
+        if (tPlane <= 0.0) {
+            continue;
+        }
+        vec3 lRight, lUp;
+        buildONB(lFwd, lRight, lUp);
+        vec3 dPlane = (pos + R * tPlane) - lPos[i];
+        float hx = 0.5 * lSize[i].x;
+        float hy = 0.5 * lSize[i].y;
+        float px = clamp(dot(dPlane, lRight), -hx, hx);
+        float py = clamp(dot(dPlane, lUp),    -hy, hy);
+        vec3 closest = lPos[i] + lRight * px + lUp * py;
+        vec3 L = normalize(closest - pos);
+        float cosAng = max(0.0, dot(R, L));
+        // Sharp glossy reflection card edge falloff
+        float lobe = pow(cosAng, max(24.0, 1.8 / max(a, 0.002)));
+        sum += lRad[i] * lobe;
+    }
+    return sum;
+}
+
+// 3-Point Aerospace Studio Softbox Lighting Rig
+vec3 sampleStudioLights(HitInfo h, vec3 V, int bounce, inout uint rng) {
+    vec3 c = u.sceneCenter.xyz;
+    float s = max(u.sceneCenter.w, 4.0);
+
+    // 1. Overhead Main Softbox Strip
+    vec3 p0 = c + vec3(0.0, 0.0, 1.15 * s);
+    vec3 r0 = (u.darkTheme != 0) ? vec3(4.6, 4.8, 5.2) : vec3(6.8, 7.0, 7.2);
+    // 2. Warm Front-3/4 Key Softbox
+    vec3 p1 = c + vec3(-0.78 * s, -0.85 * s, 0.85 * s);
+    vec3 r1 = (u.darkTheme != 0) ? vec3(6.2, 5.6, 4.8) : vec3(7.4, 6.8, 6.0);
+    // 3. Cool Aft-3/4 Rim Softbox
+    vec3 p2 = c + vec3(0.85 * s, 0.78 * s, 0.60 * s);
+    vec3 r2 = (u.darkTheme != 0) ? vec3(3.4, 4.6, 6.4) : vec3(3.0, 4.2, 6.0);
+
+    if (bounce == 0) {
+        // Sample all 3 studio softboxes on primary hit for ultra-clean shadows even at 4-8 spp
+        vec3 sum = evalAreaLight(h, V, p0, c, 1.20 * s, 0.26 * s, r0, rng);
+        sum += evalAreaLight(h, V, p1, c, 0.80 * s, 0.50 * s, r1, rng);
+        sum += evalAreaLight(h, V, p2, c, 0.90 * s, 0.35 * s, r2, rng);
+        return sum;
+    }
+
+    // On secondary bounces, pick 1 random softbox (3x weight)
+    float uPick = rand01(rng);
+    if (uPick < 0.3333333) {
+        return 3.0 * evalAreaLight(h, V, p0, c, 1.20 * s, 0.26 * s, r0, rng);
+    } else if (uPick < 0.6666667) {
+        return 3.0 * evalAreaLight(h, V, p1, c, 0.80 * s, 0.50 * s, r1, rng);
+    }
+    return 3.0 * evalAreaLight(h, V, p2, c, 0.90 * s, 0.35 * s, r2, rng);
+}
+
+// GGX importance-sampled microfacet half-vector
+vec3 sampleGGX(vec3 N, float roughness, inout uint rng) {
+    float r1 = rand01(rng);
+    float r2 = rand01(rng);
+    float a = max(roughness * roughness, 0.002);
+    float phi = 2.0 * PI * r1;
+    float cosTheta = sqrt((1.0 - r2) / (1.0 + (a * a - 1.0) * r2));
+    float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+
+    vec3 T, B;
+    buildONB(N, T, B);
+    return normalize(T * (cos(phi) * sinTheta) + B * (sin(phi) * sinTheta) + N * cosTheta);
+}
+
+// Cosine-weighted hemisphere sampling
+vec3 sampleCosineHemi(vec3 N, inout uint rng) {
+    float r1 = rand01(rng);
+    float r2 = rand01(rng);
+    float phi = 2.0 * PI * r1;
+    float r = sqrt(r2);
+    float z = sqrt(max(0.0, 1.0 - r2));
+    vec3 T, B;
+    buildONB(N, T, B);
+    return normalize(T * (cos(phi) * r) + B * (sin(phi) * r) + N * z);
+}
+
+// Blender 4.0+ / Troy Sobotka AgX Filmic Tone Mapping
+vec3 agxDefaultContrastApprox(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return + 15.5     * x4 * x2
+           - 40.14    * x4 * x
+           + 31.96    * x4
+           - 6.868    * x2 * x
+           + 0.4298   * x2
+           + 0.1191   * x
+           - 0.00232;
+}
+
+vec3 agxToneMap(vec3 val) {
+    const mat3 agxMat = mat3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104
+    );
+    const mat3 agxInvMat = mat3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116
+    );
+    const float minEv = -12.47393;
+    const float maxEv = 4.026069;
+
+    val = max(val, vec3(1e-6));
+    val = agxMat * val;
+    val = clamp(log2(val), minEv, maxEv);
+    val = (val - minEv) / (maxEv - minEv);
+    val = agxDefaultContrastApprox(val);
+    val = agxInvMat * val;
+    return clamp(val, 0.0, 1.0);
+}
+
+uint packRGBA8(vec3 srgb) {
+    uvec3 c = uvec3(clamp(srgb, 0.0, 1.0) * 255.0 + 0.5);
+    return (255u << 24u) | (c.b << 16u) | (c.g << 8u) | c.r;
+}
+
+void runPathTrace(ivec2 pix) {
+    uint pixIdx = uint(pix.y * u.width + pix.x);
+    uint rng = (pixIdx + 1u) * 1973u + uint(u.sampleIndex + 1) * 9277u + 26699u;
+    pcgNext(rng);
+
+    // R2 quasi-random subpixel jitter for silky anti-aliasing
+    float jx = fract(0.5 + float(u.sampleIndex) * 0.7548776662 + rand01(rng) * 0.08);
+    float jy = fract(0.5 + float(u.sampleIndex) * 0.5698402909 + rand01(rng) * 0.08);
+    float ndcX = (float(pix.x) + jx) / float(u.width) * 2.0 - 1.0;
+    float ndcY = 1.0 - (float(pix.y) + jy) / float(u.height) * 2.0;
+
+    vec3 ro, rd;
+    if (u.up.w > 0.5) {
+        // Orthographic camera
+        float halfH = u.eye.w;
+        ro = u.eye.xyz + u.right.xyz * (ndcX * u.right.w * halfH) + u.up.xyz * (ndcY * halfH);
+        rd = normalize(u.fwd.xyz);
+    } else {
+        // Perspective camera
+        float tanHalfV = u.eye.w;
+        ro = u.eye.xyz;
+        rd = normalize(u.fwd.xyz + u.right.xyz * (ndcX * u.right.w * tanHalfV) + u.up.xyz * (ndcY * tanHalfV));
+    }
+
+    vec3 radiance = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    float primaryDepth = 0.0;
+    vec4 primaryGuide = vec4(0.0, 0.0, 1.0, 0.0);
+
+    const int MAX_BOUNCES = 3;
+    const int MAX_GLASS_PASSES = 4;
+    int solidBounce = 0;
+    int glassPasses = 0;
+    bool hitSolidPrimary = false;
+
+    for (int iter = 0; iter < MAX_BOUNCES + MAX_GLASS_PASSES + 2; iter++) {
+        HitInfo h = traceScene(ro, rd);
+        if (h.surfaceTag == 0) {
+            vec3 dome = throughput * evalStudioDome(rd, solidBounce == 0 && glassPasses == 0);
+            if (solidBounce >= 1) {
+                dome = clampLuminance(dome, 5.0);
+            }
+            radiance += dome;
+            break;
+        }
+
+        vec3 V = -rd;
+
+        // Architectural Thin-Walled Fresnel Glass (crystal-clear fighter canopy + studio highlight, zero TIR)
+        if (h.transmission > 0.5 && glassPasses < MAX_GLASS_PASSES) {
+            if (!hitSolidPrimary && glassPasses == 0) {
+                primaryDepth = h.t;
+                primaryGuide = vec4(h.normal, 3.0);
+            }
+            float f0 = (h.ior < 1.08) ? 0.015 : 0.06;
+            float ndotv = max(1e-4, abs(dot(h.normal, V)));
+            float F = clamp(f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0), f0, 0.94);
+
+            // Crisp studio softbox + dome specular reflection weighted by Fresnel F
+            vec3 H = sampleGGX(h.normal, max(h.roughness, 0.015), rng);
+            vec3 R = reflect(-V, H);
+            if (dot(R, h.geoNormal) <= 0.0) {
+                R = reflect(-V, h.normal);
+            }
+            vec3 glassSpecTint = mix(vec3(1.0), h.albedo * 1.08, 0.25);
+            vec3 reflEnv = evalStudioDome(R, false) + evalGlassSoftboxSpecular(h.pos, h.normal, V, h.roughness) * 0.65;
+            vec3 reflContrib = throughput * F * glassSpecTint * reflEnv;
+            if (solidBounce >= 1) {
+                reflContrib = clampLuminance(reflContrib, 5.0);
+            }
+            radiance += reflContrib;
+
+            // Transmit straight through along rd without refracting into TIR (does not consume solid bounce budget)
+            vec3 transTint = mix(vec3(1.0), h.albedo, 0.25);
+            throughput *= transTint * (1.0 - F);
+            ro = h.pos + rd * (EPS * 5.0);
+            glassPasses++;
+            continue;
+        }
+
+        if (!hitSolidPrimary) {
+            hitSolidPrimary = true;
+            if (glassPasses == 0) {
+                primaryDepth = h.t;
+                primaryGuide = vec4(h.normal, float(h.surfaceTag));
+            }
+        }
+
+        // Smooth roughness floor for brushed aerospace alloy/paint so studio reflections are broad and silky
+        h.roughness = max(h.roughness, 0.14);
+
+        vec3 bounceDirect = throughput * (h.emission + sampleStudioLights(h, V, solidBounce, rng));
+        if (solidBounce >= 1) {
+            bounceDirect = clampLuminance(bounceDirect, 5.0);
+        }
+        radiance += bounceDirect;
+
+        if (solidBounce >= MAX_BOUNCES) {
+            break;
+        }
+
+        float ndotv = max(1e-4, dot(h.normal, V));
+
+        // GGX Metallic / Dielectric Microfacet BSDF importance sampling
+        float dielecF0 = pow((1.0 - h.ior) / (1.0 + h.ior), 2.0);
+        vec3 F0 = mix(vec3(dielecF0), h.albedo, h.metallic);
+        vec3 Fv = F0 + (vec3(1.0) - F0) * pow(1.0 - ndotv, 5.0);
+        float pSpec = clamp(mix(max(Fv.r, max(Fv.g, Fv.b)) + h.coatWeight * 0.20, 1.0, h.metallic), 0.10, 0.94);
+
+        if (rand01(rng) < pSpec) {
+            float sampleRough = (h.metallic < 0.2 && h.coatWeight > 0.15) ? max(min(h.roughness, 0.20), 0.14) : h.roughness;
+            vec3 H = sampleGGX(h.normal, sampleRough, rng);
+            vec3 wi = reflect(-V, H);
+            float ndotl = dot(h.normal, wi);
+            if (ndotl <= 1e-4) {
+                break;
+            }
+            float ndoth = max(1e-4, dot(h.normal, H));
+            float vdoth = max(1e-4, dot(V, H));
+            float k = (sampleRough + 1.0);
+            k = (k * k) * 0.125;
+            float G = (ndotv / (ndotv * (1.0 - k) + k)) * (ndotl / (ndotl * (1.0 - k) + k));
+            vec3 F = F0 + (vec3(1.0) - F0) * pow(1.0 - vdoth, 5.0);
+            vec3 specWeight = (F * G * vdoth) / max(ndotv * ndoth * pSpec, 1e-4);
+            throughput *= clamp(specWeight, vec3(0.0), vec3(2.2));
+            ro = h.pos + h.geoNormal * (EPS * 2.5);
+            rd = normalize(wi);
+        } else {
+            vec3 wi = sampleCosineHemi(h.normal, rng);
+            vec3 diffWeight = h.albedo * (1.0 - h.metallic) / max(1.0 - pSpec, 1e-4);
+            throughput *= clamp(diffWeight, vec3(0.0), vec3(2.5));
+            ro = h.pos + h.geoNormal * (EPS * 2.5);
+            rd = wi;
+        }
+        solidBounce++;
+    }
+
+    // Clamp extreme fireflies & guard NaN/Inf
+    if (any(isnan(radiance)) || any(isinf(radiance))) {
+        radiance = vec3(0.0);
+    }
+    radiance = clampLuminance(max(radiance, vec3(0.0)), 10.0);
+
+    if (u.sampleIndex == 0) {
+        accum[pixIdx] = vec4(radiance, primaryDepth);
+        guide[pixIdx] = primaryGuide;
+    } else {
+        vec4 prev = accum[pixIdx];
+        accum[pixIdx] = vec4(prev.rgb + radiance, prev.a);
+    }
+}
+
+// 5x5 B3-spline A-Trous edge-preserving joint bilateral denoiser (2-pass step-1 + step-2)
+vec3 fetchDenoiseInput(uint qIdx, int passIdx, float invN) {
+    if (passIdx == 1) {
+        return accum[qIdx].rgb * invN;
+    }
+    return denoiseBuf[qIdx].rgb;
+}
+
+void runATrousDenoise(ivec2 pix, int passIdx) {
+    uint pixIdx = uint(pix.y * u.width + pix.x);
+    float invN = 1.0 / float(max(u.sampleCount, 1));
+
+    vec4 centerAcc = accum[pixIdx];
+    vec3 centerCol = fetchDenoiseInput(pixIdx, passIdx, invN);
+    float centerDepth = centerAcc.a;
+    vec4 centerGuide = guide[pixIdx];
+    vec3 centerN = centerGuide.xyz;
+    float centerTag = centerGuide.w;
+
+    const float kWeights[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
+
+    vec3 filtered = centerCol;
+    if (centerTag > 0.5 && u.sampleCount < 256) {
+        bool isGlass = (centerTag > 2.5);
+        float sppFactor = clamp(1.0 - float(u.sampleCount - 1) / 140.0, 0.42, 1.0);
+        int stepSize = (passIdx == 1) ? 1 : 2;
+        if (isGlass && passIdx == 2) {
+            stepSize = 1;
+        }
+
+        float centerLum = max(dot(centerCol, vec3(0.2126, 0.7152, 0.0722)), 0.18);
+        float baseSigma = (passIdx == 1) ? mix(0.26, 0.62, sppFactor) : mix(0.18, 0.42, sppFactor);
+        if (isGlass) {
+            baseSigma *= 0.45;
+        }
+        float sigmaCol = baseSigma * (0.45 + 0.85 * centerLum);
+        float invSigmaCol2 = 1.0 / (2.0 * sigmaCol * sigmaCol);
+        bool isFloor = (centerTag > 1.5 && centerTag < 2.5);
+        float depthScale = isFloor ? max(centerDepth * 0.18, 0.25) : max(centerDepth * 0.032, 0.06);
+        float normPower = isGlass ? 48.0 : 30.0;
+
+        float centerW = kWeights[2] * kWeights[2];
+        vec3 sumCol = centerCol * centerW;
+        float sumW = centerW;
+
+        for (int dy = -2; dy <= 2; dy++) {
+            int sy = clamp(pix.y + dy * stepSize, 0, u.height - 1);
+            float wy = kWeights[dy + 2];
+            for (int dx = -2; dx <= 2; dx++) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                int sx = clamp(pix.x + dx * stepSize, 0, u.width - 1);
+                uint qIdx = uint(sy * u.width + sx);
+                vec4 qGuide = guide[qIdx];
+                if (abs(qGuide.w - centerTag) > 0.5) {
+                    continue;
+                }
+
+                float wN = pow(max(0.0, dot(centerN, qGuide.xyz)), normPower);
+                if (wN < 1e-3) {
+                    continue;
+                }
+
+                float qDepth = accum[qIdx].a;
+                float dDepth = abs(qDepth - centerDepth) / depthScale;
+                float wD = exp(-dDepth * dDepth);
+
+                vec3 qCol = fetchDenoiseInput(qIdx, passIdx, invN);
+                vec3 diff = qCol - centerCol;
+                float wC = exp(-dot(diff, diff) * invSigmaCol2);
+
+                float w = (kWeights[dx + 2] * wy) * wN * wD * wC;
+                sumCol += qCol * w;
+                sumW += w;
+            }
+        }
+        filtered = sumCol / max(sumW, 1e-6);
+    }
+
+    if (passIdx == 1) {
+        denoiseBuf[pixIdx] = vec4(filtered, centerDepth);
+        return;
+    }
+
+    // agxToneMap already outputs display-encoded sRGB (AgX sigmoid includes ~2.2 display transfer).
+    float exposure = (u.darkTheme != 0) ? 1.10 : 1.00;
+    vec3 srgb = agxToneMap(filtered * exposure);
+    outPixels[pixIdx] = packRGBA8(srgb);
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= u.width || pix.y >= u.height) {
+        return;
+    }
+    if (pc.passMode == 0) {
+        runPathTrace(pix);
+    } else if (pc.passMode == 1) {
+        runATrousDenoise(pix, 1);
+    } else {
+        runATrousDenoise(pix, 2);
+    }
+}

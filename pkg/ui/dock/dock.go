@@ -1,0 +1,441 @@
+// Package dock implements Aperture's custom immediate-mode binary-tree
+// split-pane and tabbed workspace docking manager for Gio.
+package dock
+
+import (
+	"encoding/json"
+	"image"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
+)
+
+// Axis defines split orientation.
+type Axis uint8
+
+const (
+	AxisHorizontal Axis = iota // Left | Right
+	AxisVertical               // Top / Bottom
+)
+
+// PanelID uniquely identifies a registered IDE panel.
+type PanelID string
+
+// Panel is implemented by every dockable workbench panel.
+type Panel interface {
+	ID() PanelID
+	Title() string
+	Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions
+}
+
+// Node is either a binary split branch or a leaf tab group.
+type Node struct {
+	ID            string    `json:"id"`
+	IsSplit       bool      `json:"is_split"`
+	Axis          Axis      `json:"axis,omitempty"`
+	Ratio         float32   `json:"ratio,omitempty"`
+	FixedFirstDp  float32   `json:"fixed_first_dp,omitempty"`
+	FixedSecondDp float32   `json:"fixed_second_dp,omitempty"`
+	HideTabBar    bool      `json:"hide_tab_bar,omitempty"`
+	First         *Node     `json:"first,omitempty"`
+	Second        *Node     `json:"second,omitempty"`
+	Tabs          []PanelID `json:"tabs,omitempty"`
+	Active        int       `json:"active_tab,omitempty"`
+
+	tabClicks []widget.Clickable `json:"-"`
+}
+
+// WorkspaceLayout is a serializable docking tree for one engineering mode.
+type WorkspaceLayout struct {
+	Mode string `json:"mode"`
+	Root *Node  `json:"root"`
+}
+
+// MarshalJSON encodes the docking layout to JSON for persistence.
+func (w *WorkspaceLayout) Serialize() ([]byte, error) {
+	return json.MarshalIndent(w, "", "  ")
+}
+
+// Deserialize restores a saved docking layout from JSON.
+func Deserialize(data []byte) (*WorkspaceLayout, error) {
+	var wl WorkspaceLayout
+	if err := json.Unmarshal(data, &wl); err != nil {
+		return nil, err
+	}
+	return &wl, nil
+}
+
+// DefaultLayout returns the canonical engineering layout for each of the 6 modes.
+func DefaultLayout(mode string) *WorkspaceLayout {
+	switch mode {
+	case "aero":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.27,
+				First: &Node{ID: "left", Tabs: []PanelID{"aero_deck"}},
+				Second: &Node{
+					ID: "center_right", IsSplit: true, Axis: AxisVertical, Ratio: 0.58,
+					First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+					Second: &Node{ID: "bottom", Tabs: []PanelID{"aero_polars"}},
+				},
+			},
+		}
+	case "prop":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.50,
+				First:  &Node{ID: "prop", Tabs: []PanelID{"prop_schematic"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
+	case "struct_only":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.56,
+				First:  &Node{ID: "struct", Tabs: []PanelID{"struct_vn"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
+	case "struct_prop":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.45,
+				First:  &Node{ID: "prop", Tabs: []PanelID{"prop_schematic"}},
+				Second: &Node{ID: "struct", Tabs: []PanelID{"struct_vn"}},
+			},
+		}
+	case "flight_fbw":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisVertical, Ratio: 0.58,
+				First: &Node{
+					ID: "top", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.48,
+					First:  &Node{ID: "pfd", Tabs: []PanelID{"flight_pfd", "fcs_graph"}},
+					Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+				},
+				Second: &Node{ID: "bottom", Tabs: []PanelID{"flight_telemetry", "flight_splane"}},
+			},
+		}
+	case "blueprint":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.70,
+				First:  &Node{ID: "sheet", Tabs: []PanelID{"blueprint_sheet"}},
+				Second: &Node{ID: "dfm", Tabs: []PanelID{"blueprint_dfm", "viewport"}},
+			},
+		}
+	case "export_dfm":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.52,
+				First:  &Node{ID: "dfm", Tabs: []PanelID{"blueprint_dfm"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
+	case "export_plm":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.60,
+				First:  &Node{ID: "plm", Tabs: []PanelID{"plm_requirements"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
+	case "ai_mcp":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.58,
+				First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+				Second: &Node{ID: "mcp", Tabs: []PanelID{"mcp_review"}},
+			},
+		}
+	case "stealth_radar":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.56,
+				First: &Node{
+					ID: "left_vp_rcs", IsSplit: true, Axis: AxisVertical, Ratio: 0.56,
+					First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+					Second: &Node{ID: "rcs_polar", Tabs: []PanelID{"radar_rcs_polar"}},
+				},
+				Second: &Node{ID: "bvr_audit", Tabs: []PanelID{"radar_bvr_audit"}},
+			},
+		}
+	case "evo":
+		return &WorkspaceLayout{
+			Mode: mode,
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, Ratio: 0.54,
+				First:  &Node{ID: "evo", Tabs: []PanelID{"evo_studio"}},
+				Second: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+			},
+		}
+	case "cad_compact":
+		return &WorkspaceLayout{
+			Mode: "cad_compact",
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, FixedSecondDp: 300,
+				First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+				Second: &Node{ID: "insp", Tabs: []PanelID{"property_inspector"}},
+			},
+		}
+	case "cad_viewport_only":
+		return &WorkspaceLayout{
+			Mode: "cad_viewport_only",
+			Root: &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+		}
+	default: // "cad" -> Hero 3D Viewport with generous fixed-dp sidebars (236dp | Hero | 296dp)
+		return &WorkspaceLayout{
+			Mode: "cad",
+			Root: &Node{
+				ID: "root", IsSplit: true, Axis: AxisHorizontal, FixedFirstDp: 236,
+				First: &Node{ID: "left", Tabs: []PanelID{"component_tree"}},
+				Second: &Node{
+					ID: "mid_right", IsSplit: true, Axis: AxisHorizontal, FixedSecondDp: 296,
+					First:  &Node{ID: "vp", Tabs: []PanelID{"viewport"}},
+					Second: &Node{ID: "insp", Tabs: []PanelID{"property_inspector"}},
+				},
+			},
+		}
+	}
+}
+
+// Layout renders the docking tree recursively with 1px physical hairlines.
+func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]Panel) layout.Dimensions {
+	if n == nil {
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
+	if n.IsSplit && n.First != nil && n.Second != nil {
+		flexAxis := layout.Horizontal
+		if n.Axis == AxisVertical {
+			flexAxis = layout.Vertical
+		}
+		divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			sz := image.Pt(1, gtx.Constraints.Max.Y)
+			if n.Axis == AxisVertical {
+				sz = image.Pt(gtx.Constraints.Max.X, 1)
+			}
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+			return layout.Dimensions{Size: sz}
+		})
+		if n.FixedFirstDp > 0 {
+			avail := gtx.Constraints.Max.X
+			if n.Axis == AxisVertical {
+				avail = gtx.Constraints.Max.Y
+			}
+			sizePx := clampFixedPx(gtx.Dp(unit.Dp(n.FixedFirstDp)), avail)
+			return layout.Flex{Axis: flexAxis}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if n.Axis == AxisVertical {
+						gtx.Constraints.Min.Y = sizePx
+						gtx.Constraints.Max.Y = sizePx
+					} else {
+						gtx.Constraints.Min.X = sizePx
+						gtx.Constraints.Max.X = sizePx
+					}
+					return n.First.Layout(gtx, th, registry)
+				}),
+				divider,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return n.Second.Layout(gtx, th, registry)
+				}),
+			)
+		}
+		if n.FixedSecondDp > 0 {
+			avail := gtx.Constraints.Max.X
+			if n.Axis == AxisVertical {
+				avail = gtx.Constraints.Max.Y
+			}
+			sizePx := clampFixedPx(gtx.Dp(unit.Dp(n.FixedSecondDp)), avail)
+			return layout.Flex{Axis: flexAxis}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return n.First.Layout(gtx, th, registry)
+				}),
+				divider,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if n.Axis == AxisVertical {
+						gtx.Constraints.Min.Y = sizePx
+						gtx.Constraints.Max.Y = sizePx
+					} else {
+						gtx.Constraints.Min.X = sizePx
+						gtx.Constraints.Max.X = sizePx
+					}
+					return n.Second.Layout(gtx, th, registry)
+				}),
+			)
+		}
+		ratio := n.Ratio
+		if ratio < 0.08 {
+			ratio = 0.08
+		}
+		if ratio > 0.92 {
+			ratio = 0.92
+		}
+		return layout.Flex{Axis: flexAxis}.Layout(gtx,
+			layout.Flexed(ratio, func(gtx layout.Context) layout.Dimensions {
+				return n.First.Layout(gtx, th, registry)
+			}),
+			divider,
+			layout.Flexed(1.0-ratio, func(gtx layout.Context) layout.Dimensions {
+				return n.Second.Layout(gtx, th, registry)
+			}),
+		)
+	}
+
+	// Leaf TabGroupNode
+	if len(n.tabClicks) != len(n.Tabs) {
+		n.tabClicks = make([]widget.Clickable, len(n.Tabs))
+	}
+	if n.Active < 0 || n.Active >= len(n.Tabs) {
+		n.Active = 0
+	}
+	// Edge-to-edge pure 3D studio canvas when the leaf is a standalone viewport
+	if len(n.Tabs) == 1 && n.Tabs[0] == "viewport" {
+		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		if p, ok := registry["viewport"]; ok && p != nil {
+			return p.Layout(gtx, th)
+		}
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
+	// Single-pane docks that render their own DockHeader or DocTabBar
+	if n.HideTabBar {
+		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		if len(n.Tabs) == 0 {
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}
+		if p, ok := registry[n.Tabs[n.Active]]; ok && p != nil {
+			return p.Layout(gtx, th)
+		}
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return n.layoutTabBar(gtx, th, registry)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			if len(n.Tabs) == 0 {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			}
+			if p, ok := registry[n.Tabs[n.Active]]; ok && p != nil {
+				return p.Layout(gtx, th)
+			}
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}),
+	)
+}
+
+func clampFixedPx(desired, avail int) int {
+	if avail <= 1 || desired <= 0 {
+		return 0
+	}
+	maxAllowed := avail - 1
+	cap45 := int(float32(avail) * 0.45)
+	if cap45 < 1 {
+		cap45 = maxAllowed / 2
+	}
+	sz := min(desired, cap45)
+	if sz > maxAllowed {
+		sz = maxAllowed
+	}
+	if sz < 0 {
+		return 0
+	}
+	return sz
+}
+
+func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[PanelID]Panel) layout.Dimensions {
+	barH := gtx.Dp(unit.Dp(32))
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, barH-1),
+		Max: image.Pt(gtx.Constraints.Max.X, barH),
+	}.Op())
+
+	// Single-tab non-viewport leaf: quiet refined header (no blue tab stripe)
+	if len(n.Tabs) == 1 {
+		title := string(n.Tabs[0])
+		if p, ok := registry[n.Tabs[0]]; ok && p != nil {
+			title = p.Title()
+		}
+		hgtx := gtx
+		hgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, barH))
+		return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
+				lbl := material.Body2(th.Mat, title)
+				lbl.TextSize = unit.Sp(13)
+				lbl.Font.Weight = font.SemiBold
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextPrimary
+				return lbl.Layout(gtx)
+			})
+		})
+	}
+
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	gtx.Constraints.Min.Y = barH
+	gtx.Constraints.Max.Y = barH
+	children := make([]layout.FlexChild, 0, len(n.Tabs))
+	for i, pid := range n.Tabs {
+		idx := i
+		id := pid
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			for n.tabClicks[idx].Clicked(gtx) {
+				n.Active = idx
+			}
+			title := string(id)
+			if p, ok := registry[id]; ok && p != nil {
+				title = p.Title()
+			}
+			return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Stack{Alignment: layout.S}.Layout(gtx,
+					layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = barH
+						return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Point{}
+								lbl := material.Body2(th.Mat, title)
+								lbl.TextSize = unit.Sp(12.5)
+								lbl.MaxLines = 1
+								if idx == n.Active {
+									lbl.Font.Weight = font.SemiBold
+									lbl.Color = th.Pal.TextPrimary
+								} else {
+									lbl.Color = th.Pal.TextSecondary
+								}
+								return lbl.Layout(gtx)
+							})
+						})
+					}),
+					layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+						if idx == n.Active {
+							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+								Min: image.Pt(0, gtx.Constraints.Min.Y-2),
+								Max: image.Pt(gtx.Constraints.Min.X, gtx.Constraints.Min.Y),
+							}.Op())
+						}
+						return layout.Dimensions{Size: gtx.Constraints.Min}
+					}),
+				)
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+}

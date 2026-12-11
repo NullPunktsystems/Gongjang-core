@@ -1,0 +1,54 @@
+{
+  "groups": [
+    {
+      "id": "aircraft",
+      "items": [
+        { "id": "aircraft_picker", "label": "Aircraft", "command_id": "open_aircraft_picker", "kind": "aircraft_picker" }
+      ]
+    },
+    {
+      "id": "history",
+      "items": [
+        { "id": "undo", "label": "Undo", "command_id": "undo", "kind": "button" },
+        { "id": "redo", "label": "Redo", "command_id": "redo", "kind": "button" }
+      ]
+    },
+    {
+      "id": "shading",
+      "items": [
+        { "id": "shade_solid", "label": "Solid", "command_id": "shade_solid", "kind": "toggle" },
+        { "id": "shade_wire", "label": "Wire", "command_id": "shade_wire", "kind": "toggle" },
+        { "id": "shade_cp", "label": "Cp", "command_id": "shade_cp", "kind": "toggle" },
+        { "id": "shade_rcs", "label": "RCS", "command_id": "shade_rcs", "kind": "toggle" },
+        { "id": "shade_xray", "label": "X-Ray", "command_id": "shade_xray", "kind": "toggle" }
+      ]
+    },
+    {
+      "id": "camera",
+      "items": [
+        { "id": "cam_iso", "label": "Iso", "command_id": "cam_iso", "kind": "button" },
+        { "id": "cam_top", "label": "Top", "command_id": "cam_top", "kind": "button" },
+        { "id": "cam_front", "label": "Front", "command_id": "cam_front", "kind": "button" },
+        { "id": "cam_side", "label": "Side", "command_id": "cam_side", "kind": "button" },
+        { "id": "cam_fit", "label": "Fit", "command_id": "cam_fit", "kind": "button" },
+        { "id": "toggle_slice", "label": "Slice", "command_id": "toggle_slice", "kind": "toggle" },
+        { "id": "toggle_mach", "label": "Mach", "command_id": "toggle_mach", "kind": "toggle" }
+      ]
+    },
+    {
+      "id": "actions",
+      "items": [
+        { "id": "solve_now", "label": "Solve", "command_id": "solve_now", "kind": "button" },
+        { "id": "export_tdp", "label": "TDP", "command_id": "export_tdp", "kind": "button" }
+      ]
+    },
+    {
+      "id": "docks",
+      "items": [
+        { "id": "toggle_left_dock", "label": "Left", "command_id": "toggle_left_dock", "kind": "toggle" },
+        { "id": "toggle_bottom_dock", "label": "Bottom", "command_id": "toggle_bottom_dock", "kind": "toggle" },
+        { "id": "toggle_right_dock", "label": "Right", "command_id": "toggle_right_dock", "kind": "toggle" }
+      ]
+    }
+  ]
+}

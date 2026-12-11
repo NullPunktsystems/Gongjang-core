@@ -1,0 +1,791 @@
+//go:build linux && cgo
+
+package gpuvk
+
+/*
+#cgo pkg-config: vulkan
+#include "vk_engine.h"
+#include <stdlib.h>
+*/
+import "C"
+
+import (
+	_ "embed"
+	"fmt"
+	"image"
+	"math"
+	"runtime"
+	"sync"
+	"unsafe"
+
+	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
+	"github.com/cinderflaer/gongjang-core/pkg/render/pick"
+	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
+	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
+)
+
+//go:embed shaders/bg.vert.spv
+var spvBgVert []byte
+
+//go:embed shaders/bg.frag.spv
+var spvBgFrag []byte
+
+//go:embed shaders/mesh.vert.spv
+var spvMeshVert []byte
+
+//go:embed shaders/mesh.frag.spv
+var spvMeshFrag []byte
+
+//go:embed shaders/line.vert.spv
+var spvLineVert []byte
+
+//go:embed shaders/line.frag.spv
+var spvLineFrag []byte
+
+//go:embed shaders/pick.vert.spv
+var spvPickVert []byte
+
+//go:embed shaders/pick.frag.spv
+var spvPickFrag []byte
+
+//go:embed shaders/pathtrace.comp.spv
+var spvPTComp []byte
+
+type ptBVHCacheKey struct {
+	sceneVersion   uint64
+	hasLivery      bool
+	failingHash    uint64
+	focusCompID    uint32
+	focusSymCompID uint32
+	focusGhostRT   bool
+}
+
+func focusCacheFields(s *scene.Scene) (compID, symCompID uint32, dimQuant uint16) {
+	if !isFocusActive(s) {
+		return 0, 0, 1000
+	}
+	q := int(math.Round(float64(s.FocusDimAlpha) * 1000.0))
+	if q < 0 {
+		q = 0
+	} else if q > 1000 {
+		q = 1000
+	}
+	return s.FocusCompID, s.FocusSymCompID, uint16(q)
+}
+
+func hashFailingComps(failing map[uint32]bool) uint64 {
+	var h, count uint64
+	for id, active := range failing {
+		if !active {
+			continue
+		}
+		count++
+		x := uint64(id) + 0x9e3779b97f4a7c15
+		x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+		x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+		h ^= x ^ (x >> 31)
+	}
+	return h ^ (count * 0x9e3779b97f4a7c15)
+}
+
+type ptAccumKey struct {
+	width        int
+	height       int
+	cam          camera.State
+	darkTheme    bool
+	sliceEnabled bool
+	slicePlane   [4]float32
+}
+
+// Renderer manages a hardware Vulkan offscreen 4x MSAA rendering pipeline and
+// real-time Vulkan Compute progressive BVH path tracer.
+// All methods are safe for concurrent use (serialized under mu).
+type Renderer struct {
+	mu         sync.Mutex
+	eng        *C.VkEngine
+	deviceName string
+	driverInfo string
+	samples    int
+
+	meshCacheValid  bool
+	meshKey         meshCacheKey
+	viewportShading ViewportShadingMode
+	gridCenter      [3]float32
+	wireColor       [4]float32
+
+	ptBVHValid    bool
+	ptBVHKey      ptBVHCacheKey
+	ptSceneBBox   math3d.BBox3
+	ptNodeCount   uint32
+	ptTriCount    uint32
+	ptAccumValid  bool
+	ptAccumKey    ptAccumKey
+	ptSampleCount int
+
+	lastFrameValid bool
+	lastParams     C.VkFrameParams
+}
+
+var (
+	availOnce sync.Once
+	availOK   bool
+)
+
+// Available reports whether a hardware Vulkan 1.2+ device can be initialized on this host.
+func Available() bool {
+	availOnce.Do(func() {
+		r, err := New()
+		if err == nil && r != nil {
+			availOK = true
+			_ = r.Close()
+		}
+	})
+	return availOK
+}
+
+// New initializes a pure Hardware Vulkan renderer, preferring discrete GPUs
+// (e.g. AMD Radeon RX 9060 XT / RADV) over integrated or software devices.
+func New() (*Renderer, error) {
+	if unsafe.Sizeof(gpuVertex{}) != unsafe.Sizeof(C.VkMeshVertex{}) {
+		return nil, fmt.Errorf("gpuvk: vertex struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(gpuVertex{}), unsafe.Sizeof(C.VkMeshVertex{}))
+	}
+	if unsafe.Sizeof(lineVertex{}) != unsafe.Sizeof(C.VkLineVertex{}) {
+		return nil, fmt.Errorf("gpuvk: line vertex struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(lineVertex{}), unsafe.Sizeof(C.VkLineVertex{}))
+	}
+	if unsafe.Sizeof(BVHNode{}) != unsafe.Sizeof(C.VkBVHNode{}) {
+		return nil, fmt.Errorf("gpuvk: BVHNode struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(BVHNode{}), unsafe.Sizeof(C.VkBVHNode{}))
+	}
+	if unsafe.Sizeof(PTTri{}) != unsafe.Sizeof(C.VkPTTri{}) {
+		return nil, fmt.Errorf("gpuvk: PTTri struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(PTTri{}), unsafe.Sizeof(C.VkPTTri{}))
+	}
+	if unsafe.Sizeof(gpuDecalUBO{}) != unsafe.Sizeof(C.VkDecalUBO{}) {
+		return nil, fmt.Errorf("gpuvk: decal UBO struct size mismatch (%d vs %d)",
+			unsafe.Sizeof(gpuDecalUBO{}), unsafe.Sizeof(C.VkDecalUBO{}))
+	}
+
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+	pinBytes := func(b []byte) (*C.uint32_t, C.size_t) {
+		pinner.Pin(&b[0])
+		return (*C.uint32_t)(unsafe.Pointer(&b[0])), C.size_t(len(b))
+	}
+
+	var blobs C.VkShaderBlobs
+	blobs.bgVert, blobs.bgVertSize = pinBytes(spvBgVert)
+	blobs.bgFrag, blobs.bgFragSize = pinBytes(spvBgFrag)
+	blobs.meshVert, blobs.meshVertSize = pinBytes(spvMeshVert)
+	blobs.meshFrag, blobs.meshFragSize = pinBytes(spvMeshFrag)
+	blobs.lineVert, blobs.lineVertSize = pinBytes(spvLineVert)
+	blobs.lineFrag, blobs.lineFragSize = pinBytes(spvLineFrag)
+	blobs.pickVert, blobs.pickVertSize = pinBytes(spvPickVert)
+	blobs.pickFrag, blobs.pickFragSize = pinBytes(spvPickFrag)
+	blobs.ptComp, blobs.ptCompSize = pinBytes(spvPTComp)
+
+	var errBuf [256]C.char
+	eng := C.vk_engine_create(&blobs, &errBuf[0], C.size_t(len(errBuf)))
+	if eng == nil {
+		return nil, fmt.Errorf("%w: %s", ErrUnavailable, C.GoString(&errBuf[0]))
+	}
+
+	return &Renderer{
+		eng:        eng,
+		deviceName: C.GoString(C.vk_engine_device_name(eng)),
+		driverInfo: C.GoString(C.vk_engine_driver_info(eng)),
+		samples:    int(C.vk_engine_sample_count(eng)),
+	}, nil
+}
+
+// DeviceName returns the active Vulkan physical device name (e.g. "AMD Radeon RX 9060 XT (RADV GFX1200)").
+func (r *Renderer) DeviceName() string {
+	if r == nil {
+		return ""
+	}
+	return r.deviceName
+}
+
+// DriverInfo returns the Vulkan API version, driver version, and MSAA sample count.
+func (r *Renderer) DriverInfo() string {
+	if r == nil {
+		return ""
+	}
+	return r.driverInfo
+}
+
+// StatusLabel returns a concise status-bar label for the IDE chrome.
+func (r *Renderer) StatusLabel() string {
+	if r == nil || r.deviceName == "" {
+		return ""
+	}
+	return fmt.Sprintf("Vulkan: %s (%dx MSAA)", r.deviceName, r.samples)
+}
+
+// PathTraceSampleCount returns the number of progressive path-traced samples
+// accumulated for the current static camera & scene view.
+func (r *Renderer) PathTraceSampleCount() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ptSampleCount
+}
+
+// ResetPathTraceAccum resets the progressive GPU path-tracer sample counter so
+// the next ShadingPathTrace Render starts a fresh accumulation pass.
+func (r *Renderer) ResetPathTraceAccum() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ptSampleCount = 0
+	r.ptAccumValid = false
+}
+
+// SetViewportShadingMode selects SHADED (ShadingPBR), EDGES (ShadingPBRWithEdges),
+// or WIRE (ShadingWireframe) for hardware Vulkan renders.
+func (r *Renderer) SetViewportShadingMode(mode ViewportShadingMode) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.viewportShading = mode
+}
+
+// ViewportShadingMode returns the active CAD viewport shading mode.
+func (r *Renderer) ViewportShadingMode() ViewportShadingMode {
+	if r == nil {
+		return ShadingPBR
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.viewportShading
+}
+
+// Render renders s into dst (reusing dst if its dimensions match opts.Width x opts.Height)
+// using hardware Vulkan 4x MSAA, then overlays 2D HUD elements (markers, triad, colorbar).
+// Passing a monotonic sceneVersion avoids re-uploading vertex buffers on camera-only frames.
+func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, sceneVersion uint64) (*image.RGBA, error) {
+	if r == nil {
+		return nil, ErrUnavailable
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eng == nil {
+		return nil, ErrUnavailable
+	}
+
+	w, h := opts.Width, opts.Height
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	out := ensureRGBA(dst, w, h)
+
+	if opts.Shading == swrast.ShadingPathTrace {
+		return r.renderPathTraceLocked(out, s, opts, sceneVersion, w, h)
+	}
+
+	// Upload scene VBOs only when sceneVersion or shading/selection/theme/livery changes.
+	var selComp uint32
+	var hasLiv, hasAero bool
+	if s != nil {
+		selComp = s.SelectedComp
+		hasLiv = s.Livery != nil
+		hasAero = s.Aero != nil && len(s.Aero.Values) > 0
+	}
+	fComp, fSym, fDimQ := focusCacheFields(s)
+	effMode := effectiveViewportShadingMode(opts.Shading, r.viewportShading)
+	key := meshCacheKey{
+		sceneVersion:    sceneVersion,
+		shading:         opts.Shading,
+		viewportShading: effMode,
+		selectedComp:    selComp,
+		focusCompID:     fComp,
+		focusSymCompID:  fSym,
+		focusDimQuant:   fDimQ,
+		darkTheme:       opts.DarkTheme,
+		hasLivery:       hasLiv,
+		hasAero:         hasAero,
+		colormapName:    opts.ColormapName,
+	}
+	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
+		geom := buildSceneGeometryWithMode(s, opts, effMode)
+		if err := r.uploadSceneLocked(&geom); err != nil {
+			return nil, err
+		}
+		r.gridCenter = geom.gridCenter
+		r.wireColor = geom.wireColor
+		r.meshKey = key
+		r.meshCacheValid = true
+	}
+
+	// Upload gizmo vertices (tiny mesh; camera-distance scaled)
+	var gizmoVerts, gizmoPickVerts []gpuVertex
+	if s != nil && s.Gizmo != nil && s.Gizmo.Visible {
+		gizmoVerts = buildGizmoVerts(s.Gizmo, opts.Camera, false)
+		gizmoPickVerts = buildGizmoVerts(s.Gizmo, opts.Camera, true)
+	}
+	if err := r.uploadGizmoLocked(gizmoVerts, gizmoPickVerts); err != nil {
+		return nil, err
+	}
+
+	// Build frame push-constant parameters
+	aspect := float64(w) / float64(h)
+	vp := opts.Camera.ViewProj(aspect)
+	eye := opts.Camera.Eye()
+
+	var params C.VkFrameParams
+	params.width = C.int(w)
+	params.height = C.int(h)
+	for i := 0; i < 16; i++ {
+		params.mvp[i] = C.float(vp[i])
+	}
+	params.eyePos[0] = C.float(eye.X)
+	params.eyePos[1] = C.float(eye.Y)
+	params.eyePos[2] = C.float(eye.Z)
+	params.eyePos[3] = C.float(r.gridCenter[2])
+
+	if opts.SlicePlane != nil {
+		params.sliceEnabled = 1
+		params.slicePlane[0] = C.float(opts.SlicePlane[0])
+		params.slicePlane[1] = C.float(opts.SlicePlane[1])
+		params.slicePlane[2] = C.float(opts.SlicePlane[2])
+		params.slicePlane[3] = C.float(opts.SlicePlane[3])
+	}
+
+	for i := 0; i < 4; i++ {
+		params.wireColor[i] = C.float(r.wireColor[i])
+	}
+
+	// Pitch-responsive aesthetic horizon position in normalized screen Y [0..1]
+	horizonY := float32(0.42 - 0.32*math.Sin(opts.Camera.PitchRad))
+	if horizonY < 0.16 {
+		horizonY = 0.16
+	} else if horizonY > 0.78 {
+		horizonY = 0.78
+	}
+	if opts.DarkTheme {
+		params.darkTheme = 1
+		// Rich deep charcoal studio backdrop with subtle atmospheric slate horizon glow
+		params.bgTop = [4]C.float{28.0 / 255.0, 33.0 / 255.0, 42.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{54.0 / 255.0, 63.0 / 255.0, 77.0 / 255.0, 1.0}
+		params.bgBot = [4]C.float{20.0 / 255.0, 24.0 / 255.0, 31.0 / 255.0, C.float(aspect)}
+	} else {
+		params.darkTheme = 0
+		// Daylight atmospheric blue sky -> pale horizon haze -> neutral studio tarmac
+		params.bgTop = [4]C.float{72.0 / 255.0, 128.0 / 255.0, 196.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{222.0 / 255.0, 234.0 / 255.0, 246.0 / 255.0, 0.0}
+		params.bgBot = [4]C.float{148.0 / 255.0, 158.0 / 255.0, 170.0 / 255.0, C.float(aspect)}
+	}
+	params.gridCenter[0] = C.float(r.gridCenter[0])
+	params.gridCenter[1] = C.float(r.gridCenter[1])
+	params.gridCenter[2] = C.float(r.gridCenter[2])
+	params.gridCenter[3] = 1.0
+
+	if opts.Shading == swrast.ShadingColormap && hasAero {
+		params.colormapID = C.int(colormapID(opts.ColormapName))
+	}
+	switch effMode {
+	case ShadingWireframe:
+		params.meshModeOverride = 1
+	case ShadingPBRWithEdges:
+		params.meshModeOverride = 2
+	}
+	if opts.Shading == swrast.ShadingXRay {
+		params.skipTranslucentPick = 1
+	}
+
+	var pinner runtime.Pinner
+	pinner.Pin(&out.Pix[0])
+	rc := C.vk_engine_render(r.eng, &params, (*C.uint8_t)(unsafe.Pointer(&out.Pix[0])))
+	pinner.Unpin()
+	if rc != 0 {
+		return nil, fmt.Errorf("gpuvk: vk_engine_render failed (%d)", int(rc))
+	}
+
+	r.lastParams = params
+	r.lastFrameValid = true
+
+	// Overlay crisp 2D HUD elements (CG/NP markers, control points, bottom-left triad, Cp/RCS colorbar)
+	drawHUD(out, s, opts)
+	return out, nil
+}
+
+// PickAt performs a lazy hardware R32_UINT pick pass for the most recently
+// rendered frame and returns (componentID, panelID) at pixel (x, y).
+func (r *Renderer) PickAt(x, y int) (uint32, uint32) {
+	if r == nil {
+		return 0, 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eng == nil || !r.lastFrameValid {
+		return 0, 0
+	}
+	var id C.uint32_t
+	if C.vk_engine_pick(r.eng, &r.lastParams, C.int(x), C.int(y), &id) != 0 {
+		return 0, 0
+	}
+	return pick.DecodePickID(uint32(id))
+}
+
+// PickRect performs a single hardware R32_UINT pick pass for the most recently
+// rendered frame and reads back all encoded pick IDs within [x0..x1, y0..y1].
+func (r *Renderer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
+	if r == nil {
+		return nil, 0, 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eng == nil || !r.lastFrameValid {
+		return nil, 0, 0
+	}
+	w := int(r.lastParams.width)
+	h := int(r.lastParams.height)
+	if w < 1 || h < 1 {
+		return nil, 0, 0
+	}
+	if x0 > x1 {
+		x0, x1 = x1, x0
+	}
+	if y0 > y1 {
+		y0, y1 = y1, y0
+	}
+	if x0 < 0 {
+		x0 = 0
+	}
+	if y0 < 0 {
+		y0 = 0
+	}
+	if x1 >= w {
+		x1 = w - 1
+	}
+	if y1 >= h {
+		y1 = h - 1
+	}
+	rw := x1 - x0 + 1
+	rh := y1 - y0 + 1
+	if rw <= 0 || rh <= 0 {
+		return nil, 0, 0
+	}
+	buf := make([]uint32, rw*rh)
+	var pinner runtime.Pinner
+	pinner.Pin(&buf[0])
+	rc := C.vk_engine_pick_rect(r.eng, &r.lastParams, C.int(x0), C.int(y0), C.int(rw), C.int(rh), (*C.uint32_t)(unsafe.Pointer(&buf[0])))
+	pinner.Unpin()
+	if rc != 0 {
+		return nil, 0, 0
+	}
+	return buf, rw, rh
+}
+
+// Close releases all Vulkan device resources cleanly.
+func (r *Renderer) Close() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eng != nil {
+		C.vk_engine_destroy(r.eng)
+		r.eng = nil
+	}
+	return nil
+}
+
+func (r *Renderer) uploadSceneLocked(g *builtSceneGeometry) error {
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+
+	pinMesh := func(s []gpuVertex) (*C.VkMeshVertex, C.size_t) {
+		if len(s) == 0 {
+			return nil, 0
+		}
+		pinner.Pin(&s[0])
+		return (*C.VkMeshVertex)(unsafe.Pointer(&s[0])), C.size_t(len(s))
+	}
+	pinLine := func(s []lineVertex) (*C.VkLineVertex, C.size_t) {
+		if len(s) == 0 {
+			return nil, 0
+		}
+		pinner.Pin(&s[0])
+		return (*C.VkLineVertex)(unsafe.Pointer(&s[0])), C.size_t(len(s))
+	}
+
+	opPtr, opN := pinMesh(g.opaqueVerts)
+	wiPtr, wiN := pinMesh(g.wireVerts)
+	trPtr, trN := pinMesh(g.translucentVerts)
+	grPtr, grN := pinLine(g.gridLines)
+	ovPtr, ovN := pinLine(g.overlayLines)
+
+	if rc := C.vk_engine_upload_scene(r.eng, opPtr, opN, wiPtr, wiN, trPtr, trN, grPtr, grN, ovPtr, ovN); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_scene failed (%d)", int(rc))
+	}
+
+	ubo := g.decalUBO
+	pinner.Pin(&ubo)
+	var atlasPtr *C.uint8_t
+	var atlasW, atlasH C.int
+	if len(g.decalAtlasRGBA) > 0 && g.decalAtlasW > 0 && g.decalAtlasH > 0 {
+		pinner.Pin(&g.decalAtlasRGBA[0])
+		atlasPtr = (*C.uint8_t)(unsafe.Pointer(&g.decalAtlasRGBA[0]))
+		atlasW = C.int(g.decalAtlasW)
+		atlasH = C.int(g.decalAtlasH)
+	}
+	if rc := C.vk_engine_upload_decals(r.eng, (*C.VkDecalUBO)(unsafe.Pointer(&ubo)), atlasPtr, atlasW, atlasH); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_decals failed (%d)", int(rc))
+	}
+	return nil
+}
+
+func (r *Renderer) uploadGizmoLocked(vis, pickVerts []gpuVertex) error {
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+
+	pinMesh := func(s []gpuVertex) (*C.VkMeshVertex, C.size_t) {
+		if len(s) == 0 {
+			return nil, 0
+		}
+		pinner.Pin(&s[0])
+		return (*C.VkMeshVertex)(unsafe.Pointer(&s[0])), C.size_t(len(s))
+	}
+	vPtr, vN := pinMesh(vis)
+	pPtr, pN := pinMesh(pickVerts)
+	if rc := C.vk_engine_upload_gizmo(r.eng, vPtr, vN, pPtr, pN); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_gizmo failed (%d)", int(rc))
+	}
+	return nil
+}
+
+func (r *Renderer) uploadBVHLocked(nodes []BVHNode, tris []PTTri) error {
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+
+	var nodePtr *C.VkBVHNode
+	var nodeN C.size_t
+	if len(nodes) > 0 {
+		pinner.Pin(&nodes[0])
+		nodePtr = (*C.VkBVHNode)(unsafe.Pointer(&nodes[0]))
+		nodeN = C.size_t(len(nodes))
+	}
+	var triPtr *C.VkPTTri
+	var triN C.size_t
+	if len(tris) > 0 {
+		pinner.Pin(&tris[0])
+		triPtr = (*C.VkPTTri)(unsafe.Pointer(&tris[0]))
+		triN = C.size_t(len(tris))
+	}
+	if rc := C.vk_engine_upload_bvh(r.eng, nodePtr, nodeN, triPtr, triN); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_bvh failed (%d)", int(rc))
+	}
+	return nil
+}
+
+func (r *Renderer) renderPathTraceLocked(
+	out *image.RGBA,
+	s *scene.Scene,
+	opts swrast.Options,
+	sceneVersion uint64,
+	w, h int,
+) (*image.RGBA, error) {
+	hasLiv := s != nil && !isBlankLivery(s.Livery)
+	var failHash uint64
+	if s != nil {
+		failHash = hashFailingComps(s.ResolvedFailingComps())
+	}
+	fComp, fSym, _ := focusCacheFields(s)
+	focusGhostRT := isFocusActive(s) && s.FocusDimAlpha < 0.25
+	bvhKey := ptBVHCacheKey{
+		sceneVersion:   sceneVersion,
+		hasLivery:      hasLiv,
+		failingHash:    failHash,
+		focusCompID:    fComp,
+		focusSymCompID: fSym,
+		focusGhostRT:   focusGhostRT,
+	}
+	if !r.ptBVHValid || r.ptBVHKey != bvhKey || sceneVersion == 0 {
+		bvh := BuildSceneBVH(s, opts)
+		if err := r.uploadBVHLocked(bvh.Nodes, bvh.Tris); err != nil {
+			return nil, err
+		}
+		r.ptSceneBBox = bvh.BBox
+		r.ptNodeCount = uint32(len(bvh.Nodes))
+		r.ptTriCount = uint32(len(bvh.Tris))
+		r.ptBVHKey = bvhKey
+		r.ptBVHValid = true
+		r.ptSampleCount = 0
+		r.ptAccumValid = false
+	}
+
+	var sp [4]float32
+	if opts.SlicePlane != nil {
+		sp = *opts.SlicePlane
+	}
+	accumKey := ptAccumKey{
+		width:        w,
+		height:       h,
+		cam:          opts.Camera,
+		darkTheme:    opts.DarkTheme,
+		sliceEnabled: opts.SlicePlane != nil,
+		slicePlane:   sp,
+	}
+	if !r.ptAccumValid || r.ptAccumKey != accumKey {
+		r.ptSampleCount = 0
+		r.ptAccumKey = accumKey
+		r.ptAccumValid = true
+	}
+
+	aspect := float64(w) / float64(h)
+	eye := opts.Camera.Eye()
+	right, up, fwd := opts.Camera.Basis()
+
+	fovDeg := opts.Camera.FOVDeg
+	if fovDeg <= 1.0 {
+		fovDeg = 38.0
+	}
+	camParamW := float32(math.Tan(fovDeg * math.Pi / 360.0))
+	isOrtho := float32(0.0)
+	if opts.Camera.Proj == camera.Orthographic {
+		isOrtho = 1.0
+		orthoH := opts.Camera.OrthoHalfH
+		if orthoH <= 0 {
+			orthoH = 8.0
+		}
+		camParamW = float32(orthoH)
+	}
+
+	bbox := r.ptSceneBBox
+	if bbox.IsEmpty() {
+		bbox = defaultEmptyGridBBox()
+	}
+	cx := float32(0.5 * (bbox.Min.X + bbox.Max.X))
+	cy := float32(0.5 * (bbox.Min.Y + bbox.Max.Y))
+	cz := float32(0.5 * (bbox.Min.Z + bbox.Max.Z))
+	dx := bbox.Max.X - bbox.Min.X
+	dy := bbox.Max.Y - bbox.Min.Y
+	dz := bbox.Max.Z - bbox.Min.Z
+	span := float32(math.Sqrt(dx*dx + dy*dy + dz*dz))
+	if span < 1.0 {
+		span = 10.0
+	}
+	floorZ := float32(bbox.Min.Z - 0.02)
+
+	sampleIdx := r.ptSampleCount
+	sampleCnt := sampleIdx + 1
+
+	var ptParams C.VkPTParams
+	ptParams.eye = [4]C.float{C.float(eye.X), C.float(eye.Y), C.float(eye.Z), C.float(camParamW)}
+	ptParams.right = [4]C.float{C.float(right.X), C.float(right.Y), C.float(right.Z), C.float(aspect)}
+	ptParams.up = [4]C.float{C.float(up.X), C.float(up.Y), C.float(up.Z), C.float(isOrtho)}
+	ptParams.fwd = [4]C.float{C.float(fwd.X), C.float(fwd.Y), C.float(fwd.Z), C.float(floorZ)}
+	ptParams.sceneCenter = [4]C.float{C.float(cx), C.float(cy), C.float(cz), C.float(span)}
+	ptParams.slicePlane = [4]C.float{C.float(sp[0]), C.float(sp[1]), C.float(sp[2]), C.float(sp[3])}
+	ptParams.width = C.int32_t(w)
+	ptParams.height = C.int32_t(h)
+	ptParams.sampleIndex = C.int32_t(sampleIdx)
+	ptParams.sampleCount = C.int32_t(sampleCnt)
+	ptParams.nodeCount = C.uint32_t(r.ptNodeCount)
+	ptParams.triCount = C.uint32_t(r.ptTriCount)
+	if opts.DarkTheme {
+		ptParams.darkTheme = 1
+	}
+	if opts.SlicePlane != nil {
+		ptParams.sliceEnabled = 1
+	}
+
+	var pinner runtime.Pinner
+	pinner.Pin(&out.Pix[0])
+	rc := C.vk_engine_pathtrace(r.eng, &ptParams, (*C.uint8_t)(unsafe.Pointer(&out.Pix[0])))
+	pinner.Unpin()
+	if rc != 0 {
+		return nil, fmt.Errorf("gpuvk: vk_engine_pathtrace failed (%d)", int(rc))
+	}
+
+	r.ptSampleCount = sampleCnt
+
+	// Keep hardware R32_UINT pick buffers and camera matrices synced on the first
+	// sample of each view/scene change so clicking parts & gizmos works in Live RT.
+	if sampleIdx == 0 || !r.lastFrameValid {
+		r.syncPickStateForPathTraceLocked(s, opts, sceneVersion, w, h)
+	}
+
+	drawHUD(out, s, opts)
+	return out, nil
+}
+
+func (r *Renderer) syncPickStateForPathTraceLocked(
+	s *scene.Scene,
+	opts swrast.Options,
+	sceneVersion uint64,
+	w, h int,
+) {
+	var selComp uint32
+	var hasLiv, hasAero bool
+	if s != nil {
+		selComp = s.SelectedComp
+		hasLiv = s.Livery != nil
+		hasAero = s.Aero != nil && len(s.Aero.Values) > 0
+	}
+	pickOpts := opts
+	pickOpts.Shading = swrast.ShadingMatte
+	fComp, fSym, fDimQ := focusCacheFields(s)
+	key := meshCacheKey{
+		sceneVersion:   sceneVersion,
+		shading:        swrast.ShadingMatte,
+		selectedComp:   selComp,
+		focusCompID:    fComp,
+		focusSymCompID: fSym,
+		focusDimQuant:  fDimQ,
+		darkTheme:      opts.DarkTheme,
+		hasLivery:      hasLiv,
+		hasAero:        hasAero,
+		colormapName:   opts.ColormapName,
+	}
+	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
+		geom := buildSceneGeometry(s, pickOpts)
+		if err := r.uploadSceneLocked(&geom); err == nil {
+			r.gridCenter = geom.gridCenter
+			r.wireColor = geom.wireColor
+			r.meshKey = key
+			r.meshCacheValid = true
+		}
+	}
+	var gizmoVerts, gizmoPickVerts []gpuVertex
+	if s != nil && s.Gizmo != nil && s.Gizmo.Visible {
+		gizmoVerts = buildGizmoVerts(s.Gizmo, opts.Camera, false)
+		gizmoPickVerts = buildGizmoVerts(s.Gizmo, opts.Camera, true)
+	}
+	_ = r.uploadGizmoLocked(gizmoVerts, gizmoPickVerts)
+
+	aspect := float64(w) / float64(h)
+	vp := opts.Camera.ViewProj(aspect)
+	eye := opts.Camera.Eye()
+	var params C.VkFrameParams
+	params.width = C.int(w)
+	params.height = C.int(h)
+	for i := 0; i < 16; i++ {
+		params.mvp[i] = C.float(vp[i])
+	}
+	params.eyePos[0] = C.float(eye.X)
+	params.eyePos[1] = C.float(eye.Y)
+	params.eyePos[2] = C.float(eye.Z)
+	params.eyePos[3] = C.float(r.gridCenter[2])
+	if opts.SlicePlane != nil {
+		params.sliceEnabled = 1
+		params.slicePlane[0] = C.float(opts.SlicePlane[0])
+		params.slicePlane[1] = C.float(opts.SlicePlane[1])
+		params.slicePlane[2] = C.float(opts.SlicePlane[2])
+		params.slicePlane[3] = C.float(opts.SlicePlane[3])
+	}
+	r.lastParams = params
+	r.lastFrameValid = true
+}

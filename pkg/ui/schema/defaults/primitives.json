@@ -1,0 +1,35 @@
+[
+  {
+    "category": "Airframe",
+    "items": [
+      { "id": "prim_blank", "label": "Blank Aircraft", "command_id": "new_blank", "role": "aircraft", "meta": "Reset" },
+      { "id": "prim_trap_wing", "label": "Trapezoidal Wing", "command_id": "add_wing", "role": "main_wing", "meta": "Sym" },
+      { "id": "prim_delta_wing", "label": "Delta Wing", "command_id": "add_delta_wing", "role": "main_wing", "meta": "52°" },
+      { "id": "prim_hstab", "label": "Horizontal Tail", "command_id": "add_hstab", "role": "hstab", "meta": "Sym" },
+      { "id": "prim_vstab", "label": "Vertical Tail", "command_id": "add_tail", "role": "vstab", "meta": "90°" },
+      { "id": "prim_vtail", "label": "Twin V-Tail", "command_id": "add_vtail", "role": "vtail", "meta": "35°" },
+      { "id": "prim_canard", "label": "Canard", "command_id": "add_canard", "role": "canard", "meta": "Fwd" },
+      { "id": "prim_fus_pod", "label": "Fuselage Pod", "command_id": "add_fuselage", "role": "fuselage", "meta": "Body" }
+    ]
+  },
+  {
+    "category": "Mechanisms",
+    "items": [
+      { "id": "mech_aileron", "label": "Aileron / Flaperon", "command_id": "actuate_aileron", "role": "kinematics", "meta": "±25°" },
+      { "id": "mech_flap", "label": "Trailing-Edge Flap", "command_id": "actuate_flap", "role": "kinematics", "meta": "0..40°" },
+      { "id": "mech_slat", "label": "Leading-Edge Slat", "command_id": "actuate_slat", "role": "kinematics", "meta": "High-Lift" },
+      { "id": "mech_speedbrake", "label": "Speedbrake", "command_id": "actuate_speedbrake", "role": "kinematics", "meta": "Drag" },
+      { "id": "mech_bay", "label": "Weapons Bay Doors", "command_id": "actuate_bay", "role": "kinematics", "meta": "0..95°" },
+      { "id": "mech_gear", "label": "Tricycle Landing Gear", "command_id": "actuate_gear", "role": "kinematics", "meta": "0..100%" },
+      { "id": "mech_canopy", "label": "Bubble Canopy", "command_id": "actuate_canopy", "role": "kinematics", "meta": "0..48°" },
+      { "id": "mech_tvc", "label": "2D TVC Nozzle", "command_id": "actuate_tvc", "role": "kinematics", "meta": "±20°" }
+    ]
+  },
+  {
+    "category": "Payloads",
+    "items": [
+      { "id": "pay_aesa", "label": "AESA Radar Array", "command_id": "view_stealth", "role": "payload", "meta": "X-Band" },
+      { "id": "pay_iwb", "label": "Internal Weapons Bay", "command_id": "actuate_bay", "role": "payload", "meta": "LO Bay" }
+    ]
+  }
+]
