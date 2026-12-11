@@ -1,20 +1,17 @@
-// Command gongjang-starter is the minimal zero-domain-code Industrial CAD desktop
-// template built on Gongjang Core (Go + Gio + Hardware Vulkan 4x MSAA + ASME Y14.5 HLR).
+// Command gongjang-starter demonstrates a complete vertical industrial CAD app
+// built as a tiny ~100-line IndustryPlugin on top of Gongjang Core.
+// Core automatically provides the 4-zone industrial chrome, Hardware Vulkan
+// 4x MSAA PBR / SHADED+EDGES / WIRE viewport, orbit controls, Dark/Light themes,
+// ASME Y14.5 Blueprint Studio, and encrypted vault memory hardening.
 package main
 
 import (
 	"flag"
 	"fmt"
-	"image"
-	"image/color"
 	"log"
 	"os"
 
-	gioapp "gioui.org/app"
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -22,31 +19,133 @@ import (
 	gjapp "github.com/cinderflaer/gongjang-core/pkg/app"
 	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
 	"github.com/cinderflaer/gongjang-core/pkg/livery"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
 	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
 	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
 	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
-	"github.com/cinderflaer/gongjang-core/pkg/vault"
 )
+
+type cncDrivePlugin struct {
+	gjapp.BasePlugin
+	lengthM, flangeM, boreM float64
+	mesh                    *scene.MeshBuffer
+	liv                     livery.LiverySpec
+	slLen, slFlange, slBore widget.Float
+}
+
+func newCNCDrivePlugin() *cncDrivePlugin {
+	p := &cncDrivePlugin{
+		lengthM: 0.62,
+		flangeM: 0.36,
+		boreM:   0.14,
+		liv:     livery.DefaultLivery(),
+	}
+	p.slLen.Value = float32(p.lengthM)
+	p.slFlange.Value = float32(p.flangeM)
+	p.slBore.Value = float32(p.boreM)
+	p.SetViewportShading(gpuvk.ShadingPBRWithEdges)
+	p.Camera().Distance = 1.45
+	p.rebuild()
+	return p
+}
+
+func (p *cncDrivePlugin) rebuild() {
+	p.mesh = scene.BuildSampleIndustrialAssembly(p.lengthM, p.flangeM, p.boreM)
+}
+
+func (p *cncDrivePlugin) Manifest() gjapp.AppManifest {
+	return gjapp.AppManifest{
+		ID:            "cnc-starter",
+		Name:          "GONGJANG STARTER",
+		DisplayTitle:  "Gongjang Starter — Industrial CAD Template",
+		Version:       "0.2.0",
+		FileExtension: ".gj",
+		DefaultWidth:  1360,
+		DefaultHeight: 840,
+		DefaultDark:   true,
+		ShowRightDock: true,
+	}
+}
+
+func (p *cncDrivePlugin) Tabs() []gjapp.TabSpec {
+	return []gjapp.TabSpec{
+		{ID: "3d", Label: "3D", Kind: gjapp.TabViewport3D},
+		{ID: "blueprints", Label: "Blueprints", Kind: gjapp.TabBlueprint},
+	}
+}
+
+func (p *cncDrivePlugin) Scene() *scene.Scene {
+	return &scene.Scene{
+		Primary:   p.mesh,
+		CompNames: map[uint32]string{1: "base_plate", 2: "housing", 3: "flange", 4: "shaft", 5: "gusset"},
+		Livery:    &p.liv,
+	}
+}
+
+func (p *cncDrivePlugin) RenderInspector(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(10), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, "CNC DRIVE HOUSING PARAMS")
+				lbl.Color = th.Pal.TextPrimary
+				lbl.TextSize = unit.Sp(12)
+				return lbl.Layout(gtx)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d, changed := components.SliderRow(gtx, th, "Housing Length", fmt.Sprintf("%.0f mm", p.lengthM*1000), &p.slLen, 0.30, 1.20)
+				if changed {
+					p.lengthM = float64(p.slLen.Value)
+					p.rebuild()
+				}
+				return d
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d, changed := components.SliderRow(gtx, th, "Flange Dia", fmt.Sprintf("%.0f mm", p.flangeM*1000), &p.slFlange, 0.20, 0.65)
+				if changed {
+					p.flangeM = float64(p.slFlange.Value)
+					p.rebuild()
+				}
+				return d
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d, changed := components.SliderRow(gtx, th, "Bore Dia", fmt.Sprintf("%.0f mm", p.boreM*1000), &p.slBore, 0.06, float32(p.flangeM*0.65))
+				if changed {
+					p.boreM = float64(p.slBore.Value)
+					p.rebuild()
+				}
+				return d
+			}),
+		)
+	})
+}
+
+func (p *cncDrivePlugin) BlueprintSheets() []*vector.SheetDocument {
+	doc, err := gjapp.BuildPartBlueprintHLR(p.mesh, "CNC DRIVE HOUSING & FLANGE ASSEMBLY", "GJ-ASM-100", "TI-6AL-4V AMS 4911", 18.4)
+	if err != nil {
+		return nil
+	}
+	return []*vector.SheetDocument{doc}
+}
+
+func (p *cncDrivePlugin) StatusBar() gjapp.StatusBarSnapshot {
+	return gjapp.StatusBarSnapshot{
+		ProjectLabel: fmt.Sprintf("CNC Drive Housing (%d tris)", p.mesh.TriangleCount()),
+		StatusBadge:  "BUILDABLE",
+		StatusOK:     true,
+		UnitsLabel:   "SI (mm)",
+		SyncLabel:    "Local",
+	}
+}
 
 func main() {
 	exportSVG := flag.String("export-svg", "", "Headless mode: export sample ASME Y14.5 blueprint SVG and exit")
 	flag.Parse()
 
-	if st := vault.HardenProcessMemory(); st.Err != nil {
-		log.Printf("warning: process memory hardening partial: %v", st.Err)
-	}
-
-	mesh := scene.BuildSampleIndustrialAssembly(0.62, 0.36, 0.14)
-
+	plugin := newCNCDrivePlugin()
 	if *exportSVG != "" {
-		doc, err := gjapp.BuildPartBlueprintHLR(mesh, "CNC DRIVE HOUSING & FLANGE ASSEMBLY", "GJ-ASM-100", "TI-6AL-4V AMS 4911", 18.4)
-		if err != nil {
-			log.Fatal(err)
-		}
-		svgBytes, err := vector.ExportSVG(doc)
+		sheets := plugin.BlueprintSheets()
+		svgBytes, err := vector.ExportSVG(sheets[0])
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -57,151 +156,7 @@ func main() {
 		return
 	}
 
-	go func() {
-		w := new(gioapp.Window)
-		w.Option(
-			gioapp.Title("Gongjang Core — Industrial CAD Starter"),
-			gioapp.Size(unit.Dp(1280), unit.Dp(800)),
-		)
-		if err := run(w, mesh); err != nil {
-			log.Fatal(err)
-		}
-		os.Exit(0)
-	}()
-	gioapp.Main()
-}
-
-func run(w *gioapp.Window, mesh *scene.MeshBuffer) error {
-	vk, err := gpuvk.New()
-	if err != nil {
-		log.Printf("Vulkan unavailable (%v), falling back to pure-Go swrast", err)
-	}
-	if vk != nil {
-		defer vk.Close()
-	}
-
-	liv := livery.DefaultLivery()
-	sc := &scene.Scene{
-		Primary:   mesh,
-		CompNames: map[uint32]string{1: "base_plate", 2: "housing", 3: "flange", 4: "shaft", 5: "gusset"},
-		Livery:    &liv,
-	}
-	cam := camera.DefaultIso()
-	cam.Distance = 1.45
-
-	th := theme.New()
-	mode := gpuvk.ShadingPBRWithEdges
-	if vk != nil {
-		vk.SetViewportShadingMode(mode)
-	}
-
-	var (
-		modeClicks          = make([]widget.Clickable, 3)
-		btnTheme, btnExport widget.Clickable
-		frameBuf            *image.RGBA
-		statusMsg           = "READY  |  SHADED+EDGES  |  GONGJANG CORE"
-		ops                 op.Ops
-	)
-
-	for {
-		switch e := w.Event().(type) {
-		case gioapp.DestroyEvent:
-			return e.Err
-		case gioapp.FrameEvent:
-			gtx := gioapp.NewContext(&ops, e)
-
-			paint.Fill(gtx.Ops, th.Pal.BgCanvas)
-			layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				// Top industrial instrument bar (0-1dp corners, 1px hairline border)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					h := gtx.Dp(unit.Dp(36))
-					sz := image.Pt(gtx.Constraints.Max.X, h)
-					paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: sz}.Op())
-					gtx.Constraints.Max.Y = h
-					gtx.Constraints.Min.Y = h
-					layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "GONGJANG CORE  //  INDUSTRIAL CAD TEMPLATE")
-								lbl.Color = th.Pal.TextPrimary
-								lbl.TextSize = unit.Sp(12)
-								return lbl.Layout(gtx)
-							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)} }),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.SegmentedControl(gtx, th, []string{"SHADED", "EDGES", "WIRE"}, int(mode), modeClicks, func(idx int) {
-									mode = gpuvk.ViewportShadingMode(idx)
-									if vk != nil {
-										vk.SetViewportShadingMode(mode)
-									}
-									names := []string{"SHADED PBR  |  4x MSAA", "SHADED + EDGES  |  TOPOLOGICAL HARD EDGES", "WIREFRAME HLR"}
-									if idx >= 0 && idx < len(names) {
-										statusMsg = names[idx]
-									}
-								})
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								lbl := "LIGHT"
-								if !th.Dark {
-									lbl = "DARK"
-								}
-								return components.ActionButton(gtx, th, &btnTheme, lbl, false, color.NRGBA{}, func() {
-									th.ToggleTheme()
-								})
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.ActionButton(gtx, th, &btnExport, "EXPORT SVG", true, color.NRGBA{}, func() {
-									if doc, err := gjapp.BuildPartBlueprintHLR(mesh, "CNC DRIVE HOUSING & FLANGE ASSEMBLY", "GJ-ASM-100", "TI-6AL-4V AMS 4911", 18.4); err == nil {
-										if svgBytes, err := vector.ExportSVG(doc); err == nil {
-											_ = os.WriteFile("gongjang_sample_blueprint.svg", svgBytes, 0o644)
-											statusMsg = fmt.Sprintf("EXPORTED gongjang_sample_blueprint.svg (%d KB)", len(svgBytes)/1024)
-										}
-									}
-								})
-							}),
-						)
-					})
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: sz}.Op())
-					return layout.Dimensions{Size: sz}
-				}),
-				// Central 3D Vulkan viewport
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					vw, vh := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
-					if vw > 16 && vh > 16 {
-						if frameBuf == nil || frameBuf.Bounds().Dx() != vw || frameBuf.Bounds().Dy() != vh {
-							frameBuf = image.NewRGBA(image.Rect(0, 0, vw, vh))
-						}
-						opts := swrast.Options{Camera: cam, DarkTheme: th.Dark}
-						if vk != nil {
-							_, _ = vk.Render(frameBuf, sc, opts, 1)
-						} else {
-							fb := swrast.NewFramebuffer(vw, vh)
-							swrast.Render(fb, sc, opts)
-							copy(frameBuf.Pix, fb.Image.Pix)
-						}
-						paint.NewImageOp(frameBuf).Add(gtx.Ops)
-						paint.PaintOp{}.Add(gtx.Ops)
-					}
-					return layout.Dimensions{Size: gtx.Constraints.Max}
-				}),
-				// Bottom 24dp status strip
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					h := gtx.Dp(unit.Dp(24))
-					sz := image.Pt(gtx.Constraints.Max.X, h)
-					paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: sz}.Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(sz.X, 1)}.Op())
-					layout.Inset{Left: unit.Dp(10), Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Caption(th.Mat, statusMsg)
-						lbl.Color = th.Pal.StatusNominal
-						lbl.TextSize = unit.Sp(11)
-						return lbl.Layout(gtx)
-					})
-					return layout.Dimensions{Size: sz}
-				}),
-			)
-			e.Frame(gtx.Ops)
-		}
+	if err := gjapp.Run(plugin, gjapp.LaunchOptions{InitialTab: "3d"}); err != nil {
+		log.Fatal(err)
 	}
 }
