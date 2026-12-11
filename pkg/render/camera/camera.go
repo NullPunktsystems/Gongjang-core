@@ -43,15 +43,15 @@ type State struct {
 }
 
 // DefaultIso returns a classic aerospace front-3/4 upper isometric CAD camera
-// (nose pointing front-left/bottom-left, both wings and empennage clearly framed).
+// centered on the world origin.
 func DefaultIso() State {
 	return State{
-		Target:     math3d.Vec3{X: 5.0, Y: 0, Z: 0},
+		Target:     math3d.Vec3{X: 0, Y: 0, Z: 0},
 		YawRad:     -2.30, // Front-3/4 upper-left view (nose toward front-left/bottom-left)
 		PitchRad:   0.44,  // ~25 deg elevation above XY plane
-		Distance:   20.0,
+		Distance:   14.0,
 		FOVDeg:     38.0,
-		OrthoHalfH: 8.0,
+		OrthoHalfH: 6.5,
 		Near:       0.05,
 		Far:        5000.0,
 		Proj:       Perspective,
@@ -214,6 +214,9 @@ func (c *State) FitBBox(b math3d.BBox3) {
 // narrow/tall viewports (aspect < 1).
 func (c *State) FitBBoxAspect(b math3d.BBox3, aspect float64) {
 	if b.IsEmpty() {
+		c.Target = math3d.Vec3{X: 0, Y: 0, Z: 0}
+		c.Distance = 14.0
+		c.OrthoHalfH = 6.5
 		return
 	}
 	if !(aspect > 0.05) || math.IsInf(aspect, 0) {

@@ -3,7 +3,49 @@ package camera
 import (
 	"math"
 	"testing"
+
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
+
+func TestDefaultIsoAndEmptyFitBBoxResetToOrigin(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DefaultIso centers on world origin", func(t *testing.T) {
+		t.Parallel()
+		cam := DefaultIso()
+		wantTarget := math3d.Vec3{X: 0, Y: 0, Z: 0}
+		if cam.Target != wantTarget {
+			t.Fatalf("DefaultIso().Target = %+v, want %+v", cam.Target, wantTarget)
+		}
+		if cam.Distance != 14.0 {
+			t.Fatalf("DefaultIso().Distance = %v, want 14.0", cam.Distance)
+		}
+		if cam.OrthoHalfH != 6.5 {
+			t.Fatalf("DefaultIso().OrthoHalfH = %v, want 6.5", cam.OrthoHalfH)
+		}
+	})
+
+	t.Run("FitBBox on empty bbox resets offset camera to origin", func(t *testing.T) {
+		t.Parallel()
+		cam := DefaultIso()
+		cam.Target = math3d.Vec3{X: 8, Y: 2, Z: 1}
+		cam.Distance = 42.0
+		cam.OrthoHalfH = 19.0
+
+		cam.FitBBox(math3d.EmptyBBox3())
+
+		wantTarget := math3d.Vec3{X: 0, Y: 0, Z: 0}
+		if cam.Target != wantTarget {
+			t.Fatalf("FitBBox(empty).Target = %+v, want %+v", cam.Target, wantTarget)
+		}
+		if cam.Distance != 14.0 {
+			t.Fatalf("FitBBox(empty).Distance = %v, want 14.0", cam.Distance)
+		}
+		if cam.OrthoHalfH != 6.5 {
+			t.Fatalf("FitBBox(empty).OrthoHalfH = %v, want 6.5", cam.OrthoHalfH)
+		}
+	})
+}
 
 func TestBasisContinuousNearPoles(t *testing.T) {
 	t.Parallel()
