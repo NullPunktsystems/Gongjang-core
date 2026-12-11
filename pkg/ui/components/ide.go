@@ -3,6 +3,7 @@ package components
 import (
 	"image"
 	"image/color"
+	"math"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -16,6 +17,65 @@ import (
 
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
+
+// layoutCenteredLabel lays out lbl with relaxed Min constraints so Gio never
+// stretches the label box to h and pins glyphs to y=0, then optically centers
+// the cap-height/baseline band vertically inside height h.
+func layoutCenteredLabel(gtx layout.Context, h int, alignX layout.Direction, lbl material.LabelStyle) layout.Dimensions {
+	if h <= 0 {
+		h = gtx.Constraints.Max.Y
+	}
+	macro := op.Record(gtx.Ops)
+	mgtx := gtx
+	mgtx.Constraints.Min = image.Point{}
+	if h > 0 && (mgtx.Constraints.Max.Y == 0 || mgtx.Constraints.Max.Y > h) {
+		mgtx.Constraints.Max.Y = h
+	}
+	dims := lbl.Layout(mgtx)
+	call := macro.Stop()
+
+	if h < dims.Size.Y {
+		h = dims.Size.Y
+	}
+	w := max(dims.Size.X, gtx.Constraints.Min.X)
+
+	var offX int
+	switch alignX {
+	case layout.Center, layout.N, layout.S:
+		if w > dims.Size.X {
+			offX = (w - dims.Size.X) / 2
+		}
+	case layout.E, layout.NE, layout.SE:
+		if w > dims.Size.X {
+			offX = w - dims.Size.X
+		}
+	}
+
+	// dims.Baseline is the distance from the bottom of dims.Size.Y up to the
+	// baseline, so ascent = dims.Size.Y - dims.Baseline is the distance from
+	// y=0 down to the baseline. Capital letters in gofont sit in roughly
+	// [0.22*ascent .. 1.0*ascent], whose optical center is ~0.61*ascent.
+	ascent := dims.Size.Y - dims.Baseline
+	var offY int
+	if ascent > 0 {
+		visualCenter := float64(ascent) * 0.61
+		offY = int(math.Round(float64(h)/2.0 - visualCenter))
+	} else {
+		offY = (h - dims.Size.Y) / 2
+	}
+	if offY < 0 {
+		offY = 0
+	}
+
+	stack := op.Offset(image.Pt(offX, offY)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	stack.Pop()
+
+	return layout.Dimensions{
+		Size:     image.Pt(w, h),
+		Baseline: max(0, h-(offY+ascent)),
+	}
+}
 
 // drawDisclosureTriangle draws a crisp filled vector disclosure triangle
 // (pointing down when expanded, right when collapsed) so zero font-glyph tofu
@@ -77,19 +137,17 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 
 		macro := op.Record(gtx.Ops)
 		innerGtx := gtx
-		innerGtx.Constraints.Min = image.Pt(0, h)
+		innerGtx.Constraints.Min = image.Point{}
 		innerGtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(11.5)
-				lbl.MaxLines = 1
-				if active {
-					lbl.Font.Weight = font.SemiBold
-				}
-				lbl.Color = fg
-				return lbl.Layout(gtx)
-			})
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(11.5)
+			lbl.MaxLines = 1
+			if active {
+				lbl.Font.Weight = font.SemiBold
+			}
+			lbl.Color = fg
+			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -139,16 +197,14 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 		hovered := clk != nil && clk.Hovered()
 		macro := op.Record(gtx.Ops)
 		innerGtx := gtx
-		innerGtx.Constraints.Min = image.Pt(0, h)
+		innerGtx.Constraints.Min = image.Point{}
 		innerGtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(11.5)
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextPrimary
-				return lbl.Layout(gtx)
-			})
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(11.5)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextPrimary
+			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -211,15 +267,12 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 				hgtx := gtx
 				hgtx.Constraints = layout.Exact(rect.Max)
 				layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min = image.Point{}
-						lbl := material.Body2(th.Mat, it.Label)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextMuted
-						return lbl.Layout(gtx)
-					})
+					lbl := material.Body2(th.Mat, it.Label)
+					lbl.TextSize = unit.Sp(12)
+					lbl.Font.Weight = font.SemiBold
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextMuted
+					return layoutCenteredLabel(gtx, hdrH, layout.W, lbl)
 				})
 				return layout.Dimensions{Size: rect.Max}
 			}
@@ -256,7 +309,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
-							return lbl.Layout(gtx)
+							return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
 						}))
 						if it.Shortcut != "" {
 							rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -265,7 +318,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 									lbl.TextSize = unit.Sp(12)
 									lbl.MaxLines = 1
 									lbl.Color = th.Pal.TextMuted
-									return lbl.Layout(gtx)
+									return layoutCenteredLabel(gtx, rowH, layout.E, lbl)
 								})
 							}))
 						}
@@ -384,21 +437,19 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 				hovered := clk != nil && clk.Hovered()
 				macro := op.Record(gtx.Ops)
 				tgtx := gtx
-				tgtx.Constraints.Min = image.Pt(0, h)
+				tgtx.Constraints.Min = image.Point{}
 				tgtx.Constraints.Max.Y = h
 				dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, txt)
-						lbl.TextSize = unit.Sp(11.5)
-						lbl.MaxLines = 1
-						if isActive {
-							lbl.Font.Weight = font.SemiBold
-							lbl.Color = th.Pal.TextPrimary
-						} else {
-							lbl.Color = th.Pal.TextSecondary
-						}
-						return lbl.Layout(gtx)
-					})
+					lbl := material.Body2(th.Mat, txt)
+					lbl.TextSize = unit.Sp(11.5)
+					lbl.MaxLines = 1
+					if isActive {
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+					} else {
+						lbl.Color = th.Pal.TextSecondary
+					}
+					return layoutCenteredLabel(gtx, h, layout.Center, lbl)
 				})
 				call := macro.Stop()
 
@@ -456,7 +507,7 @@ func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra la
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
+					return layoutCenteredLabel(gtx, h, layout.W, lbl)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if rightExtra == nil {
@@ -503,21 +554,19 @@ func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeId
 			hovered := clk != nil && clk.Hovered()
 			macro := op.Record(gtx.Ops)
 			tgtx := gtx
-			tgtx.Constraints.Min = image.Pt(0, h)
+			tgtx.Constraints.Min = image.Point{}
 			tgtx.Constraints.Max.Y = h
 			dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, txt)
-					lbl.TextSize = unit.Sp(12)
-					lbl.MaxLines = 1
-					if isActive {
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-					} else {
-						lbl.Color = th.Pal.TextSecondary
-					}
-					return lbl.Layout(gtx)
-				})
+				lbl := material.Body2(th.Mat, txt)
+				lbl.TextSize = unit.Sp(12)
+				lbl.MaxLines = 1
+				if isActive {
+					lbl.Font.Weight = font.SemiBold
+					lbl.Color = th.Pal.TextPrimary
+				} else {
+					lbl.Color = th.Pal.TextSecondary
+				}
+				return layoutCenteredLabel(gtx, h, layout.Center, lbl)
 			})
 			call := macro.Stop()
 
@@ -635,7 +684,7 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 							lbl.Font.Weight = font.SemiBold
 						}
 						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
+						return layoutCenteredLabel(gtx, h, layout.W, lbl)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if meta == "" {
@@ -651,7 +700,7 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextMuted
-							return lbl.Layout(gtx)
+							return layoutCenteredLabel(gtx, h, layout.E, lbl)
 						})
 					}),
 				)
@@ -708,7 +757,7 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
+						return layoutCenteredLabel(gtx, h, layout.W, lbl)
 					}),
 				)
 			})
@@ -750,14 +799,11 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 	lgtx := gtx
 	lgtx.Constraints = layout.Exact(image.Pt(labelW, h))
 	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(lgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = image.Point{}
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12)
-			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextSecondary
-			return lbl.Layout(gtx)
-		})
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		lbl.Color = th.Pal.TextSecondary
+		return layoutCenteredLabel(gtx, h, layout.W, lbl)
 	})
 	leftClip.Pop()
 
@@ -780,14 +826,11 @@ func PropRowText(gtx layout.Context, th *theme.Theme, label, value string, even 
 	h := gtx.Dp(unit.Dp(24))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min = image.Point{}
-				lbl := material.Body2(th.Mat, value)
-				lbl.TextSize = unit.Sp(12)
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextPrimary
-				return lbl.Layout(gtx)
-			})
+			lbl := material.Body2(th.Mat, value)
+			lbl.TextSize = unit.Sp(12)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextPrimary
+			return layoutCenteredLabel(gtx, h, layout.W, lbl)
 		})
 	})
 }
@@ -812,14 +855,12 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		bgtx := gtx
 		bgtx.Constraints = layout.Exact(rect.Max)
-		layout.Center.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, glyph)
-			lbl.TextSize = unit.Sp(11.5)
-			lbl.Font.Weight = font.Bold
-			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextPrimary
-			return lbl.Layout(gtx)
-		})
+		lbl := material.Body2(th.Mat, glyph)
+		lbl.TextSize = unit.Sp(11.5)
+		lbl.Font.Weight = font.Bold
+		lbl.MaxLines = 1
+		lbl.Color = th.Pal.TextPrimary
+		layoutCenteredLabel(bgtx, sz, layout.Center, lbl)
 		return layout.Dimensions{Size: rect.Max}
 	}
 	if clk == nil {
@@ -842,7 +883,7 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
+						return layoutCenteredLabel(gtx, h, layout.W, lbl)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -937,7 +978,7 @@ func PropRowSlider(gtx layout.Context, th *theme.Theme, label, value string, eve
 							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
-							return lbl.Layout(gtx)
+							return layoutCenteredLabel(gtx, h, layout.W, lbl)
 						})
 					}),
 				)
@@ -989,7 +1030,7 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 								lbl.TextSize = unit.Sp(12)
 								lbl.MaxLines = 1
 								lbl.Color = stateCol
-								return lbl.Layout(gtx)
+								return layoutCenteredLabel(gtx, h, layout.W, lbl)
 							})
 						}),
 					)
@@ -1075,15 +1116,12 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 	// Header row
 	drawGridRow(0, hdrH, th.Pal.BgHeader, th.Pal.BorderStrong, func(cIdx int, gtx layout.Context) {
 		layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min = image.Point{}
-				lbl := material.Body2(th.Mat, headers[cIdx])
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Weight = font.SemiBold
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextSecondary
-				return lbl.Layout(gtx)
-			})
+			lbl := material.Body2(th.Mat, headers[cIdx])
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextSecondary
+			return layoutCenteredLabel(gtx, hdrH, layout.W, lbl)
 		})
 	})
 
@@ -1100,31 +1138,28 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 				cell = r[cIdx]
 			}
 			layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Point{}
-					if cell.IsBadge {
-						lbl := material.Body2(th.Mat, cell.Text)
-						lbl.TextSize = unit.Sp(11.5)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						switch cell.Tone {
-						case ToneAccent:
-							lbl.Color = th.Pal.AccentPrimary
-						case ToneCaution:
-							lbl.Color = th.Pal.StatusCaution
-						case ToneCritical:
-							lbl.Color = th.Pal.StatusCritical
-						default:
-							lbl.Color = th.Pal.TextSecondary
-						}
-						return lbl.Layout(gtx)
-					}
+				if cell.IsBadge {
 					lbl := material.Body2(th.Mat, cell.Text)
 					lbl.TextSize = unit.Sp(11.5)
+					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				})
+					switch cell.Tone {
+					case ToneAccent:
+						lbl.Color = th.Pal.AccentPrimary
+					case ToneCaution:
+						lbl.Color = th.Pal.StatusCaution
+					case ToneCritical:
+						lbl.Color = th.Pal.StatusCritical
+					default:
+						lbl.Color = th.Pal.TextSecondary
+					}
+					return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
+				}
+				lbl := material.Body2(th.Mat, cell.Text)
+				lbl.TextSize = unit.Sp(11.5)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextPrimary
+				return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
 			})
 		})
 		curY += rowH
@@ -1153,22 +1188,19 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 
 	macro := op.Record(gtx.Ops)
 	sgtx := gtx
-	sgtx.Constraints.Min = image.Pt(0, h)
+	sgtx.Constraints.Min = image.Point{}
 	sgtx.Constraints.Max.Y = h
 	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = image.Point{}
-			lbl := material.Body2(th.Mat, text)
-			lbl.TextSize = unit.Sp(12)
-			lbl.MaxLines = 1
-			if accent.A > 0 && (accent == th.Pal.StatusCaution || accent == th.Pal.StatusCritical) {
-				lbl.Font.Weight = font.SemiBold
-				lbl.Color = accent
-			} else {
-				lbl.Color = th.Pal.TextSecondary
-			}
-			return lbl.Layout(gtx)
-		})
+		lbl := material.Body2(th.Mat, text)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		if accent.A > 0 && (accent == th.Pal.StatusCaution || accent == th.Pal.StatusCritical) {
+			lbl.Font.Weight = font.SemiBold
+			lbl.Color = accent
+		} else {
+			lbl.Color = th.Pal.TextSecondary
+		}
+		return layoutCenteredLabel(gtx, h, layout.W, lbl)
 	})
 	call := macro.Stop()
 
@@ -1228,7 +1260,7 @@ func FlyoutCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Click
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
+						return layoutCenteredLabel(gtx, h, layout.W, lbl)
 					}),
 				)
 			})
@@ -1382,24 +1414,22 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 		hovered := clk != nil && clk.Hovered()
 		macro := op.Record(gtx.Ops)
 		igtx := gtx
-		igtx.Constraints.Min = image.Pt(0, h)
+		igtx.Constraints.Min = image.Point{}
 		igtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(11.5)
-				lbl.MaxLines = 1
-				if active {
-					lbl.Font.Weight = font.SemiBold
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(11.5)
+			lbl.MaxLines = 1
+			if active {
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.TextPrimary
+			} else {
+				lbl.Color = th.Pal.TextSecondary
+				if hovered {
 					lbl.Color = th.Pal.TextPrimary
-				} else {
-					lbl.Color = th.Pal.TextSecondary
-					if hovered {
-						lbl.Color = th.Pal.TextPrimary
-					}
 				}
-				return lbl.Layout(gtx)
-			})
+			}
+			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -1443,19 +1473,17 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 		hovered := clk != nil && clk.Hovered()
 		macro := op.Record(gtx.Ops)
 		igtx := gtx
-		igtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, h)
+		igtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, 0)
 		igtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(11.5)
-				lbl.MaxLines = 1
-				if active || accentCol.A > 0 {
-					lbl.Font.Weight = font.SemiBold
-				}
-				lbl.Color = th.Pal.TextPrimary
-				return lbl.Layout(gtx)
-			})
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(11.5)
+			lbl.MaxLines = 1
+			if active || accentCol.A > 0 {
+				lbl.Font.Weight = font.SemiBold
+			}
+			lbl.Color = th.Pal.TextPrimary
+			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -1550,21 +1578,19 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 				rgtx := gtx
 				rgtx.Constraints = layout.Exact(rowRect.Max)
 				layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, it.Label)
-						lbl.TextSize = unit.Sp(12)
-						lbl.MaxLines = 1
-						switch {
-						case it.Disabled:
-							lbl.Color = th.Pal.TextMuted
-						case it.Danger:
-							lbl.Color = dangerCol
-							lbl.Font.Weight = font.Medium
-						default:
-							lbl.Color = th.Pal.TextPrimary
-						}
-						return lbl.Layout(gtx)
-					})
+					lbl := material.Body2(th.Mat, it.Label)
+					lbl.TextSize = unit.Sp(12)
+					lbl.MaxLines = 1
+					switch {
+					case it.Disabled:
+						lbl.Color = th.Pal.TextMuted
+					case it.Danger:
+						lbl.Color = dangerCol
+						lbl.Font.Weight = font.Medium
+					default:
+						lbl.Color = th.Pal.TextPrimary
+					}
+					return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
 				})
 				return layout.Dimensions{Size: rowRect.Max}
 			}

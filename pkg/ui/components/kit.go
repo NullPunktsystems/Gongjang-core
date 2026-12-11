@@ -124,15 +124,18 @@ func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget)
 // 1px hairline border and high-contrast label (zero inner stripe artifacts).
 func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.Dimensions {
 	bg, border, _, fg := IndustrialToneStyle(th, tone)
+	h := gtx.Dp(unit.Dp(18))
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	bgtx := gtx
+	bgtx.Constraints.Min = image.Point{}
+	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
 		lbl.TextSize = unit.Sp(11)
 		lbl.Font.Weight = font.SemiBold
 		lbl.MaxLines = 1
 		lbl.Color = fg
-		return lbl.Layout(gtx)
+		return layoutCenteredLabel(gtx, h, layout.Center, lbl)
 	})
 	call := macro.Stop()
 
@@ -273,7 +276,8 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 				isActive := idx == activeIdx
 				hovered := clicks[idx].Hovered()
 				innerMacro := op.Record(gtx.Ops)
-				innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(5), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				segH := gtx.Dp(unit.Dp(24))
+				innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, lblText)
 					lbl.TextSize = unit.Sp(12.5)
 					lbl.MaxLines = 1
@@ -283,7 +287,7 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 					} else {
 						lbl.Color = th.Pal.TextSecondary
 					}
-					return lbl.Layout(gtx)
+					return layoutCenteredLabel(gtx, segH, layout.Center, lbl)
 				})
 				innerCall := innerMacro.Stop()
 				thumbRect := image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y)
@@ -356,19 +360,18 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 				isActive := idx == activeIdx
 				hovered := clicks[idx].Hovered()
 				innerMacro := op.Record(gtx.Ops)
-				innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, lblText)
-						lbl.TextSize = unit.Sp(12.5)
-						lbl.MaxLines = 1
-						if isActive {
-							lbl.Font.Weight = font.SemiBold
-							lbl.Color = th.Pal.TextPrimary
-						} else {
-							lbl.Color = th.Pal.TextSecondary
-						}
-						return lbl.Layout(gtx)
-					})
+				segH := gtx.Dp(unit.Dp(26))
+				innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, lblText)
+					lbl.TextSize = unit.Sp(12.5)
+					lbl.MaxLines = 1
+					if isActive {
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+					} else {
+						lbl.Color = th.Pal.TextSecondary
+					}
+					return layoutCenteredLabel(gtx, segH, layout.Center, lbl)
 				})
 				innerCall := innerMacro.Stop()
 				w := max(innerDims.Size.X, segW)
@@ -627,15 +630,16 @@ func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 			bg = th.Pal.BgHover
 		}
 		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12.5)
-				lbl.Font.Weight = font.SemiBold
-				lbl.MaxLines = 1
-				lbl.Color = fg
-				return lbl.Layout(gtx)
-			})
+		btnH := gtx.Dp(unit.Dp(26))
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, 0)
+		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(12.5)
+			lbl.Font.Weight = font.SemiBold
+			lbl.MaxLines = 1
+			lbl.Color = fg
+			return layoutCenteredLabel(gtx, btnH, layout.Center, lbl)
 		})
 		call := macro.Stop()
 		w := max(dims.Size.X, gtx.Constraints.Min.X)
