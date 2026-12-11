@@ -44,7 +44,8 @@ type Palette struct {
 }
 
 // PrecisionDark returns the default crisp anodized-graphite industrial CAD palette
-// (matching Gongjang Labs' Precision Dark system: #131415 canvas, #1A1C1E panels, #E86F3A signal accent).
+// (matching Ingenium's Precision Dark system: #131415 canvas, #1A1C1E panels, #E86F3A signal accent,
+// high-contrast typography, and neutral machined selection surfaces with zero muddy color washes).
 func PrecisionDark() Palette {
 	return Palette{
 		BgCanvas:       hex(0x131415),
@@ -52,14 +53,14 @@ func PrecisionDark() Palette {
 		BgElevated:     hex(0x222528),
 		BgHeader:       hex(0x16181A),
 		BgHover:        hex(0x2A2E33),
-		BgSelection:    hex(0x362118),
+		BgSelection:    hex(0x25282D),
 		BgRowAlt:       hex(0x1E2023),
 		BgCategory:     hex(0x202326),
-		BorderSubtle:   hex(0x2D3136),
-		BorderStrong:   hex(0x434952),
-		TextPrimary:    hex(0xEAECEF),
-		TextSecondary:  hex(0x9BA2AB),
-		TextMuted:      hex(0x6D747E),
+		BorderSubtle:   hex(0x2F343A),
+		BorderStrong:   hex(0x4A515B),
+		TextPrimary:    hex(0xF2F4F7),
+		TextSecondary:  hex(0xBDC4CE),
+		TextMuted:      hex(0x8F97A3),
 		AccentPrimary:  hex(0xE86F3A),
 		SelectionCAD:   hex(0xF08A5D),
 		StatusNominal:  hex(0x3DA86A),
@@ -73,22 +74,23 @@ func PrecisionDark() Palette {
 }
 
 // TechnicalDaylight returns the crisp warm drafting-vellum industrial CAD palette
-// (matching Gongjang Labs' Technical Daylight system: #F2F1EC vellum, #FFFFFF surfaces, #B84316 accent).
+// (matching Ingenium's Technical Daylight system: #F2F1EC vellum, #FFFFFF surfaces, #B84316 accent,
+// high-contrast ink typography, and neutral machined selection surfaces).
 func TechnicalDaylight() Palette {
 	return Palette{
 		BgCanvas:       hex(0xF2F1EC),
 		BgPanel:        hex(0xFFFFFF),
 		BgElevated:     hex(0xE7E5DD),
 		BgHeader:       hex(0xECEAE2),
-		BgHover:        hex(0xE1DFD6),
-		BgSelection:    hex(0xF5E1D8),
-		BgRowAlt:       hex(0xF8F7F3),
+		BgHover:        hex(0xDFDDD4),
+		BgSelection:    hex(0xE5E2D9),
+		BgRowAlt:       hex(0xF7F6F1),
 		BgCategory:     hex(0xE5E3DB),
-		BorderSubtle:   hex(0xCFCBC2),
-		BorderStrong:   hex(0x9C978D),
-		TextPrimary:    hex(0x16181A),
-		TextSecondary:  hex(0x52575E),
-		TextMuted:      hex(0x787D85),
+		BorderSubtle:   hex(0xC9C5BC),
+		BorderStrong:   hex(0x948F85),
+		TextPrimary:    hex(0x111315),
+		TextSecondary:  hex(0x3B4048),
+		TextMuted:      hex(0x5E646E),
 		AccentPrimary:  hex(0xB84316),
 		SelectionCAD:   hex(0xD95D2B),
 		StatusNominal:  hex(0x15803D),

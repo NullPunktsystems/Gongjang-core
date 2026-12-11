@@ -1400,7 +1400,7 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 			if accentCol.A > 0 {
 				ac = accentCol
 			}
-			paint.FillShape(gtx.Ops, withAlpha(ac, 54), rr.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
 			paint.FillShape(gtx.Ops, ac, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
@@ -1460,7 +1460,7 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 			if accentCol.A > 0 {
 				ac = accentCol
 			}
-			bg = withAlpha(ac, 48)
+			bg = th.Pal.BgSelection
 			border = ac
 			barCol = ac
 		} else if accentCol.A > 0 {
