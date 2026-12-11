@@ -532,9 +532,16 @@ func (e *Ensemble) Fit(xs, ys [][]float64, epochs int) (TrainMetrics, error) {
 
 // Predict returns the ensemble mean mu(x) and epistemic std sigma(x) in original physical units.
 func (e *Ensemble) Predict(x []float64) (mean []float64, std []float64) {
+	if e == nil || len(e.Models) == 0 || e.Cfg.InputDim <= 0 || e.Cfg.OutputDim <= 0 {
+		return nil, nil
+	}
 	xn := make([]float64, e.Cfg.InputDim)
 	for d := 0; d < e.Cfg.InputDim && d < len(x); d++ {
-		xn[d] = (x[d] - e.InMean[d]) / e.InStd[d]
+		s := e.InStd[d]
+		if s < 1e-8 {
+			s = 1.0
+		}
+		xn[d] = (x[d] - e.InMean[d]) / s
 	}
 
 	mCount := len(e.Models)
@@ -740,7 +747,10 @@ func LoadJSON(data []byte) (*Ensemble, error) {
 	if len(e.Models) == 0 {
 		return nil, errors.New("neural: checkpoint contains no ensemble models")
 	}
-	for _, m := range e.Models {
+	for i, m := range e.Models {
+		if m == nil || len(m.Layers) == 0 {
+			return nil, fmt.Errorf("neural: checkpoint model %d is empty", i)
+		}
 		for li := range m.Layers {
 			m.Layers[li].ensureAdamState()
 		}

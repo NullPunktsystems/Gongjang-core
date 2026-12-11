@@ -120,6 +120,9 @@ func (s *SecretBuf) WithBytes(fn func(secret []byte) error) error {
 	if s == nil {
 		return ErrEmptyPassword
 	}
+	if fn == nil {
+		return errors.New("storage: nil callback")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.destroyed || len(s.mem) == 0 {

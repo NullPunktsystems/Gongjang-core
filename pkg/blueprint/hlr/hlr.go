@@ -92,7 +92,8 @@ func ProjectWithHLR(scene Scene3D, cam Camera, subSamples int) []ProjectedSegmen
 			mid := e.A.Lerp(e.B, 0.5*(t0+t1))
 			q0, _ := cam.Project(p0)
 			q1, _ := cam.Project(p1)
-			if q0.Dist(q1) < 1e-9 {
+			d := q0.Dist(q1)
+			if !(d >= 1e-9) || math.IsInf(d, 0) {
 				continue
 			}
 			hidden := isOccluded(mid, cam.N, scene.Tris)

@@ -28,7 +28,7 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 	layers := standards.CanonicalLayers()
 	for _, st := range layers {
 		r, g, b := parseHexRGB(st.PrintHex)
-		fmt.Fprintf(&content, "%.4f %.4f %.4f RG %.4f w ", r, g, b, st.WidthMM*mmToPt)
+		fmt.Fprintf(&content, "%.4f %.4f %.4f RG %.4f %.4f %.4f rg %.4f w ", r, g, b, r, g, b, st.WidthMM*mmToPt)
 		if len(st.DashMM) > 0 {
 			content.WriteByte('[')
 			for i, d := range st.DashMM {
@@ -57,20 +57,24 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 			for _, p := range pl.Points[1:] {
 				fmt.Fprintf(&content, "%.3f %.3f l\n", p.X*mmToPt, p.Y*mmToPt)
 			}
-			if pl.Closed {
+			if pl.Filled {
+				content.WriteString("f\n")
+			} else if pl.Closed {
 				content.WriteString("s\n")
 			} else {
 				content.WriteString("S\n")
 			}
 		}
 		for _, c := range doc.Circles {
-			if c.Layer != st.ID {
+			if c.Layer != st.ID || !(c.Radius > 0) || math.IsInf(c.Radius, 0) {
 				continue
 			}
 			writePDFCircle(&content, c.Center.X*mmToPt, c.Center.Y*mmToPt, c.Radius*mmToPt)
 		}
 		for _, a := range doc.Arcs {
-			if a.Layer != st.ID {
+			if a.Layer != st.ID || !(a.Radius > 0) || math.IsInf(a.Radius, 0) ||
+				math.IsNaN(a.StartRad) || math.IsInf(a.StartRad, 0) ||
+				math.IsNaN(a.EndRad) || math.IsInf(a.EndRad, 0) {
 				continue
 			}
 			writePDFArc(&content, a.Center.X*mmToPt, a.Center.Y*mmToPt, a.Radius*mmToPt, a.StartRad, a.EndRad)

@@ -194,3 +194,47 @@ func TestProjectMeshHLR_SpatialGridPerformance(t *testing.T) {
 	}
 	t.Logf("ProjectMeshHLR: %d tris -> %d segments in %v", len(tris), len(segs), elapsed)
 }
+
+func TestHLR_NaNAndInfGeometryFilteredSafely(t *testing.T) {
+	t.Parallel()
+
+	nan := math.NaN()
+	inf := math.Inf(1)
+	tris := append(makeBoxTris(0, 0, 0, 1.0, 1.0, 1.0),
+		hlr.Tri3D{
+			A: math3d.Vec3{X: -1, Y: nan, Z: 0},
+			B: math3d.Vec3{X: 1, Y: 0, Z: 1},
+			C: math3d.Vec3{X: 0, Y: 1, Z: 0},
+		},
+		hlr.Tri3D{
+			A: math3d.Vec3{X: -1, Y: 0, Z: inf},
+			B: math3d.Vec3{X: 1, Y: 0, Z: 1},
+			C: math3d.Vec3{X: 0, Y: 1, Z: 0},
+		},
+	)
+	segs := hlr.ProjectMeshHLR(tris, hlr.StandardCamera(hlr.ViewIso), hlr.MeshHLROptions{PaperScale: 100.0})
+	for _, s := range segs {
+		if math.IsNaN(s.A.X) || math.IsNaN(s.A.Y) || math.IsNaN(s.B.X) || math.IsNaN(s.B.Y) {
+			t.Fatalf("ProjectMeshHLR emitted NaN segment: %+v", s)
+		}
+	}
+
+	loops := hlr.SliceMeshPlaneX(tris, 0.0)
+	if len(loops) == 0 {
+		t.Fatal("expected valid box loop even with NaN/Inf triangles present")
+	}
+	for _, lp := range loops {
+		for _, p := range lp {
+			if math.IsNaN(p.X) || math.IsNaN(p.Y) || math.IsInf(p.X, 0) || math.IsInf(p.Y, 0) {
+				t.Fatalf("SliceMeshPlaneX emitted non-finite point: %+v", p)
+			}
+		}
+	}
+
+	sc := hlr.Scene3D{
+		Edges: []hlr.Edge3D{{A: math3d.Vec3{X: nan}, B: math3d.Vec3{X: 1}}},
+	}
+	if out := hlr.ProjectWithHLR(sc, hlr.StandardCamera(hlr.ViewSide), 4); len(out) != 0 {
+		t.Fatalf("expected NaN edge to be skipped in ProjectWithHLR, got %d segments", len(out))
+	}
+}

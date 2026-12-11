@@ -69,3 +69,39 @@ func TestResNetEnsembleCheckpointGZParityAndPretrainedLoader(t *testing.T) {
 	t.Logf("Pre-Norm ResNet-MLP 5-member inference: %v / candidate (under -race)", time.Since(t0)/nBench)
 }
 
+func TestResNetAndEnsembleValidationGuards(t *testing.T) {
+	t.Parallel()
+
+	ens := NewResNetEnsemble(ResNetConfig{
+		InputNames:   []string{"x0", "x1"},
+		OutputNames:  []string{"y0"},
+		HiddenDim:    8,
+		NumBlocks:    1,
+		EnsembleSize: 2,
+	})
+	// FineTune with mismatched sample dimensions must return an error, not panic.
+	if _, _, _, err := ens.FineTune([][]float64{{1.0}}, [][]float64{{2.0}}, 2, 0.01); err == nil {
+		t.Fatal("expected error on input dimension mismatch in FineTune")
+	}
+	if _, _, _, err := ens.FineTune([][]float64{{1.0, 2.0}}, [][]float64{{}}, 2, 0.01); err == nil {
+		t.Fatal("expected error on output dimension mismatch in FineTune")
+	}
+
+	// Malformed checkpoint with truncated weights must be rejected on load.
+	badJSON := []byte(`{"input_names":["x0"],"output_names":["y0"],"hidden_dim":4,"x_mean":[0],"x_std":[1],"y_mean":[0],"y_std":[1],"members":[{"input_proj":{"in_dim":1,"out_dim":4,"w":[1],"b":[0,0,0,0]},"head":{"in_dim":4,"out_dim":2,"w":[1],"b":[0,0]}}]}`)
+	if _, err := LoadResNetCheckpoint(badJSON); err == nil {
+		t.Fatal("expected LoadResNetCheckpoint to reject truncated weights")
+	}
+
+	// Empty / nil ensembles must not panic on Predict.
+	var emptyResNet ResNetEnsemble
+	if pred := emptyResNet.Predict([]float64{1, 2}); len(pred.Mean) != 0 {
+		t.Fatalf("expected empty prediction on uninitialized ResNetEnsemble, got %+v", pred)
+	}
+
+	// LoadJSON with null model entry must return error, not panic.
+	if _, err := LoadJSON([]byte(`{"models":[null]}`)); err == nil {
+		t.Fatal("expected LoadJSON to reject null model entry")
+	}
+}
+

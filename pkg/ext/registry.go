@@ -145,6 +145,9 @@ func (r *Registry) RegisterMenu(m MenuExtension) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.menus == nil {
+		r.menus = make(map[string]MenuExtension)
+	}
 	if _, dup := r.menus[m.ID()]; dup {
 		return fmt.Errorf("%w: menu %q", ErrDuplicateExtension, m.ID())
 	}
@@ -159,6 +162,9 @@ func (r *Registry) RegisterRenderer(ren RendererExtension) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.renderers == nil {
+		r.renderers = make(map[string]RendererExtension)
+	}
 	if _, dup := r.renderers[ren.ID()]; dup {
 		return fmt.Errorf("%w: renderer %q", ErrDuplicateExtension, ren.ID())
 	}
@@ -173,6 +179,9 @@ func (r *Registry) RegisterPhysicsSolver(s PhysicsSolver) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.solvers == nil {
+		r.solvers = make(map[string]PhysicsSolver)
+	}
 	if _, dup := r.solvers[s.ID()]; dup {
 		return fmt.Errorf("%w: solver %q", ErrDuplicateExtension, s.ID())
 	}
@@ -187,6 +196,9 @@ func (r *Registry) RegisterExporter(e Exporter) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.exporters == nil {
+		r.exporters = make(map[string]Exporter)
+	}
 	if _, dup := r.exporters[e.ID()]; dup {
 		return fmt.Errorf("%w: exporter %q", ErrDuplicateExtension, e.ID())
 	}
@@ -201,6 +213,9 @@ func (r *Registry) RegisterUIPanel(p GongjangPanel) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.panels == nil {
+		r.panels = make(map[string]GongjangPanel)
+	}
 	if _, dup := r.panels[p.ID()]; dup {
 		return fmt.Errorf("%w: panel %q", ErrDuplicateExtension, p.ID())
 	}

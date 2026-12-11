@@ -67,6 +67,11 @@ func TestSecretBufLifecycleAndMprotect(t *testing.T) {
 		t.Fatal("expected SecretBuf re-locked to PROT_NONE after WithBytes")
 	}
 
+	// Nil callback must return an error cleanly instead of panicking.
+	if err := sb.WithBytes(nil); err == nil {
+		t.Fatal("expected WithBytes(nil) to return error")
+	}
+
 	// Explicit UnlockRead / LockNoAccess transitions.
 	if err := sb.UnlockRead(); err != nil {
 		t.Fatalf("UnlockRead: %v", err)

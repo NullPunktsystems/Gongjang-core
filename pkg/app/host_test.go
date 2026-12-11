@@ -9,6 +9,7 @@ import (
 	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
 	"github.com/cinderflaer/gongjang-core/pkg/ext"
 	"github.com/cinderflaer/gongjang-core/pkg/livery"
+	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
 	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
 	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
 )
@@ -118,6 +119,15 @@ func TestIndustryPluginHostAndHeadlessRender(t *testing.T) {
 	if img.Bounds().Dx() != 640 || img.Bounds().Dy() != 360 {
 		t.Fatalf("unexpected frame size: %v", img.Bounds())
 	}
+	nonZeroAlpha := 0
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] != 0 {
+			nonZeroAlpha++
+		}
+	}
+	if nonZeroAlpha == 0 {
+		t.Fatalf("RenderHeadlessFrame produced a completely blank image")
+	}
 
 	sheets := pl.BlueprintSheets()
 	if len(sheets) != 1 {
@@ -142,5 +152,40 @@ func TestNewHostRejectsIncompatibleAPIVersion(t *testing.T) {
 	}
 	if !errors.Is(err, ext.ErrIncompatibleAPIVersion) {
 		t.Fatalf("expected ErrIncompatibleAPIVersion, got %v", err)
+	}
+}
+
+type nilCameraPlugin struct {
+	stubPlugin
+}
+
+func (p *nilCameraPlugin) Camera() *camera.State { return nil }
+func (p *nilCameraPlugin) Tabs() []gjapp.TabSpec { return nil }
+
+func TestHostSafetyNilCameraCloseIdempotentAndBounds(t *testing.T) {
+	pl := &nilCameraPlugin{
+		stubPlugin: stubPlugin{
+			apiVersion: ext.APIVersion,
+			mesh:       scene.BuildSampleIndustrialAssembly(0.5, 0.3, 0.12),
+			liv:        livery.DefaultLivery(),
+		},
+	}
+	host, err := gjapp.NewHost(pl, gjapp.LaunchOptions{})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	// Close must be idempotent and nil-safe.
+	host.Close()
+	host.Close()
+	var nilHost *gjapp.Host
+	nilHost.Close()
+
+	// RenderHeadlessFrame must handle nil Camera() without panicking.
+	img, err := gjapp.RenderHeadlessFrame(pl, 64, 64, true)
+	if err != nil {
+		t.Fatalf("RenderHeadlessFrame with nil camera: %v", err)
+	}
+	if img.Bounds().Dx() != 64 || img.Bounds().Dy() != 64 {
+		t.Fatalf("unexpected frame bounds: %v", img.Bounds())
 	}
 }

@@ -85,11 +85,19 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 	}
 
 	for _, c := range doc.Circles {
+		if !(c.Radius > 0) || math.IsInf(c.Radius, 0) {
+			continue
+		}
 		fmt.Fprintf(&b, "0\nCIRCLE\n8\n%s\n10\n%.6f\n20\n%.6f\n30\n0.0\n40\n%.6f\n",
 			string(c.Layer), c.Center.X, c.Center.Y, c.Radius)
 	}
 
 	for _, a := range doc.Arcs {
+		if !(a.Radius > 0) || math.IsInf(a.Radius, 0) ||
+			math.IsNaN(a.StartRad) || math.IsInf(a.StartRad, 0) ||
+			math.IsNaN(a.EndRad) || math.IsInf(a.EndRad, 0) {
+			continue
+		}
 		fmt.Fprintf(&b, "0\nARC\n8\n%s\n10\n%.6f\n20\n%.6f\n30\n0.0\n40\n%.6f\n50\n%.6f\n51\n%.6f\n",
 			string(a.Layer), a.Center.X, a.Center.Y, a.Radius, a.StartRad*180/math.Pi, a.EndRad*180/math.Pi)
 	}

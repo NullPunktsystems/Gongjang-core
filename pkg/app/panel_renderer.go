@@ -73,16 +73,15 @@ func (b *gioPanelBuilder) Metric(label, value string, nominal bool) {
 func (b *gioPanelBuilder) Slider(id, label string, value, minVal, maxVal float64, unitLabel string, onChange func(float64)) {
 	fl, ok := b.sliders[id]
 	if !ok {
-		fl = &widget.Float{Value: float32(value)}
+		fl = &widget.Float{}
 		b.sliders[id] = fl
-	} else if !fl.Dragging() {
-		fl.Value = float32(value)
 	}
+	components.SetSliderNorm(fl, value, minVal, maxVal)
 	valTxt := fmt.Sprintf("%.2f %s", value, unitLabel)
 	b.children = append(b.children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		d, changed := components.SliderRow(gtx, b.th, label, valTxt, fl, float32(minVal), float32(maxVal))
 		if changed && onChange != nil {
-			onChange(float64(fl.Value))
+			onChange(components.SliderValue(fl, minVal, maxVal))
 		}
 		return d
 	}))

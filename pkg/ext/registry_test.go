@@ -3,6 +3,8 @@ package ext_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/cinderflaer/gongjang-core/pkg/ext"
@@ -86,5 +88,33 @@ func TestExtensionPointRegistry(t *testing.T) {
 	res, err := reg.PhysicsSolvers()[0].Solve(context.Background(), nil)
 	if err != nil || !res.Converged || res.Metrics["fos"] != 2.1 {
 		t.Fatalf("unexpected solve result: %+v err=%v", res, err)
+	}
+}
+
+func TestRegistryZeroValueAndConcurrentAccess(t *testing.T) {
+	t.Parallel()
+	var reg ext.Registry
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id := fmt.Sprintf("ext-%02d", idx)
+			_ = reg.RegisterMenu(dummyMenu{id})
+			_ = reg.RegisterRenderer(dummyRenderer{id})
+			_ = reg.RegisterPhysicsSolver(dummySolver{id})
+			_ = reg.RegisterExporter(dummyExporter{id})
+			_ = reg.RegisterUIPanel(dummyPanel{id})
+			_ = reg.Menus()
+			_ = reg.Renderers()
+			_ = reg.PhysicsSolvers()
+			_ = reg.Exporters()
+			_ = reg.PanelsForZone(ext.ZoneInspector)
+		}()
+	}
+	wg.Wait()
+	if len(reg.Menus()) != 16 || len(reg.PanelsForZone(ext.ZoneInspector)) != 16 {
+		t.Fatalf("expected 16 registered items, got menus=%d panels=%d", len(reg.Menus()), len(reg.PanelsForZone(ext.ZoneInspector)))
 	}
 }

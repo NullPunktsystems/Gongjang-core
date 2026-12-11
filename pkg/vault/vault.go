@@ -176,7 +176,7 @@ func OpenBytes(blob []byte, password string) ([]byte, error) {
 		return nil, ErrAuthFailed
 	}
 	ptLen := binary.BigEndian.Uint32(padded[0:4])
-	if int(ptLen) > len(padded)-4 {
+	if uint64(ptLen) > uint64(len(padded)-4) {
 		return nil, ErrAuthFailed
 	}
 	out := make([]byte, ptLen)
@@ -197,7 +197,11 @@ func SealFile(path string, plaintext []byte, password string) error {
 	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // OpenFile reads and decrypts a vault file created by SealFile.

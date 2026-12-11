@@ -279,21 +279,52 @@ func LoadResNetCheckpoint(data []byte) (*ResNetEnsemble, error) {
 	if len(ckpt.YMean) != len(ckpt.OutputNames) || len(ckpt.YStd) != len(ckpt.OutputNames) {
 		return nil, errors.New("neural: checkpoint y_mean/y_std length mismatch")
 	}
+	if ckpt.HiddenDim <= 0 {
+		return nil, fmt.Errorf("neural: invalid hidden_dim %d", ckpt.HiddenDim)
+	}
 	if ckpt.LayerNormEps <= 0 {
 		ckpt.LayerNormEps = 1e-5
 	}
+	inDim := len(ckpt.InputNames)
 	outDim := len(ckpt.OutputNames)
+	hDim := ckpt.HiddenDim
+	checkDense := func(label string, d DenseParams, wantIn, wantOut int) error {
+		if d.InDim != wantIn || d.OutDim != wantOut {
+			return fmt.Errorf("neural: %s dims (%d,%d) want (%d,%d)", label, d.InDim, d.OutDim, wantIn, wantOut)
+		}
+		if len(d.W) < wantOut*wantIn || len(d.B) < wantOut {
+			return fmt.Errorf("neural: %s weights/bias truncated", label)
+		}
+		return nil
+	}
 	for mi := range ckpt.Members {
 		mem := &ckpt.Members[mi]
-		if mem.Head.OutDim != 2*outDim {
-			return nil, fmt.Errorf("neural: member %d head out_dim=%d want %d (2*outputs)", mi, mem.Head.OutDim, 2*outDim)
+		if err := checkDense(fmt.Sprintf("member %d input_proj", mi), mem.InputProj, inDim, hDim); err != nil {
+			return nil, err
+		}
+		for bi := range mem.Blocks {
+			blk := &mem.Blocks[bi]
+			if len(blk.LN.Gamma) != hDim || len(blk.LN.Beta) != hDim {
+				return nil, fmt.Errorf("neural: member %d block %d ln length mismatch", mi, bi)
+			}
+			if err := checkDense(fmt.Sprintf("member %d block %d fc1", mi, bi), blk.FC1, hDim, hDim); err != nil {
+				return nil, err
+			}
+			if err := checkDense(fmt.Sprintf("member %d block %d fc2", mi, bi), blk.FC2, hDim, hDim); err != nil {
+				return nil, err
+			}
+		}
+		if err := checkDense(fmt.Sprintf("member %d head", mi), mem.Head, hDim, 2*outDim); err != nil {
+			return nil, err
 		}
 		if len(mem.FinalLN.Gamma) == 0 {
-			mem.FinalLN.Gamma = make([]float64, ckpt.HiddenDim)
-			mem.FinalLN.Beta = make([]float64, ckpt.HiddenDim)
+			mem.FinalLN.Gamma = make([]float64, hDim)
+			mem.FinalLN.Beta = make([]float64, hDim)
 			for i := range mem.FinalLN.Gamma {
 				mem.FinalLN.Gamma[i] = 1.0
 			}
+		} else if len(mem.FinalLN.Gamma) != hDim || len(mem.FinalLN.Beta) != hDim {
+			return nil, fmt.Errorf("neural: member %d final_ln length mismatch", mi)
 		}
 	}
 	ens := &ResNetEnsemble{Checkpoint: ckpt}
@@ -322,13 +353,17 @@ func LoadResNetCheckpointGZ(gzData []byte) (*ResNetEnsemble, error) {
 			capHint = isize
 		}
 	}
-	if capHint > 64<<20 {
-		capHint = 64 << 20
+	const maxDecompressedBytes = 64 << 20
+	if capHint > maxDecompressedBytes {
+		capHint = maxDecompressedBytes
 	}
 	var buf bytes.Buffer
 	buf.Grow(capHint)
-	if _, err := io.Copy(&buf, zr); err != nil {
+	if _, err := io.Copy(&buf, io.LimitReader(zr, maxDecompressedBytes+1)); err != nil {
 		return nil, fmt.Errorf("neural: gzip read: %w", err)
+	}
+	if buf.Len() > maxDecompressedBytes {
+		return nil, fmt.Errorf("neural: gzip checkpoint exceeds %d bytes", maxDecompressedBytes)
 	}
 	return LoadResNetCheckpoint(buf.Bytes())
 }
@@ -729,6 +764,9 @@ func (m *ResNetMember) forwardFeatures(xNorm []float64, eps float64, act string,
 //   var_total = mean(exp(logvar_k) + mu_k^2) - mu_ens^2
 // and denormalizes back to physical SI/dBsm units via YMean, YStd.
 func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
+	if e == nil || len(e.Checkpoint.Members) == 0 || len(e.Checkpoint.InputNames) == 0 || len(e.Checkpoint.OutputNames) == 0 || e.Checkpoint.HiddenDim <= 0 {
+		return ResNetPrediction{}
+	}
 	ck := &e.Checkpoint
 	inDim := len(ck.InputNames)
 	outDim := len(ck.OutputNames)
@@ -877,6 +915,9 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 //   - gradX: [InDim] scalar objective gradient dL/dx = J^T * dLossDOut when
 //     len(dLossDOut) == OutDim (nil if dLossDOut is empty).
 func (e *ResNetEnsemble) ForwardWithGrad(x []float64, dLossDOut []float64) (pred ResNetPrediction, jacobian [][]float64, gradX []float64) {
+	if e == nil || len(e.Checkpoint.Members) == 0 || len(e.Checkpoint.InputNames) == 0 || len(e.Checkpoint.OutputNames) == 0 || e.Checkpoint.HiddenDim <= 0 {
+		return ResNetPrediction{}, nil, nil
+	}
 	ck := &e.Checkpoint
 	inDim := len(ck.InputNames)
 	outDim := len(ck.OutputNames)
@@ -990,6 +1031,9 @@ func (e *ResNetEnsemble) ForwardWithGrad(x []float64, dLossDOut []float64) (pred
 // ScalarGrad computes the ensemble prediction and exact scalar objective gradient
 // dL/dx = sum_d dLossDOut[d] * d(Mean[d])/dx in a single backward pass per member.
 func (e *ResNetEnsemble) ScalarGrad(x []float64, dLossDOut []float64) (pred ResNetPrediction, gradX []float64) {
+	if e == nil || len(e.Checkpoint.Members) == 0 || len(e.Checkpoint.InputNames) == 0 || len(e.Checkpoint.OutputNames) == 0 || e.Checkpoint.HiddenDim <= 0 {
+		return ResNetPrediction{}, nil
+	}
 	ck := &e.Checkpoint
 	inDim := len(ck.InputNames)
 	outDim := len(ck.OutputNames)
@@ -1081,9 +1125,24 @@ func (e *ResNetEnsemble) ScalarGrad(x []float64, dLossDOut []float64) (pred ResN
 // FineTune performs fast online Adam adaptation of the heteroscedastic output heads
 // (Gaussian NLL loss) on newly collected exact physics evaluations.
 func (e *ResNetEnsemble) FineTune(xs, ys [][]float64, epochs int, lr float64) (valR2, valMAE, cov95 float64, err error) {
+	if e == nil || len(e.Checkpoint.Members) == 0 {
+		return 0, 0, 0, errors.New("neural: uninitialized ResNetEnsemble")
+	}
 	n := len(xs)
 	if n == 0 || len(ys) != n {
 		return 0, 0, 0, errors.New("neural: empty or mismatched fine-tune dataset")
+	}
+	ck := &e.Checkpoint
+	inDim := len(ck.InputNames)
+	outDim := len(ck.OutputNames)
+	hDim := ck.HiddenDim
+	if inDim <= 0 || outDim <= 0 || hDim <= 0 {
+		return 0, 0, 0, errors.New("neural: invalid checkpoint dimensions")
+	}
+	for i := 0; i < n; i++ {
+		if len(xs[i]) != inDim || len(ys[i]) != outDim {
+			return 0, 0, 0, fmt.Errorf("neural: sample %d dimension mismatch (got %d/%d, want %d/%d)", i, len(xs[i]), len(ys[i]), inDim, outDim)
+		}
 	}
 	if epochs < 1 {
 		epochs = 25
@@ -1094,11 +1153,6 @@ func (e *ResNetEnsemble) FineTune(xs, ys [][]float64, epochs int, lr float64) (v
 	if len(e.headMW) != len(e.Checkpoint.Members) {
 		e.initAdamState()
 	}
-
-	ck := &e.Checkpoint
-	inDim := len(ck.InputNames)
-	outDim := len(ck.OutputNames)
-	hDim := ck.HiddenDim
 
 	if ck.NumSamples == 0 {
 		ck.XMean = make([]float64, inDim)
@@ -1149,11 +1203,19 @@ func (e *ResNetEnsemble) FineTune(xs, ys [][]float64, epochs int, lr float64) (v
 	for i := 0; i < n; i++ {
 		xn := make([]float64, inDim)
 		for d := 0; d < inDim; d++ {
-			xn[d] = (xs[i][d] - ck.XMean[d]) / ck.XStd[d]
+			std := ck.XStd[d]
+			if std < 1e-8 {
+				std = 1.0
+			}
+			xn[d] = (xs[i][d] - ck.XMean[d]) / std
 		}
 		yn := make([]float64, outDim)
 		for d := 0; d < outDim; d++ {
-			yn[d] = (ys[i][d] - ck.YMean[d]) / ck.YStd[d]
+			std := ck.YStd[d]
+			if std < 1e-8 {
+				std = 1.0
+			}
+			yn[d] = (ys[i][d] - ck.YMean[d]) / std
 		}
 		xNorm[i] = xn
 		yNorm[i] = yn

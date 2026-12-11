@@ -282,6 +282,12 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	}
 
 	w, h := opts.Width, opts.Height
+	if w < 1 && dst != nil {
+		w = dst.Bounds().Dx()
+	}
+	if h < 1 && dst != nil {
+		h = dst.Bounds().Dy()
+	}
 	if w < 1 {
 		w = 1
 	}
@@ -368,7 +374,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 
 	// Pitch-responsive aesthetic horizon position in normalized screen Y [0..1]
 	horizonY := float32(0.42 - 0.32*math.Sin(opts.Camera.PitchRad))
-	if horizonY < 0.16 {
+	if math.IsNaN(float64(horizonY)) || horizonY < 0.16 {
 		horizonY = 0.16
 	} else if horizonY > 0.78 {
 		horizonY = 0.78
