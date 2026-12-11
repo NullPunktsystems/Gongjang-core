@@ -1454,7 +1454,6 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 		rr := clip.UniformRRect(rect, r)
 		bg := th.Pal.BgElevated
 		border := th.Pal.BorderSubtle
-		var barCol color.NRGBA
 		if active {
 			ac := th.Pal.AccentPrimary
 			if accentCol.A > 0 {
@@ -1462,23 +1461,17 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 			}
 			bg = th.Pal.BgSelection
 			border = ac
-			barCol = ac
 		} else if accentCol.A > 0 {
 			bg = th.Pal.BgElevated
 			if hovered {
 				bg = th.Pal.BgHover
 			}
 			border = accentCol
-			barCol = accentCol
 		} else if hovered {
 			bg = th.Pal.BgHover
 			border = th.Pal.BorderStrong
 		}
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		if barCol.A > 0 && h > 2 {
-			barW := max(2, gtx.Dp(unit.Dp(2)))
-			paint.FillShape(gtx.Ops, barCol, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(1+barW, h-1)}.Op())
-		}
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}

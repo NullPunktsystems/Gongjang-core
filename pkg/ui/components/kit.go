@@ -62,9 +62,9 @@ func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg col
 		bg = th.Pal.BgElevated
 		switch tone {
 		case ToneAccent:
-			return bg, color.NRGBA{R: 0x9E, G: 0x4B, B: 0x27, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0xF7, G: 0xB3, B: 0x94, A: 0xFF}
+			return bg, th.Pal.AccentPrimary, th.Pal.AccentPrimary, th.Pal.TextPrimary
 		case ToneNominal:
-			return bg, color.NRGBA{R: 0x3A, G: 0x6E, B: 0x4E, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0x9F, G: 0xE3, B: 0xB8, A: 0xFF}
+			return bg, color.NRGBA{R: 0x3A, G: 0x6E, B: 0x4E, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0xB8, G: 0xE6, B: 0xC8, A: 0xFF}
 		case ToneCaution:
 			return bg, color.NRGBA{R: 0x7D, G: 0x63, B: 0x2A, A: 0xFF}, th.Pal.StatusCaution, color.NRGBA{R: 0xF2, G: 0xD2, B: 0x8B, A: 0xFF}
 		case ToneCritical:
@@ -78,7 +78,7 @@ func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg col
 	bg = th.Pal.BgElevated
 	switch tone {
 	case ToneAccent:
-		return th.Pal.BgSelection, color.NRGBA{R: 0xB8, G: 0x43, B: 0x16, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0x7A, G: 0x2A, B: 0x0C, A: 0xFF}
+		return th.Pal.BgPanel, th.Pal.AccentPrimary, th.Pal.AccentPrimary, th.Pal.TextPrimary
 	case ToneNominal:
 		return bg, color.NRGBA{R: 0x2F, G: 0x85, B: 0x50, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0x14, G: 0x53, B: 0x2D, A: 0xFF}
 	case ToneCaution:
@@ -126,20 +126,15 @@ func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget)
 	return layout.Dimensions{Size: rect.Max}
 }
 
-// Badge renders a crisp industrial CAD status tag (2dp bevel, muted slate surface,
-// 1px semantic hairline border, and 2px left accent bar for non-neutral tones).
+// Badge renders a crisp flat 0dp-radius industrial CAD status tag with a clean
+// 1px hairline border and high-contrast label (zero inner stripe artifacts).
 func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.Dimensions {
-	bg, border, accent, fg := IndustrialToneStyle(th, tone)
-	r := gtx.Dp(unit.Dp(2))
-	leftPad := unit.Dp(6)
-	if accent.A > 0 {
-		leftPad = unit.Dp(8)
-	}
+	bg, border, _, fg := IndustrialToneStyle(th, tone)
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: leftPad, Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
-		lbl.TextSize = unit.Sp(12)
+		lbl.TextSize = unit.Sp(11)
 		lbl.Font.Weight = font.SemiBold
 		lbl.MaxLines = 1
 		lbl.Color = fg
@@ -148,13 +143,8 @@ func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.D
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-	rr := clip.UniformRRect(rect, r)
-	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	if accent.A > 0 && rect.Dy() > 2 {
-		barW := max(2, gtx.Dp(unit.Dp(2)))
-		paint.FillShape(gtx.Ops, accent, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(1+barW, rect.Max.Y-1)}.Op())
-	}
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return dims
 }
@@ -214,12 +204,9 @@ func KPIGrid(gtx layout.Context, th *theme.Theme, cols int, metrics []KPI) layou
 }
 
 func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
-	bg := color.NRGBA{R: 0x1D, G: 0x21, B: 0x27, A: 0xFF}
+	bg := th.Pal.BgPanel
 	border := th.Pal.BorderSubtle
-	if !th.Dark {
-		bg = th.Pal.BgPanel
-	}
-	r := gtx.Dp(unit.Dp(2))
+	r := 0
 
 	macro := op.Record(gtx.Ops)
 	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
