@@ -513,12 +513,8 @@ HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
                     }
                 }
             } else if (isPrimary && metalFactor > 0.25) {
-                // Machined hardware parts (nozzles, struts, fan blades): fine directional brushed metal grain
-                vec2 hwUV = vec2(hit.pos.x * 16.0, (hit.pos.y + hit.pos.z) * 60.0);
-                float hwFade = 1.0 - smoothstep(0.20, 0.70, pxWorld * 60.0);
-                float brush = (valueNoise3D(vec3(hwUV, 1.3)) - 0.5) * hwFade * metalFactor;
-                hit.albedo *= (1.0 + brush * 0.09);
-                hit.roughness = clamp(hit.roughness + brush * 0.07, 0.08, 0.96);
+                // Machined hardware parts (nozzles, struts, speedbrake): crisp smooth satin metal
+                hit.roughness = clamp(hit.roughness, 0.14, 0.65);
             }
         }
     }
@@ -1105,9 +1101,11 @@ void runATrousDenoise(ivec2 pix, int passIdx) {
     const float kWeights[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
 
     vec3 filtered = centerCol;
-    if (centerTag > 0.5 && centerTag < 3.5 && u.sampleCount < 256) {
-        bool isGlass = (centerTag > 2.5);
-        bool isFloor = (centerTag > 1.5 && centerTag < 2.5);
+    // Denoise opaque skin (tag 1) and studio floor (tag 2) ONLY; never blur
+    // crystal-clear canopy glass / cockpit interior (tag 3) or sharp decals (tag 4)!
+    if (centerTag > 0.5 && centerTag < 2.5 && u.sampleCount < 256) {
+        bool isGlass = false;
+        bool isFloor = (centerTag > 1.5);
         float sppFactor = clamp(1.0 - float(u.sampleCount - 1) / 96.0, 0.22, 1.0);
         int stepSize = (passIdx == 1) ? 1 : 2;
         if (isGlass && passIdx == 2) {
