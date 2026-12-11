@@ -19,7 +19,7 @@ func semanticGroupID(id standards.LayerID) string {
 		return "stations"
 	case standards.LayerDimGDT, standards.LayerFastenerCallout, standards.LayerDFMFlag:
 		return "dimensions"
-	case standards.LayerTitleBlock:
+	case standards.LayerTitleBlock, standards.LayerSignatureInk, standards.LayerApprovalStamp:
 		return "titleblock"
 	default:
 		return "outline"
@@ -31,7 +31,7 @@ func semanticGroupID(id standards.LayerID) string {
 // minimum-font-size clamping (< 6px) and FreeType sub-6px glyph collapse.
 const svgUnitsPerMM = 10.0
 
-const svgTextFontAttrs = ` font-family="'osifont', 'ISOCTEUR', 'DIN Alternate', 'TeX Gyre Heros Cn', 'DejaVu Sans Condensed', 'Liberation Sans', sans-serif" font-weight="`
+const svgTextFontAttrs = ` font-family="'osifont', 'ISOCTEUR', 'DIN 1451 Engschrift', 'Liberation Sans Narrow', 'DejaVu Sans Condensed', 'Nimbus Sans Narrow', sans-serif" font-stretch="condensed" font-weight="`
 
 // appendXMLEscaped appends s to dst with XML entity escaping (&, <, >, ", ')
 // without allocating a strings.Replacer or intermediate strings.
@@ -176,26 +176,31 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 	return out, nil
 }
 
-// svgLayerStroke returns the ASME Y14.5 / ISO 128-20 line weight (mm) and dash array
-// for lossless SVG output, giving unmistakable visual hierarchy across layers.
+// svgLayerStroke returns the strict 4-tier ISO 128-24 / ASME Y14.2M line weight (mm)
+// and dash array for lossless SVG output: extra-thick outline (0.70), thick visible
+// (0.42), medium hidden (0.24), and thin dimension/centerline/hatch (0.14-0.15).
 func svgLayerStroke(st standards.LayerStyle) (float64, []float64) {
 	switch st.ID {
 	case standards.LayerOMLVisible:
-		return 0.60, nil
+		return 0.70, nil
 	case standards.LayerSectionCut:
-		return 0.60, []float64{14.0, 2.0, 2.0, 2.0, 2.0, 2.0}
-	case standards.LayerTitleBlock:
-		return 0.38, nil
+		return 0.65, []float64{14.0, 2.0, 2.0, 2.0, 2.0, 2.0}
 	case standards.LayerIMLVisible:
+		return 0.42, nil
+	case standards.LayerTitleBlock:
+		return 0.35, nil
+	case standards.LayerApprovalStamp:
 		return 0.28, nil
+	case standards.LayerSignatureInk:
+		return 0.26, nil
 	case standards.LayerHidden:
-		return 0.25, []float64{3.5, 1.5}
-	case standards.LayerCenterline, standards.LayerDatumGrid:
-		return 0.20, []float64{12.0, 1.8, 2.2, 1.8}
+		return 0.24, []float64{3.0, 1.4}
 	case standards.LayerDimGDT, standards.LayerFastenerCallout:
-		return 0.20, nil
+		return 0.15, nil
+	case standards.LayerCenterline, standards.LayerDatumGrid:
+		return 0.14, []float64{12.0, 1.6, 2.0, 1.6}
 	case standards.LayerHatch:
-		return 0.18, nil
+		return 0.14, nil
 	default:
 		return st.WidthMM, st.DashMM
 	}
@@ -376,7 +381,7 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 		out = append(out, weight...)
 		out = append(out, "\" font-size=\""...)
 		out = strconv.AppendFloat(out, t.HeightMM*s, 'f', 2, 64)
-		out = append(out, "\" letter-spacing=\"0.02em\" fill=\""...)
+		out = append(out, "\" letter-spacing=\"-0.015em\" fill=\""...)
 		out = append(out, st.PrintHex...)
 		out = append(out, "\" stroke=\"none\" text-anchor=\""...)
 		out = append(out, anchor...)

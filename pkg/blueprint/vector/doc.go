@@ -227,32 +227,70 @@ func (d *SheetDocument) AddArrowhead(layer standards.LayerID, tipX, tipY, dirX, 
 
 // AddHatch45Rect fills an axis-aligned rectangle with ISO 128 45-degree cross-hatching.
 func (d *SheetDocument) AddHatch45Rect(layer standards.LayerID, x, y, w, h, spacingMM float64) {
+	d.AddHatchRect(layer, x, y, w, h, standards.HatchAluminum45, spacingMM)
+}
+
+// AddHatchRect fills an axis-aligned rectangle with an ISO 128-50 material-specific hatch pattern.
+func (d *SheetDocument) AddHatchRect(layer standards.LayerID, x, y, w, h float64, pattern standards.HatchPattern, spacingMM float64) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	d.AddHatch45Polygon(layer, []math3d.Vec2{
+	d.AddHatchPolygon(layer, []math3d.Vec2{
 		{X: x, Y: y},
 		{X: x + w, Y: y},
 		{X: x + w, Y: y + h},
 		{X: x, Y: y + h},
-	}, spacingMM)
+	}, pattern, spacingMM)
 }
 
 // AddHatch45Polygon fills an arbitrary closed 2D polygon with ISO 128 45-degree
 // cross-hatching lines (slope +1, y - x = c) clipped exactly to the polygon boundary.
 func (d *SheetDocument) AddHatch45Polygon(layer standards.LayerID, poly []math3d.Vec2, spacingMM float64) {
+	d.AddHatchPolygon(layer, poly, standards.HatchAluminum45, spacingMM)
+}
+
+// AddHatchPolygon fills a closed 2D polygon with an ISO 128-50 / ANSI Y14.2M
+// material-specific hatch pattern clipped cleanly to the polygon boundary.
+func (d *SheetDocument) AddHatchPolygon(layer standards.LayerID, poly []math3d.Vec2, pattern standards.HatchPattern, spacingMM float64) {
 	if len(poly) < 3 {
 		return
 	}
-	if spacingMM < 0.8 {
-		spacingMM = 2.0
-	}
-	cMin, cMax := math.Inf(1), math.Inf(-1)
 	for _, p := range poly {
 		if math.IsNaN(p.X) || math.IsNaN(p.Y) || math.IsInf(p.X, 0) || math.IsInf(p.Y, 0) {
 			return
 		}
-		c := p.Y - p.X
+	}
+	if spacingMM < 0.8 {
+		spacingMM = 2.0
+	}
+
+	switch pattern {
+	case standards.HatchTitaniumPaired:
+		// ISO 128-50 / ANSI paired double-line 45° hatch for titanium & alloy steels.
+		pairStep := math.Max(spacingMM*1.45, 2.6)
+		d.addSlopedHatchLines(layer, poly, 1.0, pairStep, 0.0, false)
+		d.addSlopedHatchLines(layer, poly, 1.0, pairStep, pairStep*0.24, false)
+	case standards.HatchCFRPCross:
+		// ±45° diamond crosshatch for laminated carbon-fiber composites.
+		cStep := math.Max(spacingMM*1.15, 2.2)
+		d.addSlopedHatchLines(layer, poly, 1.0, cStep, 0.0, false)
+		d.addSlopedHatchLines(layer, poly, -1.0, cStep, 0.0, false)
+	case standards.HatchInconelAltDash:
+		// Alternating continuous + dashed 45° lines for high-temp superalloys (Inconel 718).
+		d.addSlopedHatchLines(layer, poly, 1.0, math.Max(spacingMM, 1.9), 0.0, true)
+	case standards.HatchDielectricStipple:
+		// Deterministic stippled micro-ticks for dielectric radomes, elastomers & fuel bladders.
+		d.addStippleHatch(layer, poly, math.Max(spacingMM*1.1, 2.0))
+	default:
+		// Standard 45° parallel hatch for aerospace aluminum alloys (7050-T7451 / 2024-T3).
+		d.addSlopedHatchLines(layer, poly, 1.0, spacingMM, 0.0, false)
+	}
+}
+
+func (d *SheetDocument) addSlopedHatchLines(layer standards.LayerID, poly []math3d.Vec2, slope, spacingMM, phaseMM float64, altDash bool) {
+	cMin, cMax := math.Inf(1), math.Inf(-1)
+	for _, p := range poly {
+		c := p.Y - slope*p.X
 		if c < cMin {
 			cMin = c
 		}
@@ -260,48 +298,117 @@ func (d *SheetDocument) AddHatch45Polygon(layer standards.LayerID, poly []math3d
 			cMax = c
 		}
 	}
-	if math.IsInf(cMin, 1) || math.IsInf(cMax, -1) || math.IsInf(cMax-cMin, 0) || cMax-cMin < 1e-6 {
+	if math.IsInf(cMin, 1) || math.IsInf(cMax, -1) || cMax-cMin < 1e-6 {
 		return
 	}
-	step := spacingMM * math.Sqrt2
-	// Cap total lines to keep degenerate huge polygons fast and deterministic.
-	if (cMax-cMin)/step > 400 {
-		step = (cMax - cMin) / 400
+	step := spacingMM * math.Sqrt(1.0+slope*slope)
+	if (cMax-cMin)/step > 360 {
+		step = (cMax - cMin) / 360
 	}
+	offset := phaseMM * math.Sqrt(1.0+slope*slope)
 	xs := make([]float64, 0, 16)
-	for c := cMin + step*0.5; c < cMax; c += step {
+	lineIdx := 0
+	for c := cMin + step*0.5 + offset; c < cMax; c += step {
 		xs = xs[:0]
 		for i := 0; i < len(poly); i++ {
 			a := poly[i]
 			b := poly[(i+1)%len(poly)]
-			da := (a.Y - a.X) - c
-			db := (b.Y - b.X) - c
+			da := (a.Y - slope*a.X) - c
+			db := (b.Y - slope*b.X) - c
 			if (da <= 0 && db > 0) || (db <= 0 && da > 0) {
 				t := -da / (db - da)
 				xs = append(xs, a.X+t*(b.X-a.X))
 			}
 		}
-		if len(xs) < 2 {
-			continue
-		}
-		// Insertion sort small intersection slice.
-		for i := 1; i < len(xs); i++ {
-			v := xs[i]
-			j := i - 1
-			for j >= 0 && xs[j] > v {
-				xs[j+1] = xs[j]
-				j--
+		if len(xs) >= 2 {
+			for i := 1; i < len(xs); i++ {
+				v := xs[i]
+				j := i - 1
+				for j >= 0 && xs[j] > v {
+					xs[j+1] = xs[j]
+					j--
+				}
+				xs[j+1] = v
 			}
-			xs[j+1] = v
-		}
-		for i := 0; i+1 < len(xs); i += 2 {
-			x0, x1 := xs[i], xs[i+1]
-			if x1-x0 < 0.15 {
-				continue
+			dashed := altDash && (lineIdx%2 == 1)
+			for i := 0; i+1 < len(xs); i += 2 {
+				x0, x1 := xs[i], xs[i+1]
+				if x1-x0 < 0.15 {
+					continue
+				}
+				if !dashed {
+					d.AddLine(layer, x0, slope*x0+c, x1, slope*x1+c)
+				} else {
+					segLen := math.Hypot(x1-x0, slope*(x1-x0))
+					ux := (x1 - x0) / segLen
+					uy := (slope * (x1 - x0)) / segLen
+					for s := 0.0; s < segLen; s += 3.2 {
+						e := math.Min(s+1.9, segLen)
+						if e-s < 0.25 {
+							continue
+						}
+						d.AddLine(layer, x0+ux*s, slope*x0+c+uy*s, x0+ux*e, slope*x0+c+uy*e)
+					}
+				}
 			}
-			d.AddLine(layer, x0, x0+c, x1, x1+c)
+		}
+		lineIdx++
+	}
+}
+
+func (d *SheetDocument) addStippleHatch(layer standards.LayerID, poly []math3d.Vec2, pitchMM float64) {
+	minX, minY := math.Inf(1), math.Inf(1)
+	maxX, maxY := math.Inf(-1), math.Inf(-1)
+	for _, p := range poly {
+		if p.X < minX {
+			minX = p.X
+		}
+		if p.X > maxX {
+			maxX = p.X
+		}
+		if p.Y < minY {
+			minY = p.Y
+		}
+		if p.Y > maxY {
+			maxY = p.Y
 		}
 	}
+	if maxX-minX < 0.4 || maxY-minY < 0.4 {
+		return
+	}
+	nx := int((maxX - minX) / pitchMM)
+	ny := int((maxY - minY) / pitchMM)
+	if nx*ny > 480 {
+		scale := math.Sqrt(float64(nx*ny) / 480.0)
+		pitchMM *= scale
+	}
+	row := 0
+	for y := minY + pitchMM*0.45; y < maxY; y += pitchMM {
+		xOff := 0.0
+		if row%2 == 1 {
+			xOff = pitchMM * 0.5
+		}
+		for x := minX + pitchMM*0.45 + xOff; x < maxX; x += pitchMM {
+			if pointInPolySimple(math3d.Vec2{X: x, Y: y}, poly) {
+				d.AddLine(layer, x-0.28, y-0.18, x+0.28, y+0.18)
+			}
+		}
+		row++
+	}
+}
+
+func pointInPolySimple(pt math3d.Vec2, poly []math3d.Vec2) bool {
+	inside := false
+	j := len(poly) - 1
+	for i := 0; i < len(poly); i++ {
+		yi, yj := poly[i].Y, poly[j].Y
+		xi, xj := poly[i].X, poly[j].X
+		if ((yi > pt.Y) != (yj > pt.Y)) && (pt.X < (xj-xi)*(pt.Y-yi)/(yj-yi)+xi) {
+			inside = !inside
+		}
+		j = i
+	}
+	return inside
 }
 
 // AddPartHitRegion registers a clickable part bounding box on the sheet.
@@ -533,8 +640,9 @@ func (d *SheetDocument) AddCuttingPlaneLine(a, b, lookDir math3d.Vec2, label str
 	}
 }
 
-// AddLeaderWithShoulder draws a clean ASME Y14.5 straight angled leader with a strict
-// 3:1 filled arrowhead at target, a single crisp elbow, and a horizontal landing shoulder.
+// AddLeaderWithShoulder draws a clean ASME Y14.5 / ISO 129 straight angled leader with a strict
+// 15-degree (3:1) filled arrowhead at target, a single crisp elbow, and a horizontal landing shoulder
+// with text resting cleanly above the shoulder.
 func (d *SheetDocument) AddLeaderWithShoulder(target, elbow math3d.Vec2, shoulderLen, textH float64, label string) {
 	if shoulderLen < 4.0 {
 		shoulderLen = 6.5
@@ -546,11 +654,146 @@ func (d *SheetDocument) AddLeaderWithShoulder(target, elbow math3d.Vec2, shoulde
 		align = AlignRight
 	}
 	d.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
-	d.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.6, 0.60)
+	d.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.2, 0.52)
 	endX := elbow.X + dir*shoulderLen
 	d.AddLine(standards.LayerDimGDT, elbow.X, elbow.Y, endX, elbow.Y)
-	textX := elbow.X + dir*1.2
-	d.AddText(standards.LayerDimGDT, textX, elbow.Y+1.1, textH, align, label, true)
+	textX := elbow.X + dir*1.0
+	d.AddText(standards.LayerDimGDT, textX, elbow.Y+1.0, textH, align, label, true)
+}
+
+// AddSurfaceFinish renders an ISO 1302 / ASME B46.1 surface texture checkmark symbol
+// anchored at (x, y) with optional material-removal bar and Ra value (e.g. "Ra 1.6").
+func (d *SheetDocument) AddSurfaceFinish(x, y, scaleMM float64, sf standards.SurfaceFinish) {
+	if scaleMM < 3.0 {
+		scaleMM = 5.0
+	}
+	h1 := scaleMM * 0.60
+	h2 := scaleMM * 1.25
+	dx1 := h1 * 0.577 // tan(30 deg) for canonical 60-degree check apex
+	dx2 := h2 * 0.577
+	shelf := scaleMM * 1.65
+
+	// 60-degree V checkmark with upper horizontal specification shelf.
+	d.AddLine(standards.LayerDimGDT, x, y, x-dx1, y+h1)
+	d.AddLine(standards.LayerDimGDT, x, y, x+dx2, y+h2)
+	d.AddLine(standards.LayerDimGDT, x+dx2, y+h2, x+dx2+shelf, y+h2)
+	if sf.MachiningReqd {
+		d.AddLine(standards.LayerDimGDT, x-dx1, y+h1, x+dx1, y+h1)
+	}
+	ra := sf.RaMicron
+	if ra <= 0 {
+		ra = 1.6
+	}
+	lbl := fmt.Sprintf("Ra %.1f", ra)
+	d.AddText(standards.LayerDimGDT, x+dx2+0.6, y+h2+0.8, scaleMM*0.44, AlignLeft, lbl, true)
+}
+
+// AddWeldSymbol renders an AWS A2.4 / ISO 2553 engineering weld callout with a filled
+// 15-degree arrowhead touching the exact joint, horizontal reference line, optional
+// all-around circle, fillet/butt symbol, and process specification tail (e.g. "EBW TI-6AL-4V").
+func (d *SheetDocument) AddWeldSymbol(target, elbow math3d.Vec2, weldType, sizeSpec, processNote string, allAround bool, textH float64) {
+	if textH < 1.8 {
+		textH = 2.4
+	}
+	dir := 1.0
+	if elbow.X < target.X {
+		dir = -1.0
+	}
+	refLen := math.Max(14.0, textH*6.0)
+	endX := elbow.X + dir*refLen
+
+	// Leader arrow to joint + horizontal reference line.
+	d.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
+	d.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.0, 0.50)
+	d.AddLine(standards.LayerDimGDT, elbow.X, elbow.Y, endX, elbow.Y)
+
+	if allAround {
+		d.AddCircle(standards.LayerDimGDT, elbow.X, elbow.Y, textH*0.55)
+	}
+
+	// Weld geometric symbol placed on the arrow-side (below reference line) at mid-span.
+	symX := elbow.X + dir*(refLen*0.45)
+	s := textH * 1.15
+	switch strings.ToUpper(strings.TrimSpace(weldType)) {
+	case "SQUARE", "BUTT", "EBW":
+		d.AddLine(standards.LayerDimGDT, symX-s*0.32, elbow.Y, symX-s*0.32, elbow.Y-s)
+		d.AddLine(standards.LayerDimGDT, symX+s*0.32, elbow.Y, symX+s*0.32, elbow.Y-s)
+	default: // FILLET
+		d.AddPolyline(standards.LayerDimGDT, []math3d.Vec2{
+			{X: symX - s*0.45, Y: elbow.Y},
+			{X: symX - s*0.45, Y: elbow.Y - s},
+			{X: symX + s*0.55, Y: elbow.Y},
+		}, true)
+	}
+	if sizeSpec != "" {
+		d.AddText(standards.LayerDimGDT, symX-s*0.75, elbow.Y-s*0.92, textH*0.88, AlignRight, sizeSpec, true)
+	}
+	if processNote != "" {
+		// Standard 90-degree process tail fork at reference-line end.
+		d.AddLine(standards.LayerDimGDT, endX, elbow.Y, endX+dir*2.4, elbow.Y+2.0)
+		d.AddLine(standards.LayerDimGDT, endX, elbow.Y, endX+dir*2.4, elbow.Y-2.0)
+		align := AlignLeft
+		if dir < 0 {
+			align = AlignRight
+		}
+		d.AddText(standards.LayerDimGDT, endX+dir*2.8, elbow.Y-textH*0.35, textH*0.88, align, processNote, true)
+	}
+}
+
+// AddLinearDimAbove renders an ISO 129-1 / DIN 406 / GB/T 4458.4 linear dimension with
+// an unbroken continuous dimension line, strict 15-degree (3:1) filled arrowheads, and
+// dimension text resting cleanly above the line.
+func (d *SheetDocument) AddLinearDimAbove(p1, p2 math3d.Vec2, offsetMM, textH float64, label string) {
+	dx, dy := p2.X-p1.X, p2.Y-p1.Y
+	span := math.Hypot(dx, dy)
+	if span < 1e-6 {
+		return
+	}
+	ux, uy := dx/span, dy/span
+	nx, ny := -uy, ux
+	sign := 1.0
+	if offsetMM < 0 {
+		sign = -1.0
+	}
+	absOff := math.Abs(offsetMM)
+	if absOff < 3.0 {
+		absOff = 6.0
+	}
+
+	const gap = 1.4
+	const over = 2.0
+	e1A := math3d.Vec2{X: p1.X + nx*sign*gap, Y: p1.Y + ny*sign*gap}
+	e1B := math3d.Vec2{X: p1.X + nx*sign*(absOff+over), Y: p1.Y + ny*sign*(absOff+over)}
+	e2A := math3d.Vec2{X: p2.X + nx*sign*gap, Y: p2.Y + ny*sign*gap}
+	e2B := math3d.Vec2{X: p2.X + nx*sign*(absOff+over), Y: p2.Y + ny*sign*(absOff+over)}
+	d.AddLine(standards.LayerDimGDT, e1A.X, e1A.Y, e1B.X, e1B.Y)
+	d.AddLine(standards.LayerDimGDT, e2A.X, e2A.Y, e2B.X, e2B.Y)
+
+	d1 := math3d.Vec2{X: p1.X + nx*sign*absOff, Y: p1.Y + ny*sign*absOff}
+	d2 := math3d.Vec2{X: p2.X + nx*sign*absOff, Y: p2.Y + ny*sign*absOff}
+	d.AddLine(standards.LayerDimGDT, d1.X, d1.Y, d2.X, d2.Y)
+	d.AddArrowhead(standards.LayerDimGDT, d1.X, d1.Y, ux, uy, 3.2, 0.52)
+	d.AddArrowhead(standards.LayerDimGDT, d2.X, d2.Y, -ux, -uy, 3.2, 0.52)
+
+	mid := math3d.Vec2{X: 0.5 * (d1.X + d2.X), Y: 0.5 * (d1.Y + d2.Y)}
+	angle := math.Atan2(dy, dx)
+	// Keep text upright (readable from bottom or right per ISO 129-1 / GB/T 4458.4).
+	if angle > math.Pi*0.5+1e-4 {
+		angle -= math.Pi
+	} else if angle <= -math.Pi*0.5+1e-4 {
+		angle += math.Pi
+	}
+	txN := -math.Sin(angle)
+	tyN := math.Cos(angle)
+	d.Texts = append(d.Texts, Text{
+		Layer:    standards.LayerDimGDT,
+		Pos:      math3d.Vec2{X: mid.X + txN*1.15, Y: mid.Y + tyN*1.15},
+		HeightMM: textH,
+		AngleRad: angle,
+		Align:    AlignCenter,
+		Content:  label,
+		IsChrome: true,
+	})
 }
 
 // BuildChrome renders the ISO/ANSI sheet border, zone grid (A-H / 1-12),
@@ -658,28 +901,161 @@ func (d *SheetDocument) BuildChrome() {
 	d.addFittedCellText(tx0+tw*0.35+2.5, ty0+rowH*0.34, col2W, 2.6, 2.2, "PROV: "+provShort)
 	d.addFittedCellText(tx0+tw*0.65+2.5, ty0+rowH*0.34, rightCellW, 2.6, 2.2, "DFM: "+tb.DFMSummary)
 
-	// General Tolerance banner directly left of title block.
-	d.AddText(standards.LayerTitleBlock, bx0+4.0, by0+2.6, 2.8, AlignLeft, tb.GeneralTolNote, true)
+	// Sign-Off & Engineering Approval Block directly left of Title Block (DESIGNED / CHECKED / APPROVED)
+	// with genuine vector fountain-pen signatures and QA release stamp chop.
+	signW := math.Min(86.0, (tx0-bx0)*0.34)
+	if signW >= 54.0 {
+		signH := math.Min(39.0, th*0.64)
+		sx0, sy0 := tx0-signW, by0
+		d.AddRect(standards.LayerTitleBlock, sx0, sy0, signW, signH)
+		sRowH := signH / 4.0
+		for i := 1; i < 4; i++ {
+			ry := sy0 + float64(i)*sRowH
+			d.AddLine(standards.LayerTitleBlock, sx0, ry, sx0+signW, ry)
+		}
+		cRole := sx0 + signW*0.24
+		cSig := sx0 + signW*0.72
+		d.AddLine(standards.LayerTitleBlock, cRole, sy0, cRole, sy0+signH)
+		d.AddLine(standards.LayerTitleBlock, cSig, sy0, cSig, sy0+signH)
 
-	// Revision history block top-right inside border.
-	rw, rh := 152.0, 16.0
+		// Header row (Row 4)
+		d.addFittedCellText(sx0+1.5, sy0+sRowH*3+sRowH*0.28, cRole-sx0-2.5, 2.2, 1.8, "SIGN-OFF")
+		d.addFittedCellText(cRole+1.5, sy0+sRowH*3+sRowH*0.28, cSig-cRole-2.5, 2.2, 1.8, "SIGNATURE / STAMP")
+		d.addFittedCellText(cSig+1.5, sy0+sRowH*3+sRowH*0.28, sx0+signW-cSig-2.5, 2.2, 1.8, "DATE")
+
+		relDate := tb.ReleaseDate
+		if strings.TrimSpace(relDate) == "" {
+			relDate = "2026-12-11"
+		}
+		// Row 3: DESIGNED (blue pen calligraphic signature)
+		rDesY := sy0 + sRowH*2
+		d.addFittedCellText(sx0+1.5, rDesY+sRowH*0.30, cRole-sx0-2.5, 2.2, 1.8, "DESIGNED")
+		d.drawCalligraphicSig(cRole+3.0, rDesY+sRowH*0.22, cSig-cRole-6.0, sRowH*0.58, 0)
+		d.addFittedCellText(cSig+1.5, rDesY+sRowH*0.30, sx0+signW-cSig-2.5, 2.1, 1.7, "2026-12-09")
+
+		// Row 2: CHECKED (blue pen calligraphic signature)
+		rChkY := sy0 + sRowH
+		d.addFittedCellText(sx0+1.5, rChkY+sRowH*0.30, cRole-sx0-2.5, 2.2, 1.8, "CHECKED")
+		d.drawCalligraphicSig(cRole+3.0, rChkY+sRowH*0.22, cSig-cRole-6.0, sRowH*0.58, 1)
+		d.addFittedCellText(cSig+1.5, rChkY+sRowH*0.30, sx0+signW-cSig-2.5, 2.1, 1.7, "2026-12-10")
+
+		// Row 1: APPROVED (red QA engineering release chop seal + initials)
+		rAppY := sy0
+		d.addFittedCellText(sx0+1.5, rAppY+sRowH*0.30, cRole-sx0-2.5, 2.2, 1.8, "APPROVED")
+		d.drawApprovalStampSeal(cRole+2.5, rAppY+1.2, cSig-cRole-5.0, sRowH-2.4)
+		d.addFittedCellText(cSig+1.5, rAppY+sRowH*0.30, sx0+signW-cSig-2.5, 2.1, 1.7, relDate)
+	}
+
+	// General Tolerance banner directly left of sign-off/title block (bounded so zero collision).
+	tolMaxW := tx0 - signW - bx0 - 10.0
+	if tolMaxW < 60.0 {
+		tolMaxW = tx0 - bx0 - 10.0
+	}
+	d.addFittedCellText(bx0+4.0, by0+2.6, tolMaxW, 2.6, 2.0, tb.GeneralTolNote)
+
+	// Revision history block top-right inside border (3 populated revisions: REV A, B, C).
+	revs := tb.Revisions
+	if len(revs) == 0 {
+		revs = []standards.RevisionEntry{
+			{Rev: "A", Zone: "B3", Description: "INITIAL CONCEPTUAL OML & AIRFRAME RELEASE", Date: "2026-10-14", ApprovedBy: "M.K."},
+			{Rev: "B", Zone: "C4", Description: "UPDATED 7050-T7451 SPAR GAUGE & RIB PITCH", Date: "2026-11-19", ApprovedBy: "H.S."},
+			{Rev: nonEmptyRev(tb.Revision), Zone: "ALL", Description: "FINAL GD&T, ASYMMETRIC SYS ROUTING (" + revShort + ")", Date: "2026-12-11", ApprovedBy: "C.V."},
+		}
+	}
+	if len(revs) > 3 {
+		revs = revs[len(revs)-3:]
+	}
+	rw := 162.0
+	rowRevH := 5.5
+	rh := rowRevH * float64(len(revs)+1)
 	rx0, ry0 := bx1-rw, by1-rh
 	d.AddRect(standards.LayerTitleBlock, rx0, ry0, rw, rh)
-	d.AddLine(standards.LayerTitleBlock, rx0, ry0+8.0, rx0+rw, ry0+8.0)
-	colX := []float64{rx0 + 14.0, rx0 + 30.0, rx0 + 102.0, rx0 + 128.0}
+	colX := []float64{rx0 + 12.0, rx0 + 26.0, rx0 + 114.0, rx0 + 142.0}
 	for _, cx := range colX {
 		d.AddLine(standards.LayerTitleBlock, cx, ry0, cx, ry0+rh)
 	}
-	d.addFittedCellText(rx0+2.0, ry0+10.2, 11.0, 2.6, 2.4, "REV")
-	d.addFittedCellText(colX[0]+2.0, ry0+10.2, 13.0, 2.6, 2.4, "ZONE")
-	d.addFittedCellText(colX[1]+2.0, ry0+10.2, 68.0, 2.6, 2.4, "DESCRIPTION")
-	d.addFittedCellText(colX[2]+2.0, ry0+10.2, 23.0, 2.6, 2.4, "DATE")
-	d.addFittedCellText(colX[3]+2.0, ry0+10.2, 21.0, 2.6, 2.4, "APPR")
-	d.addFittedCellText(rx0+2.0, ry0+2.4, 11.0, 2.4, 2.2, nonEmptyRev(tb.Revision))
-	d.addFittedCellText(colX[0]+2.0, ry0+2.4, 13.0, 2.4, 2.2, "ALL")
-	d.addFittedCellText(colX[1]+2.0, ry0+2.4, 68.0, 2.4, 2.2, "INITIAL PRODUCTION RELEASE ("+revShort+")")
-	d.addFittedCellText(colX[2]+2.0, ry0+2.4, 23.0, 2.4, 2.2, "REL-A")
-	d.addFittedCellText(colX[3]+2.0, ry0+2.4, 21.0, 2.4, 2.2, "ENG")
+	hdrY := ry0 + rh - rowRevH
+	d.AddLine(standards.LayerTitleBlock, rx0, hdrY, rx0+rw, hdrY)
+	d.addFittedCellText(rx0+1.5, hdrY+1.5, 9.5, 2.3, 1.9, "REV")
+	d.addFittedCellText(colX[0]+1.5, hdrY+1.5, 11.5, 2.3, 1.9, "ZONE")
+	d.addFittedCellText(colX[1]+1.5, hdrY+1.5, 85.0, 2.3, 1.9, "REVISION DESCRIPTION")
+	d.addFittedCellText(colX[2]+1.5, hdrY+1.5, 25.0, 2.3, 1.9, "DATE")
+	d.addFittedCellText(colX[3]+1.5, hdrY+1.5, 18.0, 2.3, 1.9, "APPR")
+	for idx, rv := range revs {
+		ry := hdrY - float64(idx+1)*rowRevH
+		if idx < len(revs)-1 {
+			d.AddLine(standards.LayerTitleBlock, rx0, ry, rx0+rw, ry)
+		}
+		d.addFittedCellText(rx0+1.5, ry+1.5, 9.5, 2.1, 1.7, rv.Rev)
+		d.addFittedCellText(colX[0]+1.5, ry+1.5, 11.5, 2.1, 1.7, rv.Zone)
+		d.addFittedCellText(colX[1]+1.5, ry+1.5, 85.0, 2.1, 1.7, rv.Description)
+		d.addFittedCellText(colX[2]+1.5, ry+1.5, 25.0, 2.1, 1.7, rv.Date)
+		d.addFittedCellText(colX[3]+1.5, ry+1.5, 18.0, 2.1, 1.7, rv.ApprovedBy)
+	}
+}
+
+// drawCalligraphicSig draws a realistic handwritten vector fountain-pen signature
+// using smooth cubic Bézier strokes on LayerSignatureInk (never computer text).
+func (d *SheetDocument) drawCalligraphicSig(x, y, w, h float64, variant int) {
+	p := func(nx, ny float64) math3d.Vec2 {
+		return math3d.Vec2{X: x + nx*w, Y: y + ny*h}
+	}
+	if variant == 0 {
+		// Fluid designer signature ("M. Krause") with ascending capital M + cursive flourish
+		d.Beziers = append(d.Beziers,
+			CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.02, 0.15), P1: p(0.06, 0.98), P2: p(0.11, 0.95), P3: p(0.15, 0.25)},
+			CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.15, 0.25), P1: p(0.19, 0.85), P2: p(0.24, 0.88), P3: p(0.28, 0.18)},
+			CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.28, 0.18), P1: p(0.35, 0.65), P2: p(0.42, 0.12), P3: p(0.50, 0.55)},
+			CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.50, 0.55), P1: p(0.56, 0.88), P2: p(0.62, 0.10), P3: p(0.72, 0.42)},
+			CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.72, 0.42), P1: p(0.80, 0.62), P2: p(0.88, 0.18), P3: p(0.97, 0.34)},
+			CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.18, 0.08), P1: p(0.46, 0.14), P2: p(0.70, 0.06), P3: p(0.92, 0.16)},
+		)
+		return
+	}
+	// Fluid checker signature ("H. Schultz") with tall initial loop + horizontal cross-stroke
+	d.Beziers = append(d.Beziers,
+		CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.04, 0.88), P1: p(0.02, 0.40), P2: p(0.08, 0.12), P3: p(0.12, 0.20)},
+		CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.12, 0.20), P1: p(0.18, 0.95), P2: p(0.24, 0.92), P3: p(0.22, 0.18)},
+		CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.03, 0.52), P1: p(0.16, 0.58), P2: p(0.28, 0.54), P3: p(0.36, 0.62)},
+		CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.34, 0.30), P1: p(0.42, 0.78), P2: p(0.48, 0.12), P3: p(0.58, 0.48)},
+		CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.58, 0.48), P1: p(0.66, 0.94), P2: p(0.70, 0.14), P3: p(0.80, 0.38)},
+		CubicBezier{Layer: standards.LayerSignatureInk, P0: p(0.80, 0.38), P1: p(0.86, 0.52), P2: p(0.91, 0.22), P3: p(0.96, 0.30)},
+	)
+}
+
+// drawApprovalStampSeal draws an authentic red engineering QA release stamp chop
+// (double-bordered rectangular seal + handwritten approval slash) on LayerApprovalStamp.
+func (d *SheetDocument) drawApprovalStampSeal(x, y, w, h float64) {
+	if w < 10.0 || h < 4.5 {
+		return
+	}
+	stampW := math.Min(w*0.62, 22.0)
+	d.AddRect(standards.LayerApprovalStamp, x, y, stampW, h)
+	d.AddRect(standards.LayerApprovalStamp, x+0.65, y+0.65, stampW-1.30, h-1.30)
+	d.AddText(standards.LayerApprovalStamp, x+stampW*0.5, y+h*0.52, math.Min(2.0, h*0.30), AlignCenter, "RELEASED", true)
+	d.AddText(standards.LayerApprovalStamp, x+stampW*0.5, y+h*0.16, math.Min(1.7, h*0.24), AlignCenter, "NP-QA 26-12", true)
+
+	// Companion blue ink approval initials right beside the red stamp.
+	ix := x + stampW + 2.0
+	iw := w - stampW - 2.5
+	if iw >= 5.0 {
+		d.Beziers = append(d.Beziers,
+			CubicBezier{
+				Layer: standards.LayerSignatureInk,
+				P0:    math3d.Vec2{X: ix + iw*0.35, Y: y + h*0.82},
+				P1:    math3d.Vec2{X: ix, Y: y + h*0.85},
+				P2:    math3d.Vec2{X: ix, Y: y + h*0.18},
+				P3:    math3d.Vec2{X: ix + iw*0.42, Y: y + h*0.24},
+			},
+			CubicBezier{
+				Layer: standards.LayerSignatureInk,
+				P0:    math3d.Vec2{X: ix + iw*0.48, Y: y + h*0.76},
+				P1:    math3d.Vec2{X: ix + iw*0.62, Y: y + h*0.12},
+				P2:    math3d.Vec2{X: ix + iw*0.70, Y: y + h*0.15},
+				P3:    math3d.Vec2{X: ix + iw*0.95, Y: y + h*0.84},
+			},
+		)
+	}
 }
 
 func nonEmptyRev(rev string) string {

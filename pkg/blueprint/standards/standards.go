@@ -109,6 +109,19 @@ const (
 	LayerFastenerCallout LayerID = "FASTENER_CALLOUT"
 	LayerTitleBlock      LayerID = "TITLE_BLOCK"
 	LayerDFMFlag         LayerID = "DFM_FLAG"
+	LayerSignatureInk    LayerID = "SIGNATURE_INK"
+	LayerApprovalStamp   LayerID = "APPROVAL_STAMP"
+)
+
+// HatchPattern selects an ISO 128-50 / ANSI Y14.2M material-specific section hatch.
+type HatchPattern string
+
+const (
+	HatchAluminum45        HatchPattern = "ALUMINUM_45"
+	HatchTitaniumPaired    HatchPattern = "TITANIUM_PAIRED"
+	HatchCFRPCross         HatchPattern = "CFRP_CROSS"
+	HatchInconelAltDash    HatchPattern = "INCONEL_ALT_DASH"
+	HatchDielectricStipple HatchPattern = "DIELECTRIC_STIPPLE"
 )
 
 // LayerStyle defines ISO 128 / ASME Y14.2 line weight, dash pattern, print/screen color, and DXF ACI.
@@ -122,26 +135,29 @@ type LayerStyle struct {
 	DXFLineType string    // CONTINUOUS, DASHED, CENTER, PHANTOM
 }
 
-// CanonicalLayers returns the deterministic ordered layer taxonomy.
+// CanonicalLayers returns the deterministic ordered layer taxonomy with strict
+// 4-tier ISO 128-24 / ASME Y14.2M line weight hierarchy (0.70 / 0.42 / 0.24 / 0.14 mm).
 func CanonicalLayers() []LayerStyle {
 	return []LayerStyle{
-		{LayerOMLVisible, 0.60, nil, "#000000", "#E6EDF3", 7, "CONTINUOUS"},
-		{LayerIMLVisible, 0.28, nil, "#111111", "#C9D1D9", 7, "CONTINUOUS"},
-		{LayerHidden, 0.25, []float64{3.5, 1.5}, "#333333", "#8B949E", 8, "DASHED"},
-		{LayerCenterline, 0.20, []float64{12.0, 1.8, 2.2, 1.8}, "#1F4E79", "#58A6FF", 1, "CENTER"},
-		{LayerDatumGrid, 0.20, []float64{12.0, 1.8, 2.2, 1.8}, "#2E75B6", "#388BFD", 5, "CENTER"},
-		{LayerSectionCut, 0.60, []float64{14.0, 2.0, 2.0, 2.0, 2.0, 2.0}, "#000000", "#F0883E", 3, "PHANTOM"},
-		{LayerDimGDT, 0.20, nil, "#000000", "#79C0FF", 4, "CONTINUOUS"},
-		{LayerHatch, 0.18, nil, "#444444", "#6E7681", 9, "CONTINUOUS"},
-		{LayerCutProfile1To1, 0.25, nil, "#000000", "#3FB950", 3, "CONTINUOUS"},
-		{LayerBendLine, 0.25, []float64{5.0, 2.0}, "#B00020", "#F85149", 1, "DASHED"},
-		{LayerBendRelief, 0.25, nil, "#000000", "#D29922", 2, "CONTINUOUS"},
-		{LayerToolingHole, 0.25, nil, "#6A1B9A", "#BC8CFF", 6, "CONTINUOUS"},
-		{LayerPlyBoundary, 0.25, nil, "#00695C", "#39D353", 30, "CONTINUOUS"},
-		{LayerCoreChamfer, 0.25, []float64{4.0, 2.0}, "#E65100", "#FFA657", 40, "DASHED"},
-		{LayerFastenerCallout, 0.18, nil, "#000000", "#A5D6FF", 4, "CONTINUOUS"},
+		{LayerOMLVisible, 0.70, nil, "#000000", "#E6EDF3", 7, "CONTINUOUS"},
+		{LayerIMLVisible, 0.42, nil, "#111111", "#C9D1D9", 7, "CONTINUOUS"},
+		{LayerHidden, 0.24, []float64{3.0, 1.4}, "#333333", "#8B949E", 8, "DASHED"},
+		{LayerCenterline, 0.14, []float64{12.0, 1.6, 2.0, 1.6}, "#1F4E79", "#58A6FF", 1, "CENTER"},
+		{LayerDatumGrid, 0.14, []float64{12.0, 1.6, 2.0, 1.6}, "#2E75B6", "#388BFD", 5, "CENTER"},
+		{LayerSectionCut, 0.65, []float64{14.0, 2.0, 2.0, 2.0, 2.0, 2.0}, "#000000", "#F0883E", 3, "PHANTOM"},
+		{LayerDimGDT, 0.15, nil, "#000000", "#79C0FF", 4, "CONTINUOUS"},
+		{LayerHatch, 0.14, nil, "#444444", "#6E7681", 9, "CONTINUOUS"},
+		{LayerCutProfile1To1, 0.28, nil, "#000000", "#3FB950", 3, "CONTINUOUS"},
+		{LayerBendLine, 0.24, []float64{5.0, 2.0}, "#B00020", "#F85149", 1, "DASHED"},
+		{LayerBendRelief, 0.24, nil, "#000000", "#D29922", 2, "CONTINUOUS"},
+		{LayerToolingHole, 0.24, nil, "#6A1B9A", "#BC8CFF", 6, "CONTINUOUS"},
+		{LayerPlyBoundary, 0.24, nil, "#00695C", "#39D353", 30, "CONTINUOUS"},
+		{LayerCoreChamfer, 0.24, []float64{4.0, 2.0}, "#E65100", "#FFA657", 40, "DASHED"},
+		{LayerFastenerCallout, 0.15, nil, "#000000", "#A5D6FF", 4, "CONTINUOUS"},
 		{LayerTitleBlock, 0.35, nil, "#000000", "#E6EDF3", 7, "CONTINUOUS"},
 		{LayerDFMFlag, 0.35, nil, "#D32F2F", "#FF7B72", 1, "CONTINUOUS"},
+		{LayerSignatureInk, 0.26, nil, "#1B3A7A", "#79C0FF", 5, "CONTINUOUS"},
+		{LayerApprovalStamp, 0.28, nil, "#B42318", "#FF7B72", 1, "CONTINUOUS"},
 	}
 }
 
@@ -227,28 +243,42 @@ type SurfaceFinish struct {
 	MachiningReqd bool    `json:"machining_reqd"`
 }
 
+// RevisionEntry records one row in the drawing revision history block.
+type RevisionEntry struct {
+	Rev         string `json:"rev"`
+	Zone        string `json:"zone"`
+	Description string `json:"description"`
+	Date        string `json:"date"`
+	ApprovedBy  string `json:"approved_by"`
+}
+
 // TitleBlockData holds all fields rendered in the aerospace title & provenance block.
 type TitleBlockData struct {
-	Organization    string          `json:"organization"`
-	CageCode        string          `json:"cage_code"`
-	DrawingTitle    string          `json:"drawing_title"`
-	DrawingNumber   string          `json:"drawing_number"`
-	PartNumber      string          `json:"part_number"`
-	Revision        string          `json:"revision"`
-	ReleaseStatus   ReleaseStatus   `json:"release_status"`
-	ScaleLabel      string          `json:"scale_label"`
-	Units           UnitDisplayMode `json:"units"`
-	Projection      ProjectionAngle `json:"projection"`
-	MassKg          float64         `json:"mass_kg"`
-	MaterialSpec    string          `json:"material_spec"`
-	FinishSpec      string          `json:"finish_spec"`
-	GeneralTolNote  string          `json:"general_tol_note"`
-	SheetNumber     int             `json:"sheet_number"`
-	TotalSheets     int             `json:"total_sheets"`
-	RevisionID      string          `json:"revision_id"`
-	ProvenanceHash  string          `json:"provenance_hash"`
-	DFMSummary      string          `json:"dfm_summary"`
-	GeneralNotes    []string        `json:"general_notes,omitempty"`
+	Organization   string          `json:"organization"`
+	CageCode       string          `json:"cage_code"`
+	DrawingTitle   string          `json:"drawing_title"`
+	DrawingNumber  string          `json:"drawing_number"`
+	PartNumber     string          `json:"part_number"`
+	Revision       string          `json:"revision"`
+	ReleaseStatus  ReleaseStatus   `json:"release_status"`
+	ScaleLabel     string          `json:"scale_label"`
+	Units          UnitDisplayMode `json:"units"`
+	Projection     ProjectionAngle `json:"projection"`
+	MassKg         float64         `json:"mass_kg"`
+	MaterialSpec   string          `json:"material_spec"`
+	FinishSpec     string          `json:"finish_spec"`
+	GeneralTolNote string          `json:"general_tol_note"`
+	SheetNumber    int             `json:"sheet_number"`
+	TotalSheets    int             `json:"total_sheets"`
+	RevisionID     string          `json:"revision_id"`
+	ProvenanceHash string          `json:"provenance_hash"`
+	DFMSummary     string          `json:"dfm_summary"`
+	GeneralNotes   []string        `json:"general_notes,omitempty"`
+	DesignedBy     string          `json:"designed_by,omitempty"`
+	CheckedBy      string          `json:"checked_by,omitempty"`
+	ApprovedBy     string          `json:"approved_by,omitempty"`
+	ReleaseDate    string          `json:"release_date,omitempty"`
+	Revisions      []RevisionEntry `json:"revisions,omitempty"`
 }
 
 // PreferredScales lists ASME/ISO standard drawing scales from largest to smallest.
@@ -280,8 +310,9 @@ type AlloyBendRule struct {
 var AerospaceAlloys = map[string]AlloyBendRule{
 	"AL 2024-T3":   {"AL 2024-T3", "AMS 4037", 3.0, 0.40, 2780, 324, 441, 820},
 	"AL 6061-T6":   {"AL 6061-T6", "AMS 4027", 1.5, 0.38, 2700, 276, 310, 607},
-	"AL 7075-T6":   {"AL 7075-T6", "AMS 4045", 4.0, 0.42, 2810, 503, 572, 1075},
-	"AL 7075-T651": {"AL 7075-T651", "AMS 4078", 4.5, 0.44, 2810, 503, 572, 1075},
+	"AL 7050-T7451": {"AL 7050-T7451", "AMS 4050", 4.5, 0.44, 2830, 469, 524, 990},
+	"AL 7075-T6":    {"AL 7075-T6", "AMS 4045", 4.0, 0.42, 2810, 503, 572, 1075},
+	"AL 7075-T651":  {"AL 7075-T651", "AMS 4078", 4.5, 0.44, 2810, 503, 572, 1075},
 	"TI-6AL-4V":    {"TI-6AL-4V", "AMS 4911", 5.0, 0.45, 4430, 880, 950, 1790},
 	"4130 STEEL":   {"4130 STEEL", "AMS 6350", 2.0, 0.40, 7850, 517, 655, 1240},
 	"INCONEL 718":  {"INCONEL 718", "AMS 5596", 3.0, 0.42, 8190, 1034, 1241, 2100},

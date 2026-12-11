@@ -88,73 +88,40 @@ float valueNoise3D(vec3 p) {
     return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
 }
 
-// Analytic ray-footprint anti-aliased staggered running-bond aerospace panel seams,
-// dual-bevel V-groove normal slope, and countersunk fastener/rivet rows.
+// Authentic modern aerospace composite/titanium skin detail (Have Glass / monolithic CFRP):
+// NO brick-wall plates or dot-matrix rivets — only very sparse, hair-thin flush structural
+// maintenance-bay seams aligned to fuselage stations / main spar breaks with subtle micro-bevel.
 vec4 evalPanelPlanePT(vec2 uv, vec2 fw, out float cellHash) {
     fw = max(fw, vec2(1e-4));
     float maxFw = max(fw.x, fw.y);
 
-    float rowIdx = floor(uv.y);
-    float rowRand = fract(sin(rowIdx * 127.1 + 311.7) * 43758.5453);
-    float stagger = mix(0.24, 0.76, rowRand);
-    float uStag = uv.x + stagger;
-
-    vec2 cellID = vec2(floor(uStag), rowIdx);
+    vec2 cellID = floor(uv);
     cellHash = fract(sin(dot(cellID, vec2(127.1, 311.7))) * 43758.5453) * 2.0 - 1.0;
 
-    vec2 d = vec2(fract(uStag - 0.5) - 0.5, fract(uv.y - 0.5) - 0.5);
+    // Sparse flush hairline seams only on major structural bay boundaries (no brick stagger!)
+    vec2 d = fract(uv - 0.5) - 0.5;
     vec2 distToEdge = abs(d);
 
-    const float seamW = 0.0048;
-    vec2 aa = max(fw * 0.85, vec2(seamW * 0.45));
-    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.28), vec2(seamW * 0.28) + aa, distToEdge);
-    float distFade = 1.0 - smoothstep(0.11, 0.28, maxFw);
-    float seam = max(lineMask.x, lineMask.y) * distFade;
+    const float seamW = 0.0014;
+    vec2 aa = max(fw * 0.75, vec2(seamW * 0.45));
+    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.25), vec2(seamW * 0.25) + aa, distToEdge);
+    float distFade = 1.0 - smoothstep(0.06, 0.16, maxFw);
+    // Only keep major longitudinal station breaks (x) and sparse bay doors (y every 2nd bay)
+    float majorY = step(0.5, fract(cellID.y * 0.5 + 0.1));
+    float seam = max(lineMask.x * 0.85, lineMask.y * 0.55 * majorY) * distFade;
 
-    float bevelFade = 1.0 - smoothstep(0.055, 0.16, maxFw);
-    const float bevelW = 0.026;
-    vec2 bOut = 1.0 - smoothstep(vec2(seamW * 0.75), vec2(bevelW) + aa, distToEdge);
-    vec2 bIn  = smoothstep(vec2(seamW * 0.20), vec2(seamW * 1.05) + fw * 0.42, distToEdge);
-    vec2 bevel = -sign(d) * bOut * bIn * bevelFade;
+    float bevelFade = 1.0 - smoothstep(0.035, 0.11, maxFw);
+    const float bevelW = 0.0075;
+    vec2 bOut = 1.0 - smoothstep(vec2(seamW * 0.6), vec2(bevelW) + aa, distToEdge);
+    vec2 bIn  = smoothstep(vec2(seamW * 0.2), vec2(seamW * 0.9) + fw * 0.35, distToEdge);
+    vec2 bevel = -sign(d) * bOut * bIn * bevelFade * vec2(0.85, 0.55 * majorY);
 
-    float rivetFade = 1.0 - smoothstep(0.020, 0.062, maxFw);
-    float rivet = 0.0;
-    if (rivetFade > 0.001) {
-        vec2 cell = vec2(fract(uStag), fract(uv.y));
-        const float edgeOff = 0.042;
-        const float pitch = 10.0;
-
-        float dyA = cell.y - edgeOff;
-        float dyB = cell.y - (1.0 - edgeOff);
-        float dyRow = (abs(dyA) < abs(dyB)) ? dyA : dyB;
-        float dxDot = (fract(cell.x * pitch) - 0.5) / pitch;
-        vec2 rVec1 = vec2(dxDot, dyRow);
-        float r1 = length(rVec1);
-
-        float dxA = cell.x - edgeOff;
-        float dxB = cell.x - (1.0 - edgeOff);
-        float dxRow = (abs(dxA) < abs(dxB)) ? dxA : dxB;
-        float dyDot = (fract(cell.y * pitch) - 0.5) / pitch;
-        vec2 rVec2 = vec2(dxRow, dyDot);
-        float r2 = length(rVec2);
-
-        vec2 rVec = (r1 < r2) ? rVec1 : rVec2;
-        float rDist = min(r1, r2);
-        const float rRad = 0.0098;
-        float rAA = max(maxFw * 0.78, 0.0026);
-        rivet = (1.0 - smoothstep(rRad * 0.70, rRad + rAA, rDist)) * rivetFade;
-
-        if (rDist > 1e-5 && rDist < rRad + rAA) {
-            float rimProfile = smoothstep(0.0, rRad * 0.42, rDist)
-                             * (1.0 - smoothstep(rRad * 0.55, rRad + rAA, rDist));
-            bevel += -(rVec / rDist) * rimProfile * rivetFade * 0.96;
-        }
-    }
-    return vec4(seam, rivet, bevel.x, bevel.y);
+    return vec4(seam, 0.0, bevel.x, bevel.y);
 }
 
 vec2 evalTriplanarPanelsPT(vec3 pos, vec3 N, float pxWorld, out vec3 bevelPerturb, out float panelHash) {
-    const vec3 cellScale = vec3(1.15, 1.05, 0.85);
+    // Large realistic monolithic structural skin bays (~3.8m x 3.2m x 2.6m), never 1m brick tiles
+    const vec3 cellScale = vec3(3.8, 3.2, 2.6);
     vec3 p = pos / cellScale;
     vec3 fw3 = vec3(pxWorld) / cellScale;
     vec3 w = pow(abs(N), vec3(4.0));
@@ -521,43 +488,40 @@ HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
             float metalFactor = smoothstep(0.20, 0.65, hit.metallic);
             float ramFactor = (1.0 - smoothstep(0.15, 0.35, hit.metallic)) * smoothstep(0.42, 0.64, hit.roughness);
 
-            // Airframe outer mold line & control surfaces get staggered aerospace skin panels,
-            // dual-bevel normal maps, countersunk rivets, and brushed alloy/RAM micro-texture.
+            // Airframe outer mold line & control surfaces: smooth monolithic CFRP / Have Glass
+            // titanium skin with subtle satin metallic sheen, fine micro-grain, and ultra-faint
+            // flush structural bay seams (zero brick-wall tiling).
             if (roleClass != 4) {
                 vec3 bevelPerturb;
                 float cellRand;
                 vec2 panelDR = evalTriplanarPanelsPT(hit.pos, sn, pxWorld, bevelPerturb, cellRand);
                 float seam = panelDR.x;
-                float rivet = panelDR.y;
 
-                // Per-panel anodized/titanium sheet tonal & roughness variation
-                float toneAmp = mix(0.030, 0.065, metalFactor);
-                toneAmp = mix(toneAmp, 0.036, ramFactor);
-                hit.albedo *= (1.0 + cellRand * toneAmp);
-                hit.roughness = clamp(hit.roughness + cellRand * mix(0.022, 0.042, metalFactor), 0.08, 0.96);
+                // Subtle large-scale aerospace coating variation (Have Glass satin sheen drift)
+                float macroSheen = valueNoise3D(hit.pos * 0.55 + vec3(3.7, 1.9, 0.4)) - 0.5;
+                float toneAmp = mix(0.014, 0.028, metalFactor);
+                hit.albedo *= (1.0 + cellRand * toneAmp * 0.5 + macroSheen * 0.045);
+                hit.roughness = clamp(hit.roughness + macroSheen * 0.055 + cellRand * 0.015, 0.10, 0.92);
 
                 if (isPrimary) {
-                    // Directional brushed aerospace alloy grain along fuselage longitudinal X
-                    if (metalFactor > 0.01) {
-                        vec2 grainUV = vec2(hit.pos.x * 2.4, (hit.pos.y + hit.pos.z) * 44.0);
-                        float grainFw = pxWorld * 44.0;
-                        float grainFade = 1.0 - smoothstep(0.18, 0.65, grainFw);
-                        float brush = (valueNoise3D(vec3(grainUV, 0.5)) - 0.5) * grainFade * metalFactor;
-                        hit.albedo *= (1.0 + brush * 0.085);
-                        hit.roughness = clamp(hit.roughness + brush * 0.075, 0.08, 0.96);
-                    }
-                    // Fine composite RAM / satin paint micro-grain so matte skins never look like plastic
-                    if (ramFactor > 0.01 || metalFactor < 0.5) {
-                        vec3 ramCoord = hit.pos * 18.0;
-                        float ramFw = pxWorld * 18.0;
-                        float ramFade = 1.0 - smoothstep(0.22, 0.72, ramFw);
-                        float micro = (valueNoise3D(ramCoord) - 0.5) * ramFade * max(ramFactor, 1.0 - metalFactor);
-                        hit.albedo *= (1.0 + micro * 0.038);
-                        hit.roughness = clamp(hit.roughness + micro * 0.075, 0.16, 0.96);
+                    // Fine longitudinal aerospace alloy grain / composite layup micro-roughness
+                    vec2 grainUV = vec2(hit.pos.x * 3.5, (hit.pos.y + hit.pos.z) * 52.0);
+                    float grainFade = 1.0 - smoothstep(0.18, 0.65, pxWorld * 52.0);
+                    float brush = (valueNoise3D(vec3(grainUV, 0.5)) - 0.5) * grainFade;
+                    float fineGrain = (valueNoise3D(hit.pos * 28.0) - 0.5) * (1.0 - smoothstep(0.20, 0.70, pxWorld * 28.0));
+                    float microMix = mix(fineGrain, brush, metalFactor);
+                    hit.albedo *= (1.0 + microMix * mix(0.032, 0.060, metalFactor));
+                    hit.roughness = clamp(hit.roughness + microMix * 0.065, 0.10, 0.94);
+
+                    // Subtle micro-bump along airflow grain so grazing softbox light reads as real coated metal
+                    vec3 tX = vec3(1.0, 0.0, 0.0) - sn * sn.x;
+                    float tLen = length(tX);
+                    if (tLen > 1e-4) {
+                        bevelPerturb += (tX / tLen) * (fineGrain * 0.06);
                     }
                 }
 
-                // Apply crisp 512x512 GPU decal atlas over skin tone before panel seam occlusion
+                // Apply crisp 512x512 GPU decal atlas over skin tone before hairline bay seams
                 float dAlpha = 0.0;
                 if (uDecals.header.x > 0) {
                     dAlpha = applyPTGPUDecals(hit.pos, hit.geoNormal, roleClass, hit.albedo, hit.metallic, hit.roughness);
@@ -567,25 +531,21 @@ HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
                     }
                 }
 
-                // Perturb shading normal along dual-bevel panel gaps & countersunk rivet dimples
-                // so ray-traced studio softboxes catch crisp metallic edge highlights
-                float bevelStr = mix(0.36, 0.54, metalFactor);
+                // Very subtle flush bevel normal perturbation (zero heavy grooved bricks)
+                float bevelStr = mix(0.10, 0.18, metalFactor);
                 vec3 pertN = normalize(sn + bevelPerturb * bevelStr);
                 if (dot(pertN, gn) < 0.08) {
                     pertN = normalize(mix(gn, pertN, 0.45));
                 }
                 hit.normal = pertN;
 
-                // Recessed panel gap floor & rivet countersink micro-occlusion
-                float seamDark = mix(0.34, 0.48, metalFactor);
-                seamDark = mix(seamDark, 0.30, ramFactor);
-                float decalDamp = mix(1.0, 0.58, dAlpha);
-                float panelOcc = (1.0 - seam * seamDark * decalDamp) * (1.0 - rivet * 0.30 * decalDamp);
-                hit.albedo *= panelOcc;
-                hit.roughness = clamp(hit.roughness + seam * 0.24 + rivet * 0.12, 0.08, 0.96);
+                // Hair-thin flush bay seam shading (barely-there real stealth/composite seam)
+                float seamDark = mix(0.12, 0.18, metalFactor);
+                float decalDamp = mix(1.0, 0.45, dAlpha);
+                hit.albedo *= (1.0 - seam * seamDark * decalDamp);
+                hit.roughness = clamp(hit.roughness + seam * 0.10, 0.10, 0.94);
 
-                // Tag crisp panel seams & rivets so A-Trous denoising never smears them into adjacent panels
-                if (hit.surfaceTag == 1 && (seam > 0.22 || rivet > 0.22)) {
+                if (hit.surfaceTag == 1 && seam > 0.25) {
                     hit.surfaceTag = 5;
                 }
             } else if (isPrimary && metalFactor > 0.25) {
