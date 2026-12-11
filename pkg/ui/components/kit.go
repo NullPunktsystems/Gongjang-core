@@ -59,10 +59,10 @@ func withAlpha(c color.NRGBA, a uint8) color.NRGBA {
 // semantic industrial CAD badge or banner with WCAG AA+ contrast in Dark and Light themes.
 func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg color.NRGBA) {
 	if th.Dark {
-		bg = color.NRGBA{R: 0x22, G: 0x27, B: 0x2F, A: 0xFF}
+		bg = th.Pal.BgElevated
 		switch tone {
 		case ToneAccent:
-			return bg, color.NRGBA{R: 0x31, G: 0x5C, B: 0x96, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0x9C, G: 0xC8, B: 0xFF, A: 0xFF}
+			return bg, color.NRGBA{R: 0x9E, G: 0x4B, B: 0x27, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0xF7, G: 0xB3, B: 0x94, A: 0xFF}
 		case ToneNominal:
 			return bg, color.NRGBA{R: 0x3A, G: 0x6E, B: 0x4E, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0x9F, G: 0xE3, B: 0xB8, A: 0xFF}
 		case ToneCaution:
@@ -75,10 +75,10 @@ func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg col
 			return th.Pal.BgElevated, th.Pal.BorderSubtle, color.NRGBA{}, th.Pal.TextSecondary
 		}
 	}
-	bg = color.NRGBA{R: 0xEC, G: 0xEF, B: 0xF3, A: 0xFF}
+	bg = th.Pal.BgElevated
 	switch tone {
 	case ToneAccent:
-		return bg, color.NRGBA{R: 0x2B, G: 0x6C, B: 0xB0, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0x1A, G: 0x44, B: 0x80, A: 0xFF}
+		return th.Pal.BgSelection, color.NRGBA{R: 0xB8, G: 0x43, B: 0x16, A: 0xFF}, th.Pal.AccentPrimary, color.NRGBA{R: 0x7A, G: 0x2A, B: 0x0C, A: 0xFF}
 	case ToneNominal:
 		return bg, color.NRGBA{R: 0x2F, G: 0x85, B: 0x50, A: 0xFF}, th.Pal.StatusNominal, color.NRGBA{R: 0x14, G: 0x53, B: 0x2D, A: 0xFF}
 	case ToneCaution:
@@ -95,11 +95,8 @@ func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg col
 // Card renders a flat industrial CAD container with a 2dp bevel, 1px hairline
 // border, and an optional crisp bold section title.
 func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget) layout.Dimensions {
-	bg := color.NRGBA{R: 0x24, G: 0x29, B: 0x30, A: 0xFF}
+	bg := th.Pal.BgPanel
 	border := th.Pal.BorderSubtle
-	if !th.Dark {
-		bg = th.Pal.BgElevated
-	}
 	r := gtx.Dp(unit.Dp(2))
 
 	macro := op.Record(gtx.Ops)
@@ -452,10 +449,7 @@ func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl 
 					val = 1
 				}
 
-				trackCol := color.NRGBA{R: 0x32, G: 0x38, B: 0x42, A: 0xFF}
-				if !th.Dark {
-					trackCol = th.Pal.BorderSubtle
-				}
+				trackCol := th.Pal.BorderSubtle
 				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
 				paint.FillShape(gtx.Ops, trackCol, clip.Rect(trackRect).Op())
 
@@ -463,18 +457,11 @@ func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl 
 				thumbX := int(val * float32(usableW))
 				fillEnd := min(trackW, thumbX+thumbW/2)
 				if fillEnd > 0 {
-					fillCol := th.Pal.AccentPrimary
-					if th.Dark {
-						fillCol = color.NRGBA{R: 0xE2, G: 0xA8, B: 0x2B, A: 0xFF}
-					}
-					paint.FillShape(gtx.Ops, fillCol, clip.Rect(image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)).Op())
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)).Op())
 				}
 
 				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
-				thumbCol := color.NRGBA{R: 0xE8, G: 0xEE, B: 0xF5, A: 0xFF}
-				if !th.Dark {
-					thumbCol = th.Pal.TextPrimary
-				}
+				thumbCol := th.Pal.TextPrimary
 				if fl.Dragging() {
 					thumbCol = th.Pal.AccentPrimary
 				}
@@ -536,12 +523,8 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 			weights[i] = 1
 		}
 	}
-	headerBg := color.NRGBA{R: 0x21, G: 0x25, B: 0x2C, A: 0xFF}
-	altBg := color.NRGBA{R: 0x27, G: 0x2C, B: 0x34, A: 0xFF}
-	if !th.Dark {
-		headerBg = th.Pal.BgHeader
-		altBg = th.Pal.BgPanel
-	}
+	headerBg := th.Pal.BgHeader
+	altBg := th.Pal.BgRowAlt
 
 	var flexRows []layout.FlexChild
 	// Header row
@@ -621,7 +604,7 @@ func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 			border = bgOverride
 		} else if primary {
 			bg = th.Pal.AccentPrimary
-			fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+			fg = th.Mat.ContrastFg
 			border = th.Pal.AccentPrimary
 		} else if clk.Hovered() {
 			bg = th.Pal.BgHover

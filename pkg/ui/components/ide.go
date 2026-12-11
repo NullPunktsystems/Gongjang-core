@@ -1346,11 +1346,10 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 // FloatingHUDPlate renders a translucent industrial floating HUD container
 // with a crisp 1px border over the 3D viewport.
 func FloatingHUDPlate(gtx layout.Context, th *theme.Theme, body layout.Widget) layout.Dimensions {
-	bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x21, A: 0xDC}
-	border := color.NRGBA{R: 0x3E, G: 0x46, B: 0x54, A: 0xFF}
+	bg := withAlpha(th.Pal.BgHeader, 0xE6)
+	border := th.Pal.BorderStrong
 	if !th.Dark {
-		bg = color.NRGBA{R: 0xF6, G: 0xF8, B: 0xFB, A: 0xE8}
-		border = th.Pal.BorderStrong
+		bg = withAlpha(th.Pal.BgPanel, 0xEE)
 	}
 	r := gtx.Dp(unit.Dp(2))
 
@@ -1525,12 +1524,8 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 	r := gtx.Dp(unit.Dp(2))
 	rowR := gtx.Dp(unit.Dp(1))
 
-	bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x21, A: 0xF2}
-	border := color.NRGBA{R: 0x3E, G: 0x46, B: 0x54, A: 0xFF}
-	if !th.Dark {
-		bg = th.Pal.BgElevated
-		border = th.Pal.BorderStrong
-	}
+	bg := withAlpha(th.Pal.BgPanel, 0xF5)
+	border := th.Pal.BorderStrong
 	dangerCol := th.Pal.StatusCritical
 	if dangerCol.A == 0 {
 		dangerCol = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
