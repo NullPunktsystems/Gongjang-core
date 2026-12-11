@@ -35,7 +35,7 @@ type State struct {
 	YawRad     float64     // Azimuth around +Z (0 = looking from +X toward -X)
 	PitchRad   float64     // Elevation above XY plane [-pi/2+eps, pi/2-eps]
 	Distance   float64     // Distance from Target to Eye (m)
-	FOVDeg     float64     // Vertical FOV for perspective (default 40 deg)
+	FOVDeg     float64     // Vertical FOV for perspective (default 28 deg, 50mm CAD lens)
 	OrthoHalfH float64     // Half-height in meters for orthographic projection
 	Near       float64
 	Far        float64
@@ -50,7 +50,7 @@ func DefaultIso() State {
 		YawRad:     -2.30, // Front-3/4 upper-left view (nose toward front-left/bottom-left)
 		PitchRad:   0.44,  // ~25 deg elevation above XY plane
 		Distance:   14.0,
-		FOVDeg:     38.0,
+		FOVDeg:     28.0,
 		OrthoHalfH: 6.5,
 		Near:       0.05,
 		Far:        5000.0,
@@ -135,7 +135,7 @@ func (c State) WorldPerPixel(viewH int, dist float64) float64 {
 	}
 	fovDeg := c.FOVDeg
 	if !(fovDeg > 1.0 && fovDeg < 179.0) {
-		fovDeg = 38.0
+		fovDeg = 28.0
 	}
 	fovRad := fovDeg * math.Pi / 180.0
 	return (2.0 * dist * math.Tan(fovRad*0.5)) / float64(viewH)
@@ -230,7 +230,7 @@ func (c *State) FitBBoxAspect(b math3d.BBox3, aspect float64) {
 	c.Target = center
 	fovDeg := c.FOVDeg
 	if !(fovDeg > 1.0 && fovDeg < 179.0) {
-		fovDeg = 38.0
+		fovDeg = 28.0
 	}
 	fovRad := fovDeg * math.Pi / 180.0
 	halfVFOV := fovRad * 0.5
@@ -320,7 +320,7 @@ func (c State) ProjMatrix(aspect float64) Mat4 {
 	}
 	fov := c.FOVDeg
 	if !(fov > 1 && fov < 179) {
-		fov = 38.0
+		fov = 28.0
 	}
 	f := 1.0 / math.Tan(fov*math.Pi/360.0)
 	return Mat4{
@@ -354,7 +354,7 @@ func (c State) RayFromNDC(ndcX, ndcY, aspect float64) (origin, dir math3d.Vec3) 
 	}
 	fov := c.FOVDeg
 	if !(fov > 1 && fov < 179) {
-		fov = 38.0
+		fov = 28.0
 	}
 	tanHalf := math.Tan(fov * math.Pi / 360.0)
 	dir = f.Add(r.Scale(ndcX * aspect * tanHalf)).Add(u.Scale(ndcY * tanHalf)).Normalized()

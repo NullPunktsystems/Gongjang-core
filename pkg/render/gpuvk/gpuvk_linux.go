@@ -334,10 +334,10 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		r.meshCacheValid = true
 	}
 
-	// Upload gizmo vertices (tiny mesh; camera-distance scaled)
+	// Upload gizmo pick vertices only (camera-distance scaled); keep gizmoVerts
+	// nil so the flat-vector HUD gizmo renders cleanly without duplicate 3D cones.
 	var gizmoVerts, gizmoPickVerts []gpuVertex
 	if s != nil && s.Gizmo != nil && s.Gizmo.Visible {
-		gizmoVerts = buildGizmoVerts(s.Gizmo, opts.Camera, false)
 		gizmoPickVerts = buildGizmoVerts(s.Gizmo, opts.Camera, true)
 	}
 	if err := r.uploadGizmoLocked(gizmoVerts, gizmoPickVerts); err != nil {
@@ -677,7 +677,7 @@ func (r *Renderer) renderPathTraceLocked(
 
 	fovDeg := opts.Camera.FOVDeg
 	if fovDeg <= 1.0 {
-		fovDeg = 38.0
+		fovDeg = 28.0
 	}
 	camParamW := float32(math.Tan(fovDeg * math.Pi / 360.0))
 	isOrtho := float32(0.0)
@@ -788,7 +788,6 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 	}
 	var gizmoVerts, gizmoPickVerts []gpuVertex
 	if s != nil && s.Gizmo != nil && s.Gizmo.Visible {
-		gizmoVerts = buildGizmoVerts(s.Gizmo, opts.Camera, false)
 		gizmoPickVerts = buildGizmoVerts(s.Gizmo, opts.Camera, true)
 	}
 	_ = r.uploadGizmoLocked(gizmoVerts, gizmoPickVerts)

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/uicheck"
 )
 
 const modulePrefix = "github.com/Ingeniumware/gongjang-core/"
@@ -104,4 +106,9 @@ func TestGongjangCoreArchitectureInvariants(t *testing.T) {
 		}
 	}
 	t.Logf("Verified %d acyclic, domain-free Gongjang Core packages", len(pkgs))
+
+	// 3. Enforce Gio vertical text-alignment hygiene via pkg/ui/uicheck.
+	for _, v := range uicheck.CheckDir(root) {
+		t.Errorf("uicheck alignment violation: %s", v)
+	}
 }

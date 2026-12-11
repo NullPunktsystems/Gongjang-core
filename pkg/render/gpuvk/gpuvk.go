@@ -135,8 +135,8 @@ func isBlankLivery(liv *livery.LiverySpec) bool {
 
 func defaultEmptyGridBBox() math3d.BBox3 {
 	return math3d.BBox3{
-		Min: math3d.Vec3{X: -6, Y: -6, Z: 0},
-		Max: math3d.Vec3{X: 6, Y: 6, Z: 0},
+		Min: math3d.Vec3{X: -40, Y: -40, Z: 0},
+		Max: math3d.Vec3{X: 40, Y: 40, Z: 0},
 	}
 }
 
@@ -424,10 +424,10 @@ func buildGPUDecals(liv *livery.LiverySpec, bbox math3d.BBox3) (gpuDecalUBO, []b
 	}
 
 	type rasterizedSlot struct {
-		idx     int
-		spec    livery.DecalSpec
-		surf    int32
-		img     *image.RGBA
+		idx  int
+		spec livery.DecalSpec
+		surf int32
+		img  *image.RGBA
 	}
 	slots := make([]rasterizedSlot, 0, maxGPUDecals)
 	handled := make(map[int]bool, maxGPUDecals)
@@ -1176,56 +1176,71 @@ func buildGroundGridLines(bb math3d.BBox3, dark bool) ([]lineVertex, [3]float32)
 	if span < 2.0 {
 		span = 2.0
 	}
-	rawStep := span / 8.0
-	step := 1.0
+
+	// Major (5 m) + minor (1 m) CAD grid lines for standard aerospace & empty studio
+	// scenes; scale proportionally for huge spans to cap line count.
+	minorStep := 1.0
+	majorEvery := 5
 	switch {
-	case rawStep <= 0.75:
-		step = 0.5
-	case rawStep <= 1.5:
-		step = 1.0
-	case rawStep <= 3.5:
-		step = 2.0
-	case rawStep <= 7.5:
-		step = 5.0
-	default:
-		step = 10.0
+	case span > 250.0:
+		minorStep = 5.0
+	case span > 120.0:
+		minorStep = 2.0
 	}
+	majorStep := minorStep * float64(majorEvery)
 
-	halfExt := math.Ceil((span*1.05)/step) * step
-	xMin := math.Floor((cx-halfExt)/step) * step
-	xMax := math.Ceil((cx+halfExt)/step) * step
-	yMin := math.Floor((cy-halfExt)/step) * step
-	yMax := math.Ceil((cy+halfExt)/step) * step
+	// Keep at least a 40m half-extent (80m x 80m floor) so tilting near the
+	// horizon renders a grounded CAD studio floor instead of a small oval.
+	halfExt := math.Ceil(math.Max(40.0, span*0.55)/majorStep) * majorStep
+	ixMin := int(math.Floor((cx - halfExt) / minorStep))
+	ixMax := int(math.Ceil((cx + halfExt) / minorStep))
+	iyMin := int(math.Floor((cy - halfExt) / minorStep))
+	iyMax := int(math.Ceil((cy + halfExt) / minorStep))
 
-	minorR, minorG, minorB, minorA := float32(118.0/255.0), float32(130.0/255.0), float32(148.0/255.0), float32(0.34)
+	xMin := float32(float64(ixMin) * minorStep)
+	xMax := float32(float64(ixMax) * minorStep)
+	yMin := float32(float64(iyMin) * minorStep)
+	yMax := float32(float64(iyMax) * minorStep)
+
+	minorR, minorG, minorB, minorA := float32(110.0/255.0), float32(122.0/255.0), float32(138.0/255.0), float32(0.16)
+	majorR, majorG, majorB, majorA := float32(136.0/255.0), float32(148.0/255.0), float32(166.0/255.0), float32(0.34)
 	axisXR, axisXG, axisXB := float32(217.0/255.0), float32(83.0/255.0), float32(88.0/255.0)
 	axisYR, axisYG, axisYB := float32(74.0/255.0), float32(143.0/255.0), float32(226.0/255.0)
 	axisA := float32(0.62)
 	if !dark {
-		minorR, minorG, minorB, minorA = 78.0/255.0, 92.0/255.0, 110.0/255.0, 0.24
-		axisA = 0.48
+		minorR, minorG, minorB, minorA = 92.0/255.0, 104.0/255.0, 118.0/255.0, 0.13
+		majorR, majorG, majorB, majorA = 68.0/255.0, 80.0/255.0, 96.0/255.0, 0.28
+		axisA = 0.52
 	}
-	fadeRadius := float32(halfExt * 1.15)
+	fadeRadius := float32(halfExt * 1.05)
 
-	var lines []lineVertex
-	for x := xMin; x <= xMax+1e-6; x += step {
+	lines := make([]lineVertex, 0, 2*((ixMax-ixMin+1)+(iyMax-iyMin+1)))
+	for ix := ixMin; ix <= ixMax; ix++ {
+		x := float32(float64(ix) * minorStep)
 		r, g, b, a := minorR, minorG, minorB, minorA
-		if math.Abs(x) < 1e-4 {
+		switch {
+		case ix == 0:
 			r, g, b, a = axisYR, axisYG, axisYB, axisA
+		case ix%majorEvery == 0:
+			r, g, b, a = majorR, majorG, majorB, majorA
 		}
 		lines = append(lines,
-			lineVertex{float32(x), float32(yMin), z, r, g, b, a, fadeRadius},
-			lineVertex{float32(x), float32(yMax), z, r, g, b, a, fadeRadius},
+			lineVertex{x, yMin, z, r, g, b, a, fadeRadius},
+			lineVertex{x, yMax, z, r, g, b, a, fadeRadius},
 		)
 	}
-	for y := yMin; y <= yMax+1e-6; y += step {
+	for iy := iyMin; iy <= iyMax; iy++ {
+		y := float32(float64(iy) * minorStep)
 		r, g, b, a := minorR, minorG, minorB, minorA
-		if math.Abs(y) < 1e-4 {
+		switch {
+		case iy == 0:
 			r, g, b, a = axisXR, axisXG, axisXB, axisA
+		case iy%majorEvery == 0:
+			r, g, b, a = majorR, majorG, majorB, majorA
 		}
 		lines = append(lines,
-			lineVertex{float32(xMin), float32(y), z, r, g, b, a, fadeRadius},
-			lineVertex{float32(xMax), float32(y), z, r, g, b, a, fadeRadius},
+			lineVertex{xMin, y, z, r, g, b, a, fadeRadius},
+			lineVertex{xMax, y, z, r, g, b, a, fadeRadius},
 		)
 	}
 	return lines, [3]float32{float32(cx), float32(cy), z}

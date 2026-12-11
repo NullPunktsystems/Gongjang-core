@@ -135,7 +135,7 @@ func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.D
 		lbl.Font.Weight = font.SemiBold
 		lbl.MaxLines = 1
 		lbl.Color = fg
-		return layoutCenteredLabel(gtx, h, layout.Center, lbl)
+		return CenteredLabel(gtx, h, layout.Center, lbl)
 	})
 	call := macro.Stop()
 
@@ -287,7 +287,7 @@ func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, acti
 					} else {
 						lbl.Color = th.Pal.TextSecondary
 					}
-					return layoutCenteredLabel(gtx, segH, layout.Center, lbl)
+					return CenteredLabel(gtx, segH, layout.Center, lbl)
 				})
 				innerCall := innerMacro.Stop()
 				thumbRect := image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y)
@@ -371,7 +371,7 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 					} else {
 						lbl.Color = th.Pal.TextSecondary
 					}
-					return layoutCenteredLabel(gtx, segH, layout.Center, lbl)
+					return CenteredLabel(gtx, segH, layout.Center, lbl)
 				})
 				innerCall := innerMacro.Stop()
 				w := max(innerDims.Size.X, segW)
@@ -639,7 +639,7 @@ func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 			lbl.Font.Weight = font.SemiBold
 			lbl.MaxLines = 1
 			lbl.Color = fg
-			return layoutCenteredLabel(gtx, btnH, layout.Center, lbl)
+			return CenteredLabel(gtx, btnH, layout.Center, lbl)
 		})
 		call := macro.Stop()
 		w := max(dims.Size.X, gtx.Constraints.Min.X)

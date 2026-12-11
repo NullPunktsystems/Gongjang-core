@@ -60,15 +60,15 @@ type Host struct {
 	panelActions map[string]*widget.Clickable
 
 	// Interactive widgets owned by Core chrome
-	tabClicks      []widget.Clickable
-	shadingClicks  []widget.Clickable
-	sheetClicks    []widget.Clickable
-	btnLeftDock    widget.Clickable
-	btnRightDock   widget.Clickable
-	btnBottomDock  widget.Clickable
-	btnTheme       widget.Clickable
-	btnFit         widget.Clickable
-	btnExportSVG   widget.Clickable
+	tabClicks     []widget.Clickable
+	shadingClicks []widget.Clickable
+	sheetClicks   []widget.Clickable
+	btnLeftDock   widget.Clickable
+	btnRightDock  widget.Clickable
+	btnBottomDock widget.Clickable
+	btnTheme      widget.Clickable
+	btnFit        widget.Clickable
+	btnExportSVG  widget.Clickable
 
 	// Orbit / pan / zoom pointer state
 	vpTag       int
@@ -589,42 +589,37 @@ func (h *Host) layoutBlueprintTab(gtx layout.Context) layout.Dimensions {
 			sz := image.Pt(gtx.Constraints.Max.X, barH)
 			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: sz}.Op())
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: sz}.Op())
-			gtx.Constraints.Min.Y = barH
-			gtx.Constraints.Max.Y = barH
-			layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						title := fmt.Sprintf("ASME Y14.5 / ISO 128 BLUEPRINT STUDIO  (%d SHEETS)", len(sheets))
-						lbl := material.Body2(th.Mat, title)
-						lbl.Color = th.Pal.TextPrimary
-						lbl.TextSize = unit.Sp(12)
-						return lbl.Layout(gtx)
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ActionButton(gtx, th, &h.btnExportSVG, "Export Active SVG", true, color.NRGBA{}, func() {
-							if h.ActiveSheetIdx >= 0 && h.ActiveSheetIdx < len(sheets) && sheets[h.ActiveSheetIdx] != nil {
-								doc := sheets[h.ActiveSheetIdx]
-								if b, err := vector.ExportSVG(doc); err == nil {
-									base := filepath.Base(strings.TrimSpace(strings.ToLower(doc.SheetID)))
-									if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
-										base = "sheet"
-									}
-									fn := base + ".svg"
-									if werr := os.WriteFile(fn, b, 0o644); werr == nil {
-										h.exportNote = fmt.Sprintf("Exported %s (%d KB)", fn, len(b)/1024)
-									} else {
-										h.exportNote = fmt.Sprintf("Export failed: %v", werr)
-									}
+			return components.HRow(gtx, barH, unit.Dp(10),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					title := fmt.Sprintf("ASME Y14.5 / ISO 128 BLUEPRINT STUDIO  (%d SHEETS)", len(sheets))
+					lbl := material.Body2(th.Mat, title)
+					lbl.Color = th.Pal.TextPrimary
+					lbl.TextSize = unit.Sp(12)
+					return components.CenteredLabel(gtx, barH, layout.W, lbl)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ActionButton(gtx, th, &h.btnExportSVG, "Export Active SVG", true, color.NRGBA{}, func() {
+						if h.ActiveSheetIdx >= 0 && h.ActiveSheetIdx < len(sheets) && sheets[h.ActiveSheetIdx] != nil {
+							doc := sheets[h.ActiveSheetIdx]
+							if b, err := vector.ExportSVG(doc); err == nil {
+								base := filepath.Base(strings.TrimSpace(strings.ToLower(doc.SheetID)))
+								if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
+									base = "sheet"
+								}
+								fn := base + ".svg"
+								if werr := os.WriteFile(fn, b, 0o644); werr == nil {
+									h.exportNote = fmt.Sprintf("Exported %s (%d KB)", fn, len(b)/1024)
+								} else {
+									h.exportNote = fmt.Sprintf("Export failed: %v", werr)
 								}
 							}
-						})
-					}),
-				)
-			})
-			return layout.Dimensions{Size: sz}
+						}
+					})
+				}),
+			)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if len(sheets) == 0 || sheets[h.ActiveSheetIdx] == nil {
@@ -654,8 +649,6 @@ func (h *Host) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 	sz := image.Pt(gtx.Constraints.Max.X, barH)
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: sz}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(sz.X, 1)}.Op())
-	gtx.Constraints.Min.Y = barH
-	gtx.Constraints.Max.Y = barH
 
 	st := h.Plugin.StatusBar()
 	badgeCol := th.Pal.StatusNominal
@@ -665,24 +658,21 @@ func (h *Host) layoutStatusBar(gtx layout.Context) layout.Dimensions {
 	left := strings.TrimSpace(fmt.Sprintf("%s  |  %s", st.ProjectLabel, st.StatusBadge))
 	right := strings.TrimSpace(fmt.Sprintf("%s (%.1f ms)  |  %s  |  %s", h.gpuLabel, h.lastFrameMS, st.UnitsLabel, st.SyncLabel))
 
-	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Caption(th.Mat, left)
-				lbl.Color = badgeCol
-				lbl.TextSize = unit.Sp(11)
-				return lbl.Layout(gtx)
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Caption(th.Mat, right)
-				lbl.Color = th.Pal.TextSecondary
-				lbl.TextSize = unit.Sp(11)
-				return lbl.Layout(gtx)
-			}),
-		)
-	})
-	return layout.Dimensions{Size: sz}
+	return components.HRow(gtx, barH, unit.Dp(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Caption(th.Mat, left)
+			lbl.Color = badgeCol
+			lbl.TextSize = unit.Sp(12)
+			return components.CenteredLabel(gtx, barH, layout.W, lbl)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Caption(th.Mat, right)
+			lbl.Color = th.Pal.TextSecondary
+			lbl.TextSize = unit.Sp(12)
+			return components.CenteredLabel(gtx, barH, layout.E, lbl)
+		}),
+	)
 }

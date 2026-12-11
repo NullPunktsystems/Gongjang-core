@@ -23,6 +23,9 @@ func TestDefaultIsoAndEmptyFitBBoxResetToOrigin(t *testing.T) {
 		if cam.OrthoHalfH != 6.5 {
 			t.Fatalf("DefaultIso().OrthoHalfH = %v, want 6.5", cam.OrthoHalfH)
 		}
+		if cam.FOVDeg != 28.0 {
+			t.Fatalf("DefaultIso().FOVDeg = %v, want 28.0", cam.FOVDeg)
+		}
 	})
 
 	t.Run("FitBBox on empty bbox resets offset camera to origin", func(t *testing.T) {

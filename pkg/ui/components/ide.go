@@ -18,10 +18,10 @@ import (
 	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
 
-// layoutCenteredLabel lays out lbl with relaxed Min constraints so Gio never
+// CenteredLabel lays out lbl with relaxed Min constraints so Gio never
 // stretches the label box to h and pins glyphs to y=0, then optically centers
 // the cap-height/baseline band vertically inside height h.
-func layoutCenteredLabel(gtx layout.Context, h int, alignX layout.Direction, lbl material.LabelStyle) layout.Dimensions {
+func CenteredLabel(gtx layout.Context, h int, alignX layout.Direction, lbl material.LabelStyle) layout.Dimensions {
 	if h <= 0 {
 		h = gtx.Constraints.Max.Y
 	}
@@ -75,6 +75,41 @@ func layoutCenteredLabel(gtx layout.Context, h int, alignX layout.Direction, lbl
 		Size:     image.Pt(w, h),
 		Baseline: max(0, h-(offY+ascent)),
 	}
+}
+
+// HRow lays out children in a fixed-height horizontal row (h pixels tall) with
+// horizontal padding padH. It clears Constraints.Min.Y to 0 and caps Max.Y to h
+// before invoking layout.Flex{Axis: Horizontal, Alignment: Middle}, making the
+// Gio layout.Exact + layout.Flex top-pinning bug structurally impossible, then
+// vertically centers the resulting row inside height h.
+func HRow(gtx layout.Context, h int, padH unit.Dp, children ...layout.FlexChild) layout.Dimensions {
+	if h <= 0 {
+		h = gtx.Constraints.Max.Y
+	}
+	rowGtx := gtx
+	rowGtx.Constraints.Min.Y = 0
+	if h > 0 {
+		rowGtx.Constraints.Max.Y = h
+	}
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: padH, Right: padH}.Layout(rowGtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{
+			Axis:      layout.Horizontal,
+			Alignment: layout.Middle,
+		}.Layout(gtx, children...)
+	})
+	call := macro.Stop()
+
+	if h < dims.Size.Y {
+		h = dims.Size.Y
+	}
+	offY := (h - dims.Size.Y) / 2
+	stack := op.Offset(image.Pt(0, offY)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	stack.Pop()
+
+	w := max(dims.Size.X, gtx.Constraints.Min.X)
+	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
 // drawDisclosureTriangle draws a crisp filled vector disclosure triangle
@@ -147,7 +182,7 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 				lbl.Font.Weight = font.SemiBold
 			}
 			lbl.Color = fg
-			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
+			return CenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -204,7 +239,7 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 			lbl.TextSize = unit.Sp(11.5)
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextPrimary
-			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
+			return CenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -272,7 +307,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextMuted
-					return layoutCenteredLabel(gtx, hdrH, layout.W, lbl)
+					return CenteredLabel(gtx, hdrH, layout.W, lbl)
 				})
 				return layout.Dimensions{Size: rect.Max}
 			}
@@ -309,7 +344,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
-							return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
+							return CenteredLabel(gtx, rowH, layout.W, lbl)
 						}))
 						if it.Shortcut != "" {
 							rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -318,7 +353,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 									lbl.TextSize = unit.Sp(12)
 									lbl.MaxLines = 1
 									lbl.Color = th.Pal.TextMuted
-									return layoutCenteredLabel(gtx, rowH, layout.E, lbl)
+									return CenteredLabel(gtx, rowH, layout.E, lbl)
 								})
 							}))
 						}
@@ -449,7 +484,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 					} else {
 						lbl.Color = th.Pal.TextSecondary
 					}
-					return layoutCenteredLabel(gtx, h, layout.Center, lbl)
+					return CenteredLabel(gtx, h, layout.Center, lbl)
 				})
 				call := macro.Stop()
 
@@ -507,7 +542,7 @@ func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra la
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextPrimary
-					return layoutCenteredLabel(gtx, h, layout.W, lbl)
+					return CenteredLabel(gtx, h, layout.W, lbl)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if rightExtra == nil {
@@ -566,7 +601,7 @@ func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeId
 				} else {
 					lbl.Color = th.Pal.TextSecondary
 				}
-				return layoutCenteredLabel(gtx, h, layout.Center, lbl)
+				return CenteredLabel(gtx, h, layout.Center, lbl)
 			})
 			call := macro.Stop()
 
@@ -684,7 +719,7 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 							lbl.Font.Weight = font.SemiBold
 						}
 						lbl.Color = th.Pal.TextPrimary
-						return layoutCenteredLabel(gtx, h, layout.W, lbl)
+						return CenteredLabel(gtx, h, layout.W, lbl)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if meta == "" {
@@ -700,7 +735,7 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextMuted
-							return layoutCenteredLabel(gtx, h, layout.E, lbl)
+							return CenteredLabel(gtx, h, layout.E, lbl)
 						})
 					}),
 				)
@@ -757,7 +792,7 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
-						return layoutCenteredLabel(gtx, h, layout.W, lbl)
+						return CenteredLabel(gtx, h, layout.W, lbl)
 					}),
 				)
 			})
@@ -803,7 +838,7 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		lbl.Color = th.Pal.TextSecondary
-		return layoutCenteredLabel(gtx, h, layout.W, lbl)
+		return CenteredLabel(gtx, h, layout.W, lbl)
 	})
 	leftClip.Pop()
 
@@ -830,7 +865,7 @@ func PropRowText(gtx layout.Context, th *theme.Theme, label, value string, even 
 			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextPrimary
-			return layoutCenteredLabel(gtx, h, layout.W, lbl)
+			return CenteredLabel(gtx, h, layout.W, lbl)
 		})
 	})
 }
@@ -860,7 +895,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 		lbl.Font.Weight = font.Bold
 		lbl.MaxLines = 1
 		lbl.Color = th.Pal.TextPrimary
-		layoutCenteredLabel(bgtx, sz, layout.Center, lbl)
+		CenteredLabel(bgtx, sz, layout.Center, lbl)
 		return layout.Dimensions{Size: rect.Max}
 	}
 	if clk == nil {
@@ -883,7 +918,7 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
-						return layoutCenteredLabel(gtx, h, layout.W, lbl)
+						return CenteredLabel(gtx, h, layout.W, lbl)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -978,7 +1013,7 @@ func PropRowSlider(gtx layout.Context, th *theme.Theme, label, value string, eve
 							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
-							return layoutCenteredLabel(gtx, h, layout.W, lbl)
+							return CenteredLabel(gtx, h, layout.W, lbl)
 						})
 					}),
 				)
@@ -1030,7 +1065,7 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 								lbl.TextSize = unit.Sp(12)
 								lbl.MaxLines = 1
 								lbl.Color = stateCol
-								return layoutCenteredLabel(gtx, h, layout.W, lbl)
+								return CenteredLabel(gtx, h, layout.W, lbl)
 							})
 						}),
 					)
@@ -1121,7 +1156,7 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 			lbl.Font.Weight = font.SemiBold
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextSecondary
-			return layoutCenteredLabel(gtx, hdrH, layout.W, lbl)
+			return CenteredLabel(gtx, hdrH, layout.W, lbl)
 		})
 	})
 
@@ -1153,13 +1188,13 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 					default:
 						lbl.Color = th.Pal.TextSecondary
 					}
-					return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
+					return CenteredLabel(gtx, rowH, layout.W, lbl)
 				}
 				lbl := material.Body2(th.Mat, cell.Text)
 				lbl.TextSize = unit.Sp(11.5)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
-				return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
+				return CenteredLabel(gtx, rowH, layout.W, lbl)
 			})
 		})
 		curY += rowH
@@ -1200,7 +1235,7 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 		} else {
 			lbl.Color = th.Pal.TextSecondary
 		}
-		return layoutCenteredLabel(gtx, h, layout.W, lbl)
+		return CenteredLabel(gtx, h, layout.W, lbl)
 	})
 	call := macro.Stop()
 
@@ -1260,7 +1295,7 @@ func FlyoutCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Click
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
-						return layoutCenteredLabel(gtx, h, layout.W, lbl)
+						return CenteredLabel(gtx, h, layout.W, lbl)
 					}),
 				)
 			})
@@ -1429,7 +1464,7 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 					lbl.Color = th.Pal.TextPrimary
 				}
 			}
-			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
+			return CenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -1483,7 +1518,7 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 				lbl.Font.Weight = font.SemiBold
 			}
 			lbl.Color = th.Pal.TextPrimary
-			return layoutCenteredLabel(gtx, h, layout.Center, lbl)
+			return CenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -1590,7 +1625,7 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 					default:
 						lbl.Color = th.Pal.TextPrimary
 					}
-					return layoutCenteredLabel(gtx, rowH, layout.W, lbl)
+					return CenteredLabel(gtx, rowH, layout.W, lbl)
 				})
 				return layout.Dimensions{Size: rowRect.Max}
 			}
