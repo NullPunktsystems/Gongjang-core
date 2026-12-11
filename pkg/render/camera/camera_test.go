@@ -154,3 +154,36 @@ func TestProjMatrixAdaptiveNearPlane(t *testing.T) {
 		t.Fatalf("expected z=0.02m visible inside clip range (0,1) at dist=0.12m, got ndcZ=%v", d)
 	}
 }
+
+func TestCameraNaNInfAndInvalidFOVGuards(t *testing.T) {
+	t.Parallel()
+
+	cam := DefaultIso()
+	orig := cam
+	cam.Orbit(math.NaN(), 0.1)
+	cam.Orbit(0.1, math.Inf(1))
+	cam.Pan(math.NaN(), 0.1)
+	cam.PanWorld(math.Inf(-1), 0.1)
+	cam.Zoom(math.NaN())
+	cam.Zoom(math.Inf(1))
+	cam.Zoom(-1.0)
+	if cam != orig {
+		t.Fatalf("NaN/Inf/invalid inputs mutated camera: got %+v, want %+v", cam, orig)
+	}
+
+	cam.FOVDeg = 180.0
+	pm := cam.ProjMatrix(math.NaN())
+	for i, v := range pm {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			t.Fatalf("ProjMatrix produced non-finite entry [%d]=%v", i, v)
+		}
+	}
+	_, dir := cam.RayFromNDC(0.5, -0.5, 0)
+	if math.IsNaN(dir.X) || math.IsNaN(dir.Y) || math.IsNaN(dir.Z) || math.Abs(dir.Norm()-1.0) > 1e-6 {
+		t.Fatalf("RayFromNDC returned invalid direction: %+v", dir)
+	}
+	wpp := cam.WorldPerPixel(0, 0)
+	if math.IsNaN(wpp) || math.IsInf(wpp, 0) || wpp <= 0 {
+		t.Fatalf("WorldPerPixel returned invalid value: %v", wpp)
+	}
+}

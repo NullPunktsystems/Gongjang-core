@@ -62,10 +62,15 @@ func RayMesh(mesh *scene.MeshBuffer, origin, dir math3d.Vec3) Hit {
 	}
 	best := Hit{Distance: math.Inf(1)}
 	nTris := len(mesh.Indices) / 3
+	nVerts := len(mesh.Positions) / 3
 	for t := 0; t < nTris; t++ {
-		i0 := mesh.Indices[t*3] * 3
-		i1 := mesh.Indices[t*3+1] * 3
-		i2 := mesh.Indices[t*3+2] * 3
+		vIdx0 := int(mesh.Indices[t*3])
+		vIdx1 := int(mesh.Indices[t*3+1])
+		vIdx2 := int(mesh.Indices[t*3+2])
+		if vIdx0 < 0 || vIdx1 < 0 || vIdx2 < 0 || vIdx0 >= nVerts || vIdx1 >= nVerts || vIdx2 >= nVerts {
+			continue
+		}
+		i0, i1, i2 := vIdx0*3, vIdx1*3, vIdx2*3
 		v0 := math3d.Vec3{X: float64(mesh.Positions[i0]), Y: float64(mesh.Positions[i0+1]), Z: float64(mesh.Positions[i0+2])}
 		v1 := math3d.Vec3{X: float64(mesh.Positions[i1]), Y: float64(mesh.Positions[i1+1]), Z: float64(mesh.Positions[i1+2])}
 		v2 := math3d.Vec3{X: float64(mesh.Positions[i2]), Y: float64(mesh.Positions[i2+1]), Z: float64(mesh.Positions[i2+2])}

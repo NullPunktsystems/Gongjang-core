@@ -84,6 +84,9 @@ func (c State) Basis() (right, up, fwd math3d.Vec3) {
 
 // Orbit rotates the camera around Target in turntable Z-up mode.
 func (c *State) Orbit(dYaw, dPitch float64) {
+	if math.IsNaN(dYaw) || math.IsInf(dYaw, 0) || math.IsNaN(dPitch) || math.IsInf(dPitch, 0) {
+		return
+	}
 	c.YawRad += dYaw
 	c.PitchRad += dPitch
 	const maxPitch = math.Pi/2 - 0.01
@@ -97,6 +100,9 @@ func (c *State) Orbit(dYaw, dPitch float64) {
 
 // Pan translates Target in the camera image plane using normalized viewport deltas.
 func (c *State) Pan(dxNorm, dyNorm float64) {
+	if math.IsNaN(dxNorm) || math.IsInf(dxNorm, 0) || math.IsNaN(dyNorm) || math.IsInf(dyNorm, 0) {
+		return
+	}
 	right, up, _ := c.Basis()
 	scale := c.Distance * 0.8
 	if c.Proj == Orthographic {
@@ -108,6 +114,9 @@ func (c *State) Pan(dxNorm, dyNorm float64) {
 // PanWorld translates Target in the camera image plane by exact world-meter deltas
 // (1:1 cursor-locked CAD pan).
 func (c *State) PanWorld(dxWorld, dyWorld float64) {
+	if math.IsNaN(dxWorld) || math.IsInf(dxWorld, 0) || math.IsNaN(dyWorld) || math.IsInf(dyWorld, 0) {
+		return
+	}
 	right, up, _ := c.Basis()
 	c.Target = c.Target.Add(right.Scale(-dxWorld)).Add(up.Scale(dyWorld))
 }
@@ -125,7 +134,7 @@ func (c State) WorldPerPixel(viewH int, dist float64) float64 {
 		dist = c.Distance
 	}
 	fovDeg := c.FOVDeg
-	if fovDeg <= 1.0 {
+	if !(fovDeg > 1.0 && fovDeg < 179.0) {
 		fovDeg = 38.0
 	}
 	fovRad := fovDeg * math.Pi / 180.0
@@ -136,7 +145,7 @@ func (c State) WorldPerPixel(viewH int, dist float64) float64 {
 // In perspective mode, scrolling in past 0.45m smoothly dollies Target forward
 // along the view ray so the camera can fly inside hollow cockpits, intakes, and nacelles.
 func (c *State) Zoom(factor float64) {
-	if factor <= 0 {
+	if math.IsNaN(factor) || math.IsInf(factor, 0) || factor <= 0 {
 		return
 	}
 	nextDist := c.Distance * factor
@@ -207,7 +216,7 @@ func (c *State) FitBBoxAspect(b math3d.BBox3, aspect float64) {
 	if b.IsEmpty() {
 		return
 	}
-	if aspect <= 0.05 {
+	if !(aspect > 0.05) || math.IsInf(aspect, 0) {
 		aspect = 1.0
 	}
 	center := b.Min.Add(b.Max).Scale(0.5)
@@ -216,10 +225,11 @@ func (c *State) FitBBoxAspect(b math3d.BBox3, aspect float64) {
 		radius = 1.0
 	}
 	c.Target = center
-	fovRad := c.FOVDeg * math.Pi / 180.0
-	if fovRad <= 0.1 {
-		fovRad = 38.0 * math.Pi / 180.0
+	fovDeg := c.FOVDeg
+	if !(fovDeg > 1.0 && fovDeg < 179.0) {
+		fovDeg = 38.0
 	}
+	fovRad := fovDeg * math.Pi / 180.0
 	halfVFOV := fovRad * 0.5
 	sinHalf := math.Sin(halfVFOV)
 	if aspect < 1.0 {
@@ -278,23 +288,23 @@ func (c State) ViewMatrix() Mat4 {
 
 // ProjMatrix returns a column-major projection matrix mapping Z to [0, 1].
 func (c State) ProjMatrix(aspect float64) Mat4 {
-	if aspect <= 0 {
+	if !(aspect > 0) || math.IsInf(aspect, 0) {
 		aspect = 1.0
 	}
 	near := c.Near
-	if near <= 0 {
+	if !(near > 0) || math.IsInf(near, 0) {
 		near = 0.05
 	}
-	if c.Proj == Perspective && c.Distance > 0 {
+	if c.Proj == Perspective && c.Distance > 0 && !math.IsInf(c.Distance, 0) {
 		near = math.Min(near, math.Max(0.015, c.Distance*0.03))
 	}
 	far := c.Far
-	if far <= near+1 {
+	if !(far > near+1) || math.IsInf(far, 0) {
 		far = 5000.0
 	}
 	if c.Proj == Orthographic {
 		h := c.OrthoHalfH
-		if h <= 0 {
+		if !(h > 0) || math.IsInf(h, 0) {
 			h = 5.0
 		}
 		w := h * aspect
@@ -306,7 +316,7 @@ func (c State) ProjMatrix(aspect float64) Mat4 {
 		}
 	}
 	fov := c.FOVDeg
-	if fov <= 1 {
+	if !(fov > 1 && fov < 179) {
 		fov = 38.0
 	}
 	f := 1.0 / math.Tan(fov*math.Pi/360.0)
@@ -325,15 +335,25 @@ func (c State) ViewProj(aspect float64) Mat4 {
 
 // RayFromNDC returns a world-space ray (origin, unit dir) for NDC in [-1, 1] (y up).
 func (c State) RayFromNDC(ndcX, ndcY, aspect float64) (origin, dir math3d.Vec3) {
+	if !(aspect > 0) || math.IsInf(aspect, 0) {
+		aspect = 1.0
+	}
 	r, u, f := c.Basis()
 	eye := c.Eye()
 	if c.Proj == Orthographic {
 		h := c.OrthoHalfH
+		if !(h > 0) || math.IsInf(h, 0) {
+			h = 5.0
+		}
 		w := h * aspect
 		origin = eye.Add(r.Scale(ndcX * w)).Add(u.Scale(ndcY * h))
 		return origin, f
 	}
-	tanHalf := math.Tan(c.FOVDeg * math.Pi / 360.0)
+	fov := c.FOVDeg
+	if !(fov > 1 && fov < 179) {
+		fov = 38.0
+	}
+	tanHalf := math.Tan(fov * math.Pi / 360.0)
 	dir = f.Add(r.Scale(ndcX * aspect * tanHalf)).Add(u.Scale(ndcY * tanHalf)).Normalized()
 	return eye, dir
 }

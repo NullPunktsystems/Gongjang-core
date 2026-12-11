@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 
 	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
 	"github.com/cinderflaer/gongjang-core/pkg/ext"
+	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
 	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
 	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
 	"github.com/cinderflaer/gongjang-core/pkg/ui/components"
@@ -203,17 +205,22 @@ func RenderHeadlessFrame(plugin IndustryPlugin, w, h int, dark bool) (*image.RGB
 	}
 	sc := plugin.Scene()
 	cam := plugin.Camera()
+	camState := camera.DefaultIso()
+	if cam != nil {
+		camState = *cam
+	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	opts := swrast.Options{Camera: *cam, DarkTheme: dark}
+	opts := swrast.Options{Width: w, Height: h, Camera: camState, DarkTheme: dark}
 
 	vk, err := gpuvk.New()
 	if err == nil {
 		defer vk.Close()
 		vk.SetViewportShadingMode(plugin.ViewportShading())
-		if _, rerr := vk.Render(dst, sc, opts, 1); rerr != nil {
+		rendered, rerr := vk.Render(dst, sc, opts, 1)
+		if rerr != nil {
 			return nil, rerr
 		}
-		return dst, nil
+		return rendered, nil
 	}
 	fb := swrast.NewFramebuffer(w, h)
 	swrast.Render(fb, sc, opts)
@@ -247,6 +254,9 @@ func (h *Host) runWindow(win *gioapp.Window) error {
 
 // LayoutFrame renders one complete frame of the unified 4-zone industrial shell.
 func (h *Host) LayoutFrame(gtx layout.Context) layout.Dimensions {
+	if h == nil || h.Plugin == nil || h.Theme == nil {
+		return layout.Dimensions{}
+	}
 	th := h.Theme
 
 	// Global keyboard shortcuts forwarded to plugin.
@@ -269,7 +279,7 @@ func (h *Host) LayoutFrame(gtx layout.Context) layout.Dimensions {
 	if len(h.tabClicks) < len(tabs) {
 		h.tabClicks = make([]widget.Clickable, len(tabs))
 	}
-	if h.ActiveTabIdx >= len(tabs) {
+	if h.ActiveTabIdx < 0 || h.ActiveTabIdx >= len(tabs) {
 		h.ActiveTabIdx = 0
 	}
 
@@ -334,12 +344,16 @@ func (h *Host) LayoutFrame(gtx layout.Context) layout.Dimensions {
 					sz := image.Pt(w, gtx.Constraints.Max.Y)
 					paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: sz}.Op())
 					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, sz.Y)}.Op())
-					if panels := h.Ext.PanelsForZone(ext.ZoneInspector); len(panels) > 0 {
-						pb := newGioPanelBuilder(th, h.panelSliders, h.panelToggles, h.panelActions)
-						for _, p := range panels {
-							p.Build(pb)
+					if h.Ext != nil {
+						if panels := h.Ext.PanelsForZone(ext.ZoneInspector); len(panels) > 0 {
+							pb := newGioPanelBuilder(th, h.panelSliders, h.panelToggles, h.panelActions)
+							for _, p := range panels {
+								p.Build(pb)
+							}
+							_ = pb.layout(gtx)
+						} else {
+							_ = h.Plugin.RenderInspector(gtx, th)
 						}
-						_ = pb.layout(gtx)
 					} else {
 						_ = h.Plugin.RenderInspector(gtx, th)
 					}
@@ -441,13 +455,22 @@ func (h *Host) layoutViewport3D(gtx layout.Context) layout.Dimensions {
 			}
 			sc := h.Plugin.Scene()
 			cam := h.Plugin.Camera()
-			opts := swrast.Options{Camera: *cam, DarkTheme: th.Dark}
+			camState := camera.DefaultIso()
+			if cam != nil {
+				camState = *cam
+			}
+			opts := swrast.Options{Width: vw, Height: vh, Camera: camState, DarkTheme: th.Dark}
 
 			t0 := time.Now()
+			renderedOK := false
 			if h.VK != nil {
 				h.VK.SetViewportShadingMode(h.Plugin.ViewportShading())
-				_, _ = h.VK.Render(h.frameBuf, sc, opts, 1)
-			} else {
+				if img, rerr := h.VK.Render(h.frameBuf, sc, opts, 1); rerr == nil && img != nil {
+					h.frameBuf = img
+					renderedOK = true
+				}
+			}
+			if !renderedOK {
 				fb := swrast.NewFramebuffer(vw, vh)
 				swrast.Render(fb, sc, opts)
 				copy(h.frameBuf.Pix, fb.Image.Pix)
@@ -488,7 +511,7 @@ func (h *Host) layoutViewport3D(gtx layout.Context) layout.Dimensions {
 						return components.ActionButton(gtx, th, &h.btnFit, "Fit", false, color.NRGBA{}, func() {
 							sc := h.Plugin.Scene()
 							cam := h.Plugin.Camera()
-							if sc != nil && sc.Primary != nil {
+							if sc != nil && sc.Primary != nil && cam != nil {
 								sc.Primary.ComputeBBox()
 								bb := sc.Primary.BBox
 								cam.Target = bb.Min.Add(bb.Max).Scale(0.5)
@@ -510,6 +533,9 @@ func (h *Host) handleViewportPointer(gtx layout.Context, vw, vh int) {
 	area.Pop()
 
 	cam := h.Plugin.Camera()
+	if cam == nil {
+		return
+	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target:  &h.vpTag,
@@ -536,13 +562,13 @@ func (h *Host) handleViewportPointer(gtx layout.Context, vw, vh int) {
 				dy := float64(pe.Position.Y - h.lastPos.Y)
 				h.lastPos = pe.Position
 				if pe.Buttons.Contain(pointer.ButtonSecondary) || pe.Buttons.Contain(pointer.ButtonTertiary) || pe.Modifiers.Contain(key.ModShift) {
-					cam.Pan(dx, dy)
+					cam.Pan(dx/float64(max(vw, 1)), dy/float64(max(vh, 1)))
 				} else {
-					cam.Orbit(dx, dy)
+					cam.Orbit(-dx*0.008, dy*0.008)
 				}
 			}
 		case pointer.Scroll:
-			cam.Zoom(float64(-pe.Scroll.Y) * 0.002)
+			cam.Zoom(math.Exp(float64(pe.Scroll.Y) * 0.002))
 		}
 	}
 }
@@ -553,7 +579,7 @@ func (h *Host) layoutBlueprintTab(gtx layout.Context) layout.Dimensions {
 	if len(h.sheetClicks) < len(sheets) {
 		h.sheetClicks = make([]widget.Clickable, len(sheets))
 	}
-	if h.ActiveSheetIdx >= len(sheets) {
+	if h.ActiveSheetIdx < 0 || h.ActiveSheetIdx >= len(sheets) {
 		h.ActiveSheetIdx = 0
 	}
 
@@ -579,12 +605,19 @@ func (h *Host) layoutBlueprintTab(gtx layout.Context) layout.Dimensions {
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.ActionButton(gtx, th, &h.btnExportSVG, "Export Active SVG", true, color.NRGBA{}, func() {
-							if h.ActiveSheetIdx < len(sheets) {
+							if h.ActiveSheetIdx >= 0 && h.ActiveSheetIdx < len(sheets) && sheets[h.ActiveSheetIdx] != nil {
 								doc := sheets[h.ActiveSheetIdx]
 								if b, err := vector.ExportSVG(doc); err == nil {
-									fn := strings.ToLower(doc.SheetID) + ".svg"
-									_ = os.WriteFile(fn, b, 0o644)
-									h.exportNote = fmt.Sprintf("Exported %s (%d KB)", fn, len(b)/1024)
+									base := filepath.Base(strings.TrimSpace(strings.ToLower(doc.SheetID)))
+									if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
+										base = "sheet"
+									}
+									fn := base + ".svg"
+									if werr := os.WriteFile(fn, b, 0o644); werr == nil {
+										h.exportNote = fmt.Sprintf("Exported %s (%d KB)", fn, len(b)/1024)
+									} else {
+										h.exportNote = fmt.Sprintf("Export failed: %v", werr)
+									}
 								}
 							}
 						})
@@ -594,7 +627,7 @@ func (h *Host) layoutBlueprintTab(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: sz}
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(sheets) == 0 {
+			if len(sheets) == 0 || sheets[h.ActiveSheetIdx] == nil {
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, "No blueprint sheets provided by plugin.")
 					lbl.Color = th.Pal.TextSecondary

@@ -510,7 +510,7 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 		q0, _ := cam.Project(e.A)
 		q1, _ := cam.Project(e.B)
 		segLen := q0.Dist(q1)
-		if segLen < 1e-7 {
+		if !(segLen >= 1e-7) || math.IsInf(segLen, 0) {
 			continue
 		}
 
@@ -647,7 +647,7 @@ func coalesceAndPruneSegmentsScratch(
 		dx := s.B.X - s.A.X
 		dy := s.B.Y - s.A.Y
 		l := math.Hypot(dx, dy)
-		if l < 1e-7 {
+		if !(l >= 1e-7) || math.IsInf(l, 0) || math.IsNaN(s.A.X) || math.IsNaN(s.A.Y) || math.IsInf(s.A.X, 0) || math.IsInf(s.A.Y, 0) {
 			continue
 		}
 		ux, uy := dx/l, dy/l
@@ -810,7 +810,12 @@ func SliceMeshPlaneX(tris []Tri3D, cutX float64) [][]math3d.Vec2 {
 		if nHit != 2 {
 			continue
 		}
-		if hits[0].Dist(hits[1]) < 1e-6 {
+		if math.IsNaN(hits[0].X) || math.IsNaN(hits[0].Y) || math.IsNaN(hits[1].X) || math.IsNaN(hits[1].Y) ||
+			math.IsInf(hits[0].X, 0) || math.IsInf(hits[0].Y, 0) || math.IsInf(hits[1].X, 0) || math.IsInf(hits[1].Y, 0) {
+			continue
+		}
+		segDist := hits[0].Dist(hits[1])
+		if !(segDist >= 1e-6) || math.IsInf(segDist, 0) {
 			continue
 		}
 		qa, qb := quantize2(hits[0]), quantize2(hits[1])

@@ -290,3 +290,56 @@ func TestTitleBlock_LongDrawingTitleBoundedAndStampSheetNumber(t *testing.T) {
 		}
 	}
 }
+
+func TestExporters_EdgeCasesNonFiniteArcsXMLEscapingAndPDFABoxFill(t *testing.T) {
+	t.Parallel()
+	tb := standards.TitleBlockData{
+		DrawingTitle:  `BRACKET <A&B> "REV"`,
+		DrawingNumber: "GJ-EDGE-01",
+		Revision:      "A",
+		SheetNumber:   1,
+		TotalSheets:   1,
+	}
+	doc := NewSheetDocument(`S<1>&"A"`, 1, standards.FormatISOA3, tb)
+	doc.AddArrowhead(standards.LayerDimGDT, 50, 50, 1, 0, 4.0, 1.2)
+	// Non-finite and huge-negative arc angles must not hang or emit NaN.
+	doc.Arcs = append(doc.Arcs,
+		Arc{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: 100, Y: 100}, Radius: 10, StartRad: math.Inf(1), EndRad: 0},
+		Arc{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: 100, Y: 100}, Radius: 10, StartRad: 0, EndRad: -1e20},
+		Arc{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: 100, Y: 100}, Radius: -5, StartRad: 0, EndRad: 1},
+	)
+	doc.Circles = append(doc.Circles, Circle{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: 10, Y: 10}, Radius: 0})
+	doc.AddHatch45Polygon(standards.LayerHatch, []math3d.Vec2{{X: math.NaN(), Y: 0}, {X: 10, Y: 0}, {X: 10, Y: 10}}, 2.0)
+
+	svgBytes, err := ExportSVG(doc)
+	if err != nil {
+		t.Fatalf("ExportSVG: %v", err)
+	}
+	svg := string(svgBytes)
+	if strings.Contains(svg, "NaN") || strings.Contains(svg, "Inf") {
+		t.Fatalf("SVG contains non-finite coordinates")
+	}
+	if !strings.Contains(svg, `&lt;A&amp;B&gt; &quot;REV&quot;`) {
+		t.Fatalf("SVG did not XML-escape special characters in title text")
+	}
+
+	pdfBytes, err := ExportPDFA(doc)
+	if err != nil {
+		t.Fatalf("ExportPDFA: %v", err)
+	}
+	pdf := string(pdfBytes)
+	if strings.Contains(pdf, "NaN") || strings.Contains(pdf, "+Inf") || strings.Contains(pdf, "-Inf") {
+		t.Fatalf("PDF/A contains non-finite coordinates")
+	}
+	if !strings.Contains(pdf, "\nf\n") {
+		t.Fatalf("PDF/A did not emit fill operator 'f' for filled arrowhead polygon")
+	}
+
+	dxfBytes, err := ExportDXF(doc)
+	if err != nil {
+		t.Fatalf("ExportDXF: %v", err)
+	}
+	if strings.Contains(string(dxfBytes), "NaN") || strings.Contains(string(dxfBytes), "Inf") {
+		t.Fatalf("DXF contains non-finite coordinates")
+	}
+}

@@ -282,15 +282,19 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 	}
 	for i := range doc.Arcs {
 		a := &doc.Arcs[i]
-		if a.Layer != layerID || a.Radius <= 0 {
+		if a.Layer != layerID || !(a.Radius > 0) || math.IsInf(a.Radius, 0) ||
+			math.IsNaN(a.StartRad) || math.IsInf(a.StartRad, 0) ||
+			math.IsNaN(a.EndRad) || math.IsInf(a.EndRad, 0) ||
+			math.IsNaN(a.Center.X) || math.IsInf(a.Center.X, 0) ||
+			math.IsNaN(a.Center.Y) || math.IsInf(a.Center.Y, 0) {
 			continue
 		}
 		x1 := (a.Center.X + a.Radius*math.Cos(a.StartRad)) * s
 		y1 := (h - (a.Center.Y + a.Radius*math.Sin(a.StartRad))) * s
 		x2 := (a.Center.X + a.Radius*math.Cos(a.EndRad)) * s
 		y2 := (h - (a.Center.Y + a.Radius*math.Sin(a.EndRad))) * s
-		delta := a.EndRad - a.StartRad
-		for delta < 0 {
+		delta := math.Mod(a.EndRad-a.StartRad, 2*math.Pi)
+		if delta < 0 {
 			delta += 2 * math.Pi
 		}
 		largeArc := byte('0')

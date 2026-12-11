@@ -6,6 +6,7 @@ package components
 import (
 	"image"
 	"image/color"
+	"math"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -495,15 +496,15 @@ func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl 
 // SetSliderNorm sets widget.Float to normalized [0..1] from value in [minVal..maxVal]
 // only when the user is not actively dragging it.
 func SetSliderNorm(fl *widget.Float, val, minVal, maxVal float64) {
-	if fl.Dragging() {
+	if fl == nil || fl.Dragging() {
 		return
 	}
-	if maxVal <= minVal {
+	if maxVal <= minVal || math.IsNaN(val) || math.IsInf(val, 0) {
 		fl.Value = 0
 		return
 	}
 	t := (val - minVal) / (maxVal - minVal)
-	if t < 0 {
+	if math.IsNaN(t) || t < 0 {
 		t = 0
 	} else if t > 1 {
 		t = 1

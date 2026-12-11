@@ -249,6 +249,9 @@ func (d *SheetDocument) AddHatch45Polygon(layer standards.LayerID, poly []math3d
 	}
 	cMin, cMax := math.Inf(1), math.Inf(-1)
 	for _, p := range poly {
+		if math.IsNaN(p.X) || math.IsNaN(p.Y) || math.IsInf(p.X, 0) || math.IsInf(p.Y, 0) {
+			return
+		}
 		c := p.Y - p.X
 		if c < cMin {
 			cMin = c
@@ -257,7 +260,7 @@ func (d *SheetDocument) AddHatch45Polygon(layer standards.LayerID, poly []math3d
 			cMax = c
 		}
 	}
-	if math.IsInf(cMin, 1) || math.IsInf(cMax, -1) || cMax-cMin < 1e-6 {
+	if math.IsInf(cMin, 1) || math.IsInf(cMax, -1) || math.IsInf(cMax-cMin, 0) || cMax-cMin < 1e-6 {
 		return
 	}
 	step := spacingMM * math.Sqrt2

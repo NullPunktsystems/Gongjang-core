@@ -489,7 +489,7 @@ func clearBackgroundWithPitch(fb *Framebuffer, dark bool, pitchRad float64) {
 	}
 
 	horizonY := float32(0.42 - 0.32*math.Sin(pitchRad))
-	if horizonY < 0.16 {
+	if math.IsNaN(float64(horizonY)) || horizonY < 0.16 {
 		horizonY = 0.16
 	} else if horizonY > 0.78 {
 		horizonY = 0.78
@@ -589,10 +589,14 @@ func projectMesh(
 	if !isGhost && opts.Shading == ShadingColormap && aero != nil && aero.PerPanel && len(aero.Values) > 0 {
 		sums := make(map[posKey]float64, nTris)
 		cnts := make(map[posKey]int32, nTris)
+		nVerts := len(m.Positions) / 3
 		for t := 0; t < nTris && t < len(aero.Values); t++ {
 			v := float64(aero.Values[t])
 			for k := 0; k < 3; k++ {
-				vi := m.Indices[t*3+k]
+				vi := int(m.Indices[t*3+k])
+				if vi < 0 || vi >= nVerts {
+					continue
+				}
 				pk := quantPos(m.Positions[vi*3], m.Positions[vi*3+1], m.Positions[vi*3+2])
 				sums[pk] += v
 				cnts[pk]++
@@ -607,10 +611,14 @@ func projectMesh(
 	halfW := float32(w) * 0.5
 	halfH := float32(h) * 0.5
 
+	nVerts := len(m.Positions) / 3
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
 		vi2 := m.Indices[t*3+2]
+		if int(vi0) >= nVerts || int(vi1) >= nVerts || int(vi2) >= nVerts {
+			continue
+		}
 
 		p0x, p0y, p0z := m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]
 		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
@@ -633,7 +641,7 @@ func projectMesh(
 		c0x, c0y, c0z, c0w := vp.TransformPoint(p0x, p0y, p0z)
 		c1x, c1y, c1z, c1w := vp.TransformPoint(p1x, p1y, p1z)
 		c2x, c2y, c2z, c2w := vp.TransformPoint(p2x, p2y, p2z)
-		if c0w <= 1e-4 || c1w <= 1e-4 || c2w <= 1e-4 {
+		if !(c0w > 1e-4) || !(c1w > 1e-4) || !(c2w > 1e-4) {
 			continue
 		}
 
@@ -646,6 +654,9 @@ func projectMesh(
 		sx2 := (c2x/c2w + 1.0) * halfW
 		sy2 := (1.0 - c2y/c2w) * halfH
 		sz2 := c2z / c2w
+		if math.IsNaN(float64(sx0+sy0+sx1+sy1+sx2+sy2)) || math.IsInf(float64(sx0+sy0+sx1+sy1+sx2+sy2), 0) {
+			continue
+		}
 
 		minX := max(0, int(math.Floor(float64(min3(sx0, sx1, sx2)))))
 		minY := max(0, int(math.Floor(float64(min3(sy0, sy1, sy2)))))
@@ -1581,10 +1592,14 @@ func projectMovingPart(
 	}
 
 	nTris := m.TriangleCount()
+	nVerts := len(m.Positions) / 3
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
 		vi2 := m.Indices[t*3+2]
+		if int(vi0) >= nVerts || int(vi1) >= nVerts || int(vi2) >= nVerts {
+			continue
+		}
 
 		p0x, p0y, p0z := m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]
 		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]

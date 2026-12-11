@@ -654,6 +654,7 @@ func appendPrimaryVerts(
 		}
 	}
 
+	nVerts := len(m.Positions) / 3
 	var smoothVertScalar map[posKey]float32
 	if !isGhost && opts.Shading == swrast.ShadingColormap && aero != nil && aero.PerPanel && len(aero.Values) > 0 {
 		sums := make(map[posKey]float64, nTris)
@@ -661,7 +662,10 @@ func appendPrimaryVerts(
 		for t := 0; t < nTris && t < len(aero.Values); t++ {
 			v := float64(aero.Values[t])
 			for k := 0; k < 3; k++ {
-				vi := m.Indices[t*3+k]
+				vi := int(m.Indices[t*3+k])
+				if vi < 0 || vi >= nVerts {
+					continue
+				}
 				pk := quantPos(m.Positions[vi*3], m.Positions[vi*3+1], m.Positions[vi*3+2])
 				sums[pk] += v
 				cnts[pk]++
@@ -689,7 +693,10 @@ func appendPrimaryVerts(
 				continue
 			}
 			for k := 0; k < 3; k++ {
-				vi := m.Indices[t*3+k]
+				vi := int(m.Indices[t*3+k])
+				if vi < 0 || vi >= nVerts {
+					continue
+				}
 				z := float64(m.Positions[vi*3+2])
 				if z < fuseMinZ {
 					fuseMinZ = z
@@ -707,6 +714,9 @@ func appendPrimaryVerts(
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
 		vi2 := m.Indices[t*3+2]
+		if int(vi0) >= nVerts || int(vi1) >= nVerts || int(vi2) >= nVerts {
+			continue
+		}
 
 		p0x, p0y, p0z := m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]
 		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
@@ -940,6 +950,7 @@ func appendMovingPartVerts(
 	useLiveryMat := !forceOpaque && !(focusAlphaOverride > 0 && focusAlphaOverride < 0.99) && liv != nil && mp.Color.A == 0 && opts.Shading == swrast.ShadingMatte && isLiveryControlSurfaceRole(mp.Role)
 
 	nTris := m.TriangleCount()
+	nVerts := len(m.Positions) / 3
 	usePrecomputedN := len(m.SmoothNormals) == nTris*3
 	var smoothN [][3][3]float32
 	if !usePrecomputedN {
@@ -949,6 +960,9 @@ func appendMovingPartVerts(
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
 		vi2 := m.Indices[t*3+2]
+		if int(vi0) >= nVerts || int(vi1) >= nVerts || int(vi2) >= nVerts {
+			continue
+		}
 
 		p0x, p0y, p0z := m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]
 		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
