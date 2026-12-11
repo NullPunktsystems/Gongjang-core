@@ -31,11 +31,40 @@ type FrameMember struct {
 	Name            string           `json:"name"`
 	Kind            FrameMemberKind  `json:"kind"`
 	CenterCAD       math3d.Vec3      `json:"center_cad"`
-	SizeM           math3d.Vec3      `json:"size_m"` // (length X, width Y, height Z)
+	SizeM           math3d.Vec3      `json:"size_m"` // (length along AxisX, width along AxisY, height along AxisX x AxisY)
+	AxisX           math3d.Vec3      `json:"axis_x,omitempty"` // Optional local X unit axis (defaults to +X)
+	AxisY           math3d.Vec3      `json:"axis_y,omitempty"` // Optional local Y unit axis (defaults to +Y; used for swept spars/ribs)
 	WebThicknessMM  float64          `json:"web_thickness_mm"`
 	FlangeWidthMM   float64          `json:"flange_width_mm"`
 	MaterialID      string           `json:"material_id"` // e.g. "al_7075_t6", "ti_6al_4v", "cfrp_im7"
 	LighteningHoles []LighteningHole `json:"lightening_holes,omitempty"`
+}
+
+// LocalBasis returns an orthonormal right-handed (ex, ey, ez) basis for f,
+// honoring optional swept/tilted AxisX and AxisY vectors.
+func (f FrameMember) LocalBasis() (ex, ey, ez math3d.Vec3) {
+	ex = f.AxisX
+	if ex.Norm() < 1e-6 {
+		ex = math3d.Vec3{X: 1, Y: 0, Z: 0}
+	} else {
+		ex = ex.Normalized()
+	}
+	ey = f.AxisY
+	if ey.Norm() < 1e-6 {
+		ey = math3d.Vec3{X: 0, Y: 1, Z: 0}
+	}
+	// Gram-Schmidt orthogonalize ey against ex.
+	ey = ey.Sub(ex.Scale(ey.Dot(ex)))
+	if ey.Norm() < 1e-6 {
+		ref := math3d.Vec3{X: 0, Y: 1, Z: 0}
+		if math.Abs(ex.Dot(ref)) > 0.9 {
+			ref = math3d.Vec3{X: 0, Y: 0, Z: 1}
+		}
+		ey = ref.Sub(ex.Scale(ref.Dot(ex)))
+	}
+	ey = ey.Normalized()
+	ez = ex.Cross(ey).Normalized()
+	return ex, ey, ez
 }
 
 // FrameMassEstimate reports computed structural mass and lightening-hole savings.
