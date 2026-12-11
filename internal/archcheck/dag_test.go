@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const modulePrefix = "github.com/cinderflaer/gongjang-core/"
+const modulePrefix = "github.com/Ingeniumware/gongjang-core/"
 
 func TestGongjangCoreArchitectureInvariants(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)
@@ -57,7 +57,7 @@ func TestGongjangCoreArchitectureInvariants(t *testing.T) {
 	for pkg, imps := range pkgImports {
 		allowUI := strings.HasPrefix(pkg, "pkg/ui") || pkg == "pkg/app" || strings.HasPrefix(pkg, "cmd/")
 		for imp := range imps {
-			if strings.Contains(imp, "cinderflaer/aperture") {
+			if strings.Contains(imp, "Ingeniumware/aperture") {
 				t.Errorf("domain leak: %q imports aperture package %q", pkg, imp)
 			}
 			if !allowUI && strings.HasPrefix(imp, "gioui.org/") {

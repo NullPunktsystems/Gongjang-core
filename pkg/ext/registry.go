@@ -16,7 +16,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
 )
 
 // APIVersion is the monotonically increasing Gongjang Core plugin contract version.

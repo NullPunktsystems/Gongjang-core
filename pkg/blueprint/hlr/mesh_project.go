@@ -6,8 +6,8 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // MeshHLROptions controls feature-edge extraction, spatial-grid HLR occlusion,

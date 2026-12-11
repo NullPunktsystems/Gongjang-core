@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/gongjang-core/pkg/plot"
+	"github.com/Ingeniumware/gongjang-core/pkg/plot"
 )
 
 func TestExportPolarPNGAndSVG(t *testing.T) {

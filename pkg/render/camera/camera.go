@@ -5,7 +5,7 @@ package camera
 import (
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // Projection selects perspective or distortion-free orthographic CAD viewing.

@@ -1,6 +1,6 @@
 package nurbs
 
-import "github.com/cinderflaer/gongjang-core/pkg/math3d"
+import "github.com/Ingeniumware/gongjang-core/pkg/math3d"
 
 // EdgeCurve defines a 3D B-Rep boundary or intersection curve and its 2D (u,v) p-curve.
 type EdgeCurve struct {

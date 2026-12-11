@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 var (

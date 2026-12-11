@@ -7,12 +7,12 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/gongjang-core/pkg/ext"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
-	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
-	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/ext"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
 
 // TabKind identifies how the Gongjang Core Shell renders a workspace tab.

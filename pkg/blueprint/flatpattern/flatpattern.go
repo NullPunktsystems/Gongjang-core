@@ -8,9 +8,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // BendSpec defines a single sheet-metal bend line on a fabricated part.

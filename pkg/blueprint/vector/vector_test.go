@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 func TestExportersPDFA_DXF_SVG_Deterministic(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 )
 
 type svgSemanticGroup struct {

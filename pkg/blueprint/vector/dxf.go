@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 )
 
 func sanitizeDXFText(s string) string {

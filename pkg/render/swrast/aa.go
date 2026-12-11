@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/cinderflaer/gongjang-core/pkg/render/pick"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/pick"
 )
 
 // parallelBandWorkers returns the optimal worker count for horizontal scanline

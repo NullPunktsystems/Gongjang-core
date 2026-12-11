@@ -8,8 +8,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/gongjang-core/pkg/livery"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/livery"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // ScalarChannel identifies an aerodynamic or structural scalar field overlay.

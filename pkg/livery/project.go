@@ -6,8 +6,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/cinderflaer/gongjang-core/pkg/materials"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/materials"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 const defaultDecalRes = 128

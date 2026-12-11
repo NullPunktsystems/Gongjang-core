@@ -5,11 +5,11 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cinderflaer/gongjang-core/pkg/livery"
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	"github.com/cinderflaer/gongjang-core/pkg/render/camera"
-	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
-	"github.com/cinderflaer/gongjang-core/pkg/render/swrast"
+	"github.com/Ingeniumware/gongjang-core/pkg/livery"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
 )
 
 func TestExtractCADHardEdges_FlatQuadSuppressesDiagonal(t *testing.T) {

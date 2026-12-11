@@ -10,12 +10,12 @@ import (
 	"log"
 	"os"
 
-	gjapp "github.com/cinderflaer/gongjang-core/pkg/app"
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/vector"
-	"github.com/cinderflaer/gongjang-core/pkg/ext"
-	"github.com/cinderflaer/gongjang-core/pkg/livery"
-	"github.com/cinderflaer/gongjang-core/pkg/render/gpuvk"
-	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
+	gjapp "github.com/Ingeniumware/gongjang-core/pkg/app"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
+	"github.com/Ingeniumware/gongjang-core/pkg/ext"
+	"github.com/Ingeniumware/gongjang-core/pkg/livery"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/gpuvk"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
 )
 
 type cncDrivePlugin struct {

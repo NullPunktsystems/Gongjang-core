@@ -14,7 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/gongjang-core/pkg/ui/theme"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
 )
 
 // Axis defines split orientation.

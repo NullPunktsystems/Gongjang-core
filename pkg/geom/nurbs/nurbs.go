@@ -7,7 +7,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // FindSpan returns the knot span index i such that U[i] <= u < U[i+1]

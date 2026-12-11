@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cinderflaer/gongjang-core/pkg/blueprint/standards"
+	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
 )
 
 func validatePayloadPath(p string) error {

@@ -1,4 +1,4 @@
-module github.com/cinderflaer/gongjang-core
+module github.com/Ingeniumware/gongjang-core
 
 go 1.26
 

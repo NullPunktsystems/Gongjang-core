@@ -14,7 +14,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
-	"github.com/cinderflaer/gongjang-core/pkg/units"
+	"github.com/Ingeniumware/gongjang-core/pkg/units"
 )
 
 // Palette holds exact industrial CAD/CAE color tokens (WCAG AA+ contrast).

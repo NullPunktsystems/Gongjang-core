@@ -13,7 +13,7 @@ package coord
 import (
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/math3d"
+	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
 )
 
 // WGS-84 Reference Ellipsoid constants (exact NGA/ICAO values).

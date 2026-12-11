@@ -3,7 +3,7 @@ package gpuvk
 import (
 	"math"
 
-	"github.com/cinderflaer/gongjang-core/pkg/render/scene"
+	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
 )
 
 const defaultCreaseAngleDeg = 42.0

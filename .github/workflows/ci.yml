@@ -36,7 +36,7 @@ jobs:
           path: gongjang-core
       - uses: actions/checkout@v4
         with:
-          repository: cinderflaer/aperture
+          repository: Ingeniumware/aperture
           token: ${{ secrets.APERTURE_CI_TOKEN }}
           path: aperture
       - uses: actions/setup-go@v5
