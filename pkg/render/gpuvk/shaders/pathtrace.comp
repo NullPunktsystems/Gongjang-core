@@ -88,56 +88,122 @@ float valueNoise3D(vec3 p) {
     return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
 }
 
-// Authentic modern aerospace composite/titanium skin detail (Have Glass / monolithic CFRP):
-// NO brick-wall plates or dot-matrix rivets — only very sparse, hair-thin flush structural
-// maintenance-bay seams aligned to fuselage stations / main spar breaks with subtle micro-bevel.
-vec4 evalPanelPlanePT(vec2 uv, vec2 fw, out float cellHash) {
-    fw = max(fw, vec2(1e-4));
-    float maxFw = max(fw.x, fw.y);
-
-    vec2 cellID = floor(uv);
-    cellHash = fract(sin(dot(cellID, vec2(127.1, 311.7))) * 43758.5453) * 2.0 - 1.0;
-
-    // Sparse flush hairline seams only on major structural bay boundaries (no brick stagger!)
-    vec2 d = fract(uv - 0.5) - 0.5;
-    vec2 distToEdge = abs(d);
-
-    const float seamW = 0.0014;
-    vec2 aa = max(fw * 0.75, vec2(seamW * 0.45));
-    vec2 lineMask = 1.0 - smoothstep(vec2(seamW * 0.25), vec2(seamW * 0.25) + aa, distToEdge);
-    float distFade = 1.0 - smoothstep(0.06, 0.16, maxFw);
-    // Only keep major longitudinal station breaks (x) and sparse bay doors (y every 2nd bay)
-    float majorY = step(0.5, fract(cellID.y * 0.5 + 0.1));
-    float seam = max(lineMask.x * 0.85, lineMask.y * 0.55 * majorY) * distFade;
-
-    float bevelFade = 1.0 - smoothstep(0.035, 0.11, maxFw);
-    const float bevelW = 0.0075;
-    vec2 bOut = 1.0 - smoothstep(vec2(seamW * 0.6), vec2(bevelW) + aa, distToEdge);
-    vec2 bIn  = smoothstep(vec2(seamW * 0.2), vec2(seamW * 0.9) + fw * 0.35, distToEdge);
-    vec2 bevel = -sign(d) * bOut * bIn * bevelFade * vec2(0.85, 0.55 * majorY);
-
-    return vec4(seam, 0.0, bevel.x, bevel.y);
+float fbmGrain3D(vec3 p) {
+    float v = 0.0;
+    float a = 0.55;
+    v += a * (valueNoise3D(p) - 0.5);
+    p = p * 2.13 + vec3(13.7, 7.1, 19.3);
+    a *= 0.50;
+    v += a * (valueNoise3D(p) - 0.5);
+    p = p * 2.07 + vec3(5.3, 17.9, 11.1);
+    a *= 0.50;
+    v += a * (valueNoise3D(p) - 0.5);
+    return v;
 }
 
-vec2 evalTriplanarPanelsPT(vec3 pos, vec3 N, float pxWorld, out vec3 bevelPerturb, out float panelHash) {
-    // Large realistic monolithic structural skin bays (~3.8m x 3.2m x 2.6m), never 1m brick tiles
-    const vec3 cellScale = vec3(3.8, 3.2, 2.6);
-    vec3 p = pos / cellScale;
-    vec3 fw3 = vec3(pxWorld) / cellScale;
-    vec3 w = pow(abs(N), vec3(4.0));
-    w /= (w.x + w.y + w.z + 1e-5);
+// Authentic 5th/6th-gen stealth surface texture (NO rectangular brick grid!):
+// - High-frequency Have Glass V metallic flake + directional airflow brushed sheen
+// - Fine composite weave / anodized micro-bump normal perturbation
+// - Crisp sawtooth stealth radome splice + 6 metallic lightning-diverter strips
+// - Sparse diamond/trapezoidal stealth avionics maintenance hatches along dorsal/wing panels
+void evalStealthAerospaceTexture(
+    vec3 pos,
+    vec3 N,
+    float pxWorld,
+    bool isPrimary,
+    inout vec3 albedo,
+    inout float metallic,
+    inout float roughness,
+    out vec3 normalPerturb
+) {
+    normalPerturb = vec3(0.0);
+    vec3 bboxMin = uDecals.bboxMin.xyz;
+    vec3 bboxSpan = max(uDecals.bboxMax.xyz - bboxMin, vec3(1.0));
+    float xFrac = clamp((pos.x - bboxMin.x) / bboxSpan.x, 0.0, 1.0);
 
-    float hXY, hXZ, hYZ;
-    vec4 dXY = evalPanelPlanePT(p.xy, fw3.xy, hXY);
-    vec4 dXZ = evalPanelPlanePT(p.xz, fw3.xz, hXZ);
-    vec4 dYZ = evalPanelPlanePT(p.yz, fw3.yz, hYZ);
+    // 1. Stealth Sawtooth Radome Splice + 6 Longitudinal Metallic Lightning-Diverter Strips
+    if (xFrac < 0.22) {
+        float ang = atan(pos.y, pos.z - (bboxMin.z + 0.48 * bboxSpan.z));
+        // 12 crisp sawtooth stealth RAM teeth around the radome bulkhead circumference
+        float tooth = abs(fract(ang * (12.0 / (2.0 * PI))) * 2.0 - 1.0);
+        float spliceX = bboxMin.x + bboxSpan.x * (0.132 + 0.016 * tooth);
+        float dSplice = pos.x - spliceX;
+        float aaSplice = max(pxWorld * 1.1, 0.004);
+        float isRadome = 1.0 - smoothstep(-aaSplice, aaSplice, dSplice);
+        float spliceGroove = 1.0 - smoothstep(0.004, 0.004 + aaSplice * 1.3, abs(dSplice));
 
-    vec3 pert = vec3(dXY.z, dXY.w, 0.0) * w.z
-              + vec3(dXZ.z, 0.0, dXZ.w) * w.y
-              + vec3(0.0, dYZ.z, dYZ.w) * w.x;
-    bevelPerturb = pert - N * dot(pert, N);
-    panelHash = hXY * w.z + hXZ * w.y + hYZ * w.x;
-    return dXY.xy * w.z + dXZ.xy * w.y + dYZ.xy * w.x;
+        // Subtle composite dielectric radome finish ahead of the sawtooth splice
+        vec3 radomeCol = vec3(0.115, 0.125, 0.145);
+        albedo = mix(albedo, radomeCol, isRadome * 0.85);
+        metallic = mix(metallic, 0.08, isRadome * 0.85);
+        roughness = mix(roughness, 0.34, isRadome * 0.85);
+
+        // Recessed dark conductive RAM tape seam along the sawtooth splice
+        albedo *= (1.0 - spliceGroove * 0.42);
+        roughness = mix(roughness, 0.58, spliceGroove * 0.7);
+        normalPerturb += vec3(sign(dSplice) * spliceGroove * 0.28, 0.0, 0.0);
+
+        // 6 crisp metallic radome lightning-diverter strips running aft from near the nose tip
+        if (isRadome > 0.5 && xFrac > 0.025 && isPrimary) {
+            float stripAng = abs(fract(ang * (6.0 / (2.0 * PI)) + 0.5) - 0.5) * (2.0 * PI / 6.0);
+            float rLocal = max(length(vec2(pos.y, pos.z - (bboxMin.z + 0.48 * bboxSpan.z))), 0.08);
+            float stripDist = stripAng * rLocal;
+            float stripMask = (1.0 - smoothstep(0.006, 0.006 + max(pxWorld, 0.003), stripDist))
+                            * smoothstep(0.025, 0.040, xFrac);
+            albedo = mix(albedo, vec3(0.46, 0.49, 0.54), stripMask * 0.78);
+            metallic = mix(metallic, 0.90, stripMask);
+            roughness = mix(roughness, 0.20, stripMask);
+        }
+    }
+
+    // 2. Have Glass V Directional Airflow Satin Sheen & Multi-Octave Metallic Flake Texture
+    //    (anti-aliased via analytic pixel footprint so it is crisp at every zoom, zero shimmer)
+    float streakFade = 1.0 - smoothstep(0.15, 0.65, pxWorld * 22.0);
+    float airflowStreak = fbmGrain3D(vec3(pos.x * 0.85, pos.y * 14.0, pos.z * 14.0)) * streakFade;
+    float macroMottle = fbmGrain3D(pos * 1.45 + vec3(4.2, 1.7, 9.3));
+
+    albedo *= (1.0 + macroMottle * 0.095 + airflowStreak * 0.085);
+    roughness = clamp(roughness * 0.76 + macroMottle * 0.11 + airflowStreak * 0.085, 0.12, 0.72);
+
+    if (isPrimary) {
+        // Fine anodized metallic-flake / micro-machined surface grain + crisp micro-normal bump
+        float flakeFade = 1.0 - smoothstep(0.18, 0.75, pxWorld * 85.0);
+        if (flakeFade > 0.001) {
+            vec3 q = vec3(pos.x * 48.0, pos.y * 92.0, pos.z * 92.0);
+            float g0 = valueNoise3D(q) - 0.5;
+            float gx = valueNoise3D(q + vec3(0.35, 0.0, 0.0)) - 0.5;
+            float gy = valueNoise3D(q + vec3(0.0, 0.35, 0.0)) - 0.5;
+            float gz = valueNoise3D(q + vec3(0.0, 0.0, 0.35)) - 0.5;
+            vec3 grad = vec3(gx - g0, gy - g0, gz - g0);
+            vec3 tangGrad = grad - N * dot(grad, N);
+            normalPerturb += tangGrad * (0.28 * flakeFade);
+            albedo *= (1.0 + g0 * 0.075 * flakeFade);
+            roughness = clamp(roughness + g0 * 0.09 * flakeFade, 0.11, 0.76);
+        }
+
+        // Subtle crisp stealth RAM edge-tape band along sharp wing/fuselage leading edges & chines
+        // (slightly darker, slightly higher-roughness radar-absorbent elastomeric edge sealant)
+        float chineMask = smoothstep(0.68, 0.94, abs(N.y)) * smoothstep(0.16, 0.24, xFrac);
+        albedo *= (1.0 - chineMask * 0.08);
+
+        // Sparse flush stealth diamond/chevron maintenance hatches on dorsal fuselage & wings (NOT a brick wall!)
+        if (xFrac > 0.34 && xFrac < 0.86 && N.z > 0.55) {
+            // Rotate UV 45° for authentic stealth sawtooth/diamond inspection panels aligned to radar scatter angles
+            vec2 duv = vec2(pos.x + pos.y, pos.x - pos.y) * 0.36;
+            vec2 cell = floor(duv);
+            float hCell = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+            if (hCell > 0.72) {
+                vec2 f = abs(fract(duv) - 0.5);
+                float boxD = max(f.x, f.y) - 0.24;
+                float aaH = max(pxWorld * 0.65, 0.0022);
+                float hatchRim = (1.0 - smoothstep(0.0028, 0.0028 + aaH, abs(boxD)))
+                               * (1.0 - smoothstep(0.04, 0.14, pxWorld * 0.36));
+                float insideHatch = 1.0 - smoothstep(-aaH, aaH, boxD);
+                albedo *= (1.0 - hatchRim * 0.36) * (1.0 + insideHatch * ((hCell - 0.86) * 0.18));
+                roughness = clamp(roughness + hatchRim * 0.18 + insideHatch * 0.03, 0.11, 0.82);
+            }
+        }
+    }
 }
 
 float applyPTGPUDecals(vec3 pos, vec3 Ngeom, int roleClass, inout vec3 baseLinear, inout float metallic, inout float roughness) {
@@ -488,23 +554,19 @@ HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
             float metalFactor = smoothstep(0.20, 0.65, hit.metallic);
             float ramFactor = (1.0 - smoothstep(0.15, 0.35, hit.metallic)) * smoothstep(0.42, 0.64, hit.roughness);
 
-            // Airframe outer mold line: pure monolithic Have Glass V aerospace finish
-            // (zero arbitrary box-grid seams; crisp satin clearcoat + micro-metallic sheen).
+            // Airframe outer mold line: crisp Have Glass V metallic-flake & directional airflow
+            // texture, stealth sawtooth radome splice + lightning diverters, sparse diamond hatches.
             if (roleClass != 4) {
-                if (isPrimary) {
-                    // Ultra-fine aerospace metallic-flake / satin RAM micro-roughness (anti-aliased)
-                    float grainFade = 1.0 - smoothstep(0.18, 0.65, pxWorld * 40.0);
-                    float fineGrain = (valueNoise3D(hit.pos * 40.0) - 0.5) * grainFade;
-                    hit.albedo *= (1.0 + fineGrain * 0.022);
-                    hit.roughness = clamp(hit.roughness * 0.84 + fineGrain * 0.035, 0.14, 0.85);
-                } else {
-                    hit.roughness = clamp(hit.roughness * 0.84, 0.14, 0.85);
-                }
+                vec3 nPerturb;
+                evalStealthAerospaceTexture(
+                    hit.pos, sn, pxWorld, isPrimary,
+                    hit.albedo, hit.metallic, hit.roughness, nPerturb
+                );
 
-                // Subtle aerospace satin clearcoat so studio softbox strips sculpt fuselage curvature
-                hit.coatWeight = max(hit.coatWeight, mix(0.32, 0.48, metalFactor));
+                // Crisp metallic satin clearcoat so studio softboxes sculpt every chine & curve
+                hit.coatWeight = max(hit.coatWeight, mix(0.35, 0.55, smoothstep(0.20, 0.65, hit.metallic)));
 
-                // Apply crisp 512x512 GPU decal atlas over skin tone
+                // Apply crisp 512x512 GPU decal atlas over skin texture
                 if (uDecals.header.x > 0) {
                     float dAlpha = applyPTGPUDecals(hit.pos, hit.geoNormal, roleClass, hit.albedo, hit.metallic, hit.roughness);
                     if (dAlpha > 0.05) {
@@ -512,6 +574,12 @@ HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
                         hit.coatWeight = mix(hit.coatWeight, 0.06, dAlpha);
                     }
                 }
+
+                vec3 pertN = normalize(sn + nPerturb);
+                if (dot(pertN, gn) < 0.12) {
+                    pertN = normalize(mix(gn, pertN, 0.45));
+                }
+                hit.normal = pertN;
             } else if (isPrimary && metalFactor > 0.25) {
                 // Machined hardware parts (nozzles, struts, speedbrake): crisp smooth satin metal
                 hit.roughness = clamp(hit.roughness, 0.14, 0.65);
@@ -1101,28 +1169,26 @@ void runATrousDenoise(ivec2 pix, int passIdx) {
     const float kWeights[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
 
     vec3 filtered = centerCol;
-    // Denoise opaque skin (tag 1) and studio floor (tag 2) ONLY; never blur
-    // crystal-clear canopy glass / cockpit interior (tag 3) or sharp decals (tag 4)!
-    if (centerTag > 0.5 && centerTag < 2.5 && u.sampleCount < 256) {
-        bool isGlass = false;
-        bool isFloor = (centerTag > 1.5);
-        float sppFactor = clamp(1.0 - float(u.sampleCount - 1) / 96.0, 0.22, 1.0);
-        int stepSize = (passIdx == 1) ? 1 : 2;
-        if (isGlass && passIdx == 2) {
-            stepSize = 1;
-        }
+    // Studio floor (tag 2) uses full 2-pass A-Trous for silky soft contact shadows.
+    // Opaque textured aircraft skin (tag 1) uses ONLY a tight 1-pass detail-preserving
+    // edge filter at low spp and goes 100% razor-sharp (unblurred) once converged (>= 24 spp)
+    // so Have Glass V metallic flake, sawtooth radome seams, and crisp edges NEVER blur!
+    // Canopy glass (tag 3) and decals (tag 4) are NEVER blurred.
+    bool isFloor = (centerTag > 1.5 && centerTag < 2.5);
+    bool isSkin  = (centerTag > 0.5 && centerTag < 1.5);
+    bool doFilter = (isFloor && u.sampleCount < 256) || (isSkin && passIdx == 1 && u.sampleCount < 24);
+    if (doFilter) {
+        float sppFactor = clamp(1.0 - float(u.sampleCount - 1) / 48.0, 0.18, 1.0);
+        int stepSize = (isFloor && passIdx == 2) ? 2 : 1;
 
-        float centerLum = max(dot(centerCol, vec3(0.2126, 0.7152, 0.0722)), 0.14);
+        float centerLum = max(dot(centerCol, vec3(0.2126, 0.7152, 0.0722)), 0.12);
         float baseSigma = isFloor
-            ? ((passIdx == 1) ? mix(0.26, 0.62, sppFactor) : mix(0.18, 0.42, sppFactor))
-            : ((passIdx == 1) ? mix(0.22, 0.48, sppFactor) : mix(0.14, 0.30, sppFactor));
-        if (isGlass) {
-            baseSigma *= 0.45;
-        }
-        float sigmaCol = baseSigma * (0.42 + 0.80 * centerLum);
+            ? ((passIdx == 1) ? mix(0.26, 0.60, sppFactor) : mix(0.18, 0.40, sppFactor))
+            : mix(0.06, 0.16, sppFactor);
+        float sigmaCol = baseSigma * (0.40 + 0.75 * centerLum);
         float invSigmaCol2 = 1.0 / (2.0 * sigmaCol * sigmaCol);
-        float depthScale = isFloor ? max(centerDepth * 0.18, 0.25) : max(centerDepth * 0.025, 0.045);
-        float normPower = isGlass ? 48.0 : 42.0;
+        float depthScale = isFloor ? max(centerDepth * 0.18, 0.25) : max(centerDepth * 0.015, 0.03);
+        float normPower = isFloor ? 32.0 : 96.0;
 
         float centerW = kWeights[2] * kWeights[2];
         vec3 sumCol = centerCol * centerW;

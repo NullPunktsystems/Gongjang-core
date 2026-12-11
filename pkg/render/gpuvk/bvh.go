@@ -524,8 +524,6 @@ func appendPrimaryPTTris(
 			isDorsalCanopy := !hasDedicatedCanopy && xFrac >= 0.18 && xFrac <= 0.36 &&
 				fn.Z > 0.35 && zFrac > 0.52 && math.Abs(cent.Y) < 0.75
 			switch {
-			case xFrac < 0.13:
-				role = "radome"
 			case isDorsalCanopy:
 				role = "canopy"
 			case xFrac > 0.88:
