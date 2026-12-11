@@ -37,9 +37,13 @@ type PTTri struct {
 // SceneBVH holds the flattened SAH BVH nodes, reordered triangles, and overall
 // scene bounding box for GPU compute path tracing.
 type SceneBVH struct {
-	Nodes []BVHNode
-	Tris  []PTTri
-	BBox  math3d.BBox3
+	Nodes          []BVHNode
+	Tris           []PTTri
+	BBox           math3d.BBox3
+	DecalUBO       gpuDecalUBO
+	DecalAtlasRGBA []byte
+	DecalAtlasW    int
+	DecalAtlasH    int
 }
 
 const (
@@ -68,12 +72,19 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 
 	emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
 	var primaryBBox math3d.BBox3
+	var decalUBO gpuDecalUBO
+	var decalAtlas []byte
+	var decalW, decalH int
+	cpuLiv := liv
 	if !emptyPrimary {
 		primaryBBox = s.Primary.BBox
 		if primaryBBox.IsEmpty() {
 			primaryBBox = computeMeshBBox32(s.Primary)
 		}
-		tris = appendPrimaryPTTris(tris, s.Primary, failingComps, liv, s.CompNames, primaryBBox, hasDedicatedCanopy, s, focusGhostRT)
+		if liv != nil && len(liv.Decals) > 0 {
+			decalUBO, decalAtlas, decalW, decalH, cpuLiv = buildGPUDecals(liv, primaryBBox)
+		}
+		tris = appendPrimaryPTTris(tris, s.Primary, failingComps, cpuLiv, s.CompNames, primaryBBox, hasDedicatedCanopy, s, focusGhostRT)
 		expandBBox(&bbox, primaryBBox)
 	}
 
@@ -82,7 +93,7 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 			continue
 		}
 		ghostPart := focusGhostRT && !isFocusedComp(s, meshFirstCompID(mp.Mesh))
-		tris = appendMovingPartPTTris(tris, mp, liv, primaryBBox, ghostPart, s.FocusDimAlpha)
+		tris = appendMovingPartPTTris(tris, mp, cpuLiv, primaryBBox, ghostPart, s.FocusDimAlpha)
 		expandBBox(&bbox, computeMeshBBox32(mp.Mesh))
 	}
 
@@ -106,9 +117,13 @@ func BuildSceneBVH(s *scene.Scene, opts swrast.Options) SceneBVH {
 
 	nodes, ordered := BuildBVH(tris)
 	return SceneBVH{
-		Nodes: nodes,
-		Tris:  ordered,
-		BBox:  bbox,
+		Nodes:          nodes,
+		Tris:           ordered,
+		BBox:           bbox,
+		DecalUBO:       decalUBO,
+		DecalAtlasRGBA: decalAtlas,
+		DecalAtlasW:    decalW,
+		DecalAtlasH:    decalH,
 	}
 }
 
@@ -556,7 +571,7 @@ func appendPrimaryPTTris(
 			N1X: smoothN[t][1][0], N1Y: smoothN[t][1][1], N1Z: smoothN[t][1][2], EmissR: emR,
 			N2X: smoothN[t][2][0], N2Y: smoothN[t][2][1], N2Z: smoothN[t][2][2], EmissG: emG,
 			AlbR: albR, AlbG: albG, AlbB: albB, AlbA: albA,
-			EmissB: emB, CoatWeight: coat,
+			EmissB: emB, CoatWeight: coat, Flags: decalRoleClass(compName),
 		})
 	}
 	return dst
@@ -659,6 +674,10 @@ func appendMovingPartPTTris(
 			rVal = srgh
 		}
 
+		partRoleClass := float32(4.0)
+		if liv != nil {
+			partRoleClass = decalRoleClass(mp.Role)
+		}
 		dst = append(dst, PTTri{
 			V0X: p0x, V0Y: p0y, V0Z: p0z, Metallic: mVal,
 			E1X: e1x, E1Y: e1y, E1Z: e1z, Roughness: rVal,
@@ -667,7 +686,7 @@ func appendMovingPartPTTris(
 			N1X: smoothN[t][1][0], N1Y: smoothN[t][1][1], N1Z: smoothN[t][1][2], EmissR: emR,
 			N2X: smoothN[t][2][0], N2Y: smoothN[t][2][1], N2Z: smoothN[t][2][2], EmissG: emG,
 			AlbR: r, AlbG: g, AlbB: b, AlbA: alpha,
-			EmissB: emB, CoatWeight: coat,
+			EmissB: emB, CoatWeight: coat, Flags: partRoleClass,
 		})
 	}
 	return dst

@@ -439,11 +439,12 @@ static int create_pt_pipeline(VkEngine *eng, const VkShaderBlobs *sh) {
         return -1;
     }
 
+    VkDescriptorSetLayout ptLayouts[2] = {eng->ptDescLayout, eng->meshDescLayout};
     VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(int32_t)};
     VkPipelineLayoutCreateInfo plci = {0};
     plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    plci.setLayoutCount = 1;
-    plci.pSetLayouts = &eng->ptDescLayout;
+    plci.setLayoutCount = 2;
+    plci.pSetLayouts = ptLayouts;
     plci.pushConstantRangeCount = 1;
     plci.pPushConstantRanges = &pcr;
     if (vkCreatePipelineLayout(dev, &plci, NULL, &eng->ptPipeLayout) != VK_SUCCESS) {
@@ -1410,12 +1411,12 @@ static int create_mesh_descriptors(VkEngine *eng) {
     bindings[0].binding = 0;
     bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[0].descriptorCount = 1;
-    bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
     bindings[1].binding = 1;
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[1].descriptorCount = 1;
-    bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
     VkDescriptorSetLayoutCreateInfo dslci = {0};
     dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -2216,9 +2217,10 @@ int vk_engine_pathtrace(VkEngine *eng, const VkPTParams *p, uint8_t *dstRGBA) {
     uint32_t gx = ((uint32_t)eng->ptWidth + 7u) / 8u;
     uint32_t gy = ((uint32_t)eng->ptHeight + 7u) / 8u;
 
+    VkDescriptorSet ptSets[2] = {eng->ptDescSet, eng->meshDescSet};
     vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, eng->pipePT);
     vkCmdBindDescriptorSets(eng->cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, eng->ptPipeLayout,
-        0, 1, &eng->ptDescSet, 0, NULL);
+        0, 2, ptSets, 0, NULL);
 
     // Pass 0: Monte Carlo BVH Path Trace + Temporal Accumulation
     int32_t pass0 = 0;

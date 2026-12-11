@@ -572,6 +572,24 @@ func (r *Renderer) uploadGizmoLocked(vis, pickVerts []gpuVertex) error {
 	return nil
 }
 
+func (r *Renderer) uploadPTDecalsLocked(ubo gpuDecalUBO, atlas []byte, atlasW, atlasH int) error {
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+
+	var atlasPtr *C.uint8_t
+	var cw, ch C.int
+	if len(atlas) > 0 && atlasW > 0 && atlasH > 0 {
+		pinner.Pin(&atlas[0])
+		atlasPtr = (*C.uint8_t)(unsafe.Pointer(&atlas[0]))
+		cw = C.int(atlasW)
+		ch = C.int(atlasH)
+	}
+	if rc := C.vk_engine_upload_decals(r.eng, (*C.VkDecalUBO)(unsafe.Pointer(&ubo)), atlasPtr, cw, ch); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_decals (PT) failed (%d)", int(rc))
+	}
+	return nil
+}
+
 func (r *Renderer) uploadBVHLocked(nodes []BVHNode, tris []PTTri) error {
 	var pinner runtime.Pinner
 	defer pinner.Unpin()
@@ -621,6 +639,9 @@ func (r *Renderer) renderPathTraceLocked(
 	if !r.ptBVHValid || r.ptBVHKey != bvhKey || sceneVersion == 0 {
 		bvh := BuildSceneBVH(s, opts)
 		if err := r.uploadBVHLocked(bvh.Nodes, bvh.Tris); err != nil {
+			return nil, err
+		}
+		if err := r.uploadPTDecalsLocked(bvh.DecalUBO, bvh.DecalAtlasRGBA, bvh.DecalAtlasW, bvh.DecalAtlasH); err != nil {
 			return nil, err
 		}
 		r.ptSceneBBox = bvh.BBox
