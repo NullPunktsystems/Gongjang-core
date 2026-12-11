@@ -381,16 +381,16 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	}
 	if opts.DarkTheme {
 		params.darkTheme = 1
-		// Rich deep charcoal studio backdrop with subtle atmospheric slate horizon glow
-		params.bgTop = [4]C.float{28.0 / 255.0, 33.0 / 255.0, 42.0 / 255.0, C.float(horizonY)}
-		params.bgMid = [4]C.float{54.0 / 255.0, 63.0 / 255.0, 77.0 / 255.0, 1.0}
-		params.bgBot = [4]C.float{20.0 / 255.0, 24.0 / 255.0, 31.0 / 255.0, C.float(aspect)}
+		// Pure flat anodized graphite studio viewport (#0F1012) — zero sky gradients
+		params.bgTop = [4]C.float{15.0 / 255.0, 16.0 / 255.0, 18.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{15.0 / 255.0, 16.0 / 255.0, 18.0 / 255.0, 1.0}
+		params.bgBot = [4]C.float{15.0 / 255.0, 16.0 / 255.0, 18.0 / 255.0, C.float(aspect)}
 	} else {
 		params.darkTheme = 0
-		// Daylight atmospheric blue sky -> pale horizon haze -> neutral studio tarmac
-		params.bgTop = [4]C.float{72.0 / 255.0, 128.0 / 255.0, 196.0 / 255.0, C.float(horizonY)}
-		params.bgMid = [4]C.float{222.0 / 255.0, 234.0 / 255.0, 246.0 / 255.0, 0.0}
-		params.bgBot = [4]C.float{148.0 / 255.0, 158.0 / 255.0, 170.0 / 255.0, C.float(aspect)}
+		// Pure flat technical drafting vellum viewport (#E8E6DF) — zero blue sky gradients
+		params.bgTop = [4]C.float{232.0 / 255.0, 230.0 / 255.0, 223.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{232.0 / 255.0, 230.0 / 255.0, 223.0 / 255.0, 0.0}
+		params.bgBot = [4]C.float{232.0 / 255.0, 230.0 / 255.0, 223.0 / 255.0, C.float(aspect)}
 	}
 	params.gridCenter[0] = C.float(r.gridCenter[0])
 	params.gridCenter[1] = C.float(r.gridCenter[1])

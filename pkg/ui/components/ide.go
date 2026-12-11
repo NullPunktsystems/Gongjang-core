@@ -68,8 +68,8 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(26))
-	r := gtx.Dp(unit.Dp(2))
+	h := gtx.Dp(unit.Dp(28))
+	r := gtx.Dp(unit.Dp(1))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
@@ -133,7 +133,7 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
@@ -303,7 +303,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 // When tabs exceed available width, DocTabBar automatically windows around
 // activeIdx so the active tab is ALWAYS visible and never clipped off-screen.
 func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 	// Crisp 1px bottom baseline across the full strip
@@ -443,7 +443,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 // DockHeader renders a flat 32dp IDE tool-window title bar with subtle header
 // tint, 13.5sp SemiBold title, optional right widget, and a 1px bottom hairline.
 func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra layout.Widget) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	w := gtx.Constraints.Max.X
 
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
@@ -481,7 +481,7 @@ func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra la
 // BottomTabStrip renders classic SCADE-style 30dp bottom-attached pane tabs
 // separated by crisp 1px hairlines.
 func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(30))
+	h := gtx.Dp(unit.Dp(28))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 	// 1px top hairline across the strip
@@ -689,7 +689,7 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	w := gtx.Constraints.Max.X
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -789,7 +789,7 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 
 // PropRowText renders a 32dp 2-column hairline-split Property | Value row.
 func PropRowText(gtx layout.Context, th *theme.Theme, label, value string, even bool) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -843,7 +843,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 // PropRowStepper renders a 32dp 2-column hairline Property | Value [-] [+] row
 // with crisp 24x24dp flat precision stepper buttons on the right of the value cell.
 func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, even bool, minusClk, plusClk *widget.Clickable, onMinus, onPlus func()) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -880,7 +880,7 @@ func PropRowSlider(gtx layout.Context, th *theme.Theme, label, value string, eve
 	if fl != nil {
 		changed = fl.Update(gtx)
 	}
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	dims := propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -961,7 +961,7 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	boxSz := gtx.Dp(unit.Dp(16))
 
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
@@ -1191,11 +1191,11 @@ func FlyoutCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Click
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(32))
+	h := gtx.Dp(unit.Dp(28))
 	w := gtx.Constraints.Max.X
 
 	draw := func(gtx layout.Context) layout.Dimensions {
-		bg := color.NRGBA{R: 0x16, G: 0x1A, B: 0x20, A: 0xFF}
+		bg := th.Pal.BgHeader
 		if !th.Dark {
 			bg = th.Pal.BgCategory
 		}
@@ -1301,10 +1301,7 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 					val = 1
 				}
 
-				trackCol := color.NRGBA{R: 0x32, G: 0x38, B: 0x42, A: 0xFF}
-				if !th.Dark {
-					trackCol = th.Pal.BorderSubtle
-				}
+				trackCol := th.Pal.BorderSubtle
 				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
 				paint.FillShape(gtx.Ops, trackCol, clip.Rect(trackRect).Op())
 
@@ -1312,19 +1309,12 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 				thumbX := int(val * float32(usableW))
 				fillEnd := min(trackW, thumbX+thumbW/2)
 				if fillEnd > 0 {
-					fillCol := th.Pal.AccentPrimary
-					if th.Dark {
-						fillCol = color.NRGBA{R: 0xE2, G: 0xA8, B: 0x2B, A: 0xFF}
-					}
 					fillRect := image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)
-					paint.FillShape(gtx.Ops, fillCol, clip.Rect(fillRect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(fillRect).Op())
 				}
 
 				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
-				thumbCol := color.NRGBA{R: 0xF3, G: 0xF6, B: 0xFA, A: 0xFF}
-				if !th.Dark {
-					thumbCol = th.Pal.TextPrimary
-				}
+				thumbCol := th.Pal.TextPrimary
 				if fl != nil && fl.Dragging() {
 					thumbCol = th.Pal.AccentPrimary
 				}
@@ -1375,8 +1365,8 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(34))
-	r := gtx.Dp(unit.Dp(2))
+	h := gtx.Dp(unit.Dp(28))
+	r := gtx.Dp(unit.Dp(1))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
@@ -1436,8 +1426,8 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(30))
-	r := gtx.Dp(unit.Dp(2))
+	h := gtx.Dp(unit.Dp(28))
+	r := gtx.Dp(unit.Dp(1))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
