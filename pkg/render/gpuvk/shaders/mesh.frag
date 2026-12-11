@@ -538,29 +538,20 @@ void main() {
         float metalFactor = smoothstep(0.22, 0.68, metallic);
         float ramFactor   = (1.0 - smoothstep(0.15, 0.32, metallic)) * smoothstep(0.45, 0.65, roughness);
 
-        // Procedural tri-planar staggered aerospace panel seams, dual-bevel normals & countersunk rivets (fwidth AA)
-        vec3 bevelPerturb;
-        float cellRand;
-        vec2 panelDR = evalTriplanarPanels(vWorldPos, N, bevelPerturb, cellRand);
-        float seam  = panelDR.x;
-        float rivet = panelDR.y;
-
-        // Subtle flush bevel normal perturbation on major structural bay seams only
-        float bevelStr = mix(0.10, 0.18, metalFactor);
-        vec3 Ns = normalize(N + bevelPerturb * bevelStr);
+        // Pure monolithic aerospace composite / Have Glass V skin (zero brick-wall box seams).
+        float macroSheen = valueNoise3D(vWorldPos * 0.55 + vec3(3.7, 1.9, 0.4)) - 0.5;
+        vec3 Ns = N;
         float ndotvS = clamp(dot(Ns, V), 0.0, 1.0);
         float diff0S = max(0.0, dot(Ns, L0));
         float diff1S = max(0.0, dot(Ns, L1));
         float diff2S = max(0.0, dot(Ns, L2));
         float hemiS  = 0.5 + 0.5 * Ns.z;
 
-        // Subtle large-scale aerospace coating variation (Have Glass satin sheen drift)
-        float macroSheen = valueNoise3D(vWorldPos * 0.55 + vec3(3.7, 1.9, 0.4)) - 0.5;
-        float toneAmp  = mix(0.010, 0.022, metalFactor);
-        toneAmp = mix(toneAmp, 0.014, ramFactor);
-
         vec3 baseLinear = srgbToLinear(vColor.rgb);
-        baseLinear *= (1.0 + cellRand * toneAmp * 0.5 + macroSheen * 0.04);
+        baseLinear *= (1.0 + macroSheen * 0.032);
+        float cellRand = 0.0;
+        float seam = 0.0;
+        float rivet = 0.0;
 
         // Material-specific surface micro-detail (anti-aliased via fwidth fade)
         if (metalFactor > 0.01) {

@@ -432,13 +432,13 @@ HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
                 hit.normal = vec3(0.0, 0.0, rd.z < 0.0 ? 1.0 : -1.0);
                 hit.geoNormal = hit.normal;
                 if (u.darkTheme != 0) {
-                    hit.albedo = vec3(0.020, 0.024, 0.032);
-                    hit.roughness = 0.42;
-                    hit.coatWeight = 0.25;
+                    hit.albedo = vec3(0.009, 0.011, 0.015);
+                    hit.roughness = 0.32;
+                    hit.coatWeight = 0.34;
                 } else {
-                    hit.albedo = vec3(0.22, 0.24, 0.27);
-                    hit.roughness = 0.50;
-                    hit.coatWeight = 0.16;
+                    hit.albedo = vec3(0.20, 0.22, 0.25);
+                    hit.roughness = 0.44;
+                    hit.coatWeight = 0.18;
                 }
                 hit.metallic = 0.05;
                 hit.transmission = 0.0;
@@ -488,65 +488,29 @@ HitInfo traceScene(vec3 ro, vec3 rd, bool isPrimary) {
             float metalFactor = smoothstep(0.20, 0.65, hit.metallic);
             float ramFactor = (1.0 - smoothstep(0.15, 0.35, hit.metallic)) * smoothstep(0.42, 0.64, hit.roughness);
 
-            // Airframe outer mold line & control surfaces: smooth monolithic CFRP / Have Glass
-            // titanium skin with subtle satin metallic sheen, fine micro-grain, and ultra-faint
-            // flush structural bay seams (zero brick-wall tiling).
+            // Airframe outer mold line: pure monolithic Have Glass V aerospace finish
+            // (zero arbitrary box-grid seams; crisp satin clearcoat + micro-metallic sheen).
             if (roleClass != 4) {
-                vec3 bevelPerturb;
-                float cellRand;
-                vec2 panelDR = evalTriplanarPanelsPT(hit.pos, sn, pxWorld, bevelPerturb, cellRand);
-                float seam = panelDR.x;
-
-                // Subtle large-scale aerospace coating variation (Have Glass satin sheen drift)
-                float macroSheen = valueNoise3D(hit.pos * 0.55 + vec3(3.7, 1.9, 0.4)) - 0.5;
-                float toneAmp = mix(0.014, 0.028, metalFactor);
-                hit.albedo *= (1.0 + cellRand * toneAmp * 0.5 + macroSheen * 0.045);
-                hit.roughness = clamp(hit.roughness + macroSheen * 0.055 + cellRand * 0.015, 0.10, 0.92);
-
                 if (isPrimary) {
-                    // Fine longitudinal aerospace alloy grain / composite layup micro-roughness
-                    vec2 grainUV = vec2(hit.pos.x * 3.5, (hit.pos.y + hit.pos.z) * 52.0);
-                    float grainFade = 1.0 - smoothstep(0.18, 0.65, pxWorld * 52.0);
-                    float brush = (valueNoise3D(vec3(grainUV, 0.5)) - 0.5) * grainFade;
-                    float fineGrain = (valueNoise3D(hit.pos * 28.0) - 0.5) * (1.0 - smoothstep(0.20, 0.70, pxWorld * 28.0));
-                    float microMix = mix(fineGrain, brush, metalFactor);
-                    hit.albedo *= (1.0 + microMix * mix(0.032, 0.060, metalFactor));
-                    hit.roughness = clamp(hit.roughness + microMix * 0.065, 0.10, 0.94);
-
-                    // Subtle micro-bump along airflow grain so grazing softbox light reads as real coated metal
-                    vec3 tX = vec3(1.0, 0.0, 0.0) - sn * sn.x;
-                    float tLen = length(tX);
-                    if (tLen > 1e-4) {
-                        bevelPerturb += (tX / tLen) * (fineGrain * 0.06);
-                    }
+                    // Ultra-fine aerospace metallic-flake / satin RAM micro-roughness (anti-aliased)
+                    float grainFade = 1.0 - smoothstep(0.18, 0.65, pxWorld * 40.0);
+                    float fineGrain = (valueNoise3D(hit.pos * 40.0) - 0.5) * grainFade;
+                    hit.albedo *= (1.0 + fineGrain * 0.022);
+                    hit.roughness = clamp(hit.roughness * 0.84 + fineGrain * 0.035, 0.14, 0.85);
+                } else {
+                    hit.roughness = clamp(hit.roughness * 0.84, 0.14, 0.85);
                 }
 
-                // Apply crisp 512x512 GPU decal atlas over skin tone before hairline bay seams
-                float dAlpha = 0.0;
+                // Subtle aerospace satin clearcoat so studio softbox strips sculpt fuselage curvature
+                hit.coatWeight = max(hit.coatWeight, mix(0.32, 0.48, metalFactor));
+
+                // Apply crisp 512x512 GPU decal atlas over skin tone
                 if (uDecals.header.x > 0) {
-                    dAlpha = applyPTGPUDecals(hit.pos, hit.geoNormal, roleClass, hit.albedo, hit.metallic, hit.roughness);
+                    float dAlpha = applyPTGPUDecals(hit.pos, hit.geoNormal, roleClass, hit.albedo, hit.metallic, hit.roughness);
                     if (dAlpha > 0.05) {
                         hit.surfaceTag = 4;
-                        hit.coatWeight = mix(hit.coatWeight, 0.04, dAlpha);
+                        hit.coatWeight = mix(hit.coatWeight, 0.06, dAlpha);
                     }
-                }
-
-                // Very subtle flush bevel normal perturbation (zero heavy grooved bricks)
-                float bevelStr = mix(0.10, 0.18, metalFactor);
-                vec3 pertN = normalize(sn + bevelPerturb * bevelStr);
-                if (dot(pertN, gn) < 0.08) {
-                    pertN = normalize(mix(gn, pertN, 0.45));
-                }
-                hit.normal = pertN;
-
-                // Hair-thin flush bay seam shading (barely-there real stealth/composite seam)
-                float seamDark = mix(0.12, 0.18, metalFactor);
-                float decalDamp = mix(1.0, 0.45, dAlpha);
-                hit.albedo *= (1.0 - seam * seamDark * decalDamp);
-                hit.roughness = clamp(hit.roughness + seam * 0.10, 0.10, 0.94);
-
-                if (hit.surfaceTag == 1 && seam > 0.25) {
-                    hit.surfaceTag = 5;
                 }
             } else if (isPrimary && metalFactor > 0.25) {
                 // Machined hardware parts (nozzles, struts, fan blades): fine directional brushed metal grain
@@ -628,25 +592,25 @@ float traceShadow(vec3 ro, vec3 rd, float maxT) {
 vec3 evalStudioDome(vec3 rd, bool isPrimary) {
     float up = clamp(rd.z, -1.0, 1.0);
     if (u.darkTheme != 0) {
-        vec3 nadir   = vec3(0.014, 0.017, 0.024);
-        vec3 horizon = vec3(0.055, 0.068, 0.090);
-        vec3 zenith  = vec3(0.028, 0.036, 0.052);
+        vec3 nadir   = vec3(0.008, 0.010, 0.014);
+        vec3 horizon = vec3(0.022, 0.027, 0.036);
+        vec3 zenith  = vec3(0.012, 0.016, 0.024);
         vec3 col = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
                                : mix(horizon * 0.7, nadir, pow(-up, 0.50));
         if (!isPrimary) {
-            // Bright studio reflection cards visible in metallic/glass reflections
-            float stripZ = smoothstep(0.70, 0.90, rd.z);
-            float stripY = smoothstep(0.28, 0.02, abs(rd.y));
-            col += vec3(3.4, 3.5, 3.8) * stripZ * stripY;
+            // High-contrast studio overhead linear softbox strip + sculpted rim reflection cards
+            float stripZ = smoothstep(0.78, 0.94, rd.z);
+            float stripY = smoothstep(0.16, 0.01, abs(rd.y));
+            col += vec3(6.2, 6.4, 6.8) * stripZ * stripY;
 
             const vec3 warmDir = normalize(vec3(-0.55, -0.58, 0.60));
-            col += vec3(2.8, 2.55, 2.15) * pow(max(0.0, dot(rd, warmDir)), 18.0);
+            col += vec3(4.2, 3.8, 3.2) * pow(max(0.0, dot(rd, warmDir)), 28.0);
 
             const vec3 coolDir = normalize(vec3(0.62, 0.54, 0.56));
-            col += vec3(1.6, 2.2, 3.1) * pow(max(0.0, dot(rd, coolDir)), 14.0);
+            col += vec3(2.4, 3.2, 4.6) * pow(max(0.0, dot(rd, coolDir)), 24.0);
 
-            float horizBand = exp(-abs(up) * 9.0);
-            col += vec3(0.28, 0.34, 0.44) * horizBand;
+            float horizBand = exp(-abs(up) * 14.0);
+            col += vec3(0.22, 0.27, 0.36) * horizBand;
         }
         return col;
     }
@@ -850,8 +814,8 @@ vec3 evalGlassSoftboxSpecular(vec3 pos, vec3 N, vec3 V, float rough) {
         vec3 closest = lPos[i] + lRight * px + lUp * py;
         vec3 L = normalize(closest - pos);
         float cosAng = max(0.0, dot(R, L));
-        // Sharp glossy reflection card edge falloff
-        float lobe = pow(cosAng, max(24.0, 1.8 / max(a, 0.002)));
+        // Razor-sharp optical canopy glass specular ribbon (no foggy blur)
+        float lobe = pow(cosAng, max(120.0, 4.5 / max(a, 0.001)));
         sum += lRad[i] * lobe;
     }
     return sum;
@@ -1143,7 +1107,7 @@ void runATrousDenoise(ivec2 pix, int passIdx) {
         float centerLum = max(dot(centerCol, vec3(0.2126, 0.7152, 0.0722)), 0.14);
         float baseSigma = isFloor
             ? ((passIdx == 1) ? mix(0.26, 0.62, sppFactor) : mix(0.18, 0.42, sppFactor))
-            : ((passIdx == 1) ? mix(0.14, 0.36, sppFactor) : mix(0.09, 0.22, sppFactor));
+            : ((passIdx == 1) ? mix(0.22, 0.48, sppFactor) : mix(0.14, 0.30, sppFactor));
         if (isGlass) {
             baseSigma *= 0.45;
         }
