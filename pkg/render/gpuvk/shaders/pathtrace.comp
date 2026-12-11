@@ -588,29 +588,36 @@ float traceShadow(vec3 ro, vec3 rd, float maxT) {
     return transmittance;
 }
 
-// Studio gradient dome + overhead softbox strip emission
-vec3 evalStudioDome(vec3 rd, bool isPrimary) {
+// Studio gradient dome + optional sharp reflection cards (enabled ONLY for
+// glossy specular / glass rays so diffuse cosine bounces never suffer 300:1
+// NEE-duplicated pinhole variance blotches).
+vec3 evalStudioDome(vec3 rd, bool isPrimary, bool allowSharpCards) {
     float up = clamp(rd.z, -1.0, 1.0);
     if (u.darkTheme != 0) {
-        vec3 nadir   = vec3(0.008, 0.010, 0.014);
-        vec3 horizon = vec3(0.022, 0.027, 0.036);
-        vec3 zenith  = vec3(0.012, 0.016, 0.024);
+        vec3 nadir   = vec3(0.010, 0.012, 0.017);
+        vec3 horizon = vec3(0.036, 0.044, 0.058);
+        vec3 zenith  = vec3(0.022, 0.028, 0.040);
         vec3 col = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
-                               : mix(horizon * 0.7, nadir, pow(-up, 0.50));
+                               : mix(horizon * 0.72, nadir, pow(-up, 0.50));
         if (!isPrimary) {
-            // High-contrast studio overhead linear softbox strip + sculpted rim reflection cards
-            float stripZ = smoothstep(0.78, 0.94, rd.z);
-            float stripY = smoothstep(0.16, 0.01, abs(rd.y));
-            col += vec3(6.2, 6.4, 6.8) * stripZ * stripY;
+            // Smooth broad studio horizon cyclorama bounce (low-variance for all rays)
+            float horizBand = exp(-abs(up) * 6.5);
+            col += vec3(0.16, 0.20, 0.27) * horizBand;
+            // Gentle overhead soft fill dome (no sharp spike for diffuse rays)
+            col += vec3(0.09, 0.10, 0.12) * smoothstep(0.15, 0.85, up);
 
-            const vec3 warmDir = normalize(vec3(-0.55, -0.58, 0.60));
-            col += vec3(4.2, 3.8, 3.2) * pow(max(0.0, dot(rd, warmDir)), 28.0);
+            if (allowSharpCards) {
+                // Crisp automotive/aerospace studio reflection strips for glossy metal & glass
+                float stripZ = smoothstep(0.76, 0.92, rd.z);
+                float stripY = smoothstep(0.18, 0.01, abs(rd.y));
+                col += vec3(3.6, 3.8, 4.1) * stripZ * stripY;
 
-            const vec3 coolDir = normalize(vec3(0.62, 0.54, 0.56));
-            col += vec3(2.4, 3.2, 4.6) * pow(max(0.0, dot(rd, coolDir)), 24.0);
+                const vec3 warmDir = normalize(vec3(-0.55, -0.58, 0.60));
+                col += vec3(2.4, 2.2, 1.85) * pow(max(0.0, dot(rd, warmDir)), 24.0);
 
-            float horizBand = exp(-abs(up) * 14.0);
-            col += vec3(0.22, 0.27, 0.36) * horizBand;
+                const vec3 coolDir = normalize(vec3(0.62, 0.54, 0.56));
+                col += vec3(1.5, 2.0, 2.9) * pow(max(0.0, dot(rd, coolDir)), 20.0);
+            }
         }
         return col;
     }
@@ -620,9 +627,9 @@ vec3 evalStudioDome(vec3 rd, bool isPrimary) {
     vec3 zenith  = vec3(0.16, 0.36, 0.70);
     vec3 col = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
                            : mix(horizon * 0.6, tarmac, pow(-up, 0.50));
-    if (!isPrimary) {
+    if (!isPrimary && allowSharpCards) {
         const vec3 sunDir = normalize(vec3(-0.45, -0.45, 0.77));
-        col += vec3(4.2, 3.9, 3.3) * pow(max(0.0, dot(rd, sunDir)), 28.0);
+        col += vec3(3.6, 3.3, 2.8) * pow(max(0.0, dot(rd, sunDir)), 28.0);
     }
     return col;
 }
@@ -688,7 +695,7 @@ vec3 evalBRDFSpecularArea(HitInfo h, vec3 V, vec3 L, float lightRadius, float li
         float cd = ndoth * ndoth * (ca2 - 1.0) + 1.0;
         float cD = (ca2 / (PI * cd * cd)) * cNorm;
         float cF = 0.04 + 0.96 * pow(1.0 - vdoth, 5.0);
-        spec += vec3(cD * cF * h.coatWeight * 0.22);
+        spec += vec3(cD * cF * h.coatWeight * 0.38);
     }
 
     return spec * ndotl;
@@ -955,13 +962,14 @@ void runPathTrace(ivec2 pix) {
     int solidBounce = 0;
     int glassPasses = 0;
     bool hitSolidPrimary = false;
+    bool lastBounceGlossy = false;
 
     for (int iter = 0; iter < MAX_BOUNCES + MAX_GLASS_PASSES + 2; iter++) {
         HitInfo h = traceScene(ro, rd, solidBounce == 0);
         if (h.surfaceTag == 0) {
-            vec3 dome = throughput * evalStudioDome(rd, solidBounce == 0 && glassPasses == 0);
+            vec3 dome = throughput * evalStudioDome(rd, solidBounce == 0 && glassPasses == 0, lastBounceGlossy);
             if (solidBounce >= 1) {
-                dome = clampLuminance(dome, 5.0);
+                dome = clampLuminance(dome, 3.8);
             }
             radiance += dome;
             break;
@@ -969,32 +977,32 @@ void runPathTrace(ivec2 pix) {
 
         vec3 V = -rd;
 
-        // Architectural Thin-Walled Fresnel Glass (crystal-clear fighter canopy + studio highlight, zero TIR)
+        // Architectural Thin-Walled Fresnel Glass (crystal-clear fighter canopy + subtle gold-ITO sheen, zero TIR)
         if (h.transmission > 0.5 && glassPasses < MAX_GLASS_PASSES) {
             if (!hitSolidPrimary && glassPasses == 0) {
                 primaryDepth = h.t;
                 primaryGuide = vec4(h.normal, 3.0);
             }
-            float f0 = (h.ior < 1.08) ? 0.015 : 0.06;
+            float f0 = (h.ior < 1.08) ? 0.015 : 0.055;
             float ndotv = max(1e-4, abs(dot(h.normal, V)));
-            float F = clamp(f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0), f0, 0.94);
+            float F = clamp(f0 + (1.0 - f0) * pow(1.0 - ndotv, 5.0), f0, 0.88);
 
-            // Crisp studio softbox + dome specular reflection weighted by Fresnel F
-            vec3 H = sampleGGX(h.normal, max(h.roughness, 0.015), rng);
+            // Smooth curved studio dome + subtle softbox specular reflection weighted by Fresnel F
+            vec3 H = sampleGGX(h.normal, max(h.roughness, 0.018), rng);
             vec3 R = reflect(-V, H);
             if (dot(R, h.geoNormal) <= 0.0) {
                 R = reflect(-V, h.normal);
             }
-            vec3 glassSpecTint = mix(vec3(1.0), h.albedo * 1.08, 0.25);
-            vec3 reflEnv = evalStudioDome(R, false) + evalGlassSoftboxSpecular(h.pos, h.normal, V, h.roughness) * 0.65;
+            vec3 glassSpecTint = mix(vec3(1.0), h.albedo * 1.05, 0.35);
+            vec3 reflEnv = evalStudioDome(R, false, true) + evalGlassSoftboxSpecular(h.pos, h.normal, V, h.roughness) * 0.22;
             vec3 reflContrib = throughput * F * glassSpecTint * reflEnv;
             if (solidBounce >= 1) {
-                reflContrib = clampLuminance(reflContrib, 5.0);
+                reflContrib = clampLuminance(reflContrib, 3.8);
             }
             radiance += reflContrib;
 
-            // Transmit straight through along rd without refracting into TIR (does not consume solid bounce budget)
-            vec3 transTint = mix(vec3(1.0), h.albedo, 0.25);
+            // Transmit straight through along rd without refracting into TIR
+            vec3 transTint = mix(vec3(1.0), h.albedo, 0.28);
             throughput *= transTint * (1.0 - F);
             ro = h.pos + rd * (EPS * 5.0);
             glassPasses++;
@@ -1048,12 +1056,14 @@ void runPathTrace(ivec2 pix) {
             throughput *= clamp(specWeight, vec3(0.0), vec3(2.2));
             ro = h.pos + h.geoNormal * (EPS * 2.5);
             rd = normalize(wi);
+            lastBounceGlossy = (sampleRough < 0.28);
         } else {
             vec3 wi = sampleCosineHemi(h.normal, rng);
             vec3 diffWeight = h.albedo * (1.0 - h.metallic) / max(1.0 - pSpec, 1e-4);
             throughput *= clamp(diffWeight, vec3(0.0), vec3(2.5));
             ro = h.pos + h.geoNormal * (EPS * 2.5);
             rd = wi;
+            lastBounceGlossy = false;
         }
         solidBounce++;
     }
