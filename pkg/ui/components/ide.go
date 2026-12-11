@@ -68,7 +68,7 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	r := gtx.Dp(unit.Dp(1))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -82,7 +82,7 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 		dims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12.5)
+				lbl.TextSize = unit.Sp(11.5)
 				lbl.MaxLines = 1
 				if active {
 					lbl.Font.Weight = font.SemiBold
@@ -133,7 +133,7 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
@@ -144,7 +144,7 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12.5)
+				lbl.TextSize = unit.Sp(11.5)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
 				return lbl.Layout(gtx)
@@ -178,8 +178,8 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 	if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
 		w = gtx.Constraints.Max.X
 	}
-	rowH := gtx.Dp(unit.Dp(32))
-	hdrH := gtx.Dp(unit.Dp(26))
+	rowH := gtx.Dp(unit.Dp(26))
+	hdrH := gtx.Dp(unit.Dp(22))
 	hasAnyCheck := false
 	for _, it := range items {
 		if it.Checked {
@@ -259,7 +259,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 							}
 							rowCols = append(rowCols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, it.Label)
-								lbl.TextSize = unit.Sp(13)
+								lbl.TextSize = unit.Sp(12)
 								lbl.MaxLines = 1
 								lbl.Color = th.Pal.TextPrimary
 								return lbl.Layout(gtx)
@@ -303,7 +303,7 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 // When tabs exceed available width, DocTabBar automatically windows around
 // activeIdx so the active tab is ALWAYS visible and never clipped off-screen.
 func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 	// Crisp 1px bottom baseline across the full strip
@@ -330,7 +330,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 		sgtx.Constraints.Min = image.Pt(0, 0)
 		sgtx.Constraints.Max = image.Pt(totalW, h)
 		lbl := material.Body2(th.Mat, title)
-		lbl.TextSize = unit.Sp(12.5)
+		lbl.TextSize = unit.Sp(11.5)
 		lbl.MaxLines = 1
 		if i == activeIdx {
 			lbl.Font.Weight = font.SemiBold
@@ -397,7 +397,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 				dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, txt)
-						lbl.TextSize = unit.Sp(12.5)
+						lbl.TextSize = unit.Sp(11.5)
 						lbl.MaxLines = 1
 						if isActive {
 							lbl.Font.Weight = font.SemiBold
@@ -443,7 +443,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 // DockHeader renders a flat 32dp IDE tool-window title bar with subtle header
 // tint, 13.5sp SemiBold title, optional right widget, and a 1px bottom hairline.
 func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra layout.Widget) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	w := gtx.Constraints.Max.X
 
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
@@ -460,7 +460,7 @@ func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra la
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, title)
-					lbl.TextSize = unit.Sp(13.5)
+					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextPrimary
@@ -481,7 +481,7 @@ func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra la
 // BottomTabStrip renders classic SCADE-style 30dp bottom-attached pane tabs
 // separated by crisp 1px hairlines.
 func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 	// 1px top hairline across the strip
@@ -572,7 +572,7 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 	if depth < 0 {
 		depth = 0
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	w := gtx.Constraints.Max.X
 	stepPx := gtx.Dp(unit.Dp(14))
 	basePad := gtx.Dp(unit.Dp(8))
@@ -641,7 +641,7 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, label)
-						lbl.TextSize = unit.Sp(12.5)
+						lbl.TextSize = unit.Sp(11.5)
 						lbl.MaxLines = 1
 						if selected {
 							lbl.Font.Weight = font.SemiBold
@@ -689,7 +689,7 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	w := gtx.Constraints.Max.X
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -716,7 +716,7 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(13.5)
+						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
@@ -765,7 +765,7 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min = image.Point{}
 			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(13)
+			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextSecondary
 			return lbl.Layout(gtx)
@@ -789,13 +789,13 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 
 // PropRowText renders a 32dp 2-column hairline-split Property | Value row.
 func PropRowText(gtx layout.Context, th *theme.Theme, label, value string, even bool) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Point{}
 				lbl := material.Body2(th.Mat, value)
-				lbl.TextSize = unit.Sp(13)
+				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
 				return lbl.Layout(gtx)
@@ -826,7 +826,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 		bgtx.Constraints = layout.Exact(rect.Max)
 		layout.Center.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, glyph)
-			lbl.TextSize = unit.Sp(12.5)
+			lbl.TextSize = unit.Sp(11.5)
 			lbl.Font.Weight = font.Bold
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextPrimary
@@ -843,7 +843,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 // PropRowStepper renders a 32dp 2-column hairline Property | Value [-] [+] row
 // with crisp 24x24dp flat precision stepper buttons on the right of the value cell.
 func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, even bool, minusClk, plusClk *widget.Clickable, onMinus, onPlus func()) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -851,7 +851,7 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, value)
-						lbl.TextSize = unit.Sp(13)
+						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
 						return lbl.Layout(gtx)
@@ -880,7 +880,7 @@ func PropRowSlider(gtx layout.Context, th *theme.Theme, label, value string, eve
 	if fl != nil {
 		changed = fl.Update(gtx)
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	dims := propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -961,7 +961,7 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	boxSz := gtx.Dp(unit.Dp(16))
 
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
@@ -991,7 +991,7 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 							}
 							return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, stateText)
-								lbl.TextSize = unit.Sp(13)
+								lbl.TextSize = unit.Sp(12)
 								lbl.MaxLines = 1
 								lbl.Color = stateCol
 								return lbl.Layout(gtx)
@@ -1022,8 +1022,8 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 	}
 
 	totalW := gtx.Constraints.Max.X
-	hdrH := gtx.Dp(unit.Dp(30))
-	rowH := gtx.Dp(unit.Dp(28))
+	hdrH := gtx.Dp(unit.Dp(26))
+	rowH := gtx.Dp(unit.Dp(24))
 
 	// Compute integer column widths summing to totalW
 	var weightSum float32
@@ -1111,7 +1111,7 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 						return Badge(gtx, th, cell.Text, cell.Tone)
 					}
 					lbl := material.Body2(th.Mat, cell.Text)
-					lbl.TextSize = unit.Sp(12.5)
+					lbl.TextSize = unit.Sp(11.5)
 					lbl.MaxLines = 1
 					lbl.Color = th.Pal.TextPrimary
 					return lbl.Layout(gtx)
@@ -1139,7 +1139,7 @@ func StatusDot(gtx layout.Context, col color.NRGBA, sizeDp unit.Dp) layout.Dimen
 // 10dp horizontal padding, subtle 1px right divider). If accent has non-zero alpha,
 // a crisp 7dp circular status indicator dot is drawn vertically centered on the text midline.
 func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.NRGBA) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 
 	macro := op.Record(gtx.Ops)
 	sgtx := gtx
@@ -1191,7 +1191,7 @@ func FlyoutCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Click
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	w := gtx.Constraints.Max.X
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -1221,7 +1221,7 @@ func FlyoutCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Click
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(13.5)
+						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Weight = font.SemiBold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
@@ -1263,7 +1263,7 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, label)
-						lbl.TextSize = unit.Sp(13)
+						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
 						return lbl.Layout(gtx)
@@ -1271,7 +1271,7 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							valLbl := material.Body2(th.Mat, "["+value+"]")
-							valLbl.TextSize = unit.Sp(13)
+							valLbl.TextSize = unit.Sp(12)
 							valLbl.Font.Weight = font.SemiBold
 							valLbl.MaxLines = 1
 							valLbl.Color = th.Pal.TextPrimary
@@ -1365,7 +1365,7 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	r := gtx.Dp(unit.Dp(1))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -1377,7 +1377,7 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 		dims := layout.Inset{Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12.5)
+				lbl.TextSize = unit.Sp(11.5)
 				lbl.MaxLines = 1
 				if active {
 					lbl.Font.Weight = font.SemiBold
@@ -1426,7 +1426,7 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(28))
+	h := gtx.Dp(unit.Dp(24))
 	r := gtx.Dp(unit.Dp(1))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -1438,7 +1438,7 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12.5)
+				lbl.TextSize = unit.Sp(11.5)
 				lbl.MaxLines = 1
 				if active || accentCol.A > 0 {
 					lbl.Font.Weight = font.SemiBold
@@ -1509,7 +1509,7 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 	if gtx.Constraints.Max.X > 0 && menuW > gtx.Constraints.Max.X {
 		menuW = gtx.Constraints.Max.X
 	}
-	rowH := gtx.Dp(unit.Dp(30))
+	rowH := gtx.Dp(unit.Dp(26))
 	padV := gtx.Dp(unit.Dp(4))
 	r := gtx.Dp(unit.Dp(2))
 	rowR := gtx.Dp(unit.Dp(1))
@@ -1549,7 +1549,7 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 					layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, it.Label)
-							lbl.TextSize = unit.Sp(13)
+							lbl.TextSize = unit.Sp(12)
 							lbl.MaxLines = 1
 							switch {
 							case it.Disabled:

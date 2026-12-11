@@ -124,8 +124,8 @@ type Theme struct {
 func New() *Theme {
 	mt := material.NewTheme()
 	mt.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
-	mt.TextSize = unit.Sp(13)
-	mt.FingerSize = unit.Dp(32)
+	mt.TextSize = unit.Sp(12)
+	mt.FingerSize = unit.Dp(24)
 	t := &Theme{
 		Mat:   mt,
 		Pal:   PrecisionDark(),

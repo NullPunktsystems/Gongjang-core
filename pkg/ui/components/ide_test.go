@@ -40,14 +40,14 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		var fl widget.Float
 		fl.Value = 0.5
 
-		if d := components.ToolButton(gtx, th, &clk, "Select", true, nil); d.Size.Y != 28 {
-			t.Fatalf("ToolButton height = %d, want 28", d.Size.Y)
+		if d := components.ToolButton(gtx, th, &clk, "Select", true, nil); d.Size.Y != 24 {
+			t.Fatalf("ToolButton height = %d, want 24", d.Size.Y)
 		}
 		if d := components.ToolSep(gtx, th); d.Size.Y != 18 {
 			t.Fatalf("ToolSep height = %d, want 18", d.Size.Y)
 		}
-		if d := components.MenuBarItem(gtx, th, &clk, "File", true, nil); d.Size.Y != 28 {
-			t.Fatalf("MenuBarItem height = %d, want 28", d.Size.Y)
+		if d := components.MenuBarItem(gtx, th, &clk, "File", true, nil); d.Size.Y != 24 {
+			t.Fatalf("MenuBarItem height = %d, want 24", d.Size.Y)
 		}
 		menuItems := []components.MenuItem{
 			{Label: "New Aircraft", Shortcut: "Ctrl+N", Click: &clicks[0]},
@@ -57,44 +57,44 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.MenuDropdown(gtx, th, 200, menuItems); d.Size.X != 200 || d.Size.Y <= 0 {
 			t.Fatalf("MenuDropdown dims = %v, want width 200 height > 0", d.Size)
 		}
-		if d := components.DocTabBar(gtx, th, []string{"3D CAD", "Airfoil", "Polars"}, 0, clicks, nil); d.Size.Y != 28 {
-			t.Fatalf("DocTabBar height = %d, want 28", d.Size.Y)
+		if d := components.DocTabBar(gtx, th, []string{"3D CAD", "Airfoil", "Polars"}, 0, clicks, nil); d.Size.Y != 24 {
+			t.Fatalf("DocTabBar height = %d, want 24", d.Size.Y)
 		}
 		if d := components.DockHeader(gtx, th, "Model Tree", func(gtx layout.Context) layout.Dimensions {
 			return components.ToolButton(gtx, th, nil, "+", false, nil)
-		}); d.Size.Y != 28 {
-			t.Fatalf("DockHeader height = %d, want 28", d.Size.Y)
+		}); d.Size.Y != 24 {
+			t.Fatalf("DockHeader height = %d, want 24", d.Size.Y)
 		}
-		if d := components.BottomTabStrip(gtx, th, []string{"Project", "Primitives", "Loop 2D"}, 1, clicks, nil); d.Size.Y != 28 {
-			t.Fatalf("BottomTabStrip height = %d, want 28", d.Size.Y)
+		if d := components.BottomTabStrip(gtx, th, []string{"Project", "Primitives", "Loop 2D"}, 1, clicks, nil); d.Size.Y != 24 {
+			t.Fatalf("BottomTabStrip height = %d, want 24", d.Size.Y)
 		}
-		if d := components.TreeRow(gtx, th, &clk, 2, true, true, true, "WNG", "Main Wing", "12.4 m", nil); d.Size.Y != 28 {
-			t.Fatalf("TreeRow height = %d, want 28", d.Size.Y)
+		if d := components.TreeRow(gtx, th, &clk, 2, true, true, true, "WNG", "Main Wing", "12.4 m", nil); d.Size.Y != 24 {
+			t.Fatalf("TreeRow height = %d, want 24", d.Size.Y)
 		}
-		if d := components.PropCategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 28 {
-			t.Fatalf("PropCategoryHeader height = %d, want 28", d.Size.Y)
+		if d := components.PropCategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 24 {
+			t.Fatalf("PropCategoryHeader height = %d, want 24", d.Size.Y)
 		}
-		if d := components.PropRowText(gtx, th, "Airfoil", "NACA 2412", false); d.Size.Y != 28 {
-			t.Fatalf("PropRowText height = %d, want 28", d.Size.Y)
+		if d := components.PropRowText(gtx, th, "Airfoil", "NACA 2412", false); d.Size.Y != 24 {
+			t.Fatalf("PropRowText height = %d, want 24", d.Size.Y)
 		}
-		if d := components.PropRowStepper(gtx, th, "Stations", "14", true, &clk, &clk2, nil, nil); d.Size.Y != 28 {
-			t.Fatalf("PropRowStepper height = %d, want 28", d.Size.Y)
+		if d := components.PropRowStepper(gtx, th, "Stations", "14", true, &clk, &clk2, nil, nil); d.Size.Y != 24 {
+			t.Fatalf("PropRowStepper height = %d, want 24", d.Size.Y)
 		}
-		if d, _ := components.PropRowSlider(gtx, th, "Semi-Span", "6.200 m", false, &fl); d.Size.Y != 28 {
-			t.Fatalf("PropRowSlider height = %d, want 28", d.Size.Y)
+		if d, _ := components.PropRowSlider(gtx, th, "Semi-Span", "6.200 m", false, &fl); d.Size.Y != 24 {
+			t.Fatalf("PropRowSlider height = %d, want 24", d.Size.Y)
 		}
-		if d := components.PropRowToggle(gtx, th, "Symmetric", true, true, &clk, nil); d.Size.Y != 28 {
-			t.Fatalf("PropRowToggle height = %d, want 28", d.Size.Y)
+		if d := components.PropRowToggle(gtx, th, "Symmetric", true, true, &clk, nil); d.Size.Y != 24 {
+			t.Fatalf("PropRowToggle height = %d, want 24", d.Size.Y)
 		}
 		rows := [][]components.TableCell{
 			{{Text: "CLmax"}, {Text: "1.42"}, {Text: "PASS", IsBadge: true, Tone: components.ToneNominal}},
 			{{Text: "L/D"}, {Text: "18.6"}, {Text: "NOM", IsBadge: true, Tone: components.ToneAccent}},
 		}
-		if d := components.DenseGridTable(gtx, th, []string{"Metric", "Value", "Status"}, []float32{1.2, 1, 0.8}, rows); d.Size.Y != 30+2*28 {
-			t.Fatalf("DenseGridTable height = %d, want %d", d.Size.Y, 30+2*28)
+		if d := components.DenseGridTable(gtx, th, []string{"Metric", "Value", "Status"}, []float32{1.2, 1, 0.8}, rows); d.Size.Y != 26+2*24 {
+			t.Fatalf("DenseGridTable height = %d, want %d", d.Size.Y, 26+2*24)
 		}
-		if d := components.StatusCell(gtx, th, "SOLVER READY", th.Pal.StatusNominal); d.Size.Y != 28 {
-			t.Fatalf("StatusCell height = %d, want 28", d.Size.Y)
+		if d := components.StatusCell(gtx, th, "SOLVER READY", th.Pal.StatusNominal); d.Size.Y != 24 {
+			t.Fatalf("StatusCell height = %d, want 24", d.Size.Y)
 		}
 
 		ctxItems := []components.ContextMenuItem{
@@ -102,8 +102,8 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 			{Label: "Mirror Y", Click: &clicks[1], Disabled: true},
 			{Label: "Delete", Click: &clicks[2], Danger: true},
 		}
-		if d := components.FloatingContextMenu(gtx, th, ctxItems); d.Size.X != 196 || d.Size.Y != 3*30+8 {
-			t.Fatalf("FloatingContextMenu dims = %v, want (196, %d)", d.Size, 3*30+8)
+		if d := components.FloatingContextMenu(gtx, th, ctxItems); d.Size.X != 196 || d.Size.Y != 3*26+8 {
+			t.Fatalf("FloatingContextMenu dims = %v, want (196, %d)", d.Size, 3*26+8)
 		}
 		if d := components.FloatingContextMenu(gtx, th, nil); d.Size != (image.Point{}) {
 			t.Fatalf("empty FloatingContextMenu dims = %v, want zero", d.Size)
