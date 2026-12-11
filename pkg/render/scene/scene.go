@@ -4,14 +4,12 @@
 package scene
 
 import (
-	
 	"image/color"
 	"math"
-	
+	"strings"
 
 	"github.com/cinderflaer/gongjang-core/pkg/livery"
 	"github.com/cinderflaer/gongjang-core/pkg/math3d"
-	
 )
 
 // ScalarChannel identifies an aerodynamic or structural scalar field overlay.
@@ -453,7 +451,8 @@ type Scene struct {
 	FailingComps        map[uint32]bool    // Optional pre-resolved 1-based ComponentID set for failing parts
 }
 
-// ResolvedFailingComps returns the set of 1-based ComponentIDs flagged as failing.
+// ResolvedFailingComps returns the union of pre-resolved FailingComps with
+// FailingComponentIDs matched case-insensitively against CompNames.
 func (s *Scene) ResolvedFailingComps() map[uint32]bool {
 	if s == nil || (len(s.FailingComps) == 0 && len(s.FailingComponentIDs) == 0) {
 		return nil
@@ -463,6 +462,24 @@ func (s *Scene) ResolvedFailingComps() map[uint32]bool {
 		if ok {
 			out[id] = true
 		}
+	}
+	if len(s.FailingComponentIDs) > 0 && len(s.CompNames) > 0 {
+		want := make(map[string]struct{}, len(s.FailingComponentIDs))
+		for _, id := range s.FailingComponentIDs {
+			norm := strings.ToLower(strings.TrimSpace(id))
+			if norm != "" {
+				want[norm] = struct{}{}
+			}
+		}
+		for compID, name := range s.CompNames {
+			norm := strings.ToLower(strings.TrimSpace(name))
+			if _, ok := want[norm]; ok {
+				out[compID] = true
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
