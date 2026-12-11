@@ -46,22 +46,34 @@ type SensorFrame struct {
 	FlapSwitch       float64 `json:"flap_switch"`       // 0..1
 	SpeedbrakeSwitch float64 `json:"speedbrake_switch"` // 0..1
 	GearSwitch       float64 `json:"gear_switch"`       // 0..1
+	EngineN1Pct      float64 `json:"engine_n1_pct"`     // 0..110 %RPM
+	EngineEGTK       float64 `json:"engine_egt_k"`      // K
+	FuelPressBar     float64 `json:"fuel_press_bar"`    // bar
+	HydPressBar      float64 `json:"hyd_press_bar"`     // bar
+	CoolantTempC     float64 `json:"coolant_temp_c"`    // deg C
 }
 
 // ActuatorCommand captures all aerodynamic & electromechanical outputs of one tick.
 type ActuatorCommand struct {
-	FlapDeg       float64 `json:"flap_deg"`
-	SlatDeg       float64 `json:"slat_deg"`
-	AileronDeg    float64 `json:"aileron_deg"`
-	ElevatorDeg   float64 `json:"elevator_deg"`
-	RudderDeg     float64 `json:"rudder_deg"`
-	SpeedbrakeDeg float64 `json:"speedbrake_deg"`
-	Throttle      float64 `json:"throttle"`
-	GearDeploy    float64 `json:"gear_deploy"`
-	Motor1Cmd     float64 `json:"motor1_cmd"`
-	Motor2Cmd     float64 `json:"motor2_cmd"`
-	GimbalPanDeg  float64 `json:"gimbal_pan_deg"`
-	GimbalTiltDeg float64 `json:"gimbal_tilt_deg"`
+	FlapDeg         float64 `json:"flap_deg"`
+	SlatDeg         float64 `json:"slat_deg"`
+	AileronDeg      float64 `json:"aileron_deg"`
+	ElevatorDeg     float64 `json:"elevator_deg"`
+	RudderDeg       float64 `json:"rudder_deg"`
+	SpeedbrakeDeg   float64 `json:"speedbrake_deg"`
+	Throttle        float64 `json:"throttle"`
+	GearDeploy      float64 `json:"gear_deploy"`
+	Motor1Cmd       float64 `json:"motor1_cmd"`
+	Motor2Cmd       float64 `json:"motor2_cmd"`
+	GimbalPanDeg    float64 `json:"gimbal_pan_deg"`
+	GimbalTiltDeg   float64 `json:"gimbal_tilt_deg"`
+	FuelPumpCmd     float64 `json:"fuel_pump_cmd"`     // 0..1
+	HydPumpCmd      float64 `json:"hyd_pump_cmd"`      // 0..1
+	CoolantPumpCmd  float64 `json:"coolant_pump_cmd"`  // 0..1
+	FuelShutoffOpen float64 `json:"fuel_shutoff_open"` // 0 or 1
+	BleedValveCmd   float64 `json:"bleed_valve_cmd"`   // 0..1
+	TVCPitchDeg     float64 `json:"tvc_pitch_deg"`     // deg
+	TVCYawDeg       float64 `json:"tvc_yaw_deg"`       // deg
 }
 
 // DefaultControlScript returns a clean, production-grade FBW control law script

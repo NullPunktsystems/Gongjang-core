@@ -78,6 +78,11 @@ func (r *Runtime) Step(in SensorFrame) (ActuatorCommand, error) {
 	v["flap_switch"] = in.FlapSwitch
 	v["speedbrake_switch"] = in.SpeedbrakeSwitch
 	v["gear_switch"] = in.GearSwitch
+	v["engine_n1_pct"] = in.EngineN1Pct
+	v["engine_egt_k"] = in.EngineEGTK
+	v["fuel_press_bar"] = in.FuelPressBar
+	v["hyd_press_bar"] = in.HydPressBar
+	v["coolant_temp_c"] = in.CoolantTempC
 
 	ops := 0
 	for _, st := range r.prog.Statements {
@@ -92,18 +97,25 @@ func (r *Runtime) Step(in SensorFrame) (ActuatorCommand, error) {
 	}
 
 	return ActuatorCommand{
-		FlapDeg:       v["flap_deg"],
-		SlatDeg:       v["slat_deg"],
-		AileronDeg:    v["aileron_deg"],
-		ElevatorDeg:   v["elevator_deg"],
-		RudderDeg:     v["rudder_deg"],
-		SpeedbrakeDeg: v["speedbrake_deg"],
-		Throttle:      v["throttle"],
-		GearDeploy:    v["gear_deploy"],
-		Motor1Cmd:     v["motor1_cmd"],
-		Motor2Cmd:     v["motor2_cmd"],
-		GimbalPanDeg:  v["gimbal_pan_deg"],
-		GimbalTiltDeg: v["gimbal_tilt_deg"],
+		FlapDeg:         v["flap_deg"],
+		SlatDeg:         v["slat_deg"],
+		AileronDeg:      v["aileron_deg"],
+		ElevatorDeg:     v["elevator_deg"],
+		RudderDeg:       v["rudder_deg"],
+		SpeedbrakeDeg:   v["speedbrake_deg"],
+		Throttle:        v["throttle"],
+		GearDeploy:      v["gear_deploy"],
+		Motor1Cmd:       v["motor1_cmd"],
+		Motor2Cmd:       v["motor2_cmd"],
+		GimbalPanDeg:    v["gimbal_pan_deg"],
+		GimbalTiltDeg:   v["gimbal_tilt_deg"],
+		FuelPumpCmd:     v["fuel_pump_cmd"],
+		HydPumpCmd:      v["hyd_pump_cmd"],
+		CoolantPumpCmd:  v["coolant_pump_cmd"],
+		FuelShutoffOpen: v["fuel_shutoff_open"],
+		BleedValveCmd:   v["bleed_valve_cmd"],
+		TVCPitchDeg:     v["tvc_pitch_deg"],
+		TVCYawDeg:       v["tvc_yaw_deg"],
 	}, nil
 }
 

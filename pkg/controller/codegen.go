@@ -25,11 +25,14 @@ func ExportC99(prog *Program, funcPrefix string) (string, error) {
 	fmt.Fprintf(&b, "    double airspeed_ms, aoa_deg, beta_deg, alt_m, battery_v, current_a;\n")
 	fmt.Fprintf(&b, "    double pitch_cmd_deg, roll_cmd_deg, yaw_cmd_deg, throttle_cmd;\n")
 	fmt.Fprintf(&b, "    double flap_switch, speedbrake_switch, gear_switch;\n")
+	fmt.Fprintf(&b, "    double engine_n1_pct, engine_egt_k, fuel_press_bar, hyd_press_bar, coolant_temp_c;\n")
 	fmt.Fprintf(&b, "} %s_sensors_t;\n\n", funcPrefix)
 
 	fmt.Fprintf(&b, "typedef struct {\n")
 	fmt.Fprintf(&b, "    double flap_deg, slat_deg, aileron_deg, elevator_deg, rudder_deg, speedbrake_deg;\n")
 	fmt.Fprintf(&b, "    double throttle, gear_deploy, motor1_cmd, motor2_cmd, gimbal_pan_deg, gimbal_tilt_deg;\n")
+	fmt.Fprintf(&b, "    double fuel_pump_cmd, hyd_pump_cmd, coolant_pump_cmd, fuel_shutoff_open, bleed_valve_cmd;\n")
+	fmt.Fprintf(&b, "    double tvc_pitch_deg, tvc_yaw_deg;\n")
 	fmt.Fprintf(&b, "} %s_actuators_t;\n\n", funcPrefix)
 
 	fmt.Fprintf(&b, "typedef struct {\n")
@@ -132,7 +135,9 @@ func isOutputField(name string) bool {
 	switch name {
 	case "flap_deg", "slat_deg", "aileron_deg", "elevator_deg", "rudder_deg",
 		"speedbrake_deg", "throttle", "gear_deploy", "motor1_cmd", "motor2_cmd",
-		"gimbal_pan_deg", "gimbal_tilt_deg":
+		"gimbal_pan_deg", "gimbal_tilt_deg",
+		"fuel_pump_cmd", "hyd_pump_cmd", "coolant_pump_cmd", "fuel_shutoff_open",
+		"bleed_valve_cmd", "tvc_pitch_deg", "tvc_yaw_deg":
 		return true
 	default:
 		return false
