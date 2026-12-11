@@ -4,7 +4,7 @@
 
 ## Zero-Context Skills Index
 
-Skills are loaded natively via `.agents/skills.json` from `/mnt/bigdrive/Projects/skills`:
+Skills live in the standalone `Ingeniumware/skills` repository (`/mnt/bigdrive/Projects/skills`):
 
 | Skill | Read When Working On |
 | :--- | :--- |
