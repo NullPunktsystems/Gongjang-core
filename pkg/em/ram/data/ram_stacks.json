@@ -1,0 +1,118 @@
+{
+  "broadband_stealth": {
+    "name": "5th-Gen Graded Broadband RAM/RAS (4.0 mm)",
+    "backing": "pec",
+    "layers": [
+      {
+        "name": "Impedance-Matched Polyurethane Topcoat",
+        "thickness_m": 0.0003,
+        "material": {
+          "name": "Low-Eps Weathering Topcoat",
+          "eps_inf": 2,
+          "eps_static": 2.1,
+          "eps_relax_hz": 0,
+          "loss_tan_e": 0.02,
+          "sigma_s_per_m": 0,
+          "mu_inf": 1,
+          "mu_static": 1,
+          "mu_relax_hz": 0,
+          "loss_tan_m": 0
+        }
+      },
+      {
+        "name": "Tapered Carbon Resistive Sheet",
+        "thickness_m": 0.0025,
+        "material": {
+          "name": "Syntactic Foam Dielectric Spacer",
+          "eps_inf": 1.8,
+          "eps_static": 1.9,
+          "eps_relax_hz": 0,
+          "loss_tan_e": 0.04,
+          "sigma_s_per_m": 0,
+          "mu_inf": 1,
+          "mu_static": 1,
+          "mu_relax_hz": 0,
+          "loss_tan_m": 0
+        },
+        "sheet_resistance_ohm": 433.23986048103626
+      },
+      {
+        "name": "Magnetic Ferrite Base Absorber",
+        "thickness_m": 0.0012,
+        "material": {
+          "name": "NiZn-Carbonyl Ferrite Base",
+          "eps_inf": 6.5,
+          "eps_static": 7.5,
+          "eps_relax_hz": 28000000000,
+          "loss_tan_e": 0.1,
+          "sigma_s_per_m": 0,
+          "mu_inf": 1,
+          "mu_static": 4.5,
+          "mu_relax_hz": 5000000000,
+          "loss_tan_m": 0.18
+        }
+      }
+    ]
+  },
+  "carbonyl_iron": {
+    "name": "Carbonyl-Iron Magnetic RAM (1.80 mm)",
+    "backing": "pec",
+    "layers": [
+      {
+        "name": "Carbonyl-Iron Elastomer",
+        "thickness_m": 0.0018,
+        "material": {
+          "name": "CIP-Elastomer-65vol",
+          "eps_inf": 10.5,
+          "eps_static": 12.5,
+          "eps_relax_hz": 25000000000,
+          "loss_tan_e": 0.08,
+          "sigma_s_per_m": 0,
+          "mu_inf": 1,
+          "mu_static": 4.2,
+          "mu_relax_hz": 3800000000,
+          "loss_tan_m": 0.12
+        }
+      }
+    ]
+  },
+  "ito_gold_canopy": {
+    "name": "ITO/Gold Stealth Canopy Coating (15 Ohm/sq)",
+    "backing": "free_space",
+    "layers": [
+      {
+        "name": "ITO/Gold Conductive Film",
+        "thickness_m": 0,
+        "material": {
+          "name": "",
+          "eps_inf": 0,
+          "eps_static": 0,
+          "eps_relax_hz": 0,
+          "loss_tan_e": 0,
+          "sigma_s_per_m": 0,
+          "mu_inf": 0,
+          "mu_static": 0,
+          "mu_relax_hz": 0,
+          "loss_tan_m": 0
+        },
+        "sheet_resistance_ohm": 15
+      },
+      {
+        "name": "Polycarbonate Canopy Transparency",
+        "thickness_m": 0.012,
+        "material": {
+          "name": "Aerospace Polycarbonate",
+          "eps_inf": 2.9,
+          "eps_static": 2.9,
+          "eps_relax_hz": 0,
+          "loss_tan_e": 0.008,
+          "sigma_s_per_m": 0,
+          "mu_inf": 1,
+          "mu_static": 1,
+          "mu_relax_hz": 0,
+          "loss_tan_m": 0
+        }
+      }
+    ]
+  }
+}
