@@ -64,7 +64,20 @@ CREATE TABLE IF NOT EXISTS checkout_claims (
 	txn_id TEXT PRIMARY KEY, plaintext_token_once TEXT NOT NULL,
 	signed_nplic TEXT NOT NULL, claimed_at TEXT, expires_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_checkout_claims_expires_at ON checkout_claims(expires_at);`
+CREATE INDEX IF NOT EXISTS idx_checkout_claims_expires_at ON checkout_claims(expires_at);
+CREATE TABLE IF NOT EXISTS bug_reports (
+	id TEXT PRIMARY KEY,
+	product TEXT NOT NULL,
+	severity TEXT NOT NULL,
+	source TEXT NOT NULL,
+	title TEXT NOT NULL,
+	body_sanitized TEXT NOT NULL,
+	github_repo TEXT NOT NULL,
+	github_issue_number INTEGER NOT NULL DEFAULT 0,
+	github_issue_url TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);`
 
 const selectSubCols = `paddle_sub_id, paddle_customer_id, token_sha256, token_suffix,
 	tier, billing_interval, paid_months_total, perpetual_unlocked_at,

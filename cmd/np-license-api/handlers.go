@@ -27,6 +27,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/checkout/claim", s.handleCheckoutClaim)
 	s.mux.HandleFunc("POST /api/v1/license/refresh", s.handleLicenseRefresh)
 	s.mux.HandleFunc("POST /api/v1/token/recover", s.handleTokenRecover)
+	s.mux.HandleFunc("POST /api/v1/bug-report", s.handleBugReport)
 }
 
 func (s *Server) corsAndSecurityHeaders(next http.Handler) http.Handler {
