@@ -104,6 +104,9 @@ type HealthResponse struct {
 	StartedAt    time.Time `json:"started_at"`
 	UptimeSec    float64   `json:"uptime_sec"`
 	ProjectCount int       `json:"project_count"`
+	LicenseTier  string    `json:"license_tier,omitempty"`
+	SeatsActive  int       `json:"seats_active"`
+	SeatsMax     int       `json:"seats_max"`
 }
 
 // ProjectSummary describes a project in GET /api/v1/projects.

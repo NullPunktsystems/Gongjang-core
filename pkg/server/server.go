@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vault"
 )
@@ -64,8 +65,13 @@ type Config struct {
 	MaxVaultsPerUser     int           // Optional per-user blind vault count cap (defaults to 64)
 	MaxTotalVaultBytes   int64         // Optional global blind vault byte cap (defaults to 512 MiB)
 	MaxCommitsPerVault   int           // Optional per-vault commit count cap (defaults to 256)
-	MaxCommitsPerProject int           // Optional per-project VCS commit count cap (defaults to 1000)
-	MaxProjectVCSBytes   int64         // Optional per-project VCS snapshot byte cap (defaults to 128 MiB)
+	MaxCommitsPerProject int                   // Optional per-project VCS commit count cap (defaults to 1000)
+	MaxProjectVCSBytes   int64                 // Optional per-project VCS snapshot byte cap (defaults to 128 MiB)
+	RequireLicense       bool                  // Require a verified server-enabled .nplic license on startup
+	LicenseStatus        *license.Status       // Optional pre-verified license status (skips license.Discover when set)
+	LicensePath          string                // Optional explicit .nplic path for license.Discover fallback
+	LicenseVerifyOpts    license.VerifyOptions // Optional injectable clock/keyring for deterministic verification
+	SeatTTL              time.Duration         // Active concurrent seat lease window (defaults to 15m)
 }
 
 type storedUser struct {
@@ -250,6 +256,9 @@ type Server struct {
 
 	compute *ComputeScheduler
 
+	licenseStatus *license.Status
+	seats         *seatTracker
+
 	integratedToken string
 	integratedUser  User
 
@@ -279,6 +288,17 @@ func New(cfg Config) (*Server, error) {
 	if cfg.SessionTTL <= 0 {
 		cfg.SessionTTL = 24 * time.Hour
 	}
+	if cfg.SeatTTL <= 0 {
+		cfg.SeatTTL = defaultSeatTTL
+	}
+	licStatus, err := resolveAndVerifyLicense(cfg)
+	if err != nil {
+		return nil, err
+	}
+	var seats *seatTracker
+	if cfg.RequireLicense && licStatus != nil && licStatus.Payload != nil {
+		seats = newSeatTracker(licStatus.Payload.Seats, cfg.SeatTTL)
+	}
 	adapter := cfg.Adapter
 	if adapter == nil {
 		adapter = DefaultDomainAdapter{}
@@ -295,6 +315,8 @@ func New(cfg Config) (*Server, error) {
 		rooms:          make(map[string]*projectRoom),
 		vaults:         make(map[string]*BlindVaultRecord),
 		compute:        NewComputeScheduler(cfg.MaxConcurrentCompute, cfg.ComputeTimeout),
+		licenseStatus:  licStatus,
+		seats:          seats,
 		mux:            http.NewServeMux(),
 		shutdownCtx:    sctx,
 		shutdownCancel: scancel,
@@ -413,6 +435,9 @@ func (s *Server) RegisterComputeWithRole(domain ComputeDomain, requireMutate boo
 // Start binds the configured TCP listener synchronously and serves HTTP/SSE in the background.
 // Call Close() to shut down cleanly.
 func (s *Server) Start(ctx context.Context) error {
+	if err := s.verifyStartupLicense(); err != nil {
+		return err
+	}
 	select {
 	case <-s.closedCh:
 		return http.ErrServerClosed
@@ -456,6 +481,9 @@ func (s *Server) Start(ctx context.Context) error {
 
 // ListenAndServeTLS starts the server with optional TLS certificates (if both cert and key are provided).
 func (s *Server) ListenAndServeTLS(certFile, keyFile string) error {
+	if err := s.verifyStartupLicense(); err != nil {
+		return err
+	}
 	select {
 	case <-s.closedCh:
 		return nil
