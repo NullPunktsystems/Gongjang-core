@@ -100,6 +100,9 @@ func VerifyTempContainedPath(p string, extraRoots ...string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("humanaudit: resolve path %q: %w", p, err)
 	}
+	if fi, lerr := os.Lstat(abs); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("humanaudit: leaf symlink rejected at %q", p)
+	}
 	resolved, err := resolveExistingAncestors(abs)
 	if err != nil {
 		return "", fmt.Errorf("humanaudit: resolve symlinks for %q: %w", p, err)

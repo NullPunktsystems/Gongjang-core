@@ -81,6 +81,24 @@ func TestAllowedTempRootsAndVerifyTempContainedPath(t *testing.T) {
 			t.Fatalf("expected symlink escape to /etc/passwd to be rejected")
 		}
 	}
+
+	// Pre-planted leaf symlink (even pointing inside allowed root) must be rejected (CVE-SWARM-2026-004).
+	victimFile := filepath.Join(extra, "victim.txt")
+	if err := os.WriteFile(victimFile, []byte("keep"), 0o600); err != nil {
+		t.Fatalf("write victim file: %v", err)
+	}
+	leafLink := filepath.Join(extra, "planted_leaf.png")
+	if err := os.Symlink(victimFile, leafLink); err == nil {
+		if _, err := VerifyTempContainedPath(leafLink, extra); err == nil {
+			t.Fatalf("expected pre-planted leaf symlink to be rejected")
+		}
+	}
+	danglingLink := filepath.Join(extra, "dangling_leaf.png")
+	if err := os.Symlink(filepath.Join(extra, "nonexistent.png"), danglingLink); err == nil {
+		if _, err := VerifyTempContainedPath(danglingLink, extra); err == nil {
+			t.Fatalf("expected dangling leaf symlink to be rejected")
+		}
+	}
 }
 
 func TestSanitizeOutputDir(t *testing.T) {

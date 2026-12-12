@@ -347,3 +347,61 @@ func TestExporters_EdgeCasesNonFiniteArcsXMLEscapingAndPDFABoxFill(t *testing.T)
 		t.Fatalf("DXF contains non-finite coordinates")
 	}
 }
+
+func TestExportSVG_NonFiniteEntityGuards(t *testing.T) {
+	t.Parallel()
+	tb := standards.TitleBlockData{
+		DrawingTitle:  "NON-FINITE GUARD TEST",
+		DrawingNumber: "GJ-NAN-01",
+		Revision:      "A",
+		SheetNumber:   1,
+		TotalSheets:   1,
+	}
+	doc := NewSheetDocument("NAN-01", 1, standards.FormatISOA3, tb)
+	// Valid entities alongside non-finite entities across every SVG primitive type.
+	doc.AddLine(standards.LayerOMLVisible, 10, 10, 100, 10)
+	doc.Lines = append(doc.Lines,
+		Line{Layer: standards.LayerOMLVisible, A: math3d.Vec2{X: math.NaN(), Y: 10}, B: math3d.Vec2{X: 20, Y: 20}},
+		Line{Layer: standards.LayerOMLVisible, A: math3d.Vec2{X: 10, Y: 10}, B: math3d.Vec2{X: math.Inf(1), Y: 20}},
+	)
+	doc.Polylines = append(doc.Polylines,
+		Polyline{Layer: standards.LayerOMLVisible, Points: []math3d.Vec2{{X: 10, Y: 20}, {X: math.NaN(), Y: 30}}},
+	)
+	doc.Circles = append(doc.Circles,
+		Circle{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: 50, Y: 50}, Radius: 10},
+		Circle{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: math.Inf(-1), Y: 50}, Radius: 10},
+		Circle{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: 50, Y: 50}, Radius: math.NaN()},
+		Circle{Layer: standards.LayerOMLVisible, Center: math3d.Vec2{X: 50, Y: 50}, Radius: -2},
+	)
+	doc.Beziers = append(doc.Beziers,
+		CubicBezier{Layer: standards.LayerOMLVisible, P0: math3d.Vec2{X: 0, Y: 0}, P1: math3d.Vec2{X: math.NaN(), Y: 5}, P2: math3d.Vec2{X: 10, Y: 5}, P3: math3d.Vec2{X: 20, Y: 0}},
+	)
+	doc.Texts = append(doc.Texts,
+		Text{Layer: standards.LayerDimGDT, Pos: math3d.Vec2{X: 40, Y: 40}, HeightMM: 3.0, Content: "VALID_TEXT"},
+		Text{Layer: standards.LayerDimGDT, Pos: math3d.Vec2{X: math.NaN(), Y: 40}, HeightMM: 3.0, Content: "BAD_POS"},
+		Text{Layer: standards.LayerDimGDT, Pos: math3d.Vec2{X: 40, Y: 40}, HeightMM: math.Inf(1), Content: "BAD_HEIGHT"},
+		Text{Layer: standards.LayerDimGDT, Pos: math3d.Vec2{X: 40, Y: 40}, HeightMM: 3.0, AngleRad: math.NaN(), Content: "BAD_ANGLE"},
+	)
+	doc.PartHitRegions = append(doc.PartHitRegions, PartHitRegion{
+		PartID:        "BAD_HIT",
+		TargetSheetID: "S1",
+		BoundsMM:      BBox2D{MinX: math.NaN(), MinY: 0, MaxX: 10, MaxY: 10},
+	})
+
+	svgBytes, err := ExportSVG(doc)
+	if err != nil {
+		t.Fatalf("ExportSVG: %v", err)
+	}
+	svg := string(svgBytes)
+	if strings.Contains(svg, "NaN") || strings.Contains(svg, "Inf") {
+		t.Fatalf("SVG emitted non-finite values")
+	}
+	if !strings.Contains(svg, "VALID_TEXT") {
+		t.Fatalf("SVG dropped valid text")
+	}
+	for _, bad := range []string{"BAD_POS", "BAD_HEIGHT", "BAD_ANGLE", "BAD_HIT"} {
+		if strings.Contains(svg, bad) {
+			t.Fatalf("SVG emitted non-finite entity %q", bad)
+		}
+	}
+}
