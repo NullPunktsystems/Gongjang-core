@@ -288,9 +288,177 @@ func (m *PanelMesh) ToRenderBuffers() *RenderBuffers {
 	}
 }
 
+// projectRing2D projects a 3D closed point ring onto its 2D Newell best-fit
+// plane with the ring centroid at (0, 0) and guaranteed CCW winding (area2 > 0).
+func projectRing2D(pts []math3d.Vec3) ([]math3d.Vec2, float64, bool) {
+	n := len(pts)
+	if n < 3 {
+		return nil, 0, false
+	}
+	var c math3d.Vec3
+	for _, p := range pts {
+		c = c.Add(p)
+	}
+	c = c.Scale(1.0 / float64(n))
+
+	var nrm math3d.Vec3
+	for i := 0; i < n; i++ {
+		p := pts[i].Sub(c)
+		q := pts[(i+1)%n].Sub(c)
+		nrm.X += (p.Y - q.Y) * (p.Z + q.Z)
+		nrm.Y += (p.Z - q.Z) * (p.X + q.X)
+		nrm.Z += (p.X - q.X) * (p.Y + q.Y)
+	}
+	unitN := nrm.Normalized()
+	if unitN.NormSq() == 0 {
+		return nil, 0, false
+	}
+
+	ref := math3d.Vec3{X: 1, Y: 0, Z: 0}
+	if math.Abs(unitN.X) > 0.9 {
+		ref = math3d.Vec3{X: 0, Y: 1, Z: 0}
+	}
+	uAxis := unitN.Cross(ref).Normalized()
+	vAxis := unitN.Cross(uAxis)
+
+	pts2D := make([]math3d.Vec2, n)
+	for i, p := range pts {
+		d := p.Sub(c)
+		pts2D[i] = math3d.Vec2{X: d.Dot(uAxis), Y: d.Dot(vAxis)}
+	}
+	var area2 float64
+	for i := 0; i < n; i++ {
+		j := (i + 1) % n
+		area2 += pts2D[i].X*pts2D[j].Y - pts2D[j].X*pts2D[i].Y
+	}
+	if math.Abs(area2) <= 1e-18 {
+		return nil, 0, false
+	}
+	if area2 < 0 {
+		for i := range pts2D {
+			pts2D[i].Y = -pts2D[i].Y
+		}
+		area2 = -area2
+	}
+	return pts2D, area2, true
+}
+
+// isRingStrictlyStarShaped2D reports whether the origin (ring centroid) lies
+// strictly inside the kernel of CCW 2D polygon pts2D, meaning a centroid pole
+// fan produces zero self-intersections and zero inverted triangles.
+func isRingStrictlyStarShaped2D(pts2D []math3d.Vec2, area2 float64) bool {
+	n := len(pts2D)
+	if n < 3 || area2 <= 0 {
+		return false
+	}
+	eps := 1e-9 * area2 / float64(n)
+	for i := 0; i < n; i++ {
+		j := (i + 1) % n
+		cross := pts2D[i].X*pts2D[j].Y - pts2D[i].Y*pts2D[j].X
+		if cross <= eps {
+			return false
+		}
+	}
+	return true
+}
+
+func orient2D(a, b, c math3d.Vec2) float64 {
+	return (b.X-a.X)*(c.Y-a.Y) - (b.Y-a.Y)*(c.X-a.X)
+}
+
+func pointInTri2D(p, a, b, c math3d.Vec2, eps float64) bool {
+	return orient2D(a, b, p) >= -eps && orient2D(b, c, p) >= -eps && orient2D(c, a, p) >= -eps
+}
+
+// triangulateRingEarClip2D triangulates a simple CCW 2D polygon into n-2
+// triangles using quality-maximizing ear-clipping with only the original
+// boundary vertices. Returned triples follow the polygon's forward boundary
+// index direction (0 -> 1 -> ... -> n-1).
+func triangulateRingEarClip2D(pts2D []math3d.Vec2, area2 float64) [][3]int {
+	n := len(pts2D)
+	if n < 3 {
+		return nil
+	}
+	rem := make([]int, n)
+	for i := 0; i < n; i++ {
+		rem[i] = i
+	}
+	tris := make([][3]int, 0, n-2)
+	eps := 1e-12 * area2
+
+	findBestEar := func(tol float64, requireInteriorFree bool) int {
+		k := len(rem)
+		bestIdx := -1
+		bestQuality := -1.0
+		for i := 0; i < k; i++ {
+			ip := rem[(i-1+k)%k]
+			ic := rem[i]
+			in := rem[(i+1)%k]
+			a, b, c := pts2D[ip], pts2D[ic], pts2D[in]
+			triArea2 := orient2D(a, b, c)
+			if triArea2 <= tol {
+				continue
+			}
+			if requireInteriorFree {
+				blocked := false
+				for j := 0; j < k; j++ {
+					m := rem[j]
+					if m == ip || m == ic || m == in {
+						continue
+					}
+					p := pts2D[m]
+					if p.Sub(a).NormSq() <= 1e-24 || p.Sub(b).NormSq() <= 1e-24 || p.Sub(c).NormSq() <= 1e-24 {
+						continue
+					}
+					if pointInTri2D(p, a, b, c, tol) {
+						blocked = true
+						break
+					}
+				}
+				if blocked {
+					continue
+				}
+			}
+			perimSq := b.Sub(a).NormSq() + c.Sub(b).NormSq() + a.Sub(c).NormSq()
+			q := triArea2
+			if perimSq > 0 {
+				q = triArea2 / perimSq
+			}
+			if q > bestQuality {
+				bestQuality = q
+				bestIdx = i
+			}
+		}
+		return bestIdx
+	}
+
+	for len(rem) > 3 {
+		ear := findBestEar(eps, true)
+		if ear < 0 {
+			ear = findBestEar(0, true)
+		}
+		if ear < 0 {
+			ear = findBestEar(-math.MaxFloat64, false)
+		}
+		if ear < 0 {
+			ear = 0
+		}
+		k := len(rem)
+		ip := rem[(ear-1+k)%k]
+		ic := rem[ear]
+		in := rem[(ear+1)%k]
+		tris = append(tris, [3]int{ip, ic, in})
+		rem = append(rem[:ear], rem[ear+1:]...)
+	}
+	tris = append(tris, [3]int{rem[0], rem[1], rem[2]})
+	return tris
+}
+
 // BuildClosedLoftMesh constructs a guaranteed watertight, outward-CCW genus-0 PanelMesh
 // (EulerCharacteristic == 2) from ordered closed point rings (each ring of length nLoop,
-// NOT repeating the first vertex at the end). First and last rings are capped with pole fans.
+// NOT repeating the first vertex at the end). Strictly star-shaped end-cap rings use a
+// centroid pole fan; non-star-shaped/concave rings (e.g. cambered/reflex airfoils) use
+// exact 2D Newell-plane ear-clipping triangulation on the ring boundary vertices.
 func BuildClosedLoftMesh(rings [][]math3d.Vec3, compID, surfID uint32) *PanelMesh {
 	m := &PanelMesh{}
 	nRings := len(rings)
@@ -317,10 +485,21 @@ func BuildClosedLoftMesh(rings [][]math3d.Vec3, compID, surfID uint32) *PanelMes
 		}
 		return c.Scale(1.0 / float64(len(pts)))
 	}
-	vStartCap := uint32(len(m.Vertices))
-	m.Vertices = append(m.Vertices, capCenter(rings[0]))
-	vEndCap := uint32(len(m.Vertices))
-	m.Vertices = append(m.Vertices, capCenter(rings[nRings-1]))
+
+	start2D, startArea2, startOK := projectRing2D(rings[0])
+	startStar := !startOK || isRingStrictlyStarShaped2D(start2D, startArea2)
+	end2D, endArea2, endOK := projectRing2D(rings[nRings-1])
+	endStar := !endOK || isRingStrictlyStarShaped2D(end2D, endArea2)
+
+	var vStartCap, vEndCap uint32
+	if startStar {
+		vStartCap = uint32(len(m.Vertices))
+		m.Vertices = append(m.Vertices, capCenter(rings[0]))
+	}
+	if endStar {
+		vEndCap = uint32(len(m.Vertices))
+		m.Vertices = append(m.Vertices, capCenter(rings[nRings-1]))
+	}
 
 	for r := 0; r < nRings-1; r++ {
 		b0, b1 := ringBase[r], ringBase[r+1]
@@ -329,14 +508,28 @@ func BuildClosedLoftMesh(rings [][]math3d.Vec3, compID, surfID uint32) *PanelMes
 			m.addQuad(b0+uint32(j), b0+uint32(jn), b1+uint32(jn), b1+uint32(j), compID, surfID)
 		}
 	}
-	for j := 0; j < nLoop; j++ {
-		jn := (j + 1) % nLoop
-		m.addTri(vStartCap, ringBase[0]+uint32(jn), ringBase[0]+uint32(j), compID, surfID)
+
+	if startStar {
+		for j := 0; j < nLoop; j++ {
+			jn := (j + 1) % nLoop
+			m.addTri(vStartCap, ringBase[0]+uint32(jn), ringBase[0]+uint32(j), compID, surfID)
+		}
+	} else {
+		for _, t := range triangulateRingEarClip2D(start2D, startArea2) {
+			m.addTri(ringBase[0]+uint32(t[2]), ringBase[0]+uint32(t[1]), ringBase[0]+uint32(t[0]), compID, surfID)
+		}
 	}
+
 	lastBase := ringBase[nRings-1]
-	for j := 0; j < nLoop; j++ {
-		jn := (j + 1) % nLoop
-		m.addTri(vEndCap, lastBase+uint32(j), lastBase+uint32(jn), compID, surfID)
+	if endStar {
+		for j := 0; j < nLoop; j++ {
+			jn := (j + 1) % nLoop
+			m.addTri(vEndCap, lastBase+uint32(j), lastBase+uint32(jn), compID, surfID)
+		}
+	} else {
+		for _, t := range triangulateRingEarClip2D(end2D, endArea2) {
+			m.addTri(lastBase+uint32(t[0]), lastBase+uint32(t[1]), lastBase+uint32(t[2]), compID, surfID)
+		}
 	}
 
 	if m.Volume() < 0 {

@@ -201,3 +201,83 @@ func TestDetectClashes(t *testing.T) {
 		t.Errorf("PenetrationM = %.6f, want 0.5", clashes[0].PenetrationM)
 	}
 }
+
+func TestBuildClosedLoftMesh_ConcaveCamberedAirfoilEarClipCap(t *testing.T) {
+	t.Parallel()
+
+	// Strongly cambered crescent/supercritical airfoil ring where the ring
+	// centroid lies below the concave lower surface, so a naive centroid fan
+	// would self-intersect the lower wing skin.
+	makeCamberedRing := func(y, chord float64) []math3d.Vec3 {
+		// Upper surface TE -> LE, then lower surface LE -> TE (closed ring, no dup).
+		xz := [][2]float64{
+			{1.00, 0.00},
+			{0.75, 0.14},
+			{0.50, 0.22},
+			{0.25, 0.18},
+			{0.05, 0.08},
+			{0.00, 0.00},
+			{0.08, 0.03},
+			{0.25, 0.11},
+			{0.50, 0.14},
+			{0.75, 0.08},
+		}
+		ring := make([]math3d.Vec3, len(xz))
+		for i, pt := range xz {
+			ring[i] = math3d.Vec3{X: pt[0] * chord, Y: y, Z: pt[1] * chord}
+		}
+		return ring
+	}
+
+	rings := [][]math3d.Vec3{
+		makeCamberedRing(0.0, 2.0),
+		makeCamberedRing(1.5, 1.5),
+		makeCamberedRing(3.0, 1.0),
+	}
+
+	// Confirm the ring is genuinely non-star-shaped wrt its centroid.
+	pts2D, area2, ok := projectRing2D(rings[0])
+	if !ok {
+		t.Fatal("projectRing2D failed on cambered airfoil ring")
+	}
+	if isRingStrictlyStarShaped2D(pts2D, area2) {
+		t.Fatal("expected cambered airfoil ring to be non-star-shaped wrt centroid")
+	}
+
+	m := BuildClosedLoftMesh(rings, 4, 1)
+	if !m.IsWatertight() {
+		t.Fatal("concave cambered airfoil loft is not watertight")
+	}
+	if chi := m.EulerCharacteristic(); chi != 2 {
+		t.Errorf("EulerCharacteristic = %d, want 2", chi)
+	}
+	if vol := m.Volume(); vol <= 0 {
+		t.Errorf("Volume = %.6f, want > 0", vol)
+	}
+
+	// Zero centroid pole vertices should have been added (exact nRings * nLoop).
+	wantVerts := len(rings) * len(rings[0])
+	if len(m.Vertices) != wantVerts {
+		t.Errorf("Vertices = %d, want %d (ear-clipping must not add centroid vertices)", len(m.Vertices), wantVerts)
+	}
+
+	// Verify both end-cap areas match the exact 2D polygon area (no overlapping/folded triangles).
+	// Side quads count = (nRings-1)*nLoop; remaining faces are the 2*(nLoop-2) ear-clipped cap triangles.
+	nSide := (len(rings) - 1) * len(rings[0])
+	nCapTris := len(rings[0]) - 2
+	if len(m.Faces) != nSide+2*nCapTris {
+		t.Fatalf("Faces = %d, want %d", len(m.Faces), nSide+2*nCapTris)
+	}
+	var rootCapArea float64
+	for i := nSide; i < nSide+nCapTris; i++ {
+		rootCapArea += m.Areas[i]
+		// Every root cap triangle normal must point consistently outward (-Y).
+		if m.Normals[i].Y > -0.999 {
+			t.Errorf("root cap triangle %d has flipped/non-planar normal %+v", i, m.Normals[i])
+		}
+	}
+	wantRootArea := 0.5 * area2
+	if math.Abs(rootCapArea-wantRootArea)/wantRootArea > 1e-6 {
+		t.Errorf("root cap summed area = %.8f, want exact polygon area %.8f", rootCapArea, wantRootArea)
+	}
+}
