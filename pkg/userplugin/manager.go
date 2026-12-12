@@ -529,12 +529,14 @@ func (m *Manager) requireEnabled(pluginID string) (PluginRecord, error) {
 }
 
 func (m *Manager) execHook(ctx context.Context, rec PluginRecord, hook string, modelJSON json.RawMessage, args map[string]any) (*HookResult, error) {
+	params, _ := m.GetParams(rec.Manifest.ID)
 	hctx := HookContext{
 		AppID:     m.cfg.AppID,
 		PluginID:  rec.Manifest.ID,
 		Hook:      hook,
 		ModelJSON: modelJSON,
 		Args:      args,
+		Params:    params,
 	}
 	var res *HookResult
 	var err error

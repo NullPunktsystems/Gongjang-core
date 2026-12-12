@@ -18,12 +18,8 @@ func TestPluginsPanelHeadlessDarkAndLightLayout(t *testing.T) {
 		AppID: "aperture",
 		Roots: []string{root},
 	})
-	if _, err := mgr.Scaffold(root, userplugin.ScaffoldSpec{
-		ID:      "demo-check",
-		Name:    "Demo Check",
-		Runtime: userplugin.RuntimeScript,
-	}); err != nil {
-		t.Fatalf("Scaffold: %v", err)
+	if _, err := mgr.ScaffoldPreset(root, "aero-guard", "aero-check"); err != nil {
+		t.Fatalf("ScaffoldPreset: %v", err)
 	}
 	if err := mgr.Discover(); err != nil {
 		t.Fatalf("Discover: %v", err)
@@ -44,14 +40,14 @@ func TestPluginsPanelHeadlessDarkAndLightLayout(t *testing.T) {
 		gtx := layout.Context{
 			Ops:         &ops,
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
-			Constraints: layout.Exact(image.Pt(640, 480)),
+			Constraints: layout.Exact(image.Pt(720, 520)),
 		}
 		dims := p.Layout(gtx, th)
 		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
 			t.Fatalf("dark=%v produced empty dimensions %+v", dark, dims.Size)
 		}
 	}
-	if p.SelectedID() != "demo-check" {
-		t.Fatalf("expected auto-selected 'demo-check', got %q", p.SelectedID())
+	if p.SelectedID() != "aero-guard" {
+		t.Fatalf("expected auto-selected 'aero-guard', got %q", p.SelectedID())
 	}
 }

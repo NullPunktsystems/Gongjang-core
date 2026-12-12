@@ -131,6 +131,8 @@ type Manifest struct {
 	Exporters      []ExporterContrib `json:"exporters,omitempty"`
 	Rules          []RuleContrib     `json:"rules,omitempty"`
 	MCPTools       []MCPToolContrib  `json:"mcp_tools,omitempty"`
+	Hooks          []HookSpec        `json:"hooks,omitempty"`
+	Params         []ParamSpec       `json:"params,omitempty"`
 }
 
 // Validate checks manifest schema fields, ID/semver format, entrypoint path safety,
@@ -175,6 +177,16 @@ func (m Manifest) Validate() error {
 	}
 	if m.Runtime == RuntimeExecRPC && !m.HasPermission(PermExecSubprocess) {
 		return fmt.Errorf("%w: exec-rpc runtime requires %q permission", ErrInvalidManifest, PermExecSubprocess)
+	}
+	for _, h := range m.Hooks {
+		if err := h.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, p := range m.Params {
+		if err := p.Validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

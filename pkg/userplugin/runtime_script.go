@@ -15,6 +15,7 @@ type HookContext struct {
 	Hook      string          `json:"hook"`
 	ModelJSON json.RawMessage `json:"model_json,omitempty"`
 	Args      map[string]any  `json:"args,omitempty"`
+	Params    map[string]any  `json:"params,omitempty"`
 }
 
 // RuleFinding represents one DFM/DRC/audit finding emitted by a plugin rule or hook.
@@ -106,6 +107,13 @@ func (sr *ScriptRuntime) Run(scriptSrc string, hctx HookContext) (out *HookResul
 		Props:   make(map[string]string),
 		Metrics: make(map[string]float64),
 	}
+	mergedArgs := make(map[string]any, len(hctx.Args)+len(hctx.Params))
+	for k, v := range hctx.Params {
+		mergedArgs[k] = v
+	}
+	for k, v := range hctx.Args {
+		mergedArgs[k] = v
+	}
 
 	lines := strings.Split(scriptSrc, "\n")
 	inHook := ""
@@ -150,12 +158,12 @@ func (sr *ScriptRuntime) Run(scriptSrc string, hctx HookContext) (out *HookResul
 					return nil, fmt.Errorf("script line %d: missing 'then' in conditional", lineNo+1)
 				}
 				cond := strings.TrimSpace(stmt[3:idx])
-				if !evalCondition(cond, modelMap, hctx.Args, res.Metrics) {
+				if !evalCondition(cond, modelMap, mergedArgs, res.Metrics) {
 					continue
 				}
 				stmt = strings.TrimSpace(stmt[idx+6:])
 			}
-			if execErr := execScriptStmt(stmt, modelMap, hctx.Args, res); execErr != nil {
+			if execErr := execScriptStmt(stmt, modelMap, mergedArgs, res); execErr != nil {
 				return nil, fmt.Errorf("script line %d: %w", lineNo+1, execErr)
 			}
 		}
@@ -303,6 +311,9 @@ func resolveNumber(tok string, model, args map[string]any, metrics map[string]fl
 	}
 	if strings.HasPrefix(tok, "args.") {
 		return lookupNum(args, strings.TrimPrefix(tok, "args."))
+	}
+	if strings.HasPrefix(tok, "params.") {
+		return lookupNum(args, strings.TrimPrefix(tok, "params."))
 	}
 	if strings.HasPrefix(tok, "metric.") {
 		if v, ok := metrics[strings.TrimPrefix(tok, "metric.")]; ok {
