@@ -1,0 +1,507 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+)
+
+const (
+	maxWebhookBodyBytes = 1 << 20 // 1 MiB
+	maxAPIBodyBytes     = 64 << 10 // 64 KiB
+	maxOnlineDaysWindow = 375 * 24 * time.Hour
+)
+
+func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("POST /webhook/paddle", s.handlePaddleWebhook)
+	s.mux.HandleFunc("POST /api/v1/checkout/claim", s.handleCheckoutClaim)
+	s.mux.HandleFunc("POST /api/v1/license/refresh", s.handleLicenseRefresh)
+	s.mux.HandleFunc("POST /api/v1/token/recover", s.handleTokenRecover)
+}
+
+func (s *Server) corsAndSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-store")
+		h.Add("Vary", "Origin")
+
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" && s.isAllowedOrigin(origin) {
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
+			h.Set("Access-Control-Max-Age", "86400")
+		}
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) isAllowedOrigin(origin string) bool {
+	if _, ok := s.allowedOrigins[origin]; ok {
+		return true
+	}
+	if _, ok := s.allowedOrigins["*"]; ok {
+		return true
+	}
+	if !s.allowLocalhost {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := u.Hostname()
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func (s *Server) signOnlineProLicense(now time.Time, validUntil string, perpetualMaxBuild *string) (string, error) {
+	licID, err := GenerateLicenseID()
+	if err != nil {
+		return "", err
+	}
+	raw, err := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
+		LicenseID:             licID,
+		Tier:                  license.TierPro,
+		Seats:                 1,
+		IssuedAt:              now.UTC().Format(time.RFC3339),
+		ValidUntil:            validUntil,
+		PerpetualMaxBuildDate: perpetualMaxBuild,
+		ServerEnabled:         false,
+	})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"service": "np-license-api",
+	})
+}
+
+func (s *Server) handlePaddleWebhook(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes)
+	rawBody, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request_body"})
+		return
+	}
+
+	now := s.now()
+	if err := VerifyPaddleSignature(r.Header.Get("Paddle-Signature"), rawBody, s.cfg.PaddleWebhookSecret, now); err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_paddle_signature"})
+		return
+	}
+
+	var env PaddleWebhookEnvelope
+	if err := json.Unmarshal(rawBody, &env); err != nil || strings.TrimSpace(env.EventID) == "" || strings.TrimSpace(env.EventType) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_webhook_envelope"})
+		return
+	}
+
+	switch strings.TrimSpace(env.EventType) {
+	case "transaction.completed", "transaction.paid":
+		s.handlePaddleTransactionCompleted(w, r, env, now)
+	case "transaction.payment_failed", "transaction.past_due", "transaction.canceled", "transaction.updated":
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored_transaction_state"})
+	case "adjustment.updated", "adjustment.created":
+		s.handlePaddleAdjustment(w, r, env, now)
+	case "subscription.updated", "subscription.canceled", "subscription.paused", "subscription.past_due", "subscription.activated", "subscription.resumed":
+		var sub PaddleSubscriptionData
+		if err := json.Unmarshal(env.Data, &sub); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_subscription_data"})
+			return
+		}
+		if err := s.store.RecordSubscriptionUpdate(
+			r.Context(),
+			strings.TrimSpace(env.EventID),
+			strings.TrimSpace(sub.ID),
+			strings.ToLower(strings.TrimSpace(sub.Status)),
+			sub.ManagementURLs.UpdatePaymentMethod,
+			sub.ManagementURLs.Cancel,
+			now,
+		); err != nil {
+			s.logger().Error("record subscription update failed", "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "processed"})
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored_event_type"})
+	}
+}
+
+func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http.Request, env PaddleWebhookEnvelope, now time.Time) {
+	var txn PaddleTransactionData
+	if err := json.Unmarshal(env.Data, &txn); err != nil || strings.TrimSpace(txn.ID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_transaction_data"})
+		return
+	}
+	// Never mint or credit a license for declined, failed, past_due, or draft transactions.
+	if !txn.IsPaidStatus() {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored_unpaid_transaction"})
+		return
+	}
+
+	annualIDs := append([]string{s.cfg.Loyalty36AnnualPriceID}, s.cfg.AnnualPriceIDs...)
+	interval := txn.ResolveBillingInterval(annualIDs...)
+	outcome, err := s.store.ProcessCompletedTransaction(
+		r.Context(),
+		CompletedTxnInput{
+			EventID:             strings.TrimSpace(env.EventID),
+			TxnID:               strings.TrimSpace(txn.ID),
+			PaddleSubID:         txn.EffectiveSubscriptionKey(),
+			PaddleCustomerID:    strings.TrimSpace(txn.CustomerID),
+			Tier:                license.TierPro,
+			BillingInterval:     interval,
+			PurchaseDate:        txn.ResolvePurchaseDate(env.OccurredAt, now),
+			AmountCents:         txn.ResolveAmountCents(),
+			Currency:            txn.ResolveCurrency(),
+			ManagementUpdateURL: txn.ManagementURLs.UpdatePaymentMethod,
+			ManagementCancelURL: txn.ManagementURLs.Cancel,
+			Now:                 now,
+		},
+		func(validUntil string, perpetualMaxBuild *string) (string, error) {
+			return s.signOnlineProLicense(now, validUntil, perpetualMaxBuild)
+		},
+	)
+	if err != nil {
+		s.logger().Error("process completed transaction failed", "txn_id", txn.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+
+	if !outcome.Duplicate && s.paddle != nil && !strings.HasPrefix(outcome.PaddleSubID, "txn:") {
+		if priceID, milestone, ok := LoyaltyMilestoneTarget(
+			outcome.PrevMonths,
+			outcome.NewMonths,
+			s.cfg.Loyalty18MonthlyPriceID,
+			s.cfg.Loyalty36AnnualPriceID,
+		); ok {
+			s.dispatchLoyaltyPriceUpdate(outcome.PaddleSubID, priceID, milestone)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":            "processed",
+		"duplicate":         outcome.Duplicate,
+		"paid_months_total": outcome.NewMonths,
+	})
+}
+
+func (s *Server) dispatchLoyaltyPriceUpdate(subID, priceID string, milestone int) {
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		ctx, cancel := context.WithTimeout(s.bgCtx, 10*time.Second)
+		defer cancel()
+		if err := s.paddle.UpdateSubscriptionPrice(ctx, SubscriptionPriceUpdate{
+			SubscriptionID: subID,
+			PriceID:        priceID,
+			Quantity:       1,
+			EffectiveFrom:  "next_billing_period",
+			MilestoneMonth: milestone,
+		}); err != nil {
+			s.logger().Warn("paddle loyalty price update failed", "sub_id", subID, "milestone", milestone, "err", err)
+		}
+	}()
+}
+
+func (s *Server) handlePaddleAdjustment(w http.ResponseWriter, r *http.Request, env PaddleWebhookEnvelope, now time.Time) {
+	var adj PaddleAdjustmentData
+	if err := json.Unmarshal(env.Data, &adj); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_adjustment_data"})
+		return
+	}
+	out, err := s.store.ProcessApprovedAdjustment(r.Context(), AdjustmentInput{
+		EventID:           strings.TrimSpace(env.EventID),
+		AdjustmentID:      strings.TrimSpace(adj.ID),
+		TxnID:             strings.TrimSpace(adj.TransactionID),
+		PaddleSubID:       strings.TrimSpace(adj.SubscriptionID),
+		ApprovedRevocable: adj.IsApprovedRevocable(),
+		Now:               now,
+	})
+	if err != nil {
+		s.logger().Error("process adjustment failed", "adj_id", adj.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":            "processed",
+		"duplicate":         out.Duplicate,
+		"ignored":           out.Ignored,
+		"revoked":           out.Found,
+		"paid_months_total": out.NewMonths,
+	})
+}
+
+type claimCheckoutRequest struct {
+	TxnID   string `json:"txn_id"`
+	Confirm bool   `json:"confirm"`
+}
+
+type claimCheckoutResponse struct {
+	Token                 string  `json:"token,omitempty"`
+	AlreadyClaimed        bool    `json:"already_claimed"`
+	LicenseNplic          string  `json:"license_nplic"`
+	PaidMonthsTotal       int     `json:"paid_months_total"`
+	Tier                  string  `json:"tier"`
+	Status                string  `json:"status"`
+	ValidUntil            string  `json:"valid_until"`
+	PerpetualMaxBuildDate *string `json:"perpetual_max_build_date"`
+}
+
+func (s *Server) handleCheckoutClaim(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, s.refreshLimiter) {
+		return
+	}
+	var req claimCheckoutRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	txnID := strings.TrimSpace(req.TxnID)
+	if txnID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing_txn_id"})
+		return
+	}
+
+	res, err := s.store.ClaimCheckout(r.Context(), txnID, req.Confirm, s.now())
+	if errors.Is(err, ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "claim_not_found"})
+		return
+	}
+	if err != nil {
+		s.logger().Error("claim checkout failed", "txn_id", txnID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, claimCheckoutResponse{
+		Token:                 res.Token,
+		AlreadyClaimed:        res.AlreadyClaimed,
+		LicenseNplic:          res.LicenseNplic,
+		PaidMonthsTotal:       res.PaidMonthsTotal,
+		Tier:                  res.Tier,
+		Status:                res.Status,
+		ValidUntil:            res.ValidUntil,
+		PerpetualMaxBuildDate: res.PerpetualMaxBuildDate,
+	})
+}
+
+type managementURLsResponse struct {
+	UpdatePaymentMethod string `json:"update_payment_method"`
+	Cancel              string `json:"cancel"`
+}
+
+type licenseRefreshResponse struct {
+	LicenseNplic          string                 `json:"license_nplic"`
+	PaidMonthsTotal       int                    `json:"paid_months_total"`
+	Tier                  string                 `json:"tier"`
+	BillingInterval       string                 `json:"billing_interval"`
+	TokenSuffix           string                 `json:"token_suffix"`
+	Status                string                 `json:"status"`
+	ValidUntil            string                 `json:"valid_until"`
+	PerpetualMaxBuildDate *string                `json:"perpetual_max_build_date"`
+	PerpetualUnlockedAt   string                 `json:"perpetual_unlocked_at,omitempty"`
+	ManagementURLs        managementURLsResponse `json:"management_urls"`
+}
+
+func (s *Server) handleLicenseRefresh(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, s.refreshLimiter) {
+		return
+	}
+
+	rawToken, ok := extractBearerOrBodyToken(w, r)
+	if !ok || !strings.HasPrefix(CanonicalizeToken(rawToken), TokenPrefix) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+		return
+	}
+
+	sub, err := s.store.GetSubscriptionByTokenHash(r.Context(), HashTokenSHA256(rawToken))
+	if errors.Is(err, ErrNotFound) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
+		return
+	}
+	if err != nil {
+		s.logger().Error("refresh lookup failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	if sub.Status == "revoked" {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error":  "license_revoked",
+			"status": "revoked",
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, licenseRefreshResponse{
+		LicenseNplic:          sub.LastSignedNplic,
+		PaidMonthsTotal:       sub.PaidMonthsTotal,
+		Tier:                  sub.Tier,
+		BillingInterval:       sub.BillingInterval,
+		TokenSuffix:           sub.TokenSuffix,
+		Status:                sub.Status,
+		ValidUntil:            sub.ValidUntil,
+		PerpetualMaxBuildDate: sub.PerpetualMaxBuildDate(),
+		PerpetualUnlockedAt:   sub.PerpetualUnlockedAt,
+		ManagementURLs: managementURLsResponse{
+			UpdatePaymentMethod: sub.ManagementUpdateURL,
+			Cancel:              sub.ManagementCancelURL,
+		},
+	})
+}
+
+type recoverTokenRequest struct {
+	TxnID        string   `json:"txn_id"`
+	PurchaseDate string   `json:"purchase_date"`
+	AmountCents  *int64   `json:"amount_cents"`
+	AmountEUR    *float64 `json:"amount_eur"`
+}
+
+type recoverTokenResponse struct {
+	Token                 string  `json:"token"`
+	TokenSuffix           string  `json:"token_suffix"`
+	LicenseNplic          string  `json:"license_nplic"`
+	PaidMonthsTotal       int     `json:"paid_months_total"`
+	Tier                  string  `json:"tier"`
+	Status                string  `json:"status"`
+	ValidUntil            string  `json:"valid_until"`
+	PerpetualMaxBuildDate *string `json:"perpetual_max_build_date"`
+}
+
+func (s *Server) handleTokenRecover(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, s.recoverLimiter) {
+		return
+	}
+	var req recoverTokenRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	txnID := strings.TrimSpace(req.TxnID)
+	purchaseDate := strings.TrimSpace(req.PurchaseDate)
+	if txnID == "" || purchaseDate == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing_recovery_fields"})
+		return
+	}
+	if _, err := time.Parse("2006-01-02", purchaseDate); err != nil || len(purchaseDate) != 10 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "recovery_verification_failed"})
+		return
+	}
+
+	var amountCents int64
+	switch {
+	case req.AmountCents != nil:
+		amountCents = *req.AmountCents
+	case req.AmountEUR != nil:
+		amountCents = int64(math.Round(*req.AmountEUR * 100))
+	}
+	if amountCents <= 0 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "recovery_verification_failed"})
+		return
+	}
+
+	now := s.now()
+	out, err := s.store.RecoverToken(r.Context(), txnID, purchaseDate, amountCents, now, func(sub *Subscription) (string, error) {
+		validTime, parseErr := time.Parse(time.RFC3339, sub.ValidUntil)
+		if parseErr == nil && !validTime.Before(now) && validTime.Sub(now) <= maxOnlineDaysWindow {
+			return s.signOnlineProLicense(now, sub.ValidUntil, sub.PerpetualMaxBuildDate())
+		}
+		return sub.LastSignedNplic, nil
+	})
+	if errors.Is(err, ErrRecoveryMismatch) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "recovery_verification_failed"})
+		return
+	}
+	if err != nil {
+		s.logger().Error("recover token failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, recoverTokenResponse{
+		Token:                 out.PlaintextToken,
+		TokenSuffix:           out.TokenSuffix,
+		LicenseNplic:          out.SignedNplic,
+		PaidMonthsTotal:       out.Sub.PaidMonthsTotal,
+		Tier:                  out.Sub.Tier,
+		Status:                out.Sub.Status,
+		ValidUntil:            out.Sub.ValidUntil,
+		PerpetualMaxBuildDate: out.Sub.PerpetualMaxBuildDate(),
+	})
+}
+
+func (s *Server) checkRateLimit(w http.ResponseWriter, r *http.Request, lim *IPRateLimiter) bool {
+	if lim == nil {
+		return true
+	}
+	allowed, retryAfter := lim.Allow(ClientIP(r, s.cfg.TrustProxy))
+	if !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":               "rate_limit_exceeded",
+			"retry_after_seconds": retryAfter,
+		})
+		return false
+	}
+	return true
+}
+
+func extractBearerOrBodyToken(w http.ResponseWriter, r *http.Request) (string, bool) {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if auth != "" {
+		if len(auth) <= 7 || !strings.EqualFold(auth[:7], "Bearer ") {
+			return "", false
+		}
+		tok := strings.TrimSpace(auth[7:])
+		if tok == "" || strings.ContainsAny(tok, " \t\r\n") {
+			return "", false
+		}
+		return tok, true
+	}
+	if r.Body == nil || r.ContentLength == 0 {
+		return "", false
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		return "", false
+	}
+	tok := strings.TrimSpace(body.Token)
+	if tok == "" || strings.ContainsAny(tok, " \t\r\n") {
+		return "", false
+	}
+	return tok, true
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAPIBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	return dec.Decode(dst)
+}
+
+func writeJSON(w http.ResponseWriter, code int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(payload)
+}
