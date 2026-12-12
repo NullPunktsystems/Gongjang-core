@@ -22,8 +22,12 @@ const (
 )
 
 // EvalWatermarkText is the mandatory ASME Y14.5 / CAM evaluation banner stamped
-// onto fabrication outputs when Status.RequiresWatermark() is true.
+// onto UTF-8 fabrication outputs when Status.RequiresWatermark() is true.
 const EvalWatermarkText = "EVALUATION — NOT FOR COMMERCIAL FABRICATION"
+
+// EvalWatermarkASCII is the pure 7-bit ASCII evaluation banner stamped onto
+// strict-ASCII CAD/CAM formats (ISO 10303-21 STEP and RS-274X Gerber).
+const EvalWatermarkASCII = "EVALUATION - NOT FOR COMMERCIAL FABRICATION"
 
 // ErrLocked is the sentinel wrapped by ErrFeatureLocked for errors.Is checks.
 var ErrLocked = errors.New("license: feature locked")
@@ -163,19 +167,19 @@ func StampWatermarkDXF(dxf []byte) []byte {
 	return out
 }
 
-// StampWatermarkSTEP deterministically and idempotently injects an ISO 10303-21
-// block comment immediately after ISO-10303-21; (or at the start of the stream)
-// without renumbering #ID entities.
+// StampWatermarkSTEP deterministically and idempotently injects a pure 7-bit
+// ASCII ISO 10303-21 block comment immediately after ISO-10303-21; (or at the
+// start of the stream) without renumbering #ID entities.
 func StampWatermarkSTEP(step []byte) []byte {
 	if len(step) == 0 {
 		return []byte{}
 	}
-	if bytes.Contains(step, []byte(EvalWatermarkText)) {
+	if bytes.Contains(step, []byte(EvalWatermarkASCII)) || bytes.Contains(step, []byte(EvalWatermarkText)) {
 		return bytes.Clone(step)
 	}
 
 	nl := detectNewline(step)
-	comment := "/* " + EvalWatermarkText + " */" + nl
+	comment := "/* " + EvalWatermarkASCII + " */" + nl
 	const magic = "ISO-10303-21;"
 	if idx := bytes.Index(step, []byte(magic)); idx >= 0 {
 		insertAt := idx + len(magic)
@@ -200,18 +204,19 @@ func StampWatermarkSTEP(step []byte) []byte {
 	return out
 }
 
-// StampWatermarkGerber deterministically and idempotently prepends an RS-274X
-// G04 comment block without altering %FS/%MO parameter headers or D-code apertures.
+// StampWatermarkGerber deterministically and idempotently prepends a pure 7-bit
+// ASCII RS-274X G04 comment block without altering %FS/%MO parameter headers or
+// D-code apertures.
 func StampWatermarkGerber(gbr []byte) []byte {
 	if len(gbr) == 0 {
 		return []byte{}
 	}
-	if bytes.Contains(gbr, []byte(EvalWatermarkText)) {
+	if bytes.Contains(gbr, []byte(EvalWatermarkASCII)) || bytes.Contains(gbr, []byte(EvalWatermarkText)) {
 		return bytes.Clone(gbr)
 	}
 
 	nl := detectNewline(gbr)
-	comment := "G04 " + EvalWatermarkText + "*" + nl
+	comment := "G04 " + EvalWatermarkASCII + "*" + nl
 	out := make([]byte, 0, len(comment)+len(gbr))
 	out = append(out, comment...)
 	out = append(out, gbr...)
