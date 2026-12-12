@@ -94,6 +94,9 @@ func (c *EngineeringCatalog) Count() int {
 // ByID performs an O(1) lookup by material ID (case-insensitive normalization).
 func (c *EngineeringCatalog) ByID(id string) (EngineeringMaterial, bool) {
 	key := normalizeID(id)
+	if key == "" {
+		return EngineeringMaterial{}, false
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	m, ok := c.byID[key]
