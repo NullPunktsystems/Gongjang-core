@@ -1,0 +1,459 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "studio_dark",
+      "name": "Studio Dark",
+      "background": [
+        0.014,
+        0.018,
+        0.024
+      ],
+      "background_strength": 0.22,
+      "floor": {
+        "base_color": [
+          0.022,
+          0.025,
+          0.032
+        ],
+        "roughness": 0.54,
+        "specular_level": 0.45
+      },
+      "lights": [
+        {
+          "name": "StudioKey",
+          "pos": [
+            -0.75,
+            -0.85,
+            0.85
+          ],
+          "energy": 3640,
+          "size": [
+            0.8,
+            0.5
+          ],
+          "color": [
+            1.0,
+            0.96,
+            0.9
+          ]
+        },
+        {
+          "name": "StudioRim",
+          "pos": [
+            0.85,
+            0.75,
+            0.6
+          ],
+          "energy": 4200,
+          "size": [
+            0.9,
+            0.35
+          ],
+          "color": [
+            0.72,
+            0.86,
+            1.0
+          ]
+        },
+        {
+          "name": "StudioFill",
+          "pos": [
+            -0.35,
+            0.95,
+            0.4
+          ],
+          "energy": 1190,
+          "size": [
+            0.85,
+            0.45
+          ],
+          "color": [
+            0.8,
+            0.9,
+            1.0
+          ]
+        },
+        {
+          "name": "StudioStrip",
+          "pos": [
+            0,
+            0,
+            1.15
+          ],
+          "energy": 2100,
+          "size": [
+            1.2,
+            0.22
+          ],
+          "color": [
+            0.96,
+            0.98,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "studio_daylight",
+      "name": "Studio Daylight",
+      "background": [
+        0.84,
+        0.86,
+        0.89
+      ],
+      "background_strength": 0.8,
+      "floor": {
+        "base_color": [
+          0.55,
+          0.56,
+          0.58
+        ],
+        "roughness": 0.5,
+        "specular_level": 0.4
+      },
+      "lights": [
+        {
+          "name": "DayKey",
+          "pos": [
+            -0.75,
+            -0.85,
+            0.85
+          ],
+          "energy": 4200,
+          "size": [
+            0.9,
+            0.6
+          ],
+          "color": [
+            1.0,
+            0.98,
+            0.95
+          ]
+        },
+        {
+          "name": "DayRim",
+          "pos": [
+            0.85,
+            0.75,
+            0.6
+          ],
+          "energy": 1800,
+          "size": [
+            0.9,
+            0.35
+          ],
+          "color": [
+            0.9,
+            0.94,
+            1.0
+          ]
+        },
+        {
+          "name": "DayFill",
+          "pos": [
+            -0.35,
+            0.95,
+            0.4
+          ],
+          "energy": 2600,
+          "size": [
+            0.9,
+            0.5
+          ],
+          "color": [
+            0.95,
+            0.97,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hangar_daylight",
+      "name": "Hangar Daylight",
+      "background": [
+        0.26,
+        0.3,
+        0.36
+      ],
+      "background_strength": 0.55,
+      "floor": {
+        "base_color": [
+          0.24,
+          0.26,
+          0.28
+        ],
+        "roughness": 0.54,
+        "coat": 0.18,
+        "coat_roughness": 0.22
+      },
+      "lights": [
+        {
+          "name": "HangarBay1",
+          "pos": [
+            -0.3,
+            -0.2,
+            0.9
+          ],
+          "energy": 4480,
+          "size": [
+            0.9,
+            0.35
+          ],
+          "color": [
+            0.98,
+            0.99,
+            1.0
+          ]
+        },
+        {
+          "name": "HangarBay2",
+          "pos": [
+            0.4,
+            0.3,
+            0.9
+          ],
+          "energy": 3640,
+          "size": [
+            0.9,
+            0.35
+          ],
+          "color": [
+            0.95,
+            0.97,
+            1.0
+          ]
+        },
+        {
+          "name": "HangarFill",
+          "pos": [
+            -0.8,
+            -0.9,
+            0.4
+          ],
+          "energy": 2100,
+          "size": [
+            0.8,
+            0.5
+          ],
+          "color": [
+            0.9,
+            0.94,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tarmac_sunset",
+      "name": "Tarmac Sunset",
+      "sky": "nishita",
+      "sun_elevation_deg": 11,
+      "sun_rotation_deg": 215,
+      "background": [
+        0.2,
+        0.2,
+        0.25
+      ],
+      "background_strength": 0.45,
+      "floor": {
+        "base_color": [
+          0.07,
+          0.075,
+          0.08
+        ],
+        "roughness": 0.64,
+        "grain": true
+      },
+      "lights": [
+        {
+          "name": "SunsetRim",
+          "pos": [
+            0.8,
+            0.8,
+            0.5
+          ],
+          "energy": 1960,
+          "size": [
+            0.7,
+            0.4
+          ],
+          "color": [
+            0.72,
+            0.84,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "xray_cutaway",
+      "name": "X-Ray Cutaway",
+      "background": [
+        0.012,
+        0.018,
+        0.03
+      ],
+      "background_strength": 0.25,
+      "floor": {
+        "base_color": [
+          0.016,
+          0.022,
+          0.034
+        ],
+        "roughness": 0.54,
+        "specular_level": 0.4
+      },
+      "lights": [
+        {
+          "name": "XRayKey",
+          "pos": [
+            -0.75,
+            -0.85,
+            0.85
+          ],
+          "energy": 3360,
+          "size": [
+            0.75,
+            0.5
+          ],
+          "color": [
+            1.0,
+            0.98,
+            0.95
+          ]
+        },
+        {
+          "name": "XRayRim",
+          "pos": [
+            0.85,
+            0.75,
+            0.65
+          ],
+          "energy": 3920,
+          "size": [
+            0.9,
+            0.35
+          ],
+          "color": [
+            0.68,
+            0.86,
+            1.0
+          ]
+        },
+        {
+          "name": "XRayFill",
+          "pos": [
+            -0.4,
+            0.95,
+            0.35
+          ],
+          "energy": 1260,
+          "size": [
+            0.8,
+            0.45
+          ],
+          "color": [
+            0.78,
+            0.9,
+            1.0
+          ]
+        },
+        {
+          "name": "XRayOverhead",
+          "pos": [
+            0,
+            0,
+            1.1
+          ],
+          "energy": 1680,
+          "size": [
+            1.1,
+            0.28
+          ],
+          "color": [
+            0.92,
+            0.96,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "enclosure_cutaway",
+      "name": "Enclosure Cutaway",
+      "background": [
+        0.024,
+        0.028,
+        0.036
+      ],
+      "background_strength": 0.3,
+      "floor": {
+        "base_color": [
+          0.03,
+          0.034,
+          0.042
+        ],
+        "roughness": 0.5,
+        "specular_level": 0.45
+      },
+      "lights": [
+        {
+          "name": "CutKey",
+          "pos": [
+            -0.75,
+            -0.85,
+            0.85
+          ],
+          "energy": 4000,
+          "size": [
+            0.8,
+            0.5
+          ],
+          "color": [
+            1.0,
+            0.97,
+            0.92
+          ]
+        },
+        {
+          "name": "CutRim",
+          "pos": [
+            0.85,
+            0.75,
+            0.6
+          ],
+          "energy": 3100,
+          "size": [
+            0.9,
+            0.35
+          ],
+          "color": [
+            0.72,
+            0.86,
+            1.0
+          ]
+        },
+        {
+          "name": "CutFill",
+          "pos": [
+            -0.35,
+            0.95,
+            0.4
+          ],
+          "energy": 1600,
+          "size": [
+            0.85,
+            0.45
+          ],
+          "color": [
+            0.8,
+            0.9,
+            1.0
+          ]
+        }
+      ]
+    }
+  ]
+}
