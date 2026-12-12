@@ -6,7 +6,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 const (

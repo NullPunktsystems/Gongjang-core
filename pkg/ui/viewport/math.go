@@ -12,9 +12,9 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 // CadOverlayPalette holds the machined-plate and signal colors shared by every

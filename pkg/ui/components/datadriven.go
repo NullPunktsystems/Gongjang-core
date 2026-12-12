@@ -16,9 +16,9 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/icons"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/icons"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 // ExportFormatBar renders ONE crisp segmented format selector and ONE primary

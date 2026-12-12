@@ -3,10 +3,10 @@ package vehiclesim
 import (
 	"fmt"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/controls"
-	"github.com/Ingeniumware/gongjang-core/pkg/fluidnet"
-	"github.com/Ingeniumware/gongjang-core/pkg/kinematics"
-	"github.com/Ingeniumware/gongjang-core/pkg/powernet"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controls"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fluidnet"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/powernet"
 )
 
 // DefaultJetSystemsPlant constructs a complete cold-and-dark twin-engine

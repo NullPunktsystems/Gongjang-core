@@ -4,8 +4,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/discordrpc"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/discordrpc"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
 const (

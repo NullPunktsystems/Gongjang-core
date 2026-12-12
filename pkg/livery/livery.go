@@ -7,8 +7,8 @@ import (
 	"image/color"
 	"strings"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/materials"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // Decal kind identifiers.

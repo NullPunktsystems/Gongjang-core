@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/safeio"
-	"github.com/Ingeniumware/gongjang-core/pkg/vault"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vault"
 )
 
 const (

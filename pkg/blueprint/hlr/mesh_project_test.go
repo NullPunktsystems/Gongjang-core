@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/hlr"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/hlr"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func makeBoxTris(cx, cy, cz, lx, ly, lz float64) []hlr.Tri3D {

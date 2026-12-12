@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
 func TestRenderMalformedMeshZeroSizeAndNaNCameraSafe(t *testing.T) {

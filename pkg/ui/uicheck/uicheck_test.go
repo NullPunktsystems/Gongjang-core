@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/uicheck"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/uicheck"
 )
 
 func TestCheckSource(t *testing.T) {
@@ -67,7 +67,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 )
 
 func GoodHRow(gtx layout.Context, th *material.Theme) layout.Dimensions {
@@ -114,7 +114,7 @@ import (
 	"image"
 	"gioui.org/layout"
 	"gioui.org/widget/material"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 )
 
 func GoodCenteredChild(gtx layout.Context, th *material.Theme) layout.Dimensions {

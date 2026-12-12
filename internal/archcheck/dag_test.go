@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/uicheck"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/uicheck"
 )
 
-const modulePrefix = "github.com/Ingeniumware/gongjang-core/"
+const modulePrefix = "github.com/NullPunktsystems/Gongjang-core/"
 
 func TestGongjangCoreArchitectureInvariants(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)

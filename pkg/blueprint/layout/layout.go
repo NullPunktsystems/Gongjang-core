@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // SelectPreferredScale picks the largest ASME/ISO standard scale so a model

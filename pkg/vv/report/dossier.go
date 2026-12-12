@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/vv"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vv"
 )
 
 // RenderJSON serializes a SuiteReport into deterministic indented JSON.

@@ -14,7 +14,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func splitTestPresets() []SplitPreset {

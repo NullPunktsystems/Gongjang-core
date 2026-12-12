@@ -5,8 +5,8 @@ package gpuvk
 import (
 	"image"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
 // Renderer is a stub when built without Linux CGo support (e.g. CGO_ENABLED=0).

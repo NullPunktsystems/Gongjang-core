@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/vault"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vault"
 )
 
 var testVaultFormat = vault.Format{

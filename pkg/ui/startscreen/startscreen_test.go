@@ -11,9 +11,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/startscreen"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/startscreen"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func testContext(w, h int) layout.Context {

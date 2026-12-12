@@ -3,7 +3,7 @@ package tdp
 import (
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 )
 
 func TestBuildDeterministicZIPRejectsZipSlipAndManifestInjection(t *testing.T) {

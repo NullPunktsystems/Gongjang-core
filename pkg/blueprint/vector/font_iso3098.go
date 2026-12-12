@@ -4,7 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // strokeGlyph defines a single ISO-3098-B uppercase/numeric/symbol technical

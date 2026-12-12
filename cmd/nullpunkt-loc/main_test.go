@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/loccount"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/loccount"
 )
 
 func TestRun_CheckWriteJSONAndTable(t *testing.T) {

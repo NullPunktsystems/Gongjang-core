@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/fluidnet"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fluidnet"
 )
 
 func TestDarcyWeisbachLaminarAndTurbulentDrop(t *testing.T) {

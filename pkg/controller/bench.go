@@ -3,7 +3,7 @@ package controller
 import (
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/mechatronics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/mechatronics"
 )
 
 // BenchSample captures one decimated oscilloscope telemetry point from Iron-Bird bench testing.

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/bus"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/bus"
 )
 
 // AppDescriptor describes an installed app binary discoverable by the launcher.

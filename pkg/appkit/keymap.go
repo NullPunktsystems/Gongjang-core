@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
 // KeyStroke is a normalized keyboard shortcut chord.

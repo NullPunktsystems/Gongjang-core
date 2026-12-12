@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/vault"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vault"
 )
 
 // Client is a thread-safe Go HTTP + SSE client for Gongjang Core's Server.

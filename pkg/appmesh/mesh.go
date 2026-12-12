@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/bus"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/bus"
 )
 
 const (
