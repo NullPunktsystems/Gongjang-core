@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"testing"
 )
 
 // Feature enumerates commercial capabilities gated behind a verified .nplic license.
@@ -317,4 +319,174 @@ func lastIndexFoldASCII(haystack []byte, needleLower string) int {
 		}
 	}
 	return -1
+}
+
+// ProcessGate holds a thread-safe process-wide Mullvad offline license gate
+// and ASME Y14.5 evaluation watermark helpers shared across Nullpunkt desktop
+// apps, CLIs, MCP servers, and collaboration servers.
+//
+// Under `go test`, an uninitialized gate defaults to unlocked so pre-existing
+// unit tests continue to run without a license file; calling InitFromDiscovery,
+// SetStatus, or EnforceInTests(true) activates full cryptographic enforcement.
+type ProcessGate struct {
+	mu             sync.RWMutex
+	activeStatus   Status
+	initialized    bool
+	enforceInTests bool
+	flagPath       string
+}
+
+// NewProcessGate constructs a new ProcessGate ready for process-wide use.
+func NewProcessGate() *ProcessGate {
+	return &ProcessGate{}
+}
+
+func (g *ProcessGate) shouldBypassInTestsLocked() bool {
+	return !g.initialized && !g.enforceInTests && testing.Testing()
+}
+
+// InitFromDiscovery locates and cryptographically verifies a .nplic license
+// using strict precedence (--license flag > NULLPUNKT_LICENSE > XDG default)
+// and installs the resulting status on g.
+func (g *ProcessGate) InitFromDiscovery(flagPath string) Status {
+	return g.InitFromDiscoveryWithOptions(flagPath, VerifyOptions{})
+}
+
+// InitFromDiscoveryWithOptions behaves like InitFromDiscovery with explicit
+// VerifyOptions (clock, build timestamp, or keyring overrides).
+func (g *ProcessGate) InitFromDiscoveryWithOptions(flagPath string, opts VerifyOptions) Status {
+	st := Discover(flagPath, opts)
+	g.mu.Lock()
+	g.activeStatus = st
+	g.initialized = true
+	g.flagPath = flagPath
+	g.mu.Unlock()
+	return st
+}
+
+// SetStatus installs st as the active license status and enables enforcement.
+func (g *ProcessGate) SetStatus(st Status) {
+	g.mu.Lock()
+	g.activeStatus = st
+	g.initialized = true
+	g.mu.Unlock()
+}
+
+// Reset clears the active license status back to its uninitialized state.
+func (g *ProcessGate) Reset() {
+	g.mu.Lock()
+	g.activeStatus = Status{}
+	g.initialized = false
+	g.enforceInTests = false
+	g.flagPath = ""
+	g.mu.Unlock()
+}
+
+// EnforceInTests controls whether uninitialized `go test` runs enforce
+// Evaluation Mode instead of defaulting to unlocked.
+func (g *ProcessGate) EnforceInTests(enforce bool) {
+	g.mu.Lock()
+	g.enforceInTests = enforce
+	g.mu.Unlock()
+}
+
+// LicenseFlagPath returns the explicit --license path passed to the most recent
+// InitFromDiscovery call, or "" when auto-discovery was used.
+func (g *ProcessGate) LicenseFlagPath() string {
+	g.mu.RLock()
+	p := g.flagPath
+	g.mu.RUnlock()
+	return p
+}
+
+// Active returns the currently active license verification status.
+func (g *ProcessGate) Active() Status {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	if g.shouldBypassInTestsLocked() {
+		return Status{
+			Code:     CodeOK,
+			Valid:    true,
+			Unlocked: true,
+			Source:   "go-test-default",
+			Message:  "unlocked for unit tests",
+			Payload: &Payload{
+				LicenseID:     "test-default",
+				Tier:          TierEnterprise,
+				Seats:         1,
+				ServerEnabled: true,
+			},
+		}
+	}
+
+	st := g.activeStatus
+	if st.Code == "" {
+		st.Code = CodeNoLicense
+		if st.Message == "" {
+			st.Message = "no license configured (evaluation mode)"
+		}
+	}
+	return st
+}
+
+// Allows reports whether the active license authorizes commercial feature feat.
+func (g *ProcessGate) Allows(feat Feature) bool {
+	return g.Active().Allows(feat)
+}
+
+// CheckFeature returns nil when the active license authorizes feat, or a
+// descriptive error wrapping ErrLocked otherwise.
+func (g *ProcessGate) CheckFeature(feat Feature) error {
+	st := g.Active()
+	if st.Allows(feat) {
+		return nil
+	}
+	return ErrFeatureLocked(feat, st)
+}
+
+// RequiresWatermark reports whether fabrication and drawing exports must carry
+// the mandatory ASME Y14.5 evaluation watermark.
+func (g *ProcessGate) RequiresWatermark() bool {
+	return g.Active().RequiresWatermark()
+}
+
+// WatermarkSVG stamps the evaluation banner onto svg when RequiresWatermark() is true.
+func (g *ProcessGate) WatermarkSVG(svg []byte) []byte {
+	if !g.RequiresWatermark() {
+		return svg
+	}
+	return StampWatermarkSVG(svg)
+}
+
+// WatermarkDXF stamps the evaluation banner onto dxf when RequiresWatermark() is true.
+func (g *ProcessGate) WatermarkDXF(dxf []byte) []byte {
+	if !g.RequiresWatermark() {
+		return dxf
+	}
+	return StampWatermarkDXF(dxf)
+}
+
+// WatermarkSTEP stamps the evaluation comment onto step when RequiresWatermark() is true.
+func (g *ProcessGate) WatermarkSTEP(step []byte) []byte {
+	if !g.RequiresWatermark() {
+		return step
+	}
+	return StampWatermarkSTEP(step)
+}
+
+// WatermarkGerber stamps the RS-274X evaluation comment onto gbr when RequiresWatermark() is true.
+func (g *ProcessGate) WatermarkGerber(gbr []byte) []byte {
+	if !g.RequiresWatermark() {
+		return gbr
+	}
+	return StampWatermarkGerber(gbr)
+}
+
+// WatermarkPDF stamps the PDF trailer evaluation comment onto pdf when RequiresWatermark() is true.
+func (g *ProcessGate) WatermarkPDF(pdf []byte) []byte {
+	if !g.RequiresWatermark() {
+		return pdf
+	}
+	return StampWatermarkPDFComment(pdf)
 }
