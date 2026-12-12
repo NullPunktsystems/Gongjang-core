@@ -1,7 +1,6 @@
 package vector
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -13,6 +12,19 @@ import (
 
 const mmToPt = 72.0 / 25.4
 
+func estimatePDFContentBytes(doc *SheetDocument) int {
+	est := 2048 +
+		len(doc.Lines)*48 +
+		len(doc.Circles)*220 +
+		len(doc.Arcs)*480 +
+		len(doc.Beziers)*80 +
+		len(doc.Texts)*512
+	for i := range doc.Polylines {
+		est += 16 + len(doc.Polylines[i].Points)*22
+	}
+	return est
+}
+
 // ExportPDFA renders a SheetDocument to a deterministic, archival-grade
 // ISO 19005-1 PDF/A-1b byte slice with embedded sRGB ICC OutputIntent,
 // XMP metadata (pdfaid:part=1, conformance=B), and pure-vector ISO-3098 lettering.
@@ -21,97 +33,170 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 		return nil, fmt.Errorf("vector: nil SheetDocument")
 	}
 
-	var content bytes.Buffer
-	content.WriteString("1 J 1 j\n") // round line caps & joins
+	content := make([]byte, 0, estimatePDFContentBytes(doc))
+	content = append(content, "1 J 1 j\n"...) // round line caps & joins
 
 	// Render grouped by canonical layer order for determinism.
 	layers := standards.CanonicalLayers()
-	for _, st := range layers {
+	for li := range layers {
+		st := &layers[li]
 		r, g, b := parseHexRGB(st.PrintHex)
-		fmt.Fprintf(&content, "%.4f %.4f %.4f RG %.4f %.4f %.4f rg %.4f w ", r, g, b, r, g, b, st.WidthMM*mmToPt)
+		content = strconv.AppendFloat(content, r, 'f', 4, 64)
+		content = append(content, ' ')
+		content = strconv.AppendFloat(content, g, 'f', 4, 64)
+		content = append(content, ' ')
+		content = strconv.AppendFloat(content, b, 'f', 4, 64)
+		content = append(content, " RG "...)
+		content = strconv.AppendFloat(content, r, 'f', 4, 64)
+		content = append(content, ' ')
+		content = strconv.AppendFloat(content, g, 'f', 4, 64)
+		content = append(content, ' ')
+		content = strconv.AppendFloat(content, b, 'f', 4, 64)
+		content = append(content, " rg "...)
+		content = strconv.AppendFloat(content, st.WidthMM*mmToPt, 'f', 4, 64)
+		content = append(content, " w "...)
 		if len(st.DashMM) > 0 {
-			content.WriteByte('[')
+			content = append(content, '[')
 			for i, d := range st.DashMM {
 				if i > 0 {
-					content.WriteByte(' ')
+					content = append(content, ' ')
 				}
-				fmt.Fprintf(&content, "%.3f", d*mmToPt)
+				content = strconv.AppendFloat(content, d*mmToPt, 'f', 3, 64)
 			}
-			content.WriteString("] 0 d\n")
+			content = append(content, "] 0 d\n"...)
 		} else {
-			content.WriteString("[] 0 d\n")
+			content = append(content, "[] 0 d\n"...)
 		}
 
-		for _, ln := range doc.Lines {
-			if ln.Layer != st.ID {
+		layerID := st.ID
+		for i := range doc.Lines {
+			ln := &doc.Lines[i]
+			if ln.Layer != layerID || !isFinite2(ln.A.X, ln.A.Y) || !isFinite2(ln.B.X, ln.B.Y) {
 				continue
 			}
-			fmt.Fprintf(&content, "%.3f %.3f m %.3f %.3f l S\n",
-				ln.A.X*mmToPt, ln.A.Y*mmToPt, ln.B.X*mmToPt, ln.B.Y*mmToPt)
+			content = strconv.AppendFloat(content, ln.A.X*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, ln.A.Y*mmToPt, 'f', 3, 64)
+			content = append(content, " m "...)
+			content = strconv.AppendFloat(content, ln.B.X*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, ln.B.Y*mmToPt, 'f', 3, 64)
+			content = append(content, " l S\n"...)
 		}
-		for _, pl := range doc.Polylines {
-			if pl.Layer != st.ID || len(pl.Points) < 2 {
+		for i := range doc.Polylines {
+			pl := &doc.Polylines[i]
+			if pl.Layer != layerID || len(pl.Points) < 2 {
 				continue
 			}
-			fmt.Fprintf(&content, "%.3f %.3f m\n", pl.Points[0].X*mmToPt, pl.Points[0].Y*mmToPt)
+			valid := true
+			for _, p := range pl.Points {
+				if !isFinite2(p.X, p.Y) {
+					valid = false
+					break
+				}
+			}
+			if !valid {
+				continue
+			}
+			content = strconv.AppendFloat(content, pl.Points[0].X*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, pl.Points[0].Y*mmToPt, 'f', 3, 64)
+			content = append(content, " m\n"...)
 			for _, p := range pl.Points[1:] {
-				fmt.Fprintf(&content, "%.3f %.3f l\n", p.X*mmToPt, p.Y*mmToPt)
+				content = strconv.AppendFloat(content, p.X*mmToPt, 'f', 3, 64)
+				content = append(content, ' ')
+				content = strconv.AppendFloat(content, p.Y*mmToPt, 'f', 3, 64)
+				content = append(content, " l\n"...)
 			}
 			if pl.Filled {
-				content.WriteString("f\n")
+				content = append(content, "f\n"...)
 			} else if pl.Closed {
-				content.WriteString("s\n")
+				content = append(content, "s\n"...)
 			} else {
-				content.WriteString("S\n")
+				content = append(content, "S\n"...)
 			}
 		}
-		for _, c := range doc.Circles {
-			if c.Layer != st.ID || !(c.Radius > 0) || math.IsInf(c.Radius, 0) {
+		for i := range doc.Circles {
+			c := &doc.Circles[i]
+			if c.Layer != layerID || !isFinite2(c.Center.X, c.Center.Y) || !(c.Radius > 0) || !isFinite(c.Radius) {
 				continue
 			}
-			writePDFCircle(&content, c.Center.X*mmToPt, c.Center.Y*mmToPt, c.Radius*mmToPt)
+			content = appendPDFCircle(content, c.Center.X*mmToPt, c.Center.Y*mmToPt, c.Radius*mmToPt)
 		}
-		for _, a := range doc.Arcs {
-			if a.Layer != st.ID || !(a.Radius > 0) || math.IsInf(a.Radius, 0) ||
-				math.IsNaN(a.StartRad) || math.IsInf(a.StartRad, 0) ||
-				math.IsNaN(a.EndRad) || math.IsInf(a.EndRad, 0) {
+		for i := range doc.Arcs {
+			a := &doc.Arcs[i]
+			if a.Layer != layerID || !isFinite2(a.Center.X, a.Center.Y) || !(a.Radius > 0) || !isFinite(a.Radius) ||
+				!isFinite(a.StartRad) || !isFinite(a.EndRad) {
 				continue
 			}
-			writePDFArc(&content, a.Center.X*mmToPt, a.Center.Y*mmToPt, a.Radius*mmToPt, a.StartRad, a.EndRad)
+			content = appendPDFArc(content, a.Center.X*mmToPt, a.Center.Y*mmToPt, a.Radius*mmToPt, a.StartRad, a.EndRad)
 		}
-		for _, bz := range doc.Beziers {
-			if bz.Layer != st.ID {
+		for i := range doc.Beziers {
+			bz := &doc.Beziers[i]
+			if bz.Layer != layerID ||
+				!isFinite2(bz.P0.X, bz.P0.Y) || !isFinite2(bz.P1.X, bz.P1.Y) ||
+				!isFinite2(bz.P2.X, bz.P2.Y) || !isFinite2(bz.P3.X, bz.P3.Y) {
 				continue
 			}
-			fmt.Fprintf(&content, "%.3f %.3f m %.3f %.3f %.3f %.3f %.3f %.3f c S\n",
-				bz.P0.X*mmToPt, bz.P0.Y*mmToPt,
-				bz.P1.X*mmToPt, bz.P1.Y*mmToPt,
-				bz.P2.X*mmToPt, bz.P2.Y*mmToPt,
-				bz.P3.X*mmToPt, bz.P3.Y*mmToPt)
+			content = strconv.AppendFloat(content, bz.P0.X*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, bz.P0.Y*mmToPt, 'f', 3, 64)
+			content = append(content, " m "...)
+			content = strconv.AppendFloat(content, bz.P1.X*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, bz.P1.Y*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, bz.P2.X*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, bz.P2.Y*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, bz.P3.X*mmToPt, 'f', 3, 64)
+			content = append(content, ' ')
+			content = strconv.AppendFloat(content, bz.P3.Y*mmToPt, 'f', 3, 64)
+			content = append(content, " c S\n"...)
 		}
 
 		// Stroke ISO-3098 text as pure vector paths (100% self-contained PDF/A-1b).
-		for _, t := range doc.Texts {
-			if t.Layer != st.ID {
+		for i := range doc.Texts {
+			t := &doc.Texts[i]
+			if t.Layer != layerID || !isFinite2(t.Pos.X, t.Pos.Y) || !(t.HeightMM > 0) || !isFinite(t.HeightMM) || !isFinite(t.AngleRad) {
 				continue
 			}
-			strokes := StrokeText(t)
+			strokes := StrokeText(*t)
 			if len(strokes) == 0 {
 				continue
 			}
 			strokeW := math.Max(0.16, t.HeightMM*0.09) * mmToPt
-			fmt.Fprintf(&content, "%.4f w [] 0 d\n", strokeW)
+			content = strconv.AppendFloat(content, strokeW, 'f', 4, 64)
+			content = append(content, " w [] 0 d\n"...)
 			for _, poly := range strokes {
 				if len(poly) < 2 {
 					continue
 				}
-				fmt.Fprintf(&content, "%.3f %.3f m\n", poly[0].X*mmToPt, poly[0].Y*mmToPt)
-				for _, p := range poly[1:] {
-					fmt.Fprintf(&content, "%.3f %.3f l\n", p.X*mmToPt, p.Y*mmToPt)
+				valid := true
+				for _, p := range poly {
+					if !isFinite2(p.X, p.Y) {
+						valid = false
+						break
+					}
 				}
-				content.WriteString("S\n")
+				if !valid {
+					continue
+				}
+				content = strconv.AppendFloat(content, poly[0].X*mmToPt, 'f', 3, 64)
+				content = append(content, ' ')
+				content = strconv.AppendFloat(content, poly[0].Y*mmToPt, 'f', 3, 64)
+				content = append(content, " m\n"...)
+				for _, p := range poly[1:] {
+					content = strconv.AppendFloat(content, p.X*mmToPt, 'f', 3, 64)
+					content = append(content, ' ')
+					content = strconv.AppendFloat(content, p.Y*mmToPt, 'f', 3, 64)
+					content = append(content, " l\n"...)
+				}
+				content = append(content, "S\n"...)
 			}
-			fmt.Fprintf(&content, "%.4f w\n", st.WidthMM*mmToPt)
+			content = strconv.AppendFloat(content, st.WidthMM*mmToPt, 'f', 4, 64)
+			content = append(content, " w\n"...)
 		}
 	}
 
@@ -119,91 +204,146 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 	icc := buildMinimalSRGBICC()
 	wPt := doc.Spec.WidthMM * mmToPt
 	hPt := doc.Spec.HeightMM * mmToPt
+	if !isFinite(wPt) {
+		wPt = 0
+	}
+	if !isFinite(hPt) {
+		hPt = 0
+	}
 
-	var out bytes.Buffer
+	out := make([]byte, 0, len(content)+len(xmp)+len(icc)+1024)
 	// PDF 1.4 binary header mandated by ISO 19005-1 (PDF/A-1b).
-	out.Write([]byte{'%', 'P', 'D', 'F', '-', '1', '.', '4', '\n', '%', 0xE2, 0xE3, 0xCF, 0xD3, '\n'})
+	out = append(out, '%', 'P', 'D', 'F', '-', '1', '.', '4', '\n', '%', 0xE2, 0xE3, 0xCF, 0xD3, '\n')
 
-	offsets := make([]int, 8) // 1..7
+	var offsets [8]int // 1..7
 
 	// Obj 1: Catalog with Metadata and OutputIntents.
-	offsets[1] = out.Len()
-	out.WriteString("1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Metadata 5 0 R /OutputIntents [6 0 R] >>\nendobj\n")
+	offsets[1] = len(out)
+	out = append(out, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Metadata 5 0 R /OutputIntents [6 0 R] >>\nendobj\n"...)
 
 	// Obj 2: Pages.
-	offsets[2] = out.Len()
-	out.WriteString("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+	offsets[2] = len(out)
+	out = append(out, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"...)
 
 	// Obj 3: Page.
-	offsets[3] = out.Len()
-	fmt.Fprintf(&out, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.3f %.3f] /Resources << /ProcSet [/PDF] >> /Contents 4 0 R >>\nendobj\n", wPt, hPt)
+	offsets[3] = len(out)
+	out = append(out, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "...)
+	out = strconv.AppendFloat(out, wPt, 'f', 3, 64)
+	out = append(out, ' ')
+	out = strconv.AppendFloat(out, hPt, 'f', 3, 64)
+	out = append(out, "] /Resources << /ProcSet [/PDF] >> /Contents 4 0 R >>\nendobj\n"...)
 
 	// Obj 4: Content Stream.
-	offsets[4] = out.Len()
-	fmt.Fprintf(&out, "4 0 obj\n<< /Length %d >>\nstream\n", content.Len())
-	out.Write(content.Bytes())
-	out.WriteString("\nendstream\nendobj\n")
+	offsets[4] = len(out)
+	out = append(out, "4 0 obj\n<< /Length "...)
+	out = strconv.AppendInt(out, int64(len(content)), 10)
+	out = append(out, " >>\nstream\n"...)
+	out = append(out, content...)
+	out = append(out, "\nendstream\nendobj\n"...)
 
 	// Obj 5: XMP Metadata Stream.
-	offsets[5] = out.Len()
-	fmt.Fprintf(&out, "5 0 obj\n<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n", len(xmp))
-	out.Write(xmp)
-	out.WriteString("\nendstream\nendobj\n")
+	offsets[5] = len(out)
+	out = append(out, "5 0 obj\n<< /Type /Metadata /Subtype /XML /Length "...)
+	out = strconv.AppendInt(out, int64(len(xmp)), 10)
+	out = append(out, " >>\nstream\n"...)
+	out = append(out, xmp...)
+	out = append(out, "\nendstream\nendobj\n"...)
 
 	// Obj 6: PDF/A-1b OutputIntent.
-	offsets[6] = out.Len()
-	out.WriteString("6 0 obj\n<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /RegistryName (http://www.color.org) /Info (sRGB IEC61966-2.1) /DestOutputProfile 7 0 R >>\nendobj\n")
+	offsets[6] = len(out)
+	out = append(out, "6 0 obj\n<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /RegistryName (http://www.color.org) /Info (sRGB IEC61966-2.1) /DestOutputProfile 7 0 R >>\nendobj\n"...)
 
 	// Obj 7: Embedded ICC Profile Stream.
-	offsets[7] = out.Len()
-	fmt.Fprintf(&out, "7 0 obj\n<< /N 3 /Length %d >>\nstream\n", len(icc))
-	out.Write(icc)
-	out.WriteString("\nendstream\nendobj\n")
+	offsets[7] = len(out)
+	out = append(out, "7 0 obj\n<< /N 3 /Length "...)
+	out = strconv.AppendInt(out, int64(len(icc)), 10)
+	out = append(out, " >>\nstream\n"...)
+	out = append(out, icc...)
+	out = append(out, "\nendstream\nendobj\n"...)
 
-	xrefPos := out.Len()
-	out.WriteString("xref\n0 8\n0000000000 65535 f \n")
+	xrefPos := len(out)
+	out = append(out, "xref\n0 8\n0000000000 65535 f \n"...)
 	for i := 1; i <= 7; i++ {
-		fmt.Fprintf(&out, "%010d 00000 n \n", offsets[i])
+		out = appendZeroPadded10(out, offsets[i])
+		out = append(out, " 00000 n \n"...)
 	}
 	idHex := deterministicPDFID(doc)
-	fmt.Fprintf(&out, "trailer\n<< /Size 8 /Root 1 0 R /ID [<%s> <%s>] >>\nstartxref\n%d\n%%%%EOF\n", idHex, idHex, xrefPos)
-	return out.Bytes(), nil
+	out = append(out, "trailer\n<< /Size 8 /Root 1 0 R /ID [<"...)
+	out = append(out, idHex...)
+	out = append(out, "> <"...)
+	out = append(out, idHex...)
+	out = append(out, ">] >>\nstartxref\n"...)
+	out = strconv.AppendInt(out, int64(xrefPos), 10)
+	out = append(out, "\n%%EOF\n"...)
+	return out, nil
 }
 
-func writePDFCircle(b *bytes.Buffer, cx, cy, r float64) {
+func appendZeroPadded10(dst []byte, v int) []byte {
+	var tmp [20]byte
+	s := strconv.AppendInt(tmp[:0], int64(v), 10)
+	for pad := 10 - len(s); pad > 0; pad-- {
+		dst = append(dst, '0')
+	}
+	return append(dst, s...)
+}
+
+func appendPDFCircle(dst []byte, cx, cy, r float64) []byte {
 	const k = 0.5522847498307936
 	kr := k * r
-	fmt.Fprintf(b, "%.3f %.3f m\n", cx+r, cy)
-	fmt.Fprintf(b, "%.3f %.3f %.3f %.3f %.3f %.3f c\n", cx+r, cy+kr, cx+kr, cy+r, cx, cy+r)
-	fmt.Fprintf(b, "%.3f %.3f %.3f %.3f %.3f %.3f c\n", cx-kr, cy+r, cx-r, cy+kr, cx-r, cy)
-	fmt.Fprintf(b, "%.3f %.3f %.3f %.3f %.3f %.3f c\n", cx-r, cy-kr, cx-kr, cy-r, cx, cy-r)
-	fmt.Fprintf(b, "%.3f %.3f %.3f %.3f %.3f %.3f c s\n", cx+kr, cy-r, cx+r, cy-kr, cx+r, cy)
+	dst = strconv.AppendFloat(dst, cx+r, 'f', 3, 64)
+	dst = append(dst, ' ')
+	dst = strconv.AppendFloat(dst, cy, 'f', 3, 64)
+	dst = append(dst, " m\n"...)
+
+	dst = appendPDFCubic(dst, cx+r, cy+kr, cx+kr, cy+r, cx, cy+r, " c\n")
+	dst = appendPDFCubic(dst, cx-kr, cy+r, cx-r, cy+kr, cx-r, cy, " c\n")
+	dst = appendPDFCubic(dst, cx-r, cy-kr, cx-kr, cy-r, cx, cy-r, " c\n")
+	dst = appendPDFCubic(dst, cx+kr, cy-r, cx+r, cy-kr, cx+r, cy, " c s\n")
+	return dst
 }
 
-func writePDFArc(b *bytes.Buffer, cx, cy, r, start, end float64) {
-	segs := 24
+func appendPDFCubic(dst []byte, x1, y1, x2, y2, x3, y3 float64, suffix string) []byte {
+	dst = strconv.AppendFloat(dst, x1, 'f', 3, 64)
+	dst = append(dst, ' ')
+	dst = strconv.AppendFloat(dst, y1, 'f', 3, 64)
+	dst = append(dst, ' ')
+	dst = strconv.AppendFloat(dst, x2, 'f', 3, 64)
+	dst = append(dst, ' ')
+	dst = strconv.AppendFloat(dst, y2, 'f', 3, 64)
+	dst = append(dst, ' ')
+	dst = strconv.AppendFloat(dst, x3, 'f', 3, 64)
+	dst = append(dst, ' ')
+	dst = strconv.AppendFloat(dst, y3, 'f', 3, 64)
+	return append(dst, suffix...)
+}
+
+func appendPDFArc(dst []byte, cx, cy, r, start, end float64) []byte {
+	const segs = 24
 	if end < start {
 		end += 2 * math.Pi
 	}
+	span := end - start
 	for i := 0; i <= segs; i++ {
-		t := start + (end-start)*float64(i)/float64(segs)
-		x := cx + r*math.Cos(t)
-		y := cy + r*math.Sin(t)
+		t := start + span*float64(i)/float64(segs)
+		sinT, cosT := math.Sincos(t)
+		x := cx + r*cosT
+		y := cy + r*sinT
+		dst = strconv.AppendFloat(dst, x, 'f', 3, 64)
+		dst = append(dst, ' ')
+		dst = strconv.AppendFloat(dst, y, 'f', 3, 64)
 		if i == 0 {
-			fmt.Fprintf(b, "%.3f %.3f m\n", x, y)
+			dst = append(dst, " m\n"...)
 		} else {
-			fmt.Fprintf(b, "%.3f %.3f l\n", x, y)
+			dst = append(dst, " l\n"...)
 		}
 	}
-	b.WriteString("S\n")
+	return append(dst, "S\n"...)
 }
 
 func buildXMPMetadata(doc *SheetDocument) []byte {
 	tb := doc.TitleBlock
-	title := xmlEscape(tb.DrawingTitle)
-	rev := xmlEscape(tb.RevisionID)
-	prov := xmlEscape(tb.ProvenanceHash)
-	xmp := fmt.Sprintf(`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+	out := make([]byte, 0, 560+len(tb.DrawingTitle)+len(tb.RevisionID)+len(tb.ProvenanceHash))
+	out = append(out, `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about=""
@@ -213,15 +353,21 @@ func buildXMPMetadata(doc *SheetDocument) []byte {
     xmlns:aperture="https://aperture.dev/ns/1.0/">
    <pdfaid:part>1</pdfaid:part>
    <pdfaid:conformance>B</pdfaid:conformance>
-   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">%s</rdf:li></rdf:Alt></dc:title>
+   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">`...)
+	out = appendXMLEscaped(out, tb.DrawingTitle)
+	out = append(out, `</rdf:li></rdf:Alt></dc:title>
    <xmp:CreatorTool>Aperture pkg/blueprint</xmp:CreatorTool>
-   <aperture:RevisionID>%s</aperture:RevisionID>
-   <aperture:ProvenanceHash>%s</aperture:ProvenanceHash>
+   <aperture:RevisionID>`...)
+	out = appendXMLEscaped(out, tb.RevisionID)
+	out = append(out, `</aperture:RevisionID>
+   <aperture:ProvenanceHash>`...)
+	out = appendXMLEscaped(out, tb.ProvenanceHash)
+	out = append(out, `</aperture:ProvenanceHash>
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
-<?xpacket end="w"?>`, title, rev, prov)
-	return []byte(xmp)
+<?xpacket end="w"?>`...)
+	return out
 }
 
 func buildMinimalSRGBICC() []byte {
@@ -261,9 +407,4 @@ func parseHexRGB(hexStr string) (float64, float64, float64) {
 	g, _ := strconv.ParseUint(hexStr[2:4], 16, 8)
 	b, _ := strconv.ParseUint(hexStr[4:6], 16, 8)
 	return float64(r) / 255.0, float64(g) / 255.0, float64(b) / 255.0
-}
-
-func xmlEscape(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&apos;")
-	return r.Replace(s)
 }
