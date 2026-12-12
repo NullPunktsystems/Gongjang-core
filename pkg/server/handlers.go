@@ -15,7 +15,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.withAuth(s.handleMe))
-	s.mux.HandleFunc("POST /api/v1/auth/logout", s.withAuth(s.handleLogout))
+	s.mux.HandleFunc("POST /api/v1/auth/logout", s.withAuthNoSeat(s.handleLogout))
 
 	s.mux.HandleFunc("GET /api/v1/projects", s.withAuth(s.handleListProjects))
 	s.mux.HandleFunc("POST /api/v1/projects", s.withAuth(s.handleCreateProject))
@@ -57,10 +57,18 @@ func (s *Server) registerRoutes() {
 type authedHandler func(w http.ResponseWriter, r *http.Request, sess *Session)
 
 func (s *Server) withAuth(next authedHandler) http.HandlerFunc {
-	return s.withAuthOptions(next, false)
+	return s.withAuthInternal(next, false, true)
+}
+
+func (s *Server) withAuthNoSeat(next authedHandler) http.HandlerFunc {
+	return s.withAuthInternal(next, false, false)
 }
 
 func (s *Server) withAuthOptions(next authedHandler, allowQueryToken bool) http.HandlerFunc {
+	return s.withAuthInternal(next, allowQueryToken, true)
+}
+
+func (s *Server) withAuthInternal(next authedHandler, allowQueryToken, enforceSeat bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := extractBearerToken(r, allowQueryToken)
 		if tok == "" {
@@ -81,6 +89,9 @@ func (s *Server) withAuthOptions(next authedHandler, allowQueryToken bool) http.
 			s.evictExpiredSessionsLocked(now)
 			s.authMu.Unlock()
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired session token")
+			return
+		}
+		if enforceSeat && !s.checkSeat(w, r, sess) {
 			return
 		}
 		next(w, r, sess)
@@ -108,6 +119,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	s.roomsMu.RLock()
 	cnt := len(s.rooms)
 	s.roomsMu.RUnlock()
+	tier, seatsActive, seatsMax := s.licenseHealthMeta()
 	writeJSON(w, http.StatusOK, HealthResponse{
 		Status:       "ok",
 		Mode:         mode,
@@ -115,6 +127,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		StartedAt:    s.startedAt,
 		UptimeSec:    time.Since(s.startedAt).Seconds(),
 		ProjectCount: cnt,
+		LicenseTier:  tier,
+		SeatsActive:  seatsActive,
+		SeatsMax:     seatsMax,
 	})
 }
 
@@ -160,10 +175,11 @@ func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request, sess *Session)
 	writeJSON(w, http.StatusOK, sess.User)
 }
 
-func (s *Server) handleLogout(w http.ResponseWriter, _ *http.Request, sess *Session) {
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess *Session) {
 	s.authMu.Lock()
 	delete(s.sessions, sess.Token)
 	s.authMu.Unlock()
+	s.releaseSeat(r, sess)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
 }
 
@@ -517,9 +533,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, sess *Sess
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
+	releaseSSESeat := s.connectSSESeat(r, sess)
 	sub := rm.addSubscriber(sess.User)
 	defer func() {
 		rm.removeSubscriber(sub.id)
+		releaseSSESeat()
 		rm.broadcast(EventUserLeft, UserPresenceEvent{
 			UserID:      sess.User.ID,
 			DisplayName: sess.User.DisplayName,
