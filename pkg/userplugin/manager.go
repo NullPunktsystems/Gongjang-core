@@ -129,6 +129,14 @@ func NewManager(cfg ManagerConfig) *Manager {
 	}
 }
 
+// AppID returns the host application identifier configured on this Manager.
+func (m *Manager) AppID() string {
+	if m == nil {
+		return ""
+	}
+	return m.cfg.AppID
+}
+
 // Discover scans all configured roots for <dir>/plugin.json descriptors, validates
 // manifests and SHA-256 digests, and registers matching plugins.
 func (m *Manager) Discover() error {
