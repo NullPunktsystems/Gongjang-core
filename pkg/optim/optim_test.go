@@ -93,3 +93,29 @@ func TestMAPElitesCancellation(t *testing.T) {
 		t.Fatal("expected context.Canceled error")
 	}
 }
+
+func TestMAPElitesRejectsNaNScoresAndEmptyTournamentSafe(t *testing.T) {
+	t.Parallel()
+
+	rng := rand.New(rand.NewPCG(1, 2))
+	if got := TournamentSelect[int](rng, nil); got != -1 {
+		t.Fatalf("TournamentSelect(nil) = %d, want -1", got)
+	}
+
+	arch := NewArchive[string](MAPElitesConfig{GridRows: 4, GridCols: 4, AxisXMin: 0, AxisXMax: 1, AxisYMin: 0, AxisYMax: 1})
+	if !arch.Insert(Candidate[string]{ID: "valid", ScalarScore: 10.0}, 0.25, 0.25, 0, false) {
+		t.Fatal("expected valid candidate insertion to succeed")
+	}
+	// IEEE-754 NaN <= 10.0 is false; Insert must explicitly reject NaN/Inf scores and NaN violations
+	// rather than overwriting the cell champion and poisoning QDScore with NaN.
+	if arch.Insert(Candidate[string]{ID: "nan_score", ScalarScore: math.NaN()}, 0.25, 0.25, 0, false) {
+		t.Fatal("expected NaN ScalarScore candidate to be rejected")
+	}
+	if arch.Insert(Candidate[string]{ID: "nan_viol", ScalarScore: 50.0, ConstraintViol: math.NaN()}, 0.25, 0.25, 0, false) {
+		t.Fatal("expected NaN ConstraintViol candidate to be rejected")
+	}
+	arch.RebuildSummary()
+	if math.IsNaN(arch.QDScore) || arch.QDScore != 10.0 || len(arch.Cells) != 1 || arch.Cells[0].Candidate.ID != "valid" {
+		t.Fatalf("archive corrupted by NaN candidate: qd=%v cells=%+v", arch.QDScore, arch.Cells)
+	}
+}

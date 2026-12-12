@@ -201,6 +201,12 @@ func EnvironmentalSelect[T any](combined []Candidate[T], target int) []Candidate
 // TournamentSelect picks an index from pop using binary NSGA-II tournament selection.
 func TournamentSelect[T any](rng *rand.Rand, pop []Candidate[T]) int {
 	n := len(pop)
+	if n <= 0 {
+		return -1
+	}
+	if n == 1 {
+		return 0
+	}
 	a, b := rng.IntN(n), rng.IntN(n)
 	if pop[a].Rank < pop[b].Rank {
 		return a

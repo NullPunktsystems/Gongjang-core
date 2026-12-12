@@ -501,3 +501,76 @@ func TestValidationRejectsNonFiniteAndInvalidInputs(t *testing.T) {
 		t.Errorf("NaN SoC err = %v, want ErrInvalidParam", err)
 	}
 }
+
+func TestSharedFeederCableKVLPowerConservationAndBrownout(t *testing.T) {
+	t.Parallel()
+
+	net := powernet.NewPowerNetwork()
+	if err := net.AddBus(&powernet.Bus{ID: "MAIN", Kind: powernet.Main28V}); err != nil {
+		t.Fatalf("add bus: %v", err)
+	}
+	if err := net.AddGenerator(&powernet.Generator{
+		ID:          "GEN",
+		BusID:       "MAIN",
+		Kind:        powernet.GenShorePower,
+		RatedV:      28.0,
+		MaxCurrentA: 500.0,
+		Online:      true,
+		DroopOhm:    1e-9,
+	}); err != nil {
+		t.Fatalf("add gen: %v", err)
+	}
+	// Shared feeder cable: 0.168 Ohm (10m of 1.0 mm^2 copper at 20 C).
+	if err := net.AddCable(&powernet.Cable{
+		ID:              "CAB_SHARED",
+		CrossSectionMM2: 1.0,
+		LengthM:         10.0,
+		Conductor:       powernet.Copper,
+		TempC:           20.0,
+		AmbientTempC:    20.0,
+	}); err != nil {
+		t.Fatalf("add cable: %v", err)
+	}
+	// Two active constant-power loads sharing CAB_SHARED.
+	if err := net.AddLoad(&powernet.Load{
+		ID:            "LOAD_A",
+		BusID:         "MAIN",
+		CableID:       "CAB_SHARED",
+		NominalWatts:  240.0,
+		MinOperatingV: 18.0,
+	}); err != nil {
+		t.Fatalf("add load A: %v", err)
+	}
+	if err := net.AddLoad(&powernet.Load{
+		ID:            "LOAD_B",
+		BusID:         "MAIN",
+		CableID:       "CAB_SHARED",
+		NominalWatts:  240.0,
+		MinOperatingV: 18.0,
+	}); err != nil {
+		t.Fatalf("add load B: %v", err)
+	}
+
+	snap, err := net.Step(0.1)
+	if err != nil {
+		t.Fatalf("step: %v", err)
+	}
+	bus := snap.Buses["MAIN"]
+	cab := snap.Cables["CAB_SHARED"]
+	la := snap.Loads["LOAD_A"]
+	lb := snap.Loads["LOAD_B"]
+	if !la.Powered || !lb.Powered {
+		t.Fatalf("expected both loads powered: A=%+v B=%+v", la, lb)
+	}
+	// Verify KVL: V_load == V_bus - V_drop_cable on BOTH loads sharing the cable.
+	wantVLoad := bus.VoltageV - cab.VoltageDropV
+	if math.Abs(la.VoltageV-wantVLoad) > 1e-4 || math.Abs(lb.VoltageV-wantVLoad) > 1e-4 {
+		t.Fatalf("KVL violated on shared cable: bus=%.4f drop=%.4f want=%.4f got A=%.4f B=%.4f",
+			bus.VoltageV, cab.VoltageDropV, wantVLoad, la.VoltageV, lb.VoltageV)
+	}
+	// Verify exact power conservation: P_bus == P_loadA + P_loadB + P_cable_loss.
+	if math.Abs(bus.PowerW-(snap.TotalLoadW+snap.TotalCableLossW)) > 1e-2 {
+		t.Fatalf("power conservation violated: bus=%.3fW != loads=%.3fW + cableLoss=%.3fW",
+			bus.PowerW, snap.TotalLoadW, snap.TotalCableLossW)
+	}
+}

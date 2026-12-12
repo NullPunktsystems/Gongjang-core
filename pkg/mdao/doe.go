@@ -166,6 +166,10 @@ type SensitivityEntry struct {
 // LocalSensitivity computes central-difference partial derivatives df/dx_i and
 // normalized elasticities (x_i / f) * df/dx_i around baseline u0 in [0,1]^D.
 func LocalSensitivity(ctx context.Context, p *Problem, u0 []float64, metric string, stepRel float64) ([]SensitivityEntry, error) {
+	dim, err := validateProblem(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	if stepRel <= 0 {
 		stepRel = 1e-3
 	}
@@ -177,15 +181,15 @@ func LocalSensitivity(ctx context.Context, p *Problem, u0 []float64, metric stri
 	if !ok {
 		return nil, fmt.Errorf("mdao: metric %q not found in baseline evaluation", metric)
 	}
-	dim := p.Space.Dim()
+	uBase := baseRes.U
 	batch := make([][]float64, 0, 2*dim)
 	deltas := make([]float64, dim)
 	for d := 0; d < dim; d++ {
-		up := append([]float64(nil), u0...)
-		um := append([]float64(nil), u0...)
+		up := append([]float64(nil), uBase...)
+		um := append([]float64(nil), uBase...)
 		h := stepRel
-		up[d] = math.Min(1.0, u0[d]+h)
-		um[d] = math.Max(0.0, u0[d]-h)
+		up[d] = math.Min(1.0, uBase[d]+h)
+		um[d] = math.Max(0.0, uBase[d]-h)
 		v := p.Space.Variables[d]
 		deltas[d] = (up[d] - um[d]) * (v.Max - v.Min)
 		batch = append(batch, up, um)
@@ -198,7 +202,10 @@ func LocalSensitivity(ctx context.Context, p *Problem, u0 []float64, metric stri
 	for d := 0; d < dim; d++ {
 		fp := res[2*d].Metrics[metric]
 		fm := res[2*d+1].Metrics[metric]
-		grad := (fp - fm) / deltas[d]
+		grad := 0.0
+		if math.Abs(deltas[d]) > 0 {
+			grad = (fp - fm) / deltas[d]
+		}
 		elast := 0.0
 		if math.Abs(f0) > 1e-12 {
 			elast = (baseRes.X[d] / f0) * grad
@@ -219,10 +226,13 @@ func LocalSensitivity(ctx context.Context, p *Problem, u0 []float64, metric stri
 // effect (ST) Sobol' sensitivity indices using Saltelli's N*(D+2) matrix and
 // Jansen's low-variance estimators.
 func SobolSensitivity(ctx context.Context, p *Problem, baseN int, metric string) ([]SensitivityEntry, error) {
+	dim, err := validateProblem(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	if baseN < 8 {
 		baseN = 8
 	}
-	dim := p.Space.Dim()
 	seq := SobolSequence(baseN, 2*dim)
 	A := make([][]float64, baseN)
 	B := make([][]float64, baseN)

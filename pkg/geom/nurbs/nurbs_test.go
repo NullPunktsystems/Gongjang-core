@@ -39,3 +39,42 @@ func TestLoftedPlanarSurfaceAreaAndNormal(t *testing.T) {
 		t.Fatalf("unexpected normal: %+v", n)
 	}
 }
+
+func TestNURBSDegenerateKnotsAndEmptyCurveNoPanicOrNaN(t *testing.T) {
+	t.Parallel()
+
+	var emptyCurve NURBSCurve
+	if got := emptyCurve.Eval(0.5); got != (math3d.Vec3{}) {
+		t.Fatalf("empty curve Eval = %+v, want zero", got)
+	}
+	if pt, d1 := emptyCurve.EvalDeriv(0.5); pt != (math3d.Vec3{}) || d1 != (math3d.Vec3{}) {
+		t.Fatalf("empty curve EvalDeriv = (%+v, %+v), want zero", pt, d1)
+	}
+
+	var emptySurf NURBSSurface
+	if got := emptySurf.Eval(0.5, 0.5); got != (math3d.Vec3{}) {
+		t.Fatalf("empty surface Eval = %+v, want zero", got)
+	}
+	if pt, su, sv, n := emptySurf.EvalDeriv(0.5, 0.5); pt != (math3d.Vec3{}) || su != (math3d.Vec3{}) || sv != (math3d.Vec3{}) || n != (math3d.Vec3{}) {
+		t.Fatalf("empty surface EvalDeriv = (%+v, %+v, %+v, %+v), want zero", pt, su, sv, n)
+	}
+
+	// Degenerate zero-span knot vector must not produce NaN/Inf in DersBasisFuns or EvalDeriv.
+	degCurve := &NURBSCurve{
+		Degree:  2,
+		Knots:   []float64{0, 0, 0, 0, 0, 0},
+		CtrlPts: []math3d.Vec3{{X: 1, Y: 2, Z: 3}, {X: 4, Y: 5, Z: 6}, {X: 7, Y: 8, Z: 9}},
+	}
+	pt, d1 := degCurve.EvalDeriv(0.0)
+	if !pt.IsFinite() || !d1.IsFinite() {
+		t.Fatalf("degenerate knot EvalDeriv returned non-finite (%+v, %+v)", pt, d1)
+	}
+	ders := DersBasisFuns(2, 0.0, 2, 2, degCurve.Knots)
+	for k := range ders {
+		for j, v := range ders[k] {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				t.Fatalf("DersBasisFuns[%d][%d] = %v, want finite", k, j, v)
+			}
+		}
+	}
+}

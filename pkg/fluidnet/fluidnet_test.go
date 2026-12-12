@@ -386,3 +386,64 @@ func TestValidationRejectsNonFiniteInputs(t *testing.T) {
 		t.Errorf("NaN tank level err = %v, want ErrInvalidParam", err)
 	}
 }
+
+func TestRupturedTankPipeDrainsTankAndSharedManifoldTanksConserveFlow(t *testing.T) {
+	t.Parallel()
+
+	// 1. Rupturing a pipe directly attached to a pressurized tank node must drain the tank.
+	net := fluidnet.NewFluidNetwork(fluidnet.JetA1)
+	if err := net.AddTank(&fluidnet.Tank{
+		ID:             "PRESS_TANK",
+		Fluid:          fluidnet.JetA1,
+		CapacityLiters: 200.0,
+		LevelLiters:    120.0,
+		PressurizedBar: 1.5,
+		Vented:         false,
+	}); err != nil {
+		t.Fatalf("add tank: %v", err)
+	}
+	if err := net.AddPipe(&fluidnet.Pipe{
+		ID:          "DIRECT_LINE",
+		FromNode:    "PRESS_TANK",
+		ToNode:      "N_OUT",
+		InnerDiamMM: 16.0,
+		LengthM:     2.0,
+		Ruptured:    true,
+	}); err != nil {
+		t.Fatalf("add pipe: %v", err)
+	}
+	snap, err := net.Step(1.0)
+	if err != nil {
+		t.Fatalf("step ruptured tank pipe: %v", err)
+	}
+	if snap.Tanks["PRESS_TANK"].LevelLiters >= 120.0 || snap.Tanks["PRESS_TANK"].NetFlowLPM >= 0 {
+		t.Fatalf("expected ruptured direct tank pipe to drain PRESS_TANK, got level=%.2f netFlow=%.2f",
+			snap.Tanks["PRESS_TANK"].LevelLiters, snap.Tanks["PRESS_TANK"].NetFlowLPM)
+	}
+
+	// 2. Two parallel header tanks sharing the same NodeID must both drain instead of overwriting one tank.
+	net2 := fluidnet.NewFluidNetwork(fluidnet.JetA1)
+	_ = net2.AddTank(&fluidnet.Tank{
+		ID: "HDR_A", NodeID: "N_HDR", Fluid: fluidnet.JetA1,
+		CapacityLiters: 100.0, LevelLiters: 50.0, PressurizedBar: 2.0,
+	})
+	_ = net2.AddTank(&fluidnet.Tank{
+		ID: "HDR_B", NodeID: "N_HDR", Fluid: fluidnet.JetA1,
+		CapacityLiters: 100.0, LevelLiters: 50.0, PressurizedBar: 2.0,
+	})
+	_ = net2.AddPipe(&fluidnet.Pipe{
+		ID: "HDR_FEED", FromNode: "N_HDR", ToNode: "N_CONS", InnerDiamMM: 20.0, LengthM: 2.0,
+	})
+	_ = net2.AddConsumer(&fluidnet.Consumer{
+		ID: "ENG", InletNode: "N_CONS", DemandFlowLPM: 24.0, MinPressureBar: 1.0,
+	})
+	snap2, err := net2.Step(60.0) // 60 s at 24 LPM = 24 L total (12 L from each parallel tank)
+	if err != nil {
+		t.Fatalf("step shared-node tanks: %v", err)
+	}
+	levA := snap2.Tanks["HDR_A"].LevelLiters
+	levB := snap2.Tanks["HDR_B"].LevelLiters
+	if math.Abs(levA-38.0) > 1.0 || math.Abs(levB-38.0) > 1.0 {
+		t.Fatalf("expected equal drainage across shared-node tanks (~38L each), got A=%.2f B=%.2f", levA, levB)
+	}
+}

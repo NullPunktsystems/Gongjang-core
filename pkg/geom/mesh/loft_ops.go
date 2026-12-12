@@ -1,8 +1,8 @@
 package mesh
 
 import (
-	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -178,13 +178,17 @@ func ExportPanelMeshOBJ(mesh *PanelMesh) string {
 
 	var b strings.Builder
 	b.Grow(len(mesh.Vertices)*32 + len(mesh.Faces)*24)
+	var buf [96]byte
 
 	for _, v := range mesh.Vertices {
-		fmt.Fprintf(&b, "v %.6f %.6f %.6f\n",
-			sanitizeOBJFloat(v.X),
-			sanitizeOBJFloat(v.Y),
-			sanitizeOBJFloat(v.Z),
-		)
+		line := append(buf[:0], 'v', ' ')
+		line = strconv.AppendFloat(line, sanitizeOBJFloat(v.X), 'f', 6, 64)
+		line = append(line, ' ')
+		line = strconv.AppendFloat(line, sanitizeOBJFloat(v.Y), 'f', 6, 64)
+		line = append(line, ' ')
+		line = strconv.AppendFloat(line, sanitizeOBJFloat(v.Z), 'f', 6, 64)
+		line = append(line, '\n')
+		b.Write(line)
 	}
 
 	nv := uint32(len(mesh.Vertices))
@@ -193,12 +197,28 @@ func ExportPanelMeshOBJ(mesh *PanelMesh) string {
 			if f[0] >= nv || f[1] >= nv || f[2] >= nv {
 				continue
 			}
-			fmt.Fprintf(&b, "f %d %d %d\n", f[0]+1, f[1]+1, f[2]+1)
+			line := append(buf[:0], 'f', ' ')
+			line = strconv.AppendUint(line, uint64(f[0])+1, 10)
+			line = append(line, ' ')
+			line = strconv.AppendUint(line, uint64(f[1])+1, 10)
+			line = append(line, ' ')
+			line = strconv.AppendUint(line, uint64(f[2])+1, 10)
+			line = append(line, '\n')
+			b.Write(line)
 		} else {
 			if f[0] >= nv || f[1] >= nv || f[2] >= nv || f[3] >= nv {
 				continue
 			}
-			fmt.Fprintf(&b, "f %d %d %d %d\n", f[0]+1, f[1]+1, f[2]+1, f[3]+1)
+			line := append(buf[:0], 'f', ' ')
+			line = strconv.AppendUint(line, uint64(f[0])+1, 10)
+			line = append(line, ' ')
+			line = strconv.AppendUint(line, uint64(f[1])+1, 10)
+			line = append(line, ' ')
+			line = strconv.AppendUint(line, uint64(f[2])+1, 10)
+			line = append(line, ' ')
+			line = strconv.AppendUint(line, uint64(f[3])+1, 10)
+			line = append(line, '\n')
+			b.Write(line)
 		}
 	}
 

@@ -28,19 +28,25 @@ type SurfaceMesh struct {
 
 // FromTriangles constructs a SurfaceMesh from raw vertices and triangle index triples.
 func FromTriangles(vertices []math3d.Vec3, tris [][3]uint32) *SurfaceMesh {
+	nv := uint32(len(vertices))
 	pm := &SurfaceMesh{
 		Vertices:    vertices,
-		Faces:       make([][4]uint32, len(tris)),
-		FaceIsTri:   make([]bool, len(tris)),
-		Normals:     make([]math3d.Vec3, len(tris)),
-		ComponentID: make([]uint32, len(tris)),
-		SurfaceID:   make([]uint32, len(tris)),
+		Faces:       make([][4]uint32, 0, len(tris)),
+		FaceIsTri:   make([]bool, 0, len(tris)),
+		Normals:     make([]math3d.Vec3, 0, len(tris)),
+		ComponentID: make([]uint32, 0, len(tris)),
+		SurfaceID:   make([]uint32, 0, len(tris)),
 	}
-	for i, t := range tris {
-		pm.Faces[i] = [4]uint32{t[0], t[1], t[2], 0}
-		pm.FaceIsTri[i] = true
+	for _, t := range tris {
+		if t[0] >= nv || t[1] >= nv || t[2] >= nv {
+			continue
+		}
 		v0, v1, v2 := vertices[t[0]], vertices[t[1]], vertices[t[2]]
-		pm.Normals[i] = v1.Sub(v0).Cross(v2.Sub(v0)).Normalized()
+		pm.Faces = append(pm.Faces, [4]uint32{t[0], t[1], t[2], 0})
+		pm.FaceIsTri = append(pm.FaceIsTri, true)
+		pm.Normals = append(pm.Normals, v1.Sub(v0).Cross(v2.Sub(v0)).Normalized())
+		pm.ComponentID = append(pm.ComponentID, 0)
+		pm.SurfaceID = append(pm.SurfaceID, 0)
 	}
 	return pm
 }
@@ -98,14 +104,28 @@ func BuildSphereMesh(r float64, nLat, nLon int) *SurfaceMesh {
 	return pm
 }
 
+func surfaceFaceIsTri(pm *SurfaceMesh, i int) bool {
+	if i < len(pm.FaceIsTri) {
+		return pm.FaceIsTri[i]
+	}
+	return pm.Faces[i][2] == pm.Faces[i][3]
+}
+
 func faceNormal(pm *SurfaceMesh, i int) math3d.Vec3 {
 	if i < len(pm.Normals) && pm.Normals[i].NormSq() > 1e-12 {
 		return pm.Normals[i]
 	}
 	f := pm.Faces[i]
-	isTri := i < len(pm.FaceIsTri) && pm.FaceIsTri[i]
+	nv := uint32(len(pm.Vertices))
+	if f[0] >= nv || f[1] >= nv || f[2] >= nv {
+		return math3d.Vec3{}
+	}
+	isTri := surfaceFaceIsTri(pm, i)
 	v0, v1, v2 := pm.Vertices[f[0]], pm.Vertices[f[1]], pm.Vertices[f[2]]
 	if isTri {
+		return v1.Sub(v0).Cross(v2.Sub(v0)).Normalized()
+	}
+	if f[3] >= nv {
 		return v1.Sub(v0).Cross(v2.Sub(v0)).Normalized()
 	}
 	v3 := pm.Vertices[f[3]]
@@ -201,7 +221,11 @@ func BuildBVH(pm *SurfaceMesh) *BVH {
 		})
 	}
 
+	nv := uint32(len(pm.Vertices))
 	for i, f := range pm.Faces {
+		if f[0] >= nv || f[1] >= nv || f[2] >= nv {
+			continue
+		}
 		var compID, surfID uint32
 		if i < len(pm.ComponentID) {
 			compID = pm.ComponentID[i]
@@ -209,11 +233,14 @@ func BuildBVH(pm *SurfaceMesh) *BVH {
 		if i < len(pm.SurfaceID) {
 			surfID = pm.SurfaceID[i]
 		}
-		isTri := i < len(pm.FaceIsTri) && pm.FaceIsTri[i]
+		isTri := surfaceFaceIsTri(pm, i)
 		v0, v1, v2 := pm.Vertices[f[0]], pm.Vertices[f[1]], pm.Vertices[f[2]]
 		if isTri {
 			addTri(v0, v1, v2, uint32(i), compID, surfID)
 		} else {
+			if f[3] >= nv {
+				continue
+			}
 			v3 := pm.Vertices[f[3]]
 			c := v0.Add(v1).Add(v2).Add(v3).Scale(0.25)
 			addTri(v0, v1, c, uint32(i), compID, surfID)
@@ -479,13 +506,20 @@ func extractSharpEdges(pm *SurfaceMesh, minCreaseRad float64) []SharpEdge {
 		edgeFaces[k] = append(edgeFaces[k], adjFace{faceIdx: fIdx})
 	}
 
+	nv := uint32(len(pm.Vertices))
 	for i, f := range pm.Faces {
-		isTri := i < len(pm.FaceIsTri) && pm.FaceIsTri[i]
+		if f[0] >= nv || f[1] >= nv || f[2] >= nv {
+			continue
+		}
+		isTri := surfaceFaceIsTri(pm, i)
 		if isTri {
 			addE(f[0], f[1], i)
 			addE(f[1], f[2], i)
 			addE(f[2], f[0], i)
 		} else {
+			if f[3] >= nv {
+				continue
+			}
 			addE(f[0], f[1], i)
 			addE(f[1], f[2], i)
 			addE(f[2], f[3], i)

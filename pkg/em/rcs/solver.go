@@ -152,8 +152,8 @@ func DBSMToM2(dbsm float64) float64 {
 //	az=180, el=0 => (+1, 0, 0) (stern/tail-on)
 //	el=+90 => (0, 0, +1) (directly above)
 func LookDirCAD(azRad, elRad float64) math3d.Vec3 {
-	ce, se := math.Cos(elRad), math.Sin(elRad)
-	ca, sa := math.Cos(azRad), math.Sin(azRad)
+	se, ce := math.Sincos(elRad)
+	sa, ca := math.Sincos(azRad)
 	return math3d.Vec3{
 		X: -ce * ca,
 		Y: ce * sa,
@@ -479,6 +479,8 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 
 	const epsRay = 1e-4
 	invSqrtPi := 1.0 / math.Sqrt(math.Pi)
+	tubeSize := math.Sqrt(dArea)
+	halfK0Tube := 0.5 * k0 * tubeSize
 	invD0 := precomputeInvDir(d0)
 	invKScat := precomputeInvDir(kScat)
 
@@ -526,13 +528,6 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 				dir = dNext
 				orig = hit.Point.Add(n.Scale(epsRay))
 				bounces++
-
-				if b == s.Cfg.SBRMaxBounces-1 {
-					break
-				}
-				if _, nextOK := s.BVH.Intersect(orig, dir, epsRay, 1e9); !nextOK {
-					break
-				}
 			}
 
 			if bounces >= 2 {
@@ -550,8 +545,7 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 					continue
 				}
 				sinAng := math.Sqrt(math.Max(0, 1.0-align*align))
-				tubeSize := math.Sqrt(dArea)
-				arg := 0.5 * k0 * tubeSize * sinAng
+				arg := halfK0Tube * sinAng
 				beamWeight := 1.0
 				if arg > 1e-6 {
 					beamWeight = math.Sin(arg) / arg
@@ -583,6 +577,24 @@ func (s *Solver) solvePTD(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64) compl
 	const epsShadow = 1e-3
 	invSqrtPi := 1.0 / math.Sqrt(math.Pi)
 	invKInc := precomputeInvDir(kInc)
+
+	defaultRAMScale := s.Cfg.EdgeRAMFactor
+	if s.Cfg.DefaultRAM != nil {
+		resp := s.Cfg.DefaultRAM.Evaluate(s.Cfg.FreqHz, 0.25)
+		defaultRAMScale *= 0.5 * (cmplx.Abs(resp.RTE) + cmplx.Abs(resp.RTM))
+	}
+	var compRAMScale map[uint32]float64
+	if len(s.Cfg.ComponentRAM) > 0 {
+		compRAMScale = make(map[uint32]float64, len(s.Cfg.ComponentRAM))
+		for cid, st := range s.Cfg.ComponentRAM {
+			sc := s.Cfg.EdgeRAMFactor
+			if st != nil {
+				resp := st.Evaluate(s.Cfg.FreqHz, 0.25)
+				sc *= 0.5 * (cmplx.Abs(resp.RTE) + cmplx.Abs(resp.RTM))
+			}
+			compRAMScale[cid] = sc
+		}
+	}
 
 	for i := range s.BVH.SharpEdges {
 		e := &s.BVH.SharpEdges[i]
@@ -619,11 +631,11 @@ func (s *Solver) solvePTD(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64) compl
 		wedgeGain := math.Sin(math.Pi/nWedge) / nWedge
 		polWeight := (ePar - 0.5*ePerp) * wedgeGain
 
-		stack := s.stackForComp(e.CompID)
-		ramScale := s.Cfg.EdgeRAMFactor
-		if stack != nil {
-			resp := stack.Evaluate(s.Cfg.FreqHz, 0.25)
-			ramScale *= 0.5 * (cmplx.Abs(resp.RTE) + cmplx.Abs(resp.RTM))
+		ramScale := defaultRAMScale
+		if compRAMScale != nil {
+			if sc, ok := compRAMScale[e.CompID]; ok {
+				ramScale = sc
+			}
 		}
 
 		amp := (0.5 * invSqrtPi / math.Sqrt(sin2Beta)) * e.Len * polWeight * ramScale * sinc
@@ -691,9 +703,11 @@ func (s *Solver) Sweep360(ctx context.Context, elDeg, stepDeg float64) (*SweepRe
 		go func(wid int) {
 			defer wg.Done()
 			for idx := range jobs {
-				if err := ctx.Err(); err != nil {
-					errOnce.Do(func() { firstErr = err })
-					return
+				if ctx != nil {
+					if err := ctx.Err(); err != nil {
+						errOnce.Do(func() { firstErr = err })
+						return
+					}
 				}
 				azDeg := float64(idx) * actualStep
 				azRad := azDeg * math.Pi / 180.0

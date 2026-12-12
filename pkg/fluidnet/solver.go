@@ -185,12 +185,12 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 
 	// Collect all unique nodes in deterministic sorted order.
 	nodeSet := map[string]struct{}{}
-	tankAtNode := map[string]*Tank{}
+	tanksAtNode := map[string][]*Tank{}
 	for _, id := range tankIDs {
 		t := n.Tanks[id]
 		nid := t.EffectiveNodeID()
 		nodeSet[nid] = struct{}{}
-		tankAtNode[nid] = t
+		tanksAtNode[nid] = append(tanksAtNode[nid], t)
 	}
 	for _, id := range pumpIDs {
 		p := n.Pumps[id]
@@ -240,20 +240,27 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 
 	// Initialize tank node pressures.
 	for i, nid := range nodeIDs {
-		if t, ok := tankAtNode[nid]; ok {
-			pNode[i] = tankBoundaryPressure(t)
+		if ts := tanksAtNode[nid]; len(ts) > 0 {
+			var sumP float64
+			for _, t := range ts {
+				sumP += tankBoundaryPressure(t)
+			}
+			pNode[i] = sumP / float64(len(ts))
 		}
 	}
 
 	const maxIter = 48
 	const relax = 0.55
 
+	mat := make([]float64, m*m)
+	rhs := make([]float64, m)
+	pSolved := make([]float64, m)
+
 	for iter := 0; iter < maxIter; iter++ {
-		mat := make([][]float64, m)
-		rhs := make([]float64, m)
+		clear(mat)
+		clear(rhs)
 		for i := range m {
-			mat[i] = make([]float64, m)
-			mat[i][i] = 1e-9 // tiny ground bleed for isolated nodes
+			mat[i*m+i] = 1e-9 // tiny ground bleed for isolated nodes
 		}
 
 		// Stamp tank boundary pressures via stiff conductance so tanks act as
@@ -263,7 +270,7 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 			t := n.Tanks[id]
 			idx := nodeIndex[t.EffectiveNodeID()]
 			pTank := tankBoundaryPressure(t)
-			mat[idx][idx] += gTank
+			mat[idx*m+idx] += gTank
 			rhs[idx] += gTank * pTank
 		}
 
@@ -274,28 +281,25 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 			iTo := nodeIndex[p.ToNode]
 			if p.Ruptured {
 				// Ruptured pipe vents both ends directly to ambient 0 bar.
-				dM := p.InnerDiamMM * 1e-3
-				area := 0.25 * math.Pi * dM * dM
-				// High orifice discharge conductance to 0 bar gauge.
-				gRupture := math.Max(500.0, 4.0e6*area)
-				mat[iFrom][iFrom] += gRupture
-				mat[iTo][iTo] += gRupture
+				gRupture := rupturedPipeConductance(p)
+				mat[iFrom*m+iFrom] += gRupture
+				mat[iTo*m+iTo] += gRupture
 				continue
 			}
 
-			// Block outflow from an empty tank.
-			if isEmptyTank(tankAtNode[p.FromNode]) && pNode[iFrom] >= pNode[iTo] {
+			// Block outflow from an empty tank node.
+			if allTanksEmpty(tanksAtNode[p.FromNode]) && pNode[iFrom] >= pNode[iTo] {
 				continue
 			}
-			if isEmptyTank(tankAtNode[p.ToNode]) && pNode[iTo] >= pNode[iFrom] {
+			if allTanksEmpty(tanksAtNode[p.ToNode]) && pNode[iTo] >= pNode[iFrom] {
 				continue
 			}
 
 			gPipe := pipeConductance(props, p, pipeFlow[i])
-			mat[iFrom][iFrom] += gPipe
-			mat[iTo][iTo] += gPipe
-			mat[iFrom][iTo] -= gPipe
-			mat[iTo][iFrom] -= gPipe
+			mat[iFrom*m+iFrom] += gPipe
+			mat[iTo*m+iTo] += gPipe
+			mat[iFrom*m+iTo] -= gPipe
+			mat[iTo*m+iFrom] -= gPipe
 		}
 
 		// Stamp valves.
@@ -305,10 +309,10 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 			iTo := nodeIndex[v.ToNode]
 			dp := pNode[iFrom] - pNode[iTo]
 
-			if isEmptyTank(tankAtNode[v.FromNode]) && dp >= 0 {
+			if allTanksEmpty(tanksAtNode[v.FromNode]) && dp >= 0 {
 				continue
 			}
-			if isEmptyTank(tankAtNode[v.ToNode]) && dp <= 0 {
+			if allTanksEmpty(tanksAtNode[v.ToNode]) && dp <= 0 {
 				continue
 			}
 
@@ -316,10 +320,10 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 			if gValve <= 0 {
 				continue
 			}
-			mat[iFrom][iFrom] += gValve
-			mat[iTo][iTo] += gValve
-			mat[iFrom][iTo] -= gValve
-			mat[iTo][iFrom] -= gValve
+			mat[iFrom*m+iFrom] += gValve
+			mat[iTo*m+iTo] += gValve
+			mat[iFrom*m+iTo] -= gValve
+			mat[iTo*m+iFrom] -= gValve
 			if dpOffset != 0 {
 				// Q = G * (P_from - P_to - dpOffset)
 				rhs[iFrom] += gValve * dpOffset
@@ -345,7 +349,7 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 					srcEmpty = true
 				}
 			}
-			if t := tankAtNode[inlet]; t != nil && t.LevelLiters <= 0 {
+			if allTanksEmpty(tanksAtNode[inlet]) {
 				srcEmpty = true
 			}
 			pInAbsPa := 1.01325e5 + pNode[iIn]*1e5
@@ -368,10 +372,10 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 			if iter > 0 && pNode[iOut] > pNode[iIn]+p.MaxHeadBar {
 				continue
 			}
-			mat[iIn][iIn] += gPump
-			mat[iOut][iOut] += gPump
-			mat[iIn][iOut] -= gPump
-			mat[iOut][iIn] -= gPump
+			mat[iIn*m+iIn] += gPump
+			mat[iOut*m+iOut] += gPump
+			mat[iIn*m+iOut] -= gPump
+			mat[iOut*m+iIn] -= gPump
 			rhs[iIn] -= gPump * hEq
 			rhs[iOut] += gPump * hEq
 		}
@@ -388,8 +392,7 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 			}
 		}
 
-		pSolved, err := solveLinearSystem(mat, rhs)
-		if err != nil {
+		if err := solveLinearSystemInPlace(m, mat, rhs, pSolved); err != nil {
 			return nil, err
 		}
 
@@ -417,8 +420,8 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 				continue
 			}
 			dp := pNode[nodeIndex[p.FromNode]] - pNode[nodeIndex[p.ToNode]]
-			if (isEmptyTank(tankAtNode[p.FromNode]) && dp >= 0) ||
-				(isEmptyTank(tankAtNode[p.ToNode]) && dp <= 0) {
+			if (allTanksEmpty(tanksAtNode[p.FromNode]) && dp >= 0) ||
+				(allTanksEmpty(tanksAtNode[p.ToNode]) && dp <= 0) {
 				pipeFlow[i] = 0
 				continue
 			}
@@ -434,8 +437,8 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 		for i, id := range valveIDs {
 			v := n.Valves[id]
 			dp := pNode[nodeIndex[v.FromNode]] - pNode[nodeIndex[v.ToNode]]
-			if (isEmptyTank(tankAtNode[v.FromNode]) && dp >= 0) ||
-				(isEmptyTank(tankAtNode[v.ToNode]) && dp <= 0) {
+			if (allTanksEmpty(tanksAtNode[v.FromNode]) && dp >= 0) ||
+				(allTanksEmpty(tanksAtNode[v.ToNode]) && dp <= 0) {
 				valveFlow[i] = 0
 				continue
 			}
@@ -502,6 +505,15 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 			p.Reynolds = 0
 			p.FrictionFactor = 0
 			p.PressureDropBar = math.Abs(pFrom - pTo)
+			gRupture := rupturedPipeConductance(p)
+			if ts := tanksAtNode[p.FromNode]; len(ts) > 0 && !allTanksEmpty(ts) && pFrom > 0 {
+				addNodeTankFlow(tankNetFlow, ts, -gRupture*pFrom)
+			}
+			if p.ToNode != p.FromNode {
+				if ts := tanksAtNode[p.ToNode]; len(ts) > 0 && !allTanksEmpty(ts) && pTo > 0 {
+					addNodeTankFlow(tankNetFlow, ts, -gRupture*pTo)
+				}
+			}
 			continue
 		}
 		q := pipeFlow[i]
@@ -521,12 +533,8 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 		p.FrictionFactor = f
 		p.PressureDropBar = dropBar
 
-		if t, ok := tankAtNode[p.FromNode]; ok {
-			tankNetFlow[t.ID] -= q
-		}
-		if t, ok := tankAtNode[p.ToNode]; ok {
-			tankNetFlow[t.ID] += q
-		}
+		addNodeTankFlow(tankNetFlow, tanksAtNode[p.FromNode], -q)
+		addNodeTankFlow(tankNetFlow, tanksAtNode[p.ToNode], q)
 	}
 
 	// Commit valve telemetry.
@@ -538,12 +546,8 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 		v.PressureDropBar = pFrom - pTo
 		v.Open = math.Abs(v.FlowLPM) > 1e-6 || (v.Kind != ValveCheck && v.Kind != ValveRelief && v.OpenFraction > 0)
 
-		if t, ok := tankAtNode[v.FromNode]; ok {
-			tankNetFlow[t.ID] -= v.FlowLPM
-		}
-		if t, ok := tankAtNode[v.ToNode]; ok {
-			tankNetFlow[t.ID] += v.FlowLPM
-		}
+		addNodeTankFlow(tankNetFlow, tanksAtNode[v.FromNode], -v.FlowLPM)
+		addNodeTankFlow(tankNetFlow, tanksAtNode[v.ToNode], v.FlowLPM)
 	}
 
 	// Commit pump telemetry and electrical power demand.
@@ -569,12 +573,8 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 		p.PowerW = p.NominalPowerW * loadFrac
 		p.DrawAmps = p.PowerW / p.NominalVoltageV
 
-		if t, ok := tankAtNode[inlet]; ok {
-			tankNetFlow[t.ID] -= p.CurrentFlowLPM
-		}
-		if t, ok := tankAtNode[p.OutletNode]; ok {
-			tankNetFlow[t.ID] += p.CurrentFlowLPM
-		}
+		addNodeTankFlow(tankNetFlow, tanksAtNode[inlet], -p.CurrentFlowLPM)
+		addNodeTankFlow(tankNetFlow, tanksAtNode[p.OutletNode], p.CurrentFlowLPM)
 	}
 
 	// Commit consumer telemetry and starvation status.
@@ -585,9 +585,7 @@ func (n *FluidNetwork) Step(dtSec float64) (*FluidSnapshot, error) {
 		c.ActualFlowLPM = consFlow[i]
 		c.Starved = c.DemandFlowLPM > 0 && (pn < c.MinPressureBar || c.ActualFlowLPM < 0.95*c.DemandFlowLPM)
 
-		if t, ok := tankAtNode[c.InletNode]; ok {
-			tankNetFlow[t.ID] -= c.ActualFlowLPM
-		}
+		addNodeTankFlow(tankNetFlow, tanksAtNode[c.InletNode], -c.ActualFlowLPM)
 	}
 
 	// Integrate tank volumes and compute total mass & 3D fluid CG.
@@ -625,8 +623,51 @@ func tankBoundaryPressure(t *Tank) float64 {
 	return base
 }
 
-func isEmptyTank(t *Tank) bool {
-	return t != nil && t.LevelLiters <= 0
+func rupturedPipeConductance(p *Pipe) float64 {
+	dM := p.InnerDiamMM * 1e-3
+	area := 0.25 * math.Pi * dM * dM
+	return math.Max(500.0, 4.0e6*area)
+}
+
+func allTanksEmpty(ts []*Tank) bool {
+	if len(ts) == 0 {
+		return false
+	}
+	for _, t := range ts {
+		if t != nil && t.LevelLiters > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func addNodeTankFlow(tankNetFlow map[string]float64, ts []*Tank, deltaLPM float64) {
+	if len(ts) == 0 || deltaLPM == 0 {
+		return
+	}
+	if len(ts) == 1 {
+		tankNetFlow[ts[0].ID] += deltaLPM
+		return
+	}
+	active := 0
+	for _, t := range ts {
+		if (deltaLPM < 0 && t.LevelLiters > 0) || (deltaLPM > 0 && t.LevelLiters < t.CapacityLiters) {
+			active++
+		}
+	}
+	if active == 0 {
+		share := deltaLPM / float64(len(ts))
+		for _, t := range ts {
+			tankNetFlow[t.ID] += share
+		}
+		return
+	}
+	share := deltaLPM / float64(active)
+	for _, t := range ts {
+		if (deltaLPM < 0 && t.LevelLiters > 0) || (deltaLPM > 0 && t.LevelLiters < t.CapacityLiters) {
+			tankNetFlow[t.ID] += share
+		}
+	}
 }
 
 func pipeConductance(props FluidProperties, p *Pipe, qEstLPM float64) float64 {
@@ -787,58 +828,56 @@ func (n *FluidNetwork) buildSnapshot(
 	return snap
 }
 
-// solveLinearSystem solves A*x = b via Gaussian elimination with partial pivoting.
-func solveLinearSystem(a [][]float64, b []float64) ([]float64, error) {
-	n := len(b)
+// solveLinearSystemInPlace solves the row-major n x n system mat * x = rhs in place
+// via Gaussian elimination with partial pivoting.
+func solveLinearSystemInPlace(n int, mat, rhs, x []float64) error {
 	if n == 0 {
-		return []float64{}, nil
-	}
-	m := make([][]float64, n)
-	rhs := make([]float64, n)
-	for i := range n {
-		m[i] = make([]float64, n)
-		copy(m[i], a[i])
-		rhs[i] = b[i]
+		return nil
 	}
 
 	for col := range n {
 		pivot := col
-		maxVal := math.Abs(m[col][col])
+		maxVal := math.Abs(mat[col*n+col])
 		for row := col + 1; row < n; row++ {
-			if v := math.Abs(m[row][col]); v > maxVal {
+			if v := math.Abs(mat[row*n+col]); v > maxVal {
 				maxVal = v
 				pivot = row
 			}
 		}
 		if maxVal < 1e-18 {
-			return nil, fmt.Errorf("%w: singular fluid nodal matrix", ErrInvalidParam)
+			return fmt.Errorf("%w: singular fluid nodal matrix", ErrInvalidParam)
 		}
 		if pivot != col {
-			m[col], m[pivot] = m[pivot], m[col]
+			colOff, pivOff := col*n, pivot*n
+			for k := col; k < n; k++ {
+				mat[colOff+k], mat[pivOff+k] = mat[pivOff+k], mat[colOff+k]
+			}
 			rhs[col], rhs[pivot] = rhs[pivot], rhs[col]
 		}
-		diag := m[col][col]
+		colOff := col * n
+		diag := mat[colOff+col]
 		for row := col + 1; row < n; row++ {
-			factor := m[row][col] / diag
+			rowOff := row * n
+			factor := mat[rowOff+col] / diag
 			if factor == 0 {
 				continue
 			}
 			for k := col + 1; k < n; k++ {
-				m[row][k] -= factor * m[col][k]
+				mat[rowOff+k] -= factor * mat[colOff+k]
 			}
 			rhs[row] -= factor * rhs[col]
 		}
 	}
 
-	x := make([]float64, n)
 	for row := n - 1; row >= 0; row-- {
+		rowOff := row * n
 		sum := rhs[row]
 		for k := row + 1; k < n; k++ {
-			sum -= m[row][k] * x[k]
+			sum -= mat[rowOff+k] * x[k]
 		}
-		x[row] = sum / m[row][row]
+		x[row] = sum / mat[rowOff+row]
 	}
-	return x, nil
+	return nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -117,7 +117,7 @@ func ParseSTEP(data []byte) (*ImportedModel, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Contains(bytes.ToUpper(cleaned), []byte("ISO-10303-21")) {
+	if indexTokenFoldOutsideQuotes(cleaned, "ISO-10303-21") < 0 {
 		return nil, errors.New("stepimport: missing ISO-10303-21 header marker")
 	}
 
@@ -542,18 +542,65 @@ func stripSTEPComments(data []byte) ([]byte, error) {
 		}
 		out = append(out, b)
 	}
+	if inQuote {
+		return nil, errors.New("stepimport: unterminated string literal")
+	}
 	return out, nil
 }
 
+func isSTEPIdentChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func asciiEqualFoldBytes(a []byte, upper string) bool {
+	if len(a) != len(upper) {
+		return false
+	}
+	for i := 0; i < len(upper); i++ {
+		c := a[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c != upper[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func indexTokenFoldOutsideQuotes(data []byte, upperToken string) int {
+	n := len(upperToken)
+	inQuote := false
+	for i := 0; i < len(data); i++ {
+		b := data[i]
+		if inQuote {
+			if b == '\'' {
+				if i+1 < len(data) && data[i+1] == '\'' {
+					i++
+				} else {
+					inQuote = false
+				}
+			}
+			continue
+		}
+		if b == '\'' {
+			inQuote = true
+			continue
+		}
+		if i+n <= len(data) && (i == 0 || !isSTEPIdentChar(data[i-1])) && asciiEqualFoldBytes(data[i:i+n], upperToken) {
+			return i
+		}
+	}
+	return -1
+}
+
 func extractSection(data []byte, marker string) []byte {
-	upper := bytes.ToUpper(data)
-	idx := bytes.Index(upper, []byte(marker))
+	idx := indexTokenFoldOutsideQuotes(data, marker)
 	if idx < 0 {
 		return nil
 	}
 	rest := data[idx+len(marker):]
-	restUpper := upper[idx+len(marker):]
-	end := bytes.Index(restUpper, []byte("ENDSEC;"))
+	end := indexTokenFoldOutsideQuotes(rest, "ENDSEC;")
 	if end < 0 {
 		return rest
 	}
@@ -694,12 +741,21 @@ func checkParenDepth(s string) error {
 			}
 		}
 	}
+	if inQuote {
+		return errors.New("stepimport: unterminated string literal in STEP entity")
+	}
+	if depth != 0 {
+		return errors.New("stepimport: unmatched '(' in STEP entity")
+	}
 	return nil
 }
 
 func detectUnits(entities map[int]rawEntity, ordered []int, model *ImportedModel) {
 	for _, id := range ordered {
 		ent := entities[id]
+		if ent.kind != "SI_UNIT" && ent.kind != "COMPLEX" {
+			continue
+		}
 		up := strings.ToUpper(ent.args)
 		if !strings.Contains(up, "SI_UNIT") && ent.kind != "SI_UNIT" {
 			continue

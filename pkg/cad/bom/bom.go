@@ -346,6 +346,9 @@ func sanitizeCSVCell(s string) string {
 }
 
 func escapeMD(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
 	return strings.ReplaceAll(s, "|", "\\|")
 }
 
