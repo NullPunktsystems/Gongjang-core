@@ -91,3 +91,75 @@ func TestBottomDrawerHeadlessLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestBottomDrawerWideAndNarrowResponsiveHeader(t *testing.T) {
+	t.Parallel()
+
+	data := DrawerData{
+		Problems: []ProblemItem{
+			{ID: "p1", Source: "DRC", Severity: "ERROR", Target: "U1", Message: "Clearance"},
+		},
+		Telemetry: []TelemetryItem{
+			{Category: "PWR", Label: "Rail 3V3", Value: "3.30 V"},
+		},
+		Logs: []LogEntry{
+			{Timestamp: "12:00:00", Source: "DRC", Level: "INFO", Message: "Scan complete"},
+		},
+		ExtraTabs: []DrawerCustomTab{
+			{
+				Title:        "Copilot (74)",
+				CompactTitle: "Copilot",
+				Layout: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				},
+			},
+			{
+				Title:        "Git [main]",
+				CompactTitle: "Git",
+				Layout: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				},
+			},
+		},
+	}
+
+	fullTabs := drawerTabLabels(data, false)
+	if len(fullTabs) != 5 || fullTabs[0] != "Problems (1)" || fullTabs[3] != "Copilot (74)" || fullTabs[4] != "Git [main]" {
+		t.Fatalf("unexpected full tab labels: %v", fullTabs)
+	}
+	compactTabs := drawerTabLabels(data, true)
+	if len(compactTabs) != 5 || compactTabs[0] != "Prob (1)" || compactTabs[1] != "Telem (1)" || compactTabs[2] != "Logs (1)" || compactTabs[3] != "Copilot" || compactTabs[4] != "Git" {
+		t.Fatalf("unexpected compact tab labels: %v", compactTabs)
+	}
+
+	widths := []int{1440, 460}
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.Dark = false
+			th.Pal = theme.TechnicalDaylight()
+		}
+		for _, w := range widths {
+			d := NewBottomDrawer()
+			var ops op.Ops
+			gtx := layout.Context{
+				Ops:         &ops,
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Constraints{Max: image.Pt(w, 400)},
+			}
+			// Collapsed
+			dims := d.Layout(gtx, th, data)
+			if dims.Size.X != w || dims.Size.Y != drawerCollapsedDp {
+				t.Fatalf("dark=%v width=%d collapsed: got %+v, want (%d, %d)", dark, w, dims.Size, w, drawerCollapsedDp)
+			}
+			// Expanded
+			d.Open = true
+			d.ActiveTab = 3
+			ops.Reset()
+			dims = d.Layout(gtx, th, data)
+			if dims.Size.X != w || dims.Size.Y <= drawerCollapsedDp {
+				t.Fatalf("dark=%v width=%d expanded: got %+v", dark, w, dims.Size)
+			}
+		}
+	}
+}
