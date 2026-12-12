@@ -1,0 +1,553 @@
+package components
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/icons"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+)
+
+// ExportFormatBar renders ONE crisp segmented format selector and ONE primary
+// Signal Orange Export CTA directly from exports.json (Nullpunkt Law 1 & Law 10).
+func ExportFormatBar(
+	gtx layout.Context,
+	th *theme.Theme,
+	formats []schema.ExportFormatDef,
+	selectedID string,
+	clicks []widget.Clickable,
+	primaryClk *widget.Clickable,
+	onSelect func(string),
+	onExport func(schema.ExportFormatDef),
+) layout.Dimensions {
+	if len(formats) == 0 {
+		return layout.Dimensions{}
+	}
+
+	activeIdx := -1
+	primaryIdx := -1
+	labels := make([]string, len(formats))
+	for i, f := range formats {
+		labels[i] = f.Label
+		if f.ID == selectedID {
+			activeIdx = i
+		}
+		if f.Primary && primaryIdx < 0 {
+			primaryIdx = i
+		}
+	}
+	if activeIdx < 0 {
+		if primaryIdx >= 0 {
+			activeIdx = primaryIdx
+		} else {
+			activeIdx = 0
+		}
+	}
+
+	selected := formats[activeIdx]
+	ctaLabel := "Export " + selected.Label
+	if selected.Extension != "" {
+		ctaLabel = fmt.Sprintf("Export %s (%s)", selected.Label, selected.Extension)
+	}
+
+	barH := gtx.Dp(unit.Dp(32))
+	return HRow(gtx, barH, unit.Dp(0),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return SegmentedControl(gtx, th, labels, activeIdx, clicks, func(idx int) {
+				if idx >= 0 && idx < len(formats) && onSelect != nil {
+					onSelect(formats[idx].ID)
+				}
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if primaryClk == nil {
+				lbl := material.Body2(th.Mat, ctaLabel)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.TextPrimary
+				return CenteredLabel(gtx, barH, layout.Center, lbl)
+			}
+			return ActionButton(gtx, th, primaryClk, ctaLabel, true, color.NRGBA{}, func() {
+				if onExport != nil {
+					onExport(selected)
+				}
+			})
+		}),
+	)
+}
+
+// SchemaToolRailState holds persistent Gio interaction state for SchemaToolRail.
+// Store it on the owning view struct so clicks persist across frames.
+type SchemaToolRailState struct {
+	clicks []widget.Clickable
+}
+
+func (s *SchemaToolRailState) ensureClicks(n int) {
+	if len(s.clicks) < n {
+		grown := make([]widget.Clickable, n)
+		copy(grown, s.clicks)
+		s.clicks = grown
+	}
+}
+
+// SchemaToolRail renders a 36dp vertical Left Tool Rail directly from
+// tool_rail.json using pkg/ui/icons.Draw and floating plain-English hover
+// tooltips (Nullpunkt Law 1 & Law 10).
+func SchemaToolRail(
+	gtx layout.Context,
+	th *theme.Theme,
+	rail *SchemaToolRailState,
+	defs []schema.ToolRailItemDef,
+	activeID string,
+	onTrigger func(commandID string),
+) layout.Dimensions {
+	w := gtx.Dp(unit.Dp(36))
+	itemH := gtx.Dp(unit.Dp(32))
+	sepH := gtx.Dp(unit.Dp(7))
+	iconPx := float32(gtx.Dp(unit.Dp(18)))
+
+	if rail != nil {
+		rail.ensureClicks(len(defs))
+	}
+
+	topIndices := make([]int, 0, len(defs))
+	botIndices := make([]int, 0, len(defs))
+	for i, d := range defs {
+		if d.PinBottom {
+			botIndices = append(botIndices, i)
+		} else {
+			topIndices = append(topIndices, i)
+		}
+	}
+
+	calcGroupH := func(indices []int) int {
+		h := 0
+		for pos, idx := range indices {
+			if pos > 0 && defs[idx].SeparatorBefore {
+				h += sepH
+			}
+			h += itemH
+		}
+		return h
+	}
+
+	topH := calcGroupH(topIndices)
+	botH := calcGroupH(botIndices)
+	minNeededH := topH + botH
+	if len(topIndices) > 0 && len(botIndices) > 0 {
+		minNeededH += sepH
+	}
+
+	totalH := gtx.Constraints.Max.Y
+	if totalH <= 0 || totalH < minNeededH {
+		totalH = minNeededH
+	}
+
+	// Rail background + 1px right hairline.
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, totalH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(w-1, 0),
+		Max: image.Pt(w, totalH),
+	}.Op())
+
+	drawSeparator := func(y int) {
+		pad := gtx.Dp(unit.Dp(6))
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+			Min: image.Pt(pad, y+sepH/2),
+			Max: image.Pt(max(pad+1, w-1-pad), y+sepH/2+1),
+		}.Op())
+	}
+
+	drawButton := func(y int, idx int) {
+		def := defs[idx]
+		var clk *widget.Clickable
+		if rail != nil {
+			clk = &rail.clicks[idx]
+			for clk.Clicked(gtx) {
+				if onTrigger != nil {
+					onTrigger(def.CommandID)
+				}
+			}
+		}
+
+		isActive := def.ID == activeID || (def.CommandID != "" && def.CommandID == activeID)
+		hovered := clk != nil && clk.Hovered()
+
+		off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+		bgtx := gtx
+		bgtx.Constraints = layout.Exact(image.Pt(w-1, itemH))
+
+		drawBtn := func(gtx layout.Context) layout.Dimensions {
+			rect := image.Rect(0, 0, w-1, itemH)
+			iconCol := th.Pal.TextSecondary
+			switch {
+			case isActive:
+				paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, itemH)}.Op())
+				iconCol = th.Pal.AccentPrimary
+			case hovered:
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+				iconCol = th.Pal.TextPrimary
+			}
+
+			if icons.Has(def.Icon) {
+				ix := (w - 1 - int(iconPx)) / 2
+				iy := (itemH - int(iconPx)) / 2
+				ioff := op.Offset(image.Pt(ix, iy)).Push(gtx.Ops)
+				icons.Draw(gtx.Ops, def.Icon, iconPx, iconCol)
+				ioff.Pop()
+			} else {
+				lbl := material.Body2(th.Mat, def.Label)
+				lbl.TextSize = unit.Sp(12)
+				lbl.MaxLines = 1
+				lbl.Color = iconCol
+				if isActive {
+					lbl.Font.Weight = font.SemiBold
+				}
+				CenteredLabel(gtx, itemH, layout.Center, lbl)
+			}
+			return layout.Dimensions{Size: rect.Max}
+		}
+
+		if clk != nil {
+			clk.Layout(bgtx, drawBtn)
+		} else {
+			drawBtn(bgtx)
+		}
+
+		// Floating plain-English hover tooltip deferred above adjacent canvas.
+		if hovered {
+			tipText := strings.TrimSpace(def.Tooltip)
+			if tipText == "" {
+				tipText = def.Label
+			}
+			if tipText != "" {
+				if def.Shortcut != "" {
+					tipText = tipText + " (" + def.Shortcut + ")"
+				}
+				tipMacro := op.Record(gtx.Ops)
+				tipOff := op.Offset(image.Pt(w+gtx.Dp(unit.Dp(6)), (itemH-gtx.Dp(unit.Dp(24)))/2)).Push(gtx.Ops)
+				drawRailTooltip(gtx, th, tipText)
+				tipOff.Pop()
+				op.Defer(gtx.Ops, tipMacro.Stop())
+			}
+		}
+
+		off.Pop()
+	}
+
+	curY := 0
+	for pos, idx := range topIndices {
+		if pos > 0 && defs[idx].SeparatorBefore {
+			drawSeparator(curY)
+			curY += sepH
+		}
+		drawButton(curY, idx)
+		curY += itemH
+	}
+
+	if len(botIndices) > 0 {
+		botStartY := max(curY+sepH, totalH-botH)
+		if len(topIndices) > 0 {
+			drawSeparator(botStartY - sepH)
+		}
+		y := botStartY
+		for pos, idx := range botIndices {
+			if pos > 0 && defs[idx].SeparatorBefore {
+				drawSeparator(y)
+				y += sepH
+			}
+			drawButton(y, idx)
+			y += itemH
+		}
+	}
+
+	return layout.Dimensions{Size: image.Pt(w, totalH)}
+}
+
+func drawRailTooltip(gtx layout.Context, th *theme.Theme, text string) {
+	tipH := gtx.Dp(unit.Dp(24))
+	tgtx := gtx
+	tgtx.Constraints.Min = image.Point{}
+	tgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(260)), tipH)
+
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
+		lbl := material.Body2(th.Mat, text)
+		lbl.TextSize = unit.Sp(12)
+		lbl.MaxLines = 1
+		lbl.Color = th.Pal.TextPrimary
+		return CenteredLabel(gtx, tipH, layout.W, lbl)
+	})
+	call := macro.Stop()
+
+	rect := image.Rect(0, 0, dims.Size.X, tipH)
+	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+	paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	call.Add(gtx.Ops)
+}
+
+// PropStore abstracts domain state access for SchemaInspector so any Nullpunkt
+// app can drive its Right Precision Property Inspector purely from inspector.json.
+type PropStore interface {
+	GetFloat(key string) float64
+	SetFloat(key string, val float64)
+	GetBool(key string) bool
+	SetBool(key string, val bool)
+	GetText(key string) string
+	Action(key string)
+}
+
+// SchemaInspectorState holds persistent Gio scroll, collapse, and editor state
+// for SchemaInspector. Store it on the owning view struct across frames.
+type SchemaInspectorState struct {
+	List     widget.List
+	Expanded map[string]bool
+
+	catClicks    map[string]*widget.Clickable
+	minusClicks  map[string]*widget.Clickable
+	plusClicks   map[string]*widget.Clickable
+	toggleClicks map[string]*widget.Clickable
+	actionClicks map[string]*widget.Clickable
+	sliders      map[string]*widget.Float
+}
+
+func (s *SchemaInspectorState) initMaps() {
+	if s.Expanded == nil {
+		s.Expanded = make(map[string]bool)
+	}
+	if s.catClicks == nil {
+		s.catClicks = make(map[string]*widget.Clickable)
+	}
+	if s.minusClicks == nil {
+		s.minusClicks = make(map[string]*widget.Clickable)
+	}
+	if s.plusClicks == nil {
+		s.plusClicks = make(map[string]*widget.Clickable)
+	}
+	if s.toggleClicks == nil {
+		s.toggleClicks = make(map[string]*widget.Clickable)
+	}
+	if s.actionClicks == nil {
+		s.actionClicks = make(map[string]*widget.Clickable)
+	}
+	if s.sliders == nil {
+		s.sliders = make(map[string]*widget.Float)
+	}
+}
+
+func (s *SchemaInspectorState) isExpanded(title string, defaultExpanded bool) bool {
+	s.initMaps()
+	v, ok := s.Expanded[title]
+	if !ok {
+		s.Expanded[title] = defaultExpanded
+		return defaultExpanded
+	}
+	return v
+}
+
+func getOrNewClick(m map[string]*widget.Clickable, key string) *widget.Clickable {
+	if c, ok := m[key]; ok {
+		return c
+	}
+	c := new(widget.Clickable)
+	m[key] = c
+	return c
+}
+
+func getOrNewFloat(m map[string]*widget.Float, key string) *widget.Float {
+	if f, ok := m[key]; ok {
+		return f
+	}
+	f := new(widget.Float)
+	m[key] = f
+	return f
+}
+
+type inspectorRowItem struct {
+	isCategory bool
+	cat        schema.PropCategoryDef
+	row        schema.PropRowDef
+	even       bool
+}
+
+// SchemaInspector renders a scrollable, collapsible 2-column Precision Property
+// Inspector directly from inspector.json using PropStore.
+func SchemaInspector(
+	gtx layout.Context,
+	th *theme.Theme,
+	state *SchemaInspectorState,
+	cats []schema.PropCategoryDef,
+	store PropStore,
+) layout.Dimensions {
+	if len(cats) == 0 {
+		return layout.Dimensions{}
+	}
+	if state == nil {
+		state = &SchemaInspectorState{}
+	}
+	state.initMaps()
+	state.List.Axis = layout.Vertical
+
+	items := make([]inspectorRowItem, 0, len(cats)*4)
+	for _, cat := range cats {
+		expanded := state.isExpanded(cat.Title, cat.Expanded)
+		items = append(items, inspectorRowItem{
+			isCategory: true,
+			cat:        cat,
+		})
+		if expanded {
+			for i, r := range cat.Rows {
+				items = append(items, inspectorRowItem{
+					isCategory: false,
+					cat:        cat,
+					row:        r,
+					even:       i%2 == 1,
+				})
+			}
+		}
+	}
+
+	return state.List.Layout(gtx, len(items), func(gtx layout.Context, idx int) layout.Dimensions {
+		it := items[idx]
+		if it.isCategory {
+			title := it.cat.Title
+			expanded := state.isExpanded(title, it.cat.Expanded)
+			clk := getOrNewClick(state.catClicks, title)
+			return PropCategoryHeader(gtx, th, clk, title, expanded, func() {
+				state.Expanded[title] = !expanded
+			})
+		}
+
+		r := it.row
+		switch r.Editor {
+		case "stepper":
+			var val float64
+			if store != nil {
+				val = store.GetFloat(r.Key)
+			}
+			valText := formatPropValue(val, r.Unit, r.Step)
+			minusClk := getOrNewClick(state.minusClicks, r.Key)
+			plusClk := getOrNewClick(state.plusClicks, r.Key)
+			return PropRowStepper(gtx, th, r.Label, valText, it.even, minusClk, plusClk,
+				func() {
+					if store != nil {
+						store.SetFloat(r.Key, clampFloat(val-r.Step, r.Min, r.Max))
+					}
+				},
+				func() {
+					if store != nil {
+						store.SetFloat(r.Key, clampFloat(val+r.Step, r.Min, r.Max))
+					}
+				},
+			)
+
+		case "slider":
+			var val float64
+			if store != nil {
+				val = store.GetFloat(r.Key)
+			}
+			fl := getOrNewFloat(state.sliders, r.Key)
+			SetSliderNorm(fl, val, r.Min, r.Max)
+			valText := formatPropValue(val, r.Unit, r.Step)
+			dims, changed := PropRowSlider(gtx, th, r.Label, valText, it.even, fl)
+			if changed && store != nil {
+				next := SliderValue(fl, r.Min, r.Max)
+				if r.Step > 0 {
+					next = math.Round(next/r.Step) * r.Step
+				}
+				store.SetFloat(r.Key, clampFloat(next, r.Min, r.Max))
+			}
+			return dims
+
+		case "toggle":
+			var b bool
+			if store != nil {
+				b = store.GetBool(r.Key)
+			}
+			clk := getOrNewClick(state.toggleClicks, r.Key)
+			return PropRowToggle(gtx, th, r.Label, b, it.even, clk, func() {
+				if store != nil {
+					store.SetBool(r.Key, !b)
+				}
+			})
+
+		case "action":
+			btnText := r.Label
+			if store != nil {
+				if custom := strings.TrimSpace(store.GetText(r.Key)); custom != "" {
+					btnText = custom
+				}
+			}
+			clk := getOrNewClick(state.actionClicks, r.Key)
+			rowH := gtx.Dp(unit.Dp(28))
+			return propRowFrame(gtx, th, rowH, r.Label, it.even, func(gtx layout.Context) layout.Dimensions {
+				return HRow(gtx, rowH, unit.Dp(6),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return ActionButton(gtx, th, clk, btnText, false, color.NRGBA{}, func() {
+							if store != nil {
+								store.Action(r.Key)
+							}
+						})
+					}),
+				)
+			})
+
+		default:
+			var txt string
+			if store != nil {
+				txt = store.GetText(r.Key)
+			}
+			if txt != "" && r.Unit != "" && !strings.HasSuffix(txt, r.Unit) {
+				txt = txt + " " + r.Unit
+			}
+			return PropRowText(gtx, th, r.Label, txt, it.even)
+		}
+	})
+}
+
+func clampFloat(v, minV, maxV float64) float64 {
+	if minV <= maxV {
+		if v < minV {
+			return minV
+		}
+		if v > maxV {
+			return maxV
+		}
+	}
+	return v
+}
+
+func formatPropValue(v float64, unitStr string, step float64) string {
+	prec := 2
+	switch {
+	case step >= 1:
+		prec = 0
+	case step >= 0.1:
+		prec = 1
+	case step >= 0.01:
+		prec = 2
+	case step > 0:
+		prec = 3
+	}
+	num := fmt.Sprintf("%.*f", prec, v)
+	if unitStr == "" {
+		return num
+	}
+	return num + " " + unitStr
+}

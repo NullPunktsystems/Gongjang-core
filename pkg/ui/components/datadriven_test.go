@@ -1,0 +1,123 @@
+package components_test
+
+import (
+	"image"
+	"testing"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+)
+
+type stubPropStore struct {
+	floats  map[string]float64
+	bools   map[string]bool
+	texts   map[string]string
+	actions []string
+}
+
+func (s *stubPropStore) GetFloat(key string) float64    { return s.floats[key] }
+func (s *stubPropStore) SetFloat(key string, v float64) { s.floats[key] = v }
+func (s *stubPropStore) GetBool(key string) bool        { return s.bools[key] }
+func (s *stubPropStore) SetBool(key string, v bool)     { s.bools[key] = v }
+func (s *stubPropStore) GetText(key string) string      { return s.texts[key] }
+func (s *stubPropStore) Action(key string)              { s.actions = append(s.actions, key) }
+
+func newTestGtx(w, h int) layout.Context {
+	return layout.Context{
+		Ops: new(op.Ops),
+		Metric: unit.Metric{
+			PxPerDp: 1,
+			PxPerSp: 1,
+		},
+		Constraints: layout.Constraints{
+			Max: image.Pt(w, h),
+		},
+	}
+}
+
+func bothThemes() []*theme.Theme {
+	dark := theme.New()
+	light := theme.New()
+	light.ToggleTheme()
+	return []*theme.Theme{dark, light}
+}
+
+func TestExportFormatBarLayout(t *testing.T) {
+	formats := []schema.ExportFormatDef{
+		{ID: "gerber", Label: "Gerber", Extension: ".gbr", CommandID: "export.gerber", Primary: true},
+		{ID: "bom", Label: "BOM", Extension: ".csv", CommandID: "export.bom"},
+		{ID: "step", Label: "STEP", Extension: ".step", CommandID: "export.step"},
+	}
+
+	for _, th := range bothThemes() {
+		gtx := newTestGtx(640, 48)
+		clicks := make([]widget.Clickable, len(formats))
+		var primaryClk widget.Clickable
+		dims := components.ExportFormatBar(gtx, th, formats, "gerber", clicks, &primaryClk, nil, nil)
+		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			t.Fatalf("ExportFormatBar returned empty dimensions: %+v", dims.Size)
+		}
+	}
+}
+
+func TestSchemaToolRailLayout(t *testing.T) {
+	defs := []schema.ToolRailItemDef{
+		{ID: "select", Icon: "select", Label: "SEL", Tooltip: "Select tool", Shortcut: "Esc", CommandID: "tool.select"},
+		{ID: "route", Icon: "route", Label: "RTE", Tooltip: "Route trace", Shortcut: "X", CommandID: "tool.route", SeparatorBefore: true},
+		{ID: "custom", Icon: "unknown_icon", Label: "CST", CommandID: "tool.custom"},
+		{ID: "settings", Icon: "settings", Label: "SET", Tooltip: "Settings", CommandID: "app.settings", PinBottom: true},
+	}
+
+	var rail components.SchemaToolRailState
+	for _, th := range bothThemes() {
+		gtx := newTestGtx(400, 500)
+		dims := components.SchemaToolRail(gtx, th, &rail, defs, "select", nil)
+		if dims.Size.X != 36 || dims.Size.Y != 500 {
+			t.Fatalf("SchemaToolRail dims = %+v, want (36, 500)", dims.Size)
+		}
+	}
+}
+
+func TestSchemaInspectorLayout(t *testing.T) {
+	cats := []schema.PropCategoryDef{
+		{
+			Title:    "Geometry",
+			Expanded: true,
+			Rows: []schema.PropRowDef{
+				{Key: "wing.span", Label: "Wingspan", Unit: "m", Editor: "stepper", Min: 2, Max: 40, Step: 0.5},
+				{Key: "wing.sweep", Label: "Sweep", Unit: "deg", Editor: "slider", Min: 0, Max: 65, Step: 1},
+				{Key: "wing.mirror", Label: "Mirror", Editor: "toggle"},
+				{Key: "wing.area", Label: "Planform", Unit: "m^2", Editor: "readonly"},
+				{Key: "wing.reset", Label: "Reset Wing", Editor: "action"},
+			},
+		},
+		{
+			Title:    "Collapsed Section",
+			Expanded: false,
+			Rows: []schema.PropRowDef{
+				{Key: "hidden.row", Label: "Hidden", Editor: "readonly"},
+			},
+		},
+	}
+
+	store := &stubPropStore{
+		floats: map[string]float64{"wing.span": 12.5, "wing.sweep": 32},
+		bools:  map[string]bool{"wing.mirror": true},
+		texts:  map[string]string{"wing.area": "28.4", "wing.reset": "Reset"},
+	}
+
+	var state components.SchemaInspectorState
+	for _, th := range bothThemes() {
+		gtx := newTestGtx(304, 480)
+		dims := components.SchemaInspector(gtx, th, &state, cats, store)
+		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			t.Fatalf("SchemaInspector returned empty dimensions: %+v", dims.Size)
+		}
+	}
+}

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 )
@@ -20,12 +19,14 @@ const maxSchemaOverrideBytes = 4 << 20 // 4 MiB cap on user UI schema override f
 //go:embed defaults/*.json
 var defaultFS embed.FS
 
-// MenuItemDef describes a single command or divider inside a top-level menu.
+// MenuItemDef describes a single command, submenu, or divider inside a top-level menu.
 type MenuItemDef struct {
-	Label     string `json:"label,omitempty"`
-	Shortcut  string `json:"shortcut,omitempty"`
-	CommandID string `json:"command_id,omitempty"`
-	Divider   bool   `json:"divider,omitempty"`
+	Label     string        `json:"label,omitempty"`
+	Shortcut  string        `json:"shortcut,omitempty"`
+	CommandID string        `json:"command_id,omitempty"`
+	CheckKey  string        `json:"check_key,omitempty"`
+	Divider   bool          `json:"divider,omitempty"`
+	Submenu   []MenuItemDef `json:"submenu,omitempty"`
 }
 
 // MenuDef describes one top-level menu bar entry (File, Edit, View, ...).
@@ -53,13 +54,14 @@ type ToolbarSchema struct {
 	Groups []ToolbarGroup `json:"groups"`
 }
 
-// PrimitiveItem describes one aerospace part or mechanism in the Part Library.
+// PrimitiveItem describes one part or mechanism in the Part Library.
 type PrimitiveItem struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	CommandID string `json:"command_id"`
-	Role      string `json:"role"`
-	Meta      string `json:"meta,omitempty"`
+	ID        string   `json:"id"`
+	Label     string   `json:"label"`
+	CommandID string   `json:"command_id"`
+	Role      string   `json:"role"`
+	Meta      string   `json:"meta,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
 
 // PrimitiveCategory groups aerospace primitives under a collapsible category.
@@ -278,23 +280,8 @@ func (s *UISchema) Validate() error {
 	if len(s.Menus) == 0 {
 		return errors.New("schema: menus must not be empty")
 	}
-	menuCmds := make(map[string]string)
-	for _, m := range s.Menus {
-		if m.Label == "" {
-			return errors.New("schema: menu with empty label")
-		}
-		for _, it := range m.Items {
-			if it.Divider {
-				continue
-			}
-			if it.Label == "" || it.CommandID == "" {
-				return fmt.Errorf("schema: menu %q has item missing label or command_id", m.Label)
-			}
-			if prev, dup := menuCmds[it.CommandID]; dup {
-				return fmt.Errorf("schema: duplicate menu command_id %q (in %q and %q)", it.CommandID, prev, m.Label)
-			}
-			menuCmds[it.CommandID] = m.Label
-		}
+	if err := validateMenus(s.Menus); err != nil {
+		return err
 	}
 
 	if len(s.Toolbar.Groups) == 0 {
@@ -337,53 +324,13 @@ func (s *UISchema) Validate() error {
 		}
 	}
 
-	validatePropGrid := func(name string, cats []PropCategoryDef) error {
-		if len(cats) == 0 {
-			return fmt.Errorf("schema: property_grid.%s must not be empty", name)
-		}
-		keys := make(map[string]bool)
-		for _, c := range cats {
-			for _, r := range c.Rows {
-				if r.Key == "" || r.Label == "" {
-					return fmt.Errorf("schema: property_grid.%s.%s has row missing key or label", name, c.Title)
-				}
-				if keys[r.Key] {
-					return fmt.Errorf("schema: duplicate property_grid.%s key %q", name, r.Key)
-				}
-				keys[r.Key] = true
-				switch r.Editor {
-				case "stepper", "slider":
-					if math.IsNaN(r.Min) || math.IsInf(r.Min, 0) ||
-						math.IsNaN(r.Max) || math.IsInf(r.Max, 0) ||
-						math.IsNaN(r.Step) || math.IsInf(r.Step, 0) {
-						return fmt.Errorf("schema: non-finite range/step for %s", r.Key)
-					}
-					if r.Min > r.Max {
-						return fmt.Errorf("schema: min %.4g > max %.4g for %s", r.Min, r.Max, r.Key)
-					}
-					if r.Step <= 0 {
-						return fmt.Errorf("schema: step must be > 0 for %s", r.Key)
-					}
-				case "toggle", "readonly":
-					if math.IsNaN(r.Min) || math.IsInf(r.Min, 0) ||
-						math.IsNaN(r.Max) || math.IsInf(r.Max, 0) ||
-						math.IsNaN(r.Step) || math.IsInf(r.Step, 0) {
-						return fmt.Errorf("schema: non-finite numeric field for %s", r.Key)
-					}
-				default:
-					return fmt.Errorf("schema: invalid editor %q for %s", r.Editor, r.Key)
-				}
-			}
-		}
-		return nil
-	}
-	if err := validatePropGrid("wing", s.PropertyGrid.Wing); err != nil {
+	if err := validatePropCategories("wing", s.PropertyGrid.Wing, true); err != nil {
 		return err
 	}
-	if err := validatePropGrid("fuselage", s.PropertyGrid.Fuselage); err != nil {
+	if err := validatePropCategories("fuselage", s.PropertyGrid.Fuselage, true); err != nil {
 		return err
 	}
-	if err := validatePropGrid("aircraft", s.PropertyGrid.Aircraft); err != nil {
+	if err := validatePropCategories("aircraft", s.PropertyGrid.Aircraft, true); err != nil {
 		return err
 	}
 
