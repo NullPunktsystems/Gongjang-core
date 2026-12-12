@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"path/filepath"
 	"strings"
 
 	"gioui.org/font"
@@ -18,6 +19,8 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
@@ -27,10 +30,13 @@ import (
 type Panel struct {
 	mgr         *userplugin.Manager
 	scaffoldDir string
+	exportDir   string
 	onStatus    func(msg string)
 	modelJSONFn func() json.RawMessage
 
 	searchEd     widget.Editor
+	filterTab    int // 0=All, 1=Built-In, 2=User, 3=Enabled
+	filterBtns   [4]widget.Clickable
 	reloadBtn    widget.Clickable
 	presetBtn    widget.Clickable
 	scaffoldBtn  widget.Clickable
@@ -66,6 +72,25 @@ func NewPanel(mgr *userplugin.Manager, scaffoldDir string, onStatus func(msg str
 // snapshot passed into plugin commands when clicked in the Plugins Manager.
 func (p *Panel) SetModelJSONProvider(fn func() json.RawMessage) {
 	p.modelJSONFn = fn
+}
+
+// SetExportDir configures the directory where plugin ExportArtifacts returned
+// by Run Command are safely written.
+func (p *Panel) SetExportDir(dir string) {
+	p.exportDir = strings.TrimSpace(dir)
+}
+
+// SetFilterTab selects the active filter tab (0=All, 1=Built-In, 2=User, 3=Enabled).
+func (p *Panel) SetFilterTab(idx int) {
+	if idx < 0 || idx > 3 {
+		idx = 0
+	}
+	p.filterTab = idx
+}
+
+// FilterTab returns the active filter tab index.
+func (p *Panel) FilterTab() int {
+	return p.filterTab
 }
 
 func defaultPresetIndex(mgr *userplugin.Manager) int {
@@ -154,6 +179,9 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	filtered := make([]userplugin.PluginRecord, 0, len(all))
 	for i := 0; i < len(all); i++ {
 		rec := all[i]
+		if !p.matchesFilterTab(rec) {
+			continue
+		}
 		if query == "" ||
 			strings.Contains(strings.ToLower(rec.Manifest.ID), query) ||
 			strings.Contains(strings.ToLower(rec.Manifest.Name), query) ||
@@ -161,8 +189,19 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			filtered = append(filtered, rec)
 		}
 	}
-	if p.selectedID == "" && len(filtered) > 0 {
-		p.selectedID = filtered[0].Manifest.ID
+	selectedVisible := false
+	for i := 0; i < len(filtered); i++ {
+		if filtered[i].Manifest.ID == p.selectedID {
+			selectedVisible = true
+			break
+		}
+	}
+	if !selectedVisible {
+		if len(filtered) > 0 {
+			p.selectedID = filtered[0].Manifest.ID
+		} else {
+			p.selectedID = ""
+		}
 	}
 
 	for len(p.rowClicks) < len(filtered) {
@@ -184,6 +223,10 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return p.layoutSearchBox(gtx, th)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return p.layoutFilterStrip(gtx, th)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			layout.Flexed(0.36, func(gtx layout.Context) layout.Dimensions {
@@ -228,6 +271,28 @@ func (p *Panel) layoutSearchBox(gtx layout.Context, th *theme.Theme) layout.Dime
 	return drawBox(gtx, th.Pal.BgCanvas, th.Pal.BorderSubtle, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, ed.Layout)
 	})
+}
+
+func (p *Panel) layoutFilterStrip(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	labels := []string{"All", "Built-In", "User", "Enabled"}
+	clicks := []*widget.Clickable{&p.filterBtns[0], &p.filterBtns[1], &p.filterBtns[2], &p.filterBtns[3]}
+	active := []bool{p.filterTab == 0, p.filterTab == 1, p.filterTab == 2, p.filterTab == 3}
+	return components.SegmentedStrip(gtx, th, clicks, labels, active, gtx.Dp(unit.Dp(24)), func(idx int) {
+		p.filterTab = idx
+	})
+}
+
+func (p *Panel) matchesFilterTab(rec userplugin.PluginRecord) bool {
+	switch p.filterTab {
+	case 1:
+		return rec.Manifest.Runtime == userplugin.RuntimeBuiltin
+	case 2:
+		return rec.Manifest.Runtime != userplugin.RuntimeBuiltin
+	case 3:
+		return rec.Enabled
+	default:
+		return true
+	}
 }
 
 func (p *Panel) layoutPluginList(gtx layout.Context, th *theme.Theme, items []userplugin.PluginRecord) layout.Dimensions {
@@ -313,6 +378,13 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 		res, err := p.mgr.RunCommand(context.Background(), rec.Manifest.ID, cmdID, modelJSON, nil)
 		if err != nil {
 			p.setStatus("Command failed: " + err.Error())
+		} else if res != nil && res.Export != nil && strings.TrimSpace(res.Export.Filename) != "" {
+			savedName, nBytes, wErr := p.writeExportArtifact(res.Export)
+			if wErr != nil {
+				p.setStatus("Export failed: " + wErr.Error())
+			} else {
+				p.setStatus(fmt.Sprintf("Saved %s (%d bytes)", savedName, nBytes))
+			}
 		} else {
 			p.setStatus(fmt.Sprintf("Ran %s (%d logs, %d findings)", cmdID, len(res.Logs), len(res.Findings)))
 		}
@@ -584,6 +656,36 @@ func layoutButton(gtx layout.Context, th *theme.Theme, btn *widget.Clickable, te
 			})
 		})
 	})
+}
+
+func (p *Panel) writeExportArtifact(art *userplugin.ExportArtifact) (string, int, error) {
+	if art == nil {
+		return "", 0, fmt.Errorf("nil export artifact")
+	}
+	rawName := strings.TrimSpace(art.Filename)
+	if rawName == "" || strings.ContainsRune(rawName, 0) {
+		return "", 0, fmt.Errorf("invalid export filename")
+	}
+	base := filepath.Base(strings.ReplaceAll(rawName, "\\", "/"))
+	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, `/\`) {
+		return "", 0, fmt.Errorf("unsafe export filename %q", art.Filename)
+	}
+	dir := p.exportDir
+	if dir == "" {
+		dir = p.scaffoldDir
+	}
+	if dir == "" {
+		return "", 0, fmt.Errorf("no export directory configured")
+	}
+	if _, err := safeio.EnsureSafeDir(dir); err != nil {
+		return "", 0, fmt.Errorf("prepare export dir: %w", err)
+	}
+	payload := []byte(art.Content)
+	outPath := filepath.Join(dir, base)
+	if err := safeio.WriteFileAtomic(outPath, payload, 0o600); err != nil {
+		return "", 0, err
+	}
+	return base, len(payload), nil
 }
 
 func drawBox(gtx layout.Context, bg, border color.NRGBA, inner layout.Widget) layout.Dimensions {
