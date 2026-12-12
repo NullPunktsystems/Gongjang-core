@@ -1,0 +1,320 @@
+package license
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Feature enumerates commercial capabilities gated behind a verified .nplic license.
+type Feature string
+
+const (
+	FeatureNeural       Feature = "neural_surrogates"
+	FeatureCodeToPCB    Feature = "code_to_pcb"
+	FeatureMCP          Feature = "mcp_automation"
+	FeatureOEMCatalog   Feature = "oem_catalog"
+	FeatureCollabServer Feature = "collab_server"
+)
+
+// EvalWatermarkText is the mandatory ASME Y14.5 / CAM evaluation banner stamped
+// onto fabrication outputs when Status.RequiresWatermark() is true.
+const EvalWatermarkText = "EVALUATION — NOT FOR COMMERCIAL FABRICATION"
+
+// ErrLocked is the sentinel wrapped by ErrFeatureLocked for errors.Is checks.
+var ErrLocked = errors.New("license: feature locked")
+
+// Allows reports whether st authorizes execution of commercial feature f.
+// Public Free Evaluation Mode (unlicensed/expired/invalid) blocks all commercial
+// features while keeping parametric CAD/PCB modeling and deterministic physics unlocked.
+// FeatureCollabServer additionally requires Payload.ServerEnabled == true and Seats >= 1.
+func (st Status) Allows(f Feature) bool {
+	if !st.Valid || !st.Unlocked || st.Code != CodeOK || st.Payload == nil {
+		return false
+	}
+	switch f {
+	case FeatureNeural, FeatureCodeToPCB, FeatureMCP, FeatureOEMCatalog:
+		return true
+	case FeatureCollabServer:
+		return st.Payload.ServerEnabled && st.Payload.Seats >= 1
+	default:
+		return false
+	}
+}
+
+// RequiresWatermark reports whether fabrication and drawing exports must carry
+// EvalWatermarkText. Watermarks apply in Public Free Evaluation Mode (any non-OK
+// license status) and during non-commercial Enterprise Evaluation trials (eval_ent).
+func (st Status) RequiresWatermark() bool {
+	if !st.Valid || !st.Unlocked || st.Code != CodeOK || st.Payload == nil {
+		return true
+	}
+	return st.Payload.Tier == TierEvalEnt
+}
+
+// ErrFeatureLocked returns a descriptive error wrapping ErrLocked explaining why
+// feature f is unavailable under st and how to activate or refresh a license.
+func ErrFeatureLocked(f Feature, st Status) error {
+	if f == FeatureCollabServer && st.Valid && st.Unlocked && st.Payload != nil && !st.Payload.ServerEnabled {
+		return fmt.Errorf("%w: feature %q requires an Enterprise license with server_enabled=true (current tier: %s)", ErrLocked, f, st.Payload.Tier)
+	}
+	code := st.Code
+	if code == "" {
+		code = CodeNoLicense
+	}
+	if st.Message != "" {
+		return fmt.Errorf("%w: feature %q requires a valid Nullpunkt license (%s: %s)", ErrLocked, f, code, st.Message)
+	}
+	return fmt.Errorf("%w: feature %q requires a valid Nullpunkt license (%s)", ErrLocked, f, code)
+}
+
+const svgWatermarkGroupID = `id="nullpunkt-eval-watermark"`
+
+// StampWatermarkSVG deterministically and idempotently injects an ASME Y14.5
+// evaluation notice before the closing </svg> tag, scaling coordinates to the
+// document viewBox when present.
+func StampWatermarkSVG(svg []byte) []byte {
+	if len(svg) == 0 {
+		return []byte{}
+	}
+	if bytes.Contains(svg, []byte(svgWatermarkGroupID)) || bytes.Contains(svg, []byte(EvalWatermarkText)) {
+		return bytes.Clone(svg)
+	}
+
+	xAttr := "50%"
+	yAttr := "98%"
+	fontSize := "14"
+	if minX, minY, w, h, ok := parseSVGViewBox(svg); ok && w > 0 && h > 0 {
+		cx := minX + w*0.5
+		cy := minY + h*0.985
+		fs := h * 0.018
+		if fs < 10 {
+			fs = 10
+		}
+		xAttr = strconv.FormatFloat(cx, 'f', 2, 64)
+		yAttr = strconv.FormatFloat(cy, 'f', 2, 64)
+		fontSize = strconv.FormatFloat(fs, 'f', 2, 64)
+	}
+
+	stamp := `<g ` + svgWatermarkGroupID + ` pointer-events="none"><text x="` + xAttr + `" y="` + yAttr +
+		`" text-anchor="middle" font-family="monospace" font-weight="700" font-size="` + fontSize +
+		`" fill="#B03020" fill-opacity="0.78">` + EvalWatermarkText + `</text></g>` + "\n"
+
+	idx := lastIndexFoldASCII(svg, "</svg>")
+	if idx < 0 {
+		comment := "<!-- " + EvalWatermarkText + " -->\n"
+		out := make([]byte, 0, len(svg)+len(comment)+1)
+		out = append(out, svg...)
+		if svg[len(svg)-1] != '\n' {
+			out = append(out, '\n')
+		}
+		out = append(out, comment...)
+		return out
+	}
+
+	out := make([]byte, 0, len(svg)+len(stamp))
+	out = append(out, svg[:idx]...)
+	out = append(out, stamp...)
+	out = append(out, svg[idx:]...)
+	return out
+}
+
+// StampWatermarkDXF deterministically and idempotently stamps a TEXT entity on
+// universal layer "0" inside the DXF ENTITIES section (falling back to a 999
+// comment record when ENTITIES is absent) without shifting section framing.
+func StampWatermarkDXF(dxf []byte) []byte {
+	if len(dxf) == 0 {
+		return []byte{}
+	}
+	if bytes.Contains(dxf, []byte(EvalWatermarkText)) {
+		return bytes.Clone(dxf)
+	}
+
+	nl := detectNewline(dxf)
+	entHeader := "0" + nl + "SECTION" + nl + "2" + nl + "ENTITIES" + nl
+	if entIdx := bytes.Index(dxf, []byte(entHeader)); entIdx >= 0 {
+		bodyStart := entIdx + len(entHeader)
+		endSecToken := []byte("0" + nl + "ENDSEC")
+		if relEnd := bytes.Index(dxf[bodyStart:], endSecToken); relEnd >= 0 {
+			insertAt := bodyStart + relEnd
+			entity := "0" + nl + "TEXT" + nl +
+				"8" + nl + "0" + nl +
+				"10" + nl + "10.000000" + nl +
+				"20" + nl + "5.000000" + nl +
+				"30" + nl + "0.0" + nl +
+				"40" + nl + "3.500000" + nl +
+				"1" + nl + EvalWatermarkText + nl
+			out := make([]byte, 0, len(dxf)+len(entity))
+			out = append(out, dxf[:insertAt]...)
+			out = append(out, entity...)
+			out = append(out, dxf[insertAt:]...)
+			return out
+		}
+	}
+
+	comment := "999" + nl + EvalWatermarkText + nl
+	out := make([]byte, 0, len(comment)+len(dxf))
+	out = append(out, comment...)
+	out = append(out, dxf...)
+	return out
+}
+
+// StampWatermarkSTEP deterministically and idempotently injects an ISO 10303-21
+// block comment immediately after ISO-10303-21; (or at the start of the stream)
+// without renumbering #ID entities.
+func StampWatermarkSTEP(step []byte) []byte {
+	if len(step) == 0 {
+		return []byte{}
+	}
+	if bytes.Contains(step, []byte(EvalWatermarkText)) {
+		return bytes.Clone(step)
+	}
+
+	nl := detectNewline(step)
+	comment := "/* " + EvalWatermarkText + " */" + nl
+	const magic = "ISO-10303-21;"
+	if idx := bytes.Index(step, []byte(magic)); idx >= 0 {
+		insertAt := idx + len(magic)
+		if insertAt < len(step) && step[insertAt] == '\r' {
+			insertAt++
+		}
+		if insertAt < len(step) && step[insertAt] == '\n' {
+			insertAt++
+		} else {
+			comment = nl + comment
+		}
+		out := make([]byte, 0, len(step)+len(comment))
+		out = append(out, step[:insertAt]...)
+		out = append(out, comment...)
+		out = append(out, step[insertAt:]...)
+		return out
+	}
+
+	out := make([]byte, 0, len(comment)+len(step))
+	out = append(out, comment...)
+	out = append(out, step...)
+	return out
+}
+
+// StampWatermarkGerber deterministically and idempotently prepends an RS-274X
+// G04 comment block without altering %FS/%MO parameter headers or D-code apertures.
+func StampWatermarkGerber(gbr []byte) []byte {
+	if len(gbr) == 0 {
+		return []byte{}
+	}
+	if bytes.Contains(gbr, []byte(EvalWatermarkText)) {
+		return bytes.Clone(gbr)
+	}
+
+	nl := detectNewline(gbr)
+	comment := "G04 " + EvalWatermarkText + "*" + nl
+	out := make([]byte, 0, len(comment)+len(gbr))
+	out = append(out, comment...)
+	out = append(out, gbr...)
+	return out
+}
+
+// StampWatermarkPDFComment deterministically and idempotently inserts a PDF
+// trailer comment immediately before startxref (or before %%EOF if startxref
+// is absent) so every indirect object offset in xref AND the startxref byte
+// offset remain 100% intact while keeping %%EOF as the terminal token.
+func StampWatermarkPDFComment(pdf []byte) []byte {
+	if len(pdf) == 0 {
+		return []byte{}
+	}
+	if bytes.Contains(pdf, []byte(EvalWatermarkText)) {
+		return bytes.Clone(pdf)
+	}
+
+	nl := detectNewline(pdf)
+	comment := "% " + EvalWatermarkText + nl
+
+	if idx := bytes.LastIndex(pdf, []byte("startxref")); idx >= 0 {
+		out := make([]byte, 0, len(pdf)+len(comment)+2)
+		out = append(out, pdf[:idx]...)
+		if idx > 0 && pdf[idx-1] != '\n' && pdf[idx-1] != '\r' {
+			out = append(out, nl...)
+		}
+		out = append(out, comment...)
+		out = append(out, pdf[idx:]...)
+		return out
+	}
+
+	if idx := bytes.LastIndex(pdf, []byte("%%EOF")); idx >= 0 {
+		out := make([]byte, 0, len(pdf)+len(comment)+2)
+		out = append(out, pdf[:idx]...)
+		if idx > 0 && pdf[idx-1] != '\n' && pdf[idx-1] != '\r' {
+			out = append(out, nl...)
+		}
+		out = append(out, comment...)
+		out = append(out, pdf[idx:]...)
+		return out
+	}
+
+	out := make([]byte, 0, len(pdf)+len(comment)+2)
+	out = append(out, pdf...)
+	if pdf[len(pdf)-1] != '\n' && pdf[len(pdf)-1] != '\r' {
+		out = append(out, nl...)
+	}
+	out = append(out, comment...)
+	return out
+}
+
+func detectNewline(b []byte) string {
+	if bytes.Contains(b, []byte("\r\n")) {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+func parseSVGViewBox(svg []byte) (minX, minY, w, h float64, ok bool) {
+	const key = `viewBox="`
+	idx := bytes.Index(svg, []byte(key))
+	if idx < 0 {
+		return 0, 0, 0, 0, false
+	}
+	rest := svg[idx+len(key):]
+	end := bytes.IndexByte(rest, '"')
+	if end < 0 {
+		return 0, 0, 0, 0, false
+	}
+	fields := strings.Fields(strings.ReplaceAll(string(rest[:end]), ",", " "))
+	if len(fields) != 4 {
+		return 0, 0, 0, 0, false
+	}
+	var vals [4]float64
+	for i, f := range fields {
+		v, err := strconv.ParseFloat(f, 64)
+		if err != nil {
+			return 0, 0, 0, 0, false
+		}
+		vals[i] = v
+	}
+	return vals[0], vals[1], vals[2], vals[3], true
+}
+
+func lastIndexFoldASCII(haystack []byte, needleLower string) int {
+	n := len(needleLower)
+	if len(haystack) < n {
+		return -1
+	}
+	for i := len(haystack) - n; i >= 0; i-- {
+		match := true
+		for j := 0; j < n; j++ {
+			c := haystack[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != needleLower[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
