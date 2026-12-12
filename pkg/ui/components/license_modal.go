@@ -628,7 +628,7 @@ func licenseStatusCopy(st license.Status) (headline, hint string) {
 				}
 				return "PRO", "All commercial workstation features are unlocked."
 			case license.TierEvalEnt:
-				return "ENTERPRISE 30-DAY TRIAL", "Non-commercial enterprise evaluation active. Fabrication exports carry evaluation watermarks."
+				return "ENTERPRISE 30-DAY TRIAL", "Full 30-day air-gapped enterprise trial unlocked (internal evaluation only, no commercial fabrication)."
 			case license.TierEnterprise:
 				return "ENTERPRISE", "Full commercial and collaboration server capabilities are unlocked."
 			}
