@@ -25,6 +25,7 @@ const (
 	RuntimeJSONPack RuntimeKind = "json-pack"
 	RuntimeScript   RuntimeKind = "script"
 	RuntimeExecRPC  RuntimeKind = "exec-rpc"
+	RuntimeBuiltin  RuntimeKind = "builtin"
 )
 
 // Permission declares a capability requested by a user plugin.
@@ -154,18 +155,27 @@ func (m Manifest) Validate() error {
 		return fmt.Errorf("%w: apps must list at least one app or '*'", ErrInvalidManifest)
 	}
 	switch m.Runtime {
-	case RuntimeJSONPack, RuntimeScript, RuntimeExecRPC:
+	case RuntimeJSONPack, RuntimeScript, RuntimeExecRPC, RuntimeBuiltin:
 	default:
 		return fmt.Errorf("%w: unknown runtime %q", ErrInvalidManifest, m.Runtime)
 	}
-	if strings.TrimSpace(m.Entrypoint) == "" {
-		return fmt.Errorf("%w: entrypoint is required", ErrInvalidManifest)
-	}
-	if filepath.IsAbs(m.Entrypoint) {
-		return fmt.Errorf("%w: entrypoint must be relative: %q", ErrInvalidManifest, m.Entrypoint)
-	}
-	if err := safeio.ValidateSafePath(m.Entrypoint); err != nil {
-		return fmt.Errorf("%w: unsafe entrypoint: %v", ErrInvalidManifest, err)
+	if m.Runtime != RuntimeBuiltin {
+		if strings.TrimSpace(m.Entrypoint) == "" {
+			return fmt.Errorf("%w: entrypoint is required", ErrInvalidManifest)
+		}
+		if filepath.IsAbs(m.Entrypoint) {
+			return fmt.Errorf("%w: entrypoint must be relative: %q", ErrInvalidManifest, m.Entrypoint)
+		}
+		if err := safeio.ValidateSafePath(m.Entrypoint); err != nil {
+			return fmt.Errorf("%w: unsafe entrypoint: %v", ErrInvalidManifest, err)
+		}
+	} else if strings.TrimSpace(m.Entrypoint) != "" {
+		if filepath.IsAbs(m.Entrypoint) {
+			return fmt.Errorf("%w: entrypoint must be relative: %q", ErrInvalidManifest, m.Entrypoint)
+		}
+		if err := safeio.ValidateSafePath(m.Entrypoint); err != nil {
+			return fmt.Errorf("%w: unsafe entrypoint: %v", ErrInvalidManifest, err)
+		}
 	}
 	if m.SHA256 != "" && !sha256RE.MatchString(m.SHA256) {
 		return fmt.Errorf("%w: invalid sha256 hex %q", ErrInvalidManifest, m.SHA256)

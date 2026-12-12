@@ -343,8 +343,19 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 	if len(hookLabels) > 0 {
 		hooksText = strings.Join(hookLabels, ", ")
 	}
-	summary := fmt.Sprintf("ID: %s | Entry: %s | SHA256: %s | Hooks: %s",
-		rec.Manifest.ID, rec.Manifest.Entrypoint, shaText, hooksText)
+	var summary string
+	if rec.Manifest.Runtime == userplugin.RuntimeBuiltin {
+		summary = fmt.Sprintf("ID: %s | Runtime: builtin (first-party) | Hooks: %s",
+			rec.Manifest.ID, hooksText)
+	} else {
+		summary = fmt.Sprintf("ID: %s | Entry: %s | SHA256: %s | Hooks: %s",
+			rec.Manifest.ID, rec.Manifest.Entrypoint, shaText, hooksText)
+	}
+	desc := strings.TrimSpace(rec.Manifest.Description)
+	contributesText := ""
+	if len(rec.Contributes) > 0 {
+		contributesText = "Workspaces: " + strings.Join(rec.Contributes, ", ")
+	}
 
 	paramVals, _ := p.mgr.GetParams(rec.Manifest.ID)
 	for len(p.paramDecBtns) < len(rec.Manifest.Params) {
@@ -352,30 +363,40 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 		p.paramIncBtns = append(p.paramIncBtns, widget.Clickable{})
 	}
 
+	actions := []layout.FlexChild{
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, rec.Manifest.Name)
+			lbl.Color = th.Pal.TextPrimary
+			lbl.TextSize = unit.Sp(13)
+			lbl.Font.Weight = font.Bold
+			return lbl.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutButton(gtx, th, &p.toggleBtn, toggleLabel, false)
+		}),
+	}
+	if len(rec.Manifest.Commands) > 0 {
+		actions = append(actions,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layoutButton(gtx, th, &p.runCmdBtn, "Run Command", false)
+			}),
+		)
+	}
+	if len(rec.Manifest.Params) > 0 {
+		actions = append(actions,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layoutButton(gtx, th, &p.resetBtn, "Reset", false)
+			}),
+		)
+	}
+
 	return drawBox(gtx, th.Pal.BgHeader, th.Pal.BorderSubtle, func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, rec.Manifest.Name)
-							lbl.Color = th.Pal.TextPrimary
-							lbl.TextSize = unit.Sp(13)
-							lbl.Font.Weight = font.Bold
-							return lbl.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutButton(gtx, th, &p.toggleBtn, toggleLabel, false)
-						}),
-						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutButton(gtx, th, &p.runCmdBtn, "Run Command", false)
-						}),
-						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutButton(gtx, th, &p.resetBtn, "Reset", false)
-						}),
-					)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, actions...)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -383,6 +404,29 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 					lbl.Color = th.Pal.TextSecondary
 					lbl.TextSize = unit.Sp(12)
 					return lbl.Layout(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if desc == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, desc)
+						lbl.Color = th.Pal.TextSecondary
+						lbl.TextSize = unit.Sp(12)
+						return lbl.Layout(gtx)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if contributesText == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, contributesText)
+						lbl.Color = th.Pal.TextPrimary
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.Medium
+						return lbl.Layout(gtx)
+					})
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

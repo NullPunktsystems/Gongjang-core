@@ -95,12 +95,60 @@ type PropertyGridSchema struct {
 	Aircraft []PropCategoryDef `json:"aircraft,omitempty"`
 }
 
-// DocTabDef describes one center document tab in the IDE DocTabBar.
-type DocTabDef struct {
+// SubTabDef describes an optional secondary sub-tab inside a workspace tab.
+type SubTabDef struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
 	CommandID string `json:"command_id"`
-	LayoutKey string `json:"layout_key"`
+	PluginID  string `json:"plugin_id,omitempty"`
+}
+
+// DocTabDef describes one center document tab (workspace) in the IDE DocTabBar.
+type DocTabDef struct {
+	ID        string      `json:"id"`
+	Label     string      `json:"label"`
+	CommandID string      `json:"command_id"`
+	LayoutKey string      `json:"layout_key"`
+	PluginID  string      `json:"plugin_id,omitempty"`
+	SubTabs   []SubTabDef `json:"sub_tabs,omitempty"`
+}
+
+// WorkspaceDef is an alias for DocTabDef for workspace-oriented callers.
+type WorkspaceDef = DocTabDef
+
+// VisibleWorkspaces filters workspaces and their sub-tabs, omitting any entry
+// whose non-empty PluginID is not enabled according to isEnabled.
+func VisibleWorkspaces(all []WorkspaceDef, isEnabled func(id string) bool) []WorkspaceDef {
+	if len(all) == 0 {
+		return nil
+	}
+	enabled := func(pluginID string) bool {
+		if pluginID == "" {
+			return true
+		}
+		if isEnabled == nil {
+			return false
+		}
+		return isEnabled(pluginID)
+	}
+	out := make([]WorkspaceDef, 0, len(all))
+	for _, ws := range all {
+		if !enabled(ws.PluginID) {
+			continue
+		}
+		cp := ws
+		if len(ws.SubTabs) > 0 {
+			subs := make([]SubTabDef, 0, len(ws.SubTabs))
+			for _, st := range ws.SubTabs {
+				if enabled(st.PluginID) {
+					subs = append(subs, st)
+				}
+			}
+			cp.SubTabs = subs
+		}
+		out = append(out, cp)
+	}
+	return out
 }
 
 // DockDefaults defines initial dock visibility and sizing in dp.
@@ -346,6 +394,16 @@ func (s *UISchema) Validate() error {
 			return fmt.Errorf("schema: duplicate doc_tab id %q", t.ID)
 		}
 		tabIDs[t.ID] = true
+		subIDs := make(map[string]bool, len(t.SubTabs))
+		for _, st := range t.SubTabs {
+			if st.ID == "" || st.Label == "" || st.CommandID == "" {
+				return fmt.Errorf("schema: doc_tab %q has sub_tab missing id, label, or command_id", t.ID)
+			}
+			if subIDs[st.ID] {
+				return fmt.Errorf("schema: doc_tab %q has duplicate sub_tab id %q", t.ID, st.ID)
+			}
+			subIDs[st.ID] = true
+		}
 	}
 	return nil
 }
