@@ -1,5 +1,9 @@
 # Gongjang Core
 
+<!-- LOC:START -->
+> **Codebase:** 51,691 lines of code (47,047 Go · 3,982 C/GLSL · 420 JSON · 242 Other) across 190 source files
+<!-- LOC:END -->
+
 **Domain-agnostic Go + Gio + Hardware Vulkan 4× MSAA engine and starter template for industrial CAD, simulation, and ASME Y14.5 blueprint applications.**
 
 *Gongjang (`공장`, Korean for "factory") extracts the reusable native desktop, 3D rendering, technical drafting, neural surrogate, and encrypted-vault foundation originally built for Aperture — with zero aircraft-specific code.*
