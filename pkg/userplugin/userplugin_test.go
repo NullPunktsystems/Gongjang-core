@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestUserPluginScaffoldDiscoverAndAll3Runtimes(t *testing.T) {
@@ -154,5 +156,54 @@ func TestSecurityIntegrityTamperPathTraversalAndStepCap(t *testing.T) {
 	_, err = sr.Run("hook loop:\n  repeat 200 log spam\n", HookContext{Hook: "loop"})
 	if !errors.Is(err, ErrStepBudget) {
 		t.Fatalf("expected ErrStepBudget, got %v", err)
+	}
+}
+
+func TestScriptWhitespaceAlignmentNonFiniteRejectionAndOversizeRPC(t *testing.T) {
+	sr := DefaultScriptRuntime()
+	script := "hook aligned:\n" +
+		"  set_prop\t  aligned_key \t  hello   world\n" +
+		"  compute_metric   total_val \t 10 + 5 * 2\n" +
+		"  emit_warning   W_ALIGN \t  padded warning text\n" +
+		"  export   report.txt   text/plain \t  line payload\n"
+	res, err := sr.Run(script, HookContext{Hook: "aligned"})
+	if err != nil {
+		t.Fatalf("aligned script Run failed: %v", err)
+	}
+	if res.Props["aligned_key"] != "hello   world" || res.Metrics["total_val"] != 20 {
+		t.Fatalf("unexpected props/metrics: %+v", res)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].Message != "padded warning text" {
+		t.Fatalf("unexpected findings: %+v", res.Findings)
+	}
+	if res.Export == nil || res.Export.Content != "line payload" {
+		t.Fatalf("unexpected export: %+v", res.Export)
+	}
+
+	for _, bad := range []string{
+		"hook h:\n  compute_metric x NaN\n",
+		"hook h:\n  compute_metric x Inf\n",
+		"hook h:\n  compute_metric x 1e308 * 100\n",
+	} {
+		if _, err := sr.Run(bad, HookContext{Hook: "h"}); err == nil {
+			t.Fatalf("expected non-finite script metric error for %q", bad)
+		}
+	}
+
+	// Oversized stdout subprocess must be terminated promptly without deadlocking on pipe write until timeout.
+	dir := t.TempDir()
+	floodSh := filepath.Join(dir, "flood.sh")
+	// Write >5 MiB to stdout; without killing/closing pipe on limit, dd blocks until the 8s timeout.
+	if err := os.WriteFile(floodSh, []byte("#!/bin/sh\ndd if=/dev/zero bs=65536 count=96 2>/dev/null\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rt := &ExecRPCRuntime{Timeout: 8 * time.Second}
+	t0 := time.Now()
+	_, err = rt.Run(context.Background(), dir, floodSh, HookContext{Hook: "flood"})
+	if err == nil || !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("expected stdout exceeded error, got %v", err)
+	}
+	if elapsed := time.Since(t0); elapsed > 4*time.Second {
+		t.Fatalf("oversized stdout subprocess stalled for %v before termination", elapsed)
 	}
 }

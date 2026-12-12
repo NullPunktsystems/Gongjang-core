@@ -624,7 +624,7 @@ func TestCommentStorePersistence(t *testing.T) {
 		t.Fatalf("sequence not restored: %q %v", c.ID, err)
 	}
 
-	// Bare-array form (legacy Aperture stores) is accepted.
+	// Bare-array form (legacy Aperture stores) is accepted and preserves high sequence numbers.
 	arr := `[{"id":"cmt-0007","target":{"kind":"part","ref":"fuselage"},"anchor":{"x":1,"y":2,"z":3},"body":"b","severity":"WARN","status":"OPEN"}]`
 	legacy := NewCommentStore()
 	if err := json.Unmarshal([]byte(arr), legacy); err != nil {
@@ -633,8 +633,36 @@ func TestCommentStorePersistence(t *testing.T) {
 	if c, ok := legacy.Get("cmt-0007"); !ok || c.Replies == nil || c.Anchor.Z != 3 {
 		t.Fatalf("legacy load: %+v", c)
 	}
+	if next, err := legacy.Add(Comment{Target: Target{Kind: TargetPart, Ref: "wing"}, Body: "after legacy"}); err != nil || next.ID != "CMT-0008" {
+		t.Fatalf("expected CMT-0008 after loading cmt-0007, got %q (err=%v)", next.ID, err)
+	}
 	if err := json.Unmarshal([]byte(`[{"id":"a"},{"id":"a"}]`), NewCommentStore()); !errors.Is(err, ErrInvalidComment) {
 		t.Fatalf("duplicate ids must be rejected, got %v", err)
+	}
+}
+
+func TestParseRepoRejectsDesyncedAttachedHead(t *testing.T) {
+	r := newRepo(t)
+	rootID := r.Head().CommitID
+	c2 := mustCommit(t, r, newDesign("bracket", part{ID: "p1", X: 2}), "second")
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st map[string]any
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	// Desync attached HEAD from branches["main"] while keeping all commit hashes valid.
+	st["head_commit_id"] = rootID
+	branches := st["branches"].(map[string]any)
+	branches[DefaultBranch] = c2.ID
+	corruptRaw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseRepo(corruptRaw, Options[design]{}); !errors.Is(err, ErrCorruptRepo) {
+		t.Fatalf("expected ErrCorruptRepo for desynced attached head, got %v", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -352,11 +353,17 @@ func (s *CommentStore) UnmarshalJSON(data []byte) error {
 	}
 	comments := make([]Comment, 0, len(in.Comments))
 	seen := map[string]bool{}
+	maxSeq := max(in.NextSeq, len(in.Comments))
 	for _, c := range in.Comments {
 		if c.ID == "" || seen[c.ID] {
 			return fmt.Errorf("%w: missing or duplicate id %q", ErrInvalidComment, c.ID)
 		}
 		seen[c.ID] = true
+		if len(c.ID) > 4 && strings.EqualFold(c.ID[:4], "CMT-") {
+			if n, err := strconv.Atoi(c.ID[4:]); err == nil && n > maxSeq {
+				maxSeq = n
+			}
+		}
 		if c.Replies == nil {
 			c.Replies = []Reply{}
 		}
@@ -365,7 +372,7 @@ func (s *CommentStore) UnmarshalJSON(data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.comments = comments
-	s.nextSeq = max(in.NextSeq, len(comments))
+	s.nextSeq = maxSeq
 	return nil
 }
 

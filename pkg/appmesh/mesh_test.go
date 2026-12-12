@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -325,5 +326,134 @@ func runHelperPeerChild(t *testing.T) {
 	select {
 	case <-done:
 	case <-ctx.Done():
+	}
+}
+
+func TestAppMesh_WildcardAndCoRegisteredStateHandlers(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "wild.sock")
+	regDir := filepath.Join(dir, "apps")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	listener, err := Join(ctx, Options{
+		SocketPath:        sock,
+		RegistryDir:       regDir,
+		DisableAutoLaunch: true,
+		Manifest:          AppManifest{AppID: "aperture", DisplayName: "Aperture"},
+	})
+	if err != nil {
+		t.Fatalf("listener Join: %v", err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	sender, err := Join(ctx, Options{
+		SocketPath:        sock,
+		RegistryDir:       regDir,
+		DisableAutoLaunch: true,
+		Manifest:          AppManifest{AppID: "trace", DisplayName: "Trace"},
+	})
+	if err != nil {
+		t.Fatalf("sender Join: %v", err)
+	}
+	defer func() { _ = sender.Close() }()
+
+	var exact1, exact2, wildCount atomic.Int32
+	allDone := make(chan struct{}, 4)
+	bump := func(ctr *atomic.Int32) {
+		ctr.Add(1)
+		if exact1.Load() >= 1 && exact2.Load() >= 1 && wildCount.Load() >= 2 {
+			select {
+			case allDone <- struct{}{}:
+			default:
+			}
+		}
+	}
+
+	listener.OnStateUpdate("np-board", func(_ StateUpdate) { bump(&exact1) })
+	listener.OnStateUpdate("np-board", func(_ StateUpdate) { bump(&exact2) })
+	listener.OnStateUpdate("*", func(_ StateUpdate) { bump(&wildCount) })
+
+	time.Sleep(30 * time.Millisecond)
+
+	if _, err := sender.PublishState(ctx, "np-board", "b1", map[string]any{"rev": 1}); err != nil {
+		t.Fatalf("PublishState np-board: %v", err)
+	}
+	if _, err := sender.PublishState(ctx, "np-harness", "h1", map[string]any{"rev": 1}); err != nil {
+		t.Fatalf("PublishState np-harness: %v", err)
+	}
+
+	select {
+	case <-allDone:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out: exact1=%d exact2=%d wild=%d", exact1.Load(), exact2.Load(), wildCount.Load())
+	}
+	time.Sleep(40 * time.Millisecond)
+	if exact1.Load() != 1 || exact2.Load() != 1 || wildCount.Load() != 2 {
+		t.Fatalf("unexpected counts: exact1=%d exact2=%d wild=%d, want 1, 1, 2", exact1.Load(), exact2.Load(), wildCount.Load())
+	}
+}
+
+func TestAppMesh_ColdLaunchForwardsManifestArgs(t *testing.T) {
+	if os.Getenv("APPMESH_ARGS_CHILD") == "1" {
+		want := os.Getenv("APPMESH_EXPECTED_ARG")
+		found := false
+		for _, a := range os.Args {
+			if a == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected manifest arg %q in os.Args %v", want, os.Args)
+		}
+		runHelperPeerChild(t)
+		return
+	}
+
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "args.sock")
+	regDir := filepath.Join(dir, "apps")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	selfBin, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	launcherScript := filepath.Join(dir, "trace-args.sh")
+	scriptBody := "#!/bin/sh\nexport APPMESH_ARGS_CHILD=1\nexport APPMESH_EXPECTED_ARG=\"--custom-mesh-flag\"\nexec \"" + selfBin + "\" -test.run=^TestAppMesh_ColdLaunchForwardsManifestArgs$ -- \"$@\"\n"
+	if err := os.WriteFile(launcherScript, []byte(scriptBody), 0o700); err != nil {
+		t.Fatalf("write launcher script: %v", err)
+	}
+
+	store := NewManifestStore(regDir)
+	if err := store.Save(AppManifest{
+		AppID:       "trace",
+		DisplayName: "Trace PCB",
+		Version:     "0.1.0",
+		Executable:  launcherScript,
+		Args:        []string{"--custom-mesh-flag"},
+		Menus: []MenuContribution{
+			{ID: "trace.open_with_args", Label: "Open", MenuPath: "Apps", Action: "open_board"},
+		},
+	}); err != nil {
+		t.Fatalf("save manifest: %v", err)
+	}
+
+	aperture, err := Join(ctx, Options{
+		SocketPath:        sock,
+		RegistryDir:       regDir,
+		LaunchWaitTimeout: 6 * time.Second,
+		Manifest:          AppManifest{AppID: "aperture", DisplayName: "Aperture"},
+	})
+	if err != nil {
+		t.Fatalf("aperture Join: %v", err)
+	}
+	defer func() { _ = aperture.Close() }()
+
+	res, err := aperture.InvokeMenu(ctx, "trace.open_with_args", ActionInvocation{TargetID: "board_args_ok"})
+	if err != nil || !res.OK || !res.Launched {
+		t.Fatalf("InvokeMenu with Args failed: res=%+v err=%v", res, err)
 	}
 }

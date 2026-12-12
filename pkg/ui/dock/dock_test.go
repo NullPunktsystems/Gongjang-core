@@ -89,4 +89,25 @@ func TestHideTabBarAndSafeFixedSizing(t *testing.T) {
 			t.Fatalf("HideTabBar leaf should receive full height 720, got %d", left.size.Y)
 		}
 	}
+
+	// Standalone single-tab and multi-tab leaves with visible tab bars must clamp cleanly
+	// when constrained below the 32dp tab bar height (including {80, 12}, {80, 1}, and {0, 0}).
+	leaves := []*dock.Node{
+		{ID: "single_leaf", Tabs: []dock.PanelID{"left_p"}},
+		{ID: "multi_leaf", Tabs: []dock.PanelID{"left_p", "right_p"}, Active: 1},
+	}
+	for _, leaf := range leaves {
+		for _, sz := range []image.Point{{80, 12}, {80, 1}, {0, 0}} {
+			var ops op.Ops
+			gtx := layout.Context{
+				Ops:         &ops,
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Exact(sz),
+			}
+			dims := leaf.Layout(gtx, th, reg)
+			if dims.Size.X > sz.X || dims.Size.Y > sz.Y {
+				t.Fatalf("leaf %s overflowed %v: got %v", leaf.ID, sz, dims.Size)
+			}
+		}
+	}
 }

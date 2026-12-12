@@ -201,6 +201,7 @@ func writeJSONResponse(w http.ResponseWriter, status int, resp *Response) {
 }
 
 func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxFrameBytes+1))
 	if err != nil {
 		http.Error(w, "read body failed", http.StatusBadRequest)
@@ -236,10 +237,7 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 		w.Header().Set("Mcp-Session-Id", sessID)
 	case sessID != "":
-		h.mu.RLock()
-		sess, ok := h.sessions[sessID]
-		h.mu.RUnlock()
-		if !ok || !touch(sess, now) {
+		if _, ok := h.touchSession(sessID, now); !ok {
 			http.Error(w, "unknown Mcp-Session-Id", http.StatusNotFound)
 			return
 		}
@@ -253,20 +251,35 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, http.StatusOK, resp)
 }
 
-func touch(sess *httpSession, now time.Time) bool {
+func (h *HTTPHandler) touchSession(sessID string, now time.Time) (*httpSession, bool) {
+	h.mu.RLock()
+	sess, ok := h.sessions[sessID]
+	h.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
 	if sess.closed {
-		return false
+		sess.mu.Unlock()
+		return nil, false
+	}
+	if len(sess.subs) == 0 && now.Sub(sess.lastUsed) > h.opts.SessionTTL {
+		sess.closeLocked()
+		sess.mu.Unlock()
+		h.mu.Lock()
+		if h.sessions[sessID] == sess {
+			delete(h.sessions, sessID)
+		}
+		h.mu.Unlock()
+		return nil, false
 	}
 	sess.lastUsed = now
-	return true
+	sess.mu.Unlock()
+	return sess, true
 }
 
 func (h *HTTPHandler) handleSSE(w http.ResponseWriter, r *http.Request) {
-	h.mu.RLock()
-	sess, ok := h.sessions[r.Header.Get("Mcp-Session-Id")]
-	h.mu.RUnlock()
+	sess, ok := h.touchSession(r.Header.Get("Mcp-Session-Id"), time.Now())
 	if !ok {
 		http.Error(w, "missing or unknown Mcp-Session-Id", http.StatusNotFound)
 		return

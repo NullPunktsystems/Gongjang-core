@@ -183,6 +183,14 @@ func TestWriteFileAtomicDefaultPerm(t *testing.T) {
 	if info.Mode().Perm() != DefaultFilePerm {
 		t.Fatalf("perm = %o", info.Mode().Perm())
 	}
+	// Overwriting with stricter or custom permissions applies fchmod on temp descriptor before rename.
+	if err := WriteFileAtomic(path, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info2, err := os.Stat(path)
+	if err != nil || info2.Mode().Perm() != 0o600 {
+		t.Fatalf("after overwrite perm = %v, err = %v", info2, err)
+	}
 }
 
 func TestWriteFileAtomicRejects(t *testing.T) {

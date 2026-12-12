@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -546,7 +547,7 @@ func (s *Server) Dispatch(ctx context.Context, req *Request) *Response {
 		s.handleNotification(ctx, req)
 		return nil
 	}
-	key := inFlightKey{sessionID: SessionIDFromContext(ctx), reqID: string(req.ID)}
+	key := inFlightKey{sessionID: SessionIDFromContext(ctx), reqID: strings.TrimSpace(string(req.ID))}
 	seq := s.inFlightSeq.Add(1)
 	reqCtx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
@@ -585,7 +586,11 @@ func (s *Server) handleNotification(ctx context.Context, req *Request) {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return
 		}
-		key := inFlightKey{sessionID: SessionIDFromContext(ctx), reqID: string(p.RequestID)}
+		reqID := strings.TrimSpace(string(p.RequestID))
+		if reqID == "" || reqID == "null" {
+			return
+		}
+		key := inFlightKey{sessionID: SessionIDFromContext(ctx), reqID: reqID}
 		s.mu.RLock()
 		cancels := make([]context.CancelFunc, 0, len(s.inFlight[key]))
 		for _, cancel := range s.inFlight[key] {
@@ -600,9 +605,19 @@ func (s *Server) handleNotification(ctx context.Context, req *Request) {
 		fn := s.methods[req.Method]
 		s.mu.RUnlock()
 		if fn != nil {
-			_, _ = fn(ctx, req.Params)
+			_, _ = invokeMethodSafe(ctx, fn, req.Params)
 		}
 	}
+}
+
+func invokeMethodSafe(ctx context.Context, fn MethodHandler, params json.RawMessage) (res any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = nil
+			err = &RPCError{Code: CodeInternalError, Message: fmt.Sprintf("method handler panic: %v", r)}
+		}
+	}()
+	return fn(ctx, params)
 }
 
 func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
@@ -647,7 +662,7 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 	if fn == nil {
 		return nil, &RPCError{Code: CodeMethodNotFound, Message: fmt.Sprintf("method %q not found", req.Method)}
 	}
-	res, err := fn(ctx, req.Params)
+	res, err := invokeMethodSafe(ctx, fn, req.Params)
 	if err != nil {
 		return nil, toRPCError(err)
 	}

@@ -282,7 +282,10 @@ func (c *Client) CreateBranch(ctx context.Context, projectID string, req CreateB
 
 // DeleteBranch removes a non-main branch from projectID.
 func (c *Client) DeleteBranch(ctx context.Context, projectID, branch string) error {
-	path := fmt.Sprintf("/api/v1/projects/%s/branches/%s", url.PathEscape(projectID), branch)
+	if !isValidBranchName(branch) {
+		return &APIError{Code: "invalid_branch", Message: "invalid branch name", Status: http.StatusBadRequest}
+	}
+	path := fmt.Sprintf("/api/v1/projects/%s/branches/%s", url.PathEscape(projectID), escapeRefSegments(branch))
 	return c.doJSON(ctx, http.MethodDelete, path, nil, nil, true)
 }
 
@@ -313,8 +316,19 @@ func (c *Client) CreateTag(ctx context.Context, projectID string, req CreateTagR
 
 // DeleteTag removes a tag from projectID.
 func (c *Client) DeleteTag(ctx context.Context, projectID, tag string) error {
-	path := fmt.Sprintf("/api/v1/projects/%s/tags/%s", url.PathEscape(projectID), tag)
+	if !isValidRefName(tag) {
+		return &APIError{Code: "invalid_tag", Message: "invalid tag name", Status: http.StatusBadRequest}
+	}
+	path := fmt.Sprintf("/api/v1/projects/%s/tags/%s", url.PathEscape(projectID), escapeRefSegments(tag))
 	return c.doJSON(ctx, http.MethodDelete, path, nil, nil, true)
+}
+
+func escapeRefSegments(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }
 
 // ListCommits returns the reverse-chronological commit log and head commit ID for a project branch.

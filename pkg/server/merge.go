@@ -580,21 +580,23 @@ func diffValue(path string, fromVal, toVal any, diffs *[]DiffEntry) {
 		tByID, tOrder, tKeyed := indexArrayByID(tArr)
 		if (len(fArr) > 0 || len(tArr) > 0) && fKeyed && tKeyed {
 			seen := make(map[string]struct{}, len(fOrder)+len(tOrder))
-			for _, id := range append(append([]string{}, fOrder...), tOrder...) {
-				if _, ok := seen[id]; ok {
-					continue
-				}
-				seen[id] = struct{}{}
-				elemPath := fmt.Sprintf("%s[id=%s]", path, escapePathID(id))
-				fv, fOK := fByID[id]
-				tv, tOK := tByID[id]
-				switch {
-				case fOK && tOK:
-					diffValue(elemPath, fv, tv, diffs)
-				case !fOK && tOK:
-					*diffs = append(*diffs, DiffEntry{Path: elemPath, Op: "add", To: mustMarshalRaw(tv)})
-				case fOK && !tOK:
-					*diffs = append(*diffs, DiffEntry{Path: elemPath, Op: "remove", From: mustMarshalRaw(fv)})
+			for _, list := range [2][]string{fOrder, tOrder} {
+				for _, id := range list {
+					if _, ok := seen[id]; ok {
+						continue
+					}
+					seen[id] = struct{}{}
+					elemPath := fmt.Sprintf("%s[id=%s]", path, escapePathID(id))
+					fv, fOK := fByID[id]
+					tv, tOK := tByID[id]
+					switch {
+					case fOK && tOK:
+						diffValue(elemPath, fv, tv, diffs)
+					case !fOK && tOK:
+						*diffs = append(*diffs, DiffEntry{Path: elemPath, Op: "add", To: mustMarshalRaw(tv)})
+					case fOK && !tOK:
+						*diffs = append(*diffs, DiffEntry{Path: elemPath, Op: "remove", From: mustMarshalRaw(fv)})
+					}
 				}
 			}
 			return
@@ -688,11 +690,28 @@ func jsonEqual(a, b any) bool {
 	}
 }
 
-func joinFieldPath(prefix, key string) string {
-	if prefix == "" {
+func escapeFieldKey(key string) string {
+	if !strings.ContainsAny(key, `.\[`) {
 		return key
 	}
-	return prefix + "." + key
+	var b strings.Builder
+	b.Grow(len(key) + 4)
+	for i := range len(key) {
+		c := key[i]
+		if c == '\\' || c == '.' || c == '[' {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func joinFieldPath(prefix, key string) string {
+	esc := escapeFieldKey(key)
+	if prefix == "" {
+		return esc
+	}
+	return prefix + "." + esc
 }
 
 func mustMarshalRaw(v any) json.RawMessage {
@@ -773,11 +792,17 @@ func parseJSONPath(path string) ([]pathSegment, error) {
 			}
 			i = j
 		default:
-			start := i
+			var fieldBuf strings.Builder
 			for i < len(path) && path[i] != '.' && path[i] != '[' {
+				if path[i] == '\\' && i+1 < len(path) && (path[i+1] == '.' || path[i+1] == '[' || path[i+1] == '\\') {
+					fieldBuf.WriteByte(path[i+1])
+					i += 2
+					continue
+				}
+				fieldBuf.WriteByte(path[i])
 				i++
 			}
-			segs = append(segs, pathSegment{kind: segField, key: path[start:i]})
+			segs = append(segs, pathSegment{kind: segField, key: fieldBuf.String()})
 		}
 	}
 	if len(segs) == 0 {

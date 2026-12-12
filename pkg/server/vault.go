@@ -216,6 +216,7 @@ func (s *Server) loadPersistedVaults() error {
 
 		if len(rec.Commits) == 0 || rec.Branches["main"] == "" {
 			rec.initRootCommit(rec.BucketSize, rec.Ciphertext, rec.UpdatedAt)
+			_ = s.persistVaultCommitLocked(id, rec.Commits[rec.HeadCommitID])
 		}
 
 		s.vaults[id] = rec
@@ -511,18 +512,6 @@ func (s *Server) handleUpdateVault(w http.ResponseWriter, r *http.Request, sess 
 		return
 	}
 
-	if len(cur.Commits)+1 > s.maxCommitsPerVault() {
-		s.vaultsMu.Unlock()
-		writeAPIError(w, http.StatusTooManyRequests, "vault_commit_quota_exceeded", "vault commit limit reached")
-		return
-	}
-	_, totalBytes := s.vaultUsageLocked(sess.User.ID)
-	if totalBytes+int64(len(req.Ciphertext)) > s.maxTotalVaultBytes() {
-		s.vaultsMu.Unlock()
-		writeAPIError(w, http.StatusInsufficientStorage, "vault_storage_limit", "server vault storage quota exceeded")
-		return
-	}
-
 	now := time.Now().UTC()
 	parentIDs := []string{}
 	if headID := cur.Branches["main"]; headID != "" {
@@ -531,6 +520,17 @@ func (s *Server) handleUpdateVault(w http.ResponseWriter, r *http.Request, sess 
 	commit := newEncryptedVaultCommit(parentIDs, "main", hdr.BucketSize, req.Ciphertext, now)
 	_, commitExisted := cur.Commits[commit.CommitID]
 	if !commitExisted {
+		if len(cur.Commits)+1 > s.maxCommitsPerVault() {
+			s.vaultsMu.Unlock()
+			writeAPIError(w, http.StatusTooManyRequests, "vault_commit_quota_exceeded", "vault commit limit reached")
+			return
+		}
+		_, totalBytes := s.vaultUsageLocked(sess.User.ID)
+		if totalBytes+int64(len(req.Ciphertext)) > s.maxTotalVaultBytes() {
+			s.vaultsMu.Unlock()
+			writeAPIError(w, http.StatusInsufficientStorage, "vault_storage_limit", "server vault storage quota exceeded")
+			return
+		}
 		if err := s.persistVaultCommitLocked(id, commit); err != nil {
 			s.vaultsMu.Unlock()
 			writeAPIError(w, http.StatusInternalServerError, "persist_failed", "failed to persist vault commit")

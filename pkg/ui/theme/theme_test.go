@@ -31,13 +31,29 @@ func TestThemeToggleAndUnits(t *testing.T) {
 }
 
 func TestParseLengthSI(t *testing.T) {
-	m, err := theme.ParseLengthSI("10 ft")
-	if err != nil || math.Abs(m-3.048) > 1e-9 {
-		t.Fatalf("expected 3.048 m, got %v err=%v", m, err)
+	cases := []struct {
+		expr string
+		want float64
+	}{
+		{"10 ft", 3.048},
+		{"10ft", 3.048},
+		{"250 mm", 0.25},
+		{"250mm", 0.25},
+		{"1e-3m", 0.001},
+		{"-2 in", -0.0508},
+		{"-2in", -0.0508},
 	}
-	mm, err := theme.ParseLengthSI("250 mm")
-	if err != nil || math.Abs(mm-0.25) > 1e-9 {
-		t.Fatalf("expected 0.25 m, got %v err=%v", mm, err)
+	for _, tc := range cases {
+		got, err := theme.ParseLengthSI(tc.expr)
+		if err != nil || math.Abs(got-tc.want) > 1e-9 {
+			t.Fatalf("ParseLengthSI(%q) = %v, err=%v; want %v", tc.expr, got, err, tc.want)
+		}
+	}
+
+	for _, bad := range []string{"", "   ", "NaN", "Inf", "-Inf", "+Inf", "NaN m", "Inf ft", "1e308 nm", "10 ft bogus", "250mm extra", "12 parsecs"} {
+		if got, err := theme.ParseLengthSI(bad); err == nil {
+			t.Fatalf("ParseLengthSI(%q) unexpectedly succeeded with %v", bad, got)
+		}
 	}
 }
 

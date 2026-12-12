@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 )
 
 // Supported MCP protocol versions, newest first.
@@ -127,38 +128,117 @@ func ErrorResult(derr *DomainError) *CallToolResult {
 }
 
 // CheckFinite reports the first NaN or Inf found in v, descending into
-// generic JSON containers and float slices/maps.
+// generic JSON containers, float slices/maps, and exported struct fields.
 func CheckFinite(v any) error {
 	switch x := v.(type) {
+	case nil, string, bool, int, int64, uint64, json.RawMessage, []byte:
+		return nil
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return fmt.Errorf("non-finite float64 value %v", x)
 		}
+		return nil
 	case float32:
 		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
 			return fmt.Errorf("non-finite float32 value %v", x)
 		}
+		return nil
 	case []float64:
 		for _, f := range x {
-			if err := CheckFinite(f); err != nil {
-				return err
+			if math.IsNaN(f) || math.IsInf(f, 0) {
+				return fmt.Errorf("non-finite float64 value %v", f)
 			}
 		}
+		return nil
 	case map[string]float64:
 		for _, f := range x {
-			if err := CheckFinite(f); err != nil {
-				return err
+			if math.IsNaN(f) || math.IsInf(f, 0) {
+				return fmt.Errorf("non-finite float64 value %v", f)
 			}
 		}
+		return nil
 	case []any:
 		for _, item := range x {
 			if err := CheckFinite(item); err != nil {
 				return err
 			}
 		}
+		return nil
 	case map[string]any:
 		for _, val := range x {
 			if err := CheckFinite(val); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return checkFiniteReflect(reflect.ValueOf(v), nil)
+	}
+}
+
+func checkFiniteReflect(rv reflect.Value, seen map[uintptr]struct{}) error {
+	if !rv.IsValid() {
+		return nil
+	}
+	switch rv.Kind() {
+	case reflect.Float32, reflect.Float64:
+		f := rv.Float()
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return fmt.Errorf("non-finite %s value %v", rv.Kind(), f)
+		}
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return nil
+		}
+		ptr := rv.Pointer()
+		if seen == nil {
+			seen = make(map[uintptr]struct{})
+		}
+		if _, ok := seen[ptr]; ok {
+			return nil
+		}
+		seen[ptr] = struct{}{}
+		return checkFiniteReflect(rv.Elem(), seen)
+	case reflect.Interface:
+		if rv.IsNil() {
+			return nil
+		}
+		return checkFiniteReflect(rv.Elem(), seen)
+	case reflect.Struct:
+		rt := rv.Type()
+		for i := range rv.NumField() {
+			if !rt.Field(i).IsExported() {
+				continue
+			}
+			if err := checkFiniteReflect(rv.Field(i), seen); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice:
+		if rv.IsNil() || rv.Type().Elem().Kind() == reflect.Uint8 {
+			return nil
+		}
+		for i := range rv.Len() {
+			if err := checkFiniteReflect(rv.Index(i), seen); err != nil {
+				return err
+			}
+		}
+	case reflect.Array:
+		if rv.Type().Elem().Kind() == reflect.Uint8 {
+			return nil
+		}
+		for i := range rv.Len() {
+			if err := checkFiniteReflect(rv.Index(i), seen); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		if rv.IsNil() {
+			return nil
+		}
+		iter := rv.MapRange()
+		for iter.Next() {
+			if err := checkFiniteReflect(iter.Value(), seen); err != nil {
 				return err
 			}
 		}

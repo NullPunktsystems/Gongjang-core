@@ -66,7 +66,7 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *RP
 		if k, err := toolCacheKey(p.Name, args); err == nil {
 			key = k
 			if hit, ok := s.cache.Get(key); ok {
-				return hit, nil
+				return cloneToolResult(hit), nil
 			}
 		}
 	}
@@ -75,9 +75,19 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *RP
 		return nil, rpcErr
 	}
 	if key != "" && !res.IsError {
-		s.cache.Put(key, res)
+		s.cache.Put(key, cloneToolResult(res))
 	}
 	return res, nil
+}
+
+func cloneToolResult(r *CallToolResult) *CallToolResult {
+	if r == nil {
+		return nil
+	}
+	return &CallToolResult{
+		Content: slices.Clone(r.Content),
+		IsError: r.IsError,
+	}
 }
 
 func asyncRequested(args json.RawMessage) bool {
@@ -205,12 +215,16 @@ func (s *Server) readResource(ctx context.Context, params json.RawMessage) (any,
 	var err error
 	switch {
 	case exact:
-		contents, err = entry.fn(ctx, p.URI)
+		contents, err = invokeResourceSafe(p.URI, func() ([]ResourceContents, error) {
+			return entry.fn(ctx, p.URI)
+		})
 	default:
 		matched := false
 		for _, t := range templates {
 			if vars, ok := t.tmpl.match(p.URI); ok {
-				contents, err = t.fn(ctx, p.URI, vars)
+				contents, err = invokeResourceSafe(p.URI, func() ([]ResourceContents, error) {
+					return t.fn(ctx, p.URI, vars)
+				})
 				matched = true
 				break
 			}
@@ -255,7 +269,9 @@ func (s *Server) getPrompt(ctx context.Context, params json.RawMessage) (any, *R
 			return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("prompt %q requires argument %q", p.Name, a.Name)}
 		}
 	}
-	res, err := entry.fn(ctx, p.Arguments)
+	res, err := invokePromptSafe(p.Name, func() (*PromptResult, error) {
+		return entry.fn(ctx, p.Arguments)
+	})
 	if err != nil {
 		return nil, toRPCError(err)
 	}
@@ -269,6 +285,26 @@ func (s *Server) getPrompt(ctx context.Context, params json.RawMessage) (any, *R
 		res.Description = entry.spec.Description
 	}
 	return res, nil
+}
+
+func invokeResourceSafe(uri string, fn func() ([]ResourceContents, error)) (out []ResourceContents, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = nil
+			err = &RPCError{Code: CodeInternalError, Message: fmt.Sprintf("resource %q handler panic: %v", uri, r)}
+		}
+	}()
+	return fn()
+}
+
+func invokePromptSafe(name string, fn func() (*PromptResult, error)) (out *PromptResult, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = nil
+			err = &RPCError{Code: CodeInternalError, Message: fmt.Sprintf("prompt %q handler panic: %v", name, r)}
+		}
+	}()
+	return fn()
 }
 
 // uriTemplate is a minimal RFC 6570 level-1 matcher: literal text and

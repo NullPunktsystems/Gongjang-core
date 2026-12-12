@@ -173,6 +173,23 @@ func (sr *ScriptRuntime) Run(scriptSrc string, hctx HookContext) (out *HookResul
 	return res, nil
 }
 
+func afterFields(s string, n int) string {
+	i := 0
+	for range n {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
+			i++
+		}
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' {
+			i++
+		}
+	}
+	return strings.TrimSpace(s[i:])
+}
+
+func isFiniteFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 func execScriptStmt(stmt string, model, args map[string]any, res *HookResult) error {
 	fields := strings.Fields(stmt)
 	if len(fields) == 0 {
@@ -183,29 +200,30 @@ func execScriptStmt(stmt string, model, args map[string]any, res *HookResult) er
 		if len(fields) < 3 {
 			return fmt.Errorf("set_prop requires key and value")
 		}
-		res.Props[fields[1]] = strings.TrimSpace(strings.TrimPrefix(stmt, fields[0]+" "+fields[1]))
+		res.Props[fields[1]] = afterFields(stmt, 2)
 	case "compute_metric":
 		if len(fields) < 3 {
 			return fmt.Errorf("compute_metric requires key and expression")
 		}
-		expr := strings.TrimSpace(strings.TrimPrefix(stmt, fields[0]+" "+fields[1]))
+		expr := afterFields(stmt, 2)
 		val, err := evalExpr(expr, model, args, res.Metrics)
 		if err != nil {
 			return err
+		}
+		if !isFiniteFloat(val) {
+			return fmt.Errorf("non-finite metric value for %q", fields[1])
 		}
 		res.Metrics[fields[1]] = val
 	case "emit_warning":
 		if len(fields) < 3 {
 			return fmt.Errorf("emit_warning requires code and message")
 		}
-		msg := strings.TrimSpace(strings.TrimPrefix(stmt, fields[0]+" "+fields[1]))
-		res.Findings = append(res.Findings, RuleFinding{Code: fields[1], Severity: "warning", Message: msg})
+		res.Findings = append(res.Findings, RuleFinding{Code: fields[1], Severity: "warning", Message: afterFields(stmt, 2)})
 	case "emit_error":
 		if len(fields) < 3 {
 			return fmt.Errorf("emit_error requires code and message")
 		}
-		msg := strings.TrimSpace(strings.TrimPrefix(stmt, fields[0]+" "+fields[1]))
-		res.Findings = append(res.Findings, RuleFinding{Code: fields[1], Severity: "error", Message: msg})
+		res.Findings = append(res.Findings, RuleFinding{Code: fields[1], Severity: "error", Message: afterFields(stmt, 2)})
 	case "append_bom":
 		if len(fields) < 3 {
 			return fmt.Errorf("append_bom requires part and qty")
@@ -220,14 +238,12 @@ func execScriptStmt(stmt string, model, args map[string]any, res *HookResult) er
 		}
 		res.BOM = append(res.BOM, BOMEntry{Part: fields[1], Qty: qty, Material: mat})
 	case "log":
-		res.Logs = append(res.Logs, strings.TrimSpace(strings.TrimPrefix(stmt, "log")))
+		res.Logs = append(res.Logs, afterFields(stmt, 1))
 	case "export":
 		if len(fields) < 4 {
 			return fmt.Errorf("export requires filename, mime, and content")
 		}
-		prefix := fields[0] + " " + fields[1] + " " + fields[2]
-		content := strings.TrimSpace(strings.TrimPrefix(stmt, prefix))
-		res.Export = &ExportArtifact{Filename: fields[1], MimeType: fields[2], Content: content}
+		res.Export = &ExportArtifact{Filename: fields[1], MimeType: fields[2], Content: afterFields(stmt, 3)}
 	default:
 		return fmt.Errorf("unknown directive %q", fields[0])
 	}
@@ -304,6 +320,9 @@ func evalExpr(expr string, model, args map[string]any, metrics map[string]float6
 
 func resolveNumber(tok string, model, args map[string]any, metrics map[string]float64) (float64, error) {
 	if v, err := strconv.ParseFloat(tok, 64); err == nil {
+		if !isFiniteFloat(v) {
+			return 0, fmt.Errorf("non-finite number %q", tok)
+		}
 		return v, nil
 	}
 	if strings.HasPrefix(tok, "model.") {
@@ -341,11 +360,18 @@ func lookupNum(m map[string]any, path string) (float64, error) {
 	}
 	switch v := cur.(type) {
 	case float64:
+		if !isFiniteFloat(v) {
+			return 0, fmt.Errorf("key %q is non-finite", path)
+		}
 		return v, nil
 	case int:
 		return float64(v), nil
 	case json.Number:
-		return v.Float64()
+		f, err := v.Float64()
+		if err != nil || !isFiniteFloat(f) {
+			return 0, fmt.Errorf("key %q is invalid or non-finite", path)
+		}
+		return f, nil
 	case bool:
 		if v {
 			return 1, nil

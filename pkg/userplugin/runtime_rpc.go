@@ -14,8 +14,25 @@ import (
 
 const (
 	defaultRPCTimeout = 5 * time.Second
-	maxRPCStdoutBytes = 4 << 20 // 4 MiB
+	maxRPCStdoutBytes = 4 << 20  // 4 MiB
+	maxRPCStderrBytes = 64 << 10 // 64 KiB
 )
+
+type boundedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	total := len(p)
+	if rem := b.max - b.buf.Len(); rem > 0 {
+		if len(p) > rem {
+			p = p[:rem]
+		}
+		_, _ = b.buf.Write(p)
+	}
+	return total, nil
+}
 
 // ExecRPCRuntime invokes an opt-in polyglot out-of-process plugin over stdin/stdout
 // NDJSON JSON-RPC 2.0 with strict timeout and output size bounds.
@@ -54,7 +71,7 @@ func (rt *ExecRPCRuntime) Run(ctx context.Context, pluginDir, entrypointPath str
 	cmd.Dir = pluginDir
 	cmd.Stdin = bytes.NewReader(reqBytes)
 
-	var stdout, stderr bytes.Buffer
+	stderr := boundedBuffer{max: maxRPCStderrBytes}
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("userplugin exec-rpc stdout pipe: %w", err)
@@ -67,23 +84,29 @@ func (rt *ExecRPCRuntime) Run(ctx context.Context, pluginDir, entrypointPath str
 
 	limited := io.LimitReader(stdoutPipe, maxRPCStdoutBytes+1)
 	readBytes, readErr := io.ReadAll(limited)
+	oversize := len(readBytes) > maxRPCStdoutBytes
+	if oversize {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = stdoutPipe.Close()
+	}
 	waitErr := cmd.Wait()
 
 	if callCtx.Err() != nil {
 		return nil, fmt.Errorf("userplugin exec-rpc timeout/canceled: %w", callCtx.Err())
 	}
-	if readErr != nil {
+	if readErr != nil && !oversize {
 		return nil, fmt.Errorf("userplugin exec-rpc read stdout: %w", readErr)
 	}
-	if len(readBytes) > maxRPCStdoutBytes {
+	if oversize {
 		return nil, fmt.Errorf("userplugin exec-rpc stdout exceeded %d bytes", maxRPCStdoutBytes)
 	}
 	if waitErr != nil {
-		return nil, fmt.Errorf("userplugin exec-rpc exit: %w (stderr: %s)", waitErr, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("userplugin exec-rpc exit: %w (stderr: %s)", waitErr, strings.TrimSpace(stderr.buf.String()))
 	}
 
-	stdout.Write(readBytes)
-	line := strings.TrimSpace(stdout.String())
+	line := strings.TrimSpace(string(readBytes))
 	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
 		line = strings.TrimSpace(line[:nl])
 	}

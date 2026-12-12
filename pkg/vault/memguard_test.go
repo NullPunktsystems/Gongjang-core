@@ -4,7 +4,10 @@ package vault
 
 import (
 	"bytes"
+	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestHardenProcessMemoryLinux(t *testing.T) {
@@ -96,4 +99,18 @@ func TestSecretBufLifecycleAndMprotect(t *testing.T) {
 	}
 	// Idempotent second Destroy must not panic.
 	sb.Destroy()
+}
+
+func TestIsEncryptedFileRejectsFIFO(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "pipe.vault")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo unsupported: %v", err)
+	}
+	got, err := testFormat.IsEncryptedFile(fifo)
+	if err != nil || got {
+		t.Fatalf("IsEncryptedFile on FIFO = (%v, %v), want (false, nil)", got, err)
+	}
+	if got, err := (Format{}).IsEncryptedFile(fifo); err != nil || got {
+		t.Fatalf("zero Format IsEncryptedFile = (%v, %v), want (false, nil)", got, err)
+	}
 }

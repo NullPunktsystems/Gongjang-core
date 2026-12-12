@@ -231,6 +231,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		}
 	}()
 
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("safeio: chmod %q: %w", tmpName, err)
+	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("safeio: write %q: %w", tmpName, err)
@@ -241,9 +245,6 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("safeio: close %q: %w", tmpName, err)
-	}
-	if err := os.Chmod(tmpName, perm); err != nil {
-		return fmt.Errorf("safeio: chmod %q: %w", tmpName, err)
 	}
 	if err := os.Rename(tmpName, target); err != nil {
 		return fmt.Errorf("safeio: rename %q -> %q: %w", tmpName, target, err)

@@ -656,6 +656,12 @@ func verifyState(st *repoState) error {
 		if _, ok := st.Commits[st.HeadCommitID]; !ok {
 			return fmt.Errorf("%w: head commit %q missing", ErrCorruptRepo, st.HeadCommitID)
 		}
+		if !st.Detached {
+			branchHead, ok := st.Branches[st.HeadBranch]
+			if !ok || branchHead != st.HeadCommitID {
+				return fmt.Errorf("%w: attached head branch %q does not match head commit %q", ErrCorruptRepo, st.HeadBranch, st.HeadCommitID)
+			}
+		}
 	}
 	for kind, refs := range map[string]map[string]string{"branch": st.Branches, "tag": st.Tags} {
 		for name, id := range refs {

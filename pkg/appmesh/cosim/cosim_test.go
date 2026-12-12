@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -226,5 +227,39 @@ func TestManyEndpointsRace(t *testing.T) {
 	}
 	if len(co.Trace()) != 100 {
 		t.Fatal("trace length")
+	}
+}
+
+func TestNilClockEndpointPanicAndLongPaddedID(t *testing.T) {
+	nilCo := NewCoordinator(nil)
+	_ = nilCo.Register(plant(0))
+	if err := nilCo.Step(context.Background()); err == nil {
+		t.Fatal("expected error when coordinator clock is nil")
+	}
+
+	clock, _ := NewClock(0.1)
+	co := NewCoordinator(clock)
+	paddedLong := strings.Repeat(" ", maxNameBytes) + "a"
+	if err := co.Register(FuncEndpoint{Name: paddedLong, Fn: func(context.Context, uint64, float64, map[string]StateFrame) (map[string]float64, error) {
+		return nil, nil
+	}}); err == nil {
+		t.Fatal("expected >maxNameBytes raw endpoint ID to be rejected at Register")
+	}
+	_ = co.Register(plant(1))
+	if err := co.Register(FuncEndpoint{Name: " plant ", Fn: func(context.Context, uint64, float64, map[string]StateFrame) (map[string]float64, error) {
+		return nil, nil
+	}}); err == nil {
+		t.Fatal("expected whitespace-padded duplicate endpoint ID to be rejected")
+	}
+
+	_ = co.Register(FuncEndpoint{Name: "panicker", Fn: func(context.Context, uint64, float64, map[string]StateFrame) (map[string]float64, error) {
+		panic("solver exploded")
+	}})
+	err := co.Step(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "endpoint panic") {
+		t.Fatalf("expected recovered endpoint panic error, got %v", err)
+	}
+	if clock.Tick() != 0 {
+		t.Fatal("clock must not advance when an endpoint panics")
 	}
 }

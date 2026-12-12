@@ -361,10 +361,13 @@ func clampFixedPx(desired, avail int) int {
 }
 
 func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[PanelID]Panel) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(32))
+	if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.Y <= 0 {
+		return layout.Dimensions{}
+	}
+	barH := min(gtx.Dp(unit.Dp(32)), gtx.Constraints.Max.Y)
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, barH-1),
+		Min: image.Pt(0, max(0, barH-1)),
 		Max: image.Pt(gtx.Constraints.Max.X, barH),
 	}.Op())
 
@@ -426,7 +429,7 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 					if idx == n.Active {
 						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-							Min: image.Pt(0, gtx.Constraints.Min.Y-2),
+							Min: image.Pt(0, max(0, gtx.Constraints.Min.Y-2)),
 							Max: image.Pt(gtx.Constraints.Min.X, gtx.Constraints.Min.Y),
 						}.Op())
 					}
