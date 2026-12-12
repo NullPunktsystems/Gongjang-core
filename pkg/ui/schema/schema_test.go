@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
 func TestLoadDefaultAndValidate(t *testing.T) {

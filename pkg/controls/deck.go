@@ -9,7 +9,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/hwproto"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/hwproto"
 )
 
 // Protocol constants extending hwproto.Protocol for vehicle control buses.

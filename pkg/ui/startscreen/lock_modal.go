@@ -14,8 +14,8 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 // OpenLockModal opens the encrypted vault lock / passphrase-change modal for entry.

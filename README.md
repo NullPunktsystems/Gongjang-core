@@ -23,7 +23,7 @@
 ## Quick Start
 
 ```bash
-git clone https://github.com/Ingeniumware/gongjang-core.git
+git clone https://github.com/NullPunktsystems/Gongjang-core.git
 cd gongjang-core
 
 # Enter Nix devShell (Go, Vulkan, GLSL, Wayland/X11)
@@ -53,7 +53,7 @@ Use standard versioned Go modules in production and a local `go.work` file when 
 ```bash
 # In your new domain app repo:
 go mod init github.com/cinderflaer/my-cad-app
-go get github.com/Ingeniumware/gongjang-core@v0.3.0
+go get github.com/NullPunktsystems/Gongjang-core@v0.3.0
 ```
 
 For simultaneous local development across `gongjang-core` and your app without pushing tags on every edit:
@@ -70,7 +70,7 @@ When ready to release core improvements to downstream apps:
 git tag v0.3.0 && git push origin v0.3.0
 
 # In any downstream app:
-go get github.com/Ingeniumware/gongjang-core@v0.3.0 && go test -race ./...
+go get github.com/NullPunktsystems/Gongjang-core@v0.3.0 && go test -race ./...
 ```
 
 ## Architecture Invariants

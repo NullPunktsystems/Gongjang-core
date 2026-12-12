@@ -1,6 +1,6 @@
 # Gongjang Core Agent Entrypoint
 
-`github.com/Ingeniumware/gongjang-core` is the domain-agnostic industrial CAD/CAE core engine and multi-app launcher (`cmd/gongjang`, `pkg/appmesh`, `pkg/bus`, `pkg/launcher`, `pkg/hwproto`, `pkg/mechatronics`, `pkg/controller`, Go + Gio + Hardware Vulkan 4x MSAA + ASME Y14.5 HLR blueprints + pure-Go ResNet-MLP + encrypted vaults). See `docs/ARCHITECTURE_CORE_BUS.md` for the launcher and cross-app Unix IPC bus spec.
+`github.com/NullPunktsystems/Gongjang-core` is the domain-agnostic industrial CAD/CAE core engine and multi-app launcher (`cmd/gongjang`, `pkg/appmesh`, `pkg/bus`, `pkg/launcher`, `pkg/hwproto`, `pkg/mechatronics`, `pkg/controller`, Go + Gio + Hardware Vulkan 4x MSAA + ASME Y14.5 HLR blueprints + pure-Go ResNet-MLP + encrypted vaults). See `docs/ARCHITECTURE_CORE_BUS.md` for the launcher and cross-app Unix IPC bus spec.
 
 ## Zero-Context Skills Index
 

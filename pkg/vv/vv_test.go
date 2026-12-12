@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/vv"
-	"github.com/Ingeniumware/gongjang-core/pkg/vv/report"
-	"github.com/Ingeniumware/gongjang-core/pkg/vv/visual"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vv"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vv/report"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vv/visual"
 )
 
 func TestCheckScalarAndSlices(t *testing.T) {

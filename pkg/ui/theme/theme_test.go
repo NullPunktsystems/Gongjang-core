@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
-	"github.com/Ingeniumware/gongjang-core/pkg/units"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
 func TestThemeToggleAndUnits(t *testing.T) {

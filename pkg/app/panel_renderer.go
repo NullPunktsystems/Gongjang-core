@@ -9,9 +9,9 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ext"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ext"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 // gioPanelBuilder translates backend-agnostic ext.PanelBuilder calls into

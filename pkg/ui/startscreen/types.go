@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 )
 
 // MinPasswordLen is the shortest passphrase accepted for a new encrypted project.

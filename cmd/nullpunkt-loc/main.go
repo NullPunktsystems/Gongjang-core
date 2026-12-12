@@ -13,7 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/loccount"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/loccount"
 )
 
 func main() {

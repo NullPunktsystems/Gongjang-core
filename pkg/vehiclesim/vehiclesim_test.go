@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/controls"
-	"github.com/Ingeniumware/gongjang-core/pkg/kinematics"
-	"github.com/Ingeniumware/gongjang-core/pkg/vehiclesim"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controls"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim"
 )
 
 func stepN(

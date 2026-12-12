@@ -3,7 +3,7 @@ package gpuvk
 import (
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 // ViewportShadingMode selects the CAD viewport surface and edge display style.

@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/hlr"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/standards"
-	"github.com/Ingeniumware/gongjang-core/pkg/blueprint/vector"
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/hlr"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 // DomainPlugin is implemented by any vertical engineering app (aerospace,

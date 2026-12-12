@@ -45,8 +45,8 @@ Nullpunkt Systems ships domain-specialized engineering instruments as separate b
 | Cross-App Electronic Board Contract (`.np-board`) & Electrical/Thermal Step | **`gongjang-core`** | `pkg/mechatronics` |
 | Real-Time Programmable Controller Runtime, Iron-Bird Bench & C99 Codegen | **`gongjang-core`** | `pkg/controller` |
 | Hardware Vulkan 4x MSAA PBR + Live RT, Gio Industrial Chrome, Blueprints, Colab, Vault, Plugin Host | **`gongjang-core`** | `pkg/render`, `pkg/ui`, `pkg/blueprint`, `pkg/colab`, `pkg/vault`, `pkg/plugin` |
-| Aircraft OML Lofting, VLM/Panel/Supersonic Aero, Stealth RCS, 6-DOF Flight, 98-item Aerospace OEM Catalog | **`aperture`** | `github.com/Ingeniumware/aperture/pkg/...` |
-| Schematic Netlist, PCB Copper Routing, Gerber/ODB++, SPICE Solver | **`trace` (future)** | `github.com/Ingeniumware/trace/pkg/...` |
+| Aircraft OML Lofting, VLM/Panel/Supersonic Aero, Stealth RCS, 6-DOF Flight, 98-item Aerospace OEM Catalog | **`aperture`** | `github.com/NullPunktsystems/Aperture/pkg/...` |
+| Schematic Netlist, PCB Copper Routing, Gerber/ODB++, SPICE Solver | **`trace` (future)** | `github.com/NullPunktsystems/Trace/pkg/...` |
 
 ---
 

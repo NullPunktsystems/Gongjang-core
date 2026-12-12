@@ -17,8 +17,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/plot"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 // Layout renders spec into the available Gio constraints without interactive state.

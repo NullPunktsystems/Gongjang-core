@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/powernet"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/powernet"
 )
 
 func TestCableOhmsLawAndTemperatureCompensation(t *testing.T) {

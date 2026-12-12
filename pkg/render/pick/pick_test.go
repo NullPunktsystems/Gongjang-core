@@ -3,9 +3,9 @@ package pick_test
 import (
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/pick"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 func TestRayMeshOutOfBoundsIndicesSafe(t *testing.T) {

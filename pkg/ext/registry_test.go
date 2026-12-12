@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ext"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ext"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 type dummyMenu struct{ id string }

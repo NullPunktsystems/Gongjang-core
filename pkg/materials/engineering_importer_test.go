@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/materials"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 )
 
 func TestImportMatML(t *testing.T) {
@@ -17,7 +17,7 @@ func TestImportMatML(t *testing.T) {
 
 	sample := `<?xml version="1.0" encoding="UTF-8"?>
 <MatML_Doc>
-  <EngineeringMaterial id="custom_ti_sheet">
+  <Material id="custom_ti_sheet">
     <BulkDetails>
       <Name>Custom Ti-6Al-4V Sheet</Name>
       <Class><Name>Titanium</Name></Class>
@@ -31,7 +31,7 @@ func TestImportMatML(t *testing.T) {
       <PropertyData property="pr_cte"><Data>8.6</Data></PropertyData>
       <PropertyData property="pr_tmax"><Data>400</Data></PropertyData>
     </BulkDetails>
-  </EngineeringMaterial>
+  </Material>
   <Metadata>
     <PropertyDetails id="pr_rho"><Name>Density</Name><Units name="g/cm^3"/></PropertyDetails>
     <PropertyDetails id="pr_e"><Name>Young's Modulus</Name><Units name="MPa"/></PropertyDetails>
@@ -71,7 +71,7 @@ func TestImportMatML_RejectsXXEAndEntityBombs(t *testing.T) {
 
 	xxe := `<?xml version="1.0"?>
 <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
-<MatML_Doc><EngineeringMaterial><BulkDetails><Name>&xxe;</Name></BulkDetails></EngineeringMaterial></MatML_Doc>`
+<MatML_Doc><Material><BulkDetails><Name>&xxe;</Name></BulkDetails></Material></MatML_Doc>`
 
 	_, err := materials.ImportMatML(strings.NewReader(xxe))
 	if !errors.Is(err, materials.ErrUnsafeXML) {

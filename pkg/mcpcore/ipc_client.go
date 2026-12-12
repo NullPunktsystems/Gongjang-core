@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ipc/unixrpc"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ipc/unixrpc"
 )
 
 // DefaultIPCTimeout bounds an IPC call whose context has no deadline.

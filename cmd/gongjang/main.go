@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/bus"
-	"github.com/Ingeniumware/gongjang-core/pkg/launcher"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/bus"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/launcher"
 )
 
 const version = "0.4.0"

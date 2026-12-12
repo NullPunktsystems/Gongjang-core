@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/kinematics"
 )
 
 func almostEqual(a, b, tol float64) bool {

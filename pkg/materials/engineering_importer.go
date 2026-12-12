@@ -482,7 +482,7 @@ func ImportFCMat(r io.Reader) ([]EngineeringMaterial, error) {
 // --- MatML 3.1 XML Importer (XXE & Entity-Expansion Safe) ---
 
 type matMLDoc struct {
-	Materials []matMLMaterial `xml:"EngineeringMaterial"`
+	Materials []matMLMaterial `xml:"Material"`
 	Metadata  matMLMetadata   `xml:"Metadata"`
 }
 
@@ -562,7 +562,7 @@ func ImportMatML(r io.Reader) ([]EngineeringMaterial, error) {
 		return nil, fmt.Errorf("decode matml document: %w", err)
 	}
 	if len(doc.Materials) == 0 {
-		return nil, fmt.Errorf("matml document contains no <EngineeringMaterial> elements: %w", ErrInvalidMaterial)
+		return nil, fmt.Errorf("matml document contains no <Material> elements: %w", ErrInvalidMaterial)
 	}
 
 	type propMeta struct {

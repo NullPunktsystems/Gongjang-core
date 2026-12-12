@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/archguard"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/archguard"
 )
 
 func main() {

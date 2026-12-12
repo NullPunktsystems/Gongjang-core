@@ -6,11 +6,11 @@ import (
 	"image/color"
 	"math"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/colormap"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/colormap"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
 func drawHUD(img *image.RGBA, s *scene.Scene, opts swrast.Options) {

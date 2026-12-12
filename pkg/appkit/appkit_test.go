@@ -5,9 +5,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/appkit"
-	"github.com/Ingeniumware/gongjang-core/pkg/discordrpc"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/schema"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/discordrpc"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
 func TestCommandBus_BasicReentrantAndConcurrent(t *testing.T) {

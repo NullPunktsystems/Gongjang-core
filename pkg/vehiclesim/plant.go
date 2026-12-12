@@ -10,10 +10,10 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/controls"
-	"github.com/Ingeniumware/gongjang-core/pkg/fluidnet"
-	"github.com/Ingeniumware/gongjang-core/pkg/kinematics"
-	"github.com/Ingeniumware/gongjang-core/pkg/powernet"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controls"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fluidnet"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/kinematics"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/powernet"
 )
 
 // Sentinel errors returned by VehiclePlant operations.

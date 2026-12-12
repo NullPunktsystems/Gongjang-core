@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/math3d"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/camera"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/pick"
-	"github.com/Ingeniumware/gongjang-core/pkg/render/scene"
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/humanaudit"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/humanaudit"
 )
 
 func TestEvaluateChecksAndReportRoundtrip(t *testing.T) {

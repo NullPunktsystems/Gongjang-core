@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/controls"
-	"github.com/Ingeniumware/gongjang-core/pkg/hwproto"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/controls"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/hwproto"
 )
 
 func TestControlDeck_GuardedSwitchInterlock(t *testing.T) {

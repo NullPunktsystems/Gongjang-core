@@ -6,7 +6,7 @@ import (
 
 	"gioui.org/op"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/ui/icons"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/icons"
 )
 
 func TestIconRegistryComplete(t *testing.T) {

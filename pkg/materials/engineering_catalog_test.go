@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/Ingeniumware/gongjang-core/pkg/materials"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 )
 
 func TestDefaultCatalogCountAndPhysicsInvariants(t *testing.T) {
