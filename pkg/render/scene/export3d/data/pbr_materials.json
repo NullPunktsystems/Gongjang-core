@@ -1,0 +1,13 @@
+{
+  "default": {"base_color": [0.80, 0.80, 0.80, 1.0], "metallic": 0.0, "roughness": 0.60},
+  "solder_mask_green": {"base_color": [0.07, 0.28, 0.14, 1.0], "metallic": 0.05, "roughness": 0.78},
+  "fr4_core": {"base_color": [0.58, 0.62, 0.44, 1.0], "metallic": 0.0, "roughness": 0.85},
+  "enig_gold": {"base_color": [0.88, 0.72, 0.24, 1.0], "metallic": 0.92, "roughness": 0.24},
+  "copper": {"base_color": [0.82, 0.45, 0.22, 1.0], "metallic": 0.90, "roughness": 0.28},
+  "ic_charcoal": {"base_color": [0.13, 0.14, 0.16, 1.0], "metallic": 0.08, "roughness": 0.62},
+  "connector_steel": {"base_color": [0.72, 0.75, 0.79, 1.0], "metallic": 0.88, "roughness": 0.30},
+  "aluminium_6061": {"base_color": [0.91, 0.92, 0.92, 1.0], "metallic": 1.0, "roughness": 0.35, "double_sided": true},
+  "carbon_fibre": {"base_color": [0.05, 0.05, 0.06, 1.0], "metallic": 0.15, "roughness": 0.40},
+  "abs_white": {"base_color": [0.93, 0.93, 0.91, 1.0], "metallic": 0.0, "roughness": 0.55},
+  "glass_tint": {"base_color": [0.60, 0.75, 0.80, 0.35], "metallic": 0.0, "roughness": 0.05, "double_sided": true}
+}
