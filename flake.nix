@@ -46,6 +46,45 @@
 
           shellHook = ''
             export APERTURE_DEV=1
+            if [ -d "$PWD/.githooks" ] && command -v git >/dev/null 2>&1; then
+              git config core.hooksPath .githooks 2>/dev/null || true
+            fi
+            mkdir -p "$PWD/.nix-bin"
+            cat > "$PWD/.nix-bin/go" <<'LINEGUARD_EOF'
+            #!/usr/bin/env bash
+            set -euo pipefail
+            REAL_GO="${pkgs.go}/bin/go"
+            case "''${1:-}" in
+              build|install)
+                if [ "''${NULLPUNKT_LINEGUARD_ACTIVE:-0}" != "1" ]; then
+                  root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+                  if ! (
+                    cd "$root"
+                    find . \
+                      \( -name .git -o -name .worktrees -o -name vendor -o -name node_modules -o -name dist -o -name build -o -name .cache -o -name .unslop-anything -o -name third_party -o -name testdata -o -name .nix-bin \) -prune \
+                      -o -type f \
+                      \( -name '*.go' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.css' -o -name '*.frag' -o -name '*.vert' -o -name '*.comp' -o -name '*.glsl' -o -name '*.py' -o -name '*.c' -o -name '*.h' -o -name '*.sh' -o -name '*.nix' \) \
+                      ! -name '*_generated.go' ! -name '*.pb.go' ! -name '*_string.go' \
+                      -print0 | xargs -0 -r awk '
+                        FNR == 1001 {
+                          f = FILENAME
+                          sub(/^\.\//, "", f)
+                          printf "%s:1001: exceeds max 1000 lines\n", f > "/dev/stderr"
+                          fail = 1
+                        }
+                        END { exit fail }
+                      '
+                  ); then
+                    exit 1
+                  fi
+                fi
+                ;;
+            esac
+            export NULLPUNKT_LINEGUARD_ACTIVE=1
+            exec "$REAL_GO" "$@"
+            LINEGUARD_EOF
+            chmod +x "$PWD/.nix-bin/go"
+            export PATH="$PWD/.nix-bin:$PATH"
           '';
         };
       });
