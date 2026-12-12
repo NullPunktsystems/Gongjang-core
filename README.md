@@ -1,7 +1,7 @@
 # Gongjang Core
 
 <!-- LOC:START -->
-> **Codebase:** 86,459 lines of code (75,074 Go · 7,106 JSON · 3,999 C/GLSL · 280 Other) across 316 source files
+> **Codebase:** 133,986 lines of code (118,442 Go · 11,265 JSON · 3,999 C/GLSL · 280 Other) across 464 source files
 <!-- LOC:END -->
 
 **Domain-agnostic Go + Gio + Hardware Vulkan 4× MSAA engine and starter template for industrial CAD, simulation, and ASME Y14.5 blueprint applications.**
