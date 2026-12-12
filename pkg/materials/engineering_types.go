@@ -159,8 +159,8 @@ func (m EngineeringMaterial) Validate() error {
 	if !isFinite(m.ShearModulusGPa) || m.ShearModulusGPa < 0 || m.ShearModulusGPa > 1200 {
 		return &ValidationError{MaterialID: m.ID, Field: "shear_modulus_gpa", Reason: "must be finite and in [0, 1200]"}
 	}
-	if !isFinite(m.PoissonRatio) || m.PoissonRatio < -1.0 || m.PoissonRatio >= 0.5 {
-		return &ValidationError{MaterialID: m.ID, Field: "poisson_ratio", Reason: "must be finite and in [-1.0, 0.5)"}
+	if !isFinite(m.PoissonRatio) || m.PoissonRatio <= -1.0 || m.PoissonRatio >= 0.5 {
+		return &ValidationError{MaterialID: m.ID, Field: "poisson_ratio", Reason: "must be finite and in (-1.0, 0.5)"}
 	}
 	if !isFinite(m.YieldStrengthMPa) || m.YieldStrengthMPa < 0 {
 		return &ValidationError{MaterialID: m.ID, Field: "yield_strength_mpa", Reason: "must be finite and >= 0"}
