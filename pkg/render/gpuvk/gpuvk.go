@@ -581,7 +581,7 @@ func sampleCrispSurfaceMaterial(
 		case "main_wing", "lerx", "hstab", "vstab", "vtail":
 			return 0.62, 0.65, 0.69, 0.22, 0.44
 		default:
-			return 0.73, 0.76, 0.80, 0.68, 0.28
+			return 0.73, 0.76, 0.80, 0.68, 0.36
 		}
 	}
 

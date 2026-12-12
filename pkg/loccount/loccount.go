@@ -50,15 +50,16 @@ type langSpec struct {
 }
 
 var skipDirs = map[string]struct{}{
-	".git":         {},
-	".worktrees":   {},
-	"node_modules": {},
-	"vendor":       {},
-	"dist":         {},
-	"build":        {},
-	".cache":       {},
-	".direnv":      {},
-	"__pycache__":  {},
+	".git":             {},
+	".worktrees":       {},
+	".unslop-anything": {},
+	"node_modules":     {},
+	"vendor":           {},
+	"dist":             {},
+	"build":            {},
+	".cache":           {},
+	".direnv":          {},
+	"__pycache__":      {},
 }
 
 var skipFileNames = map[string]struct{}{

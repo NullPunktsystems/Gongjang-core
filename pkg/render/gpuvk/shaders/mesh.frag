@@ -314,76 +314,72 @@ vec3 acesToneMap(vec3 x) {
 }
 
 // Analytical Aerospace Studio HDRI environment reflection (linear space).
-// Roughness blurs the overhead twin studio softbox key strips, warm key bank,
-// cool upper hangar sky gradient, crisp horizon sheen band, and subtle warm-dark
-// hangar floor bounce into a silky Flyout / EEVEE Class-A CAD reflection.
+// Roughness blurs a smooth, diffused studio overhead softdome, gentle warm key
+// and cool rim lobes, soft horizon gradient, and studio floor bounce into a
+// silky Class-A CAD reflection free of harsh fluorescent stripe artifacts.
 vec3 sampleEnvLinear(vec3 R, float roughness, bool isDark) {
     float up = clamp(R.z, -1.0, 1.0);
     float r2 = roughness * roughness;
     float sharpness = mix(1.0, 0.14, clamp(roughness, 0.0, 1.0));
+    float skyBlend = smoothstep(-0.08, 0.08, up);
 
     if (isDark) {
         vec3 nadir   = vec3(0.11, 0.125, 0.155); // soft cool-neutral studio floor bounce
         vec3 floorHi = vec3(0.22, 0.26, 0.33);
         vec3 horizon = vec3(0.24, 0.29, 0.39);
         vec3 zenith  = vec3(0.16, 0.23, 0.36);   // cool upper hangar sky
-        vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.58))
-                               : mix(floorHi, nadir, pow(-up, 0.65));
+        vec3 upperEnv = mix(horizon, zenith, pow(max(0.0, up), 0.58));
+        vec3 lowerEnv = mix(floorHi, nadir, pow(max(0.0, -up), 0.65));
+        vec3 env = mix(lowerEnv, upperEnv, skyBlend);
 
-        // Crisp studio cyclorama horizon sheen band + lower-wall bounce strip
-        float horizBand = exp(-abs(up) * mix(14.0, 2.8, r2));
-        env += vec3(0.32, 0.38, 0.48) * horizBand * (0.42 + 0.58 * sharpness);
-        float lowerCyc = exp(-abs(up + 0.36) * mix(5.5, 2.0, r2));
-        env += vec3(0.24, 0.29, 0.36) * lowerCyc * mix(0.88, 0.52, r2);
+        // Smooth cyclorama horizon gradient + soft lower-wall bounce
+        float horizBand = exp(-abs(up) * mix(4.2, 1.8, r2));
+        env += vec3(0.18, 0.22, 0.29) * horizBand * (0.45 + 0.35 * sharpness);
+        float lowerCyc = exp(-abs(up + 0.36) * mix(3.2, 1.6, r2));
+        env += vec3(0.16, 0.20, 0.26) * lowerCyc * mix(0.82, 0.48, r2);
 
-        // 1. Overhead twin studio softbox key strips (parallel longitudinal light bars)
-        float stripZ  = smoothstep(mix(0.62, 0.20, r2), mix(0.86, 0.72, r2), R.z);
-        float stripY1 = smoothstep(mix(0.16, 0.62, r2), 0.0, abs(R.y - 0.34));
-        float stripY2 = smoothstep(mix(0.16, 0.62, r2), 0.0, abs(R.y + 0.34));
-        float stripX  = smoothstep(mix(0.90, 0.99, r2), mix(0.45, 0.15, r2), abs(R.x));
-        float twinSoftbox = (stripY1 + stripY2) * stripZ * stripX;
-        env += vec3(1.55, 1.60, 1.68) * twinSoftbox * mix(1.0, 0.36, r2);
+        // 1. Broad diffused overhead studio softdome (smooth cosine lobe, zero narrow strips)
+        float dome = pow(max(0.0, up), mix(2.2, 1.15, r2));
+        env += vec3(0.58, 0.62, 0.68) * dome * mix(0.88, 0.48, r2);
 
-        // 2. Warm front-3/4 key studio softbox bank
+        // 2. Gentle warm front-3/4 key studio softbox lobe
         const vec3 warmKeyDir = normalize(vec3(-0.55, -0.52, 0.65));
-        float warmLobe = pow(max(0.0, dot(R, warmKeyDir)), mix(34.0, 3.8, r2));
-        env += vec3(1.08, 0.96, 0.80) * warmLobe * mix(0.92, 0.34, r2);
+        float warmLobe = pow(max(0.0, dot(R, warmKeyDir)), mix(8.5, 2.4, r2));
+        env += vec3(0.68, 0.62, 0.54) * warmLobe * mix(0.85, 0.38, r2);
 
-        // 3. Cool aft-3/4 rim studio strip reflection
+        // 3. Gentle cool aft-3/4 rim studio dome lobe
         const vec3 coolRimDir = normalize(vec3(0.62, 0.56, 0.54));
-        float coolLobe = pow(max(0.0, dot(R, coolRimDir)), mix(26.0, 3.2, r2));
-        env += vec3(0.60, 0.82, 1.15) * coolLobe * mix(0.82, 0.30, r2);
+        float coolLobe = pow(max(0.0, dot(R, coolRimDir)), mix(7.0, 2.2, r2));
+        env += vec3(0.42, 0.56, 0.74) * coolLobe * mix(0.80, 0.34, r2);
 
-        // 4. Bilateral studio cyclorama side-wall light banks for canted V-tails & fuselage flanks
-        float sideBankY = smoothstep(0.35, 0.65, abs(R.y));
-        float sideBankZ = smoothstep(-0.75, -0.45, R.z) * (1.0 - smoothstep(-0.02, 0.25, R.z));
-        env += vec3(0.68, 0.74, 0.84) * sideBankY * sideBankZ * mix(0.96, 0.50, r2);
+        // 4. Soft bilateral cyclorama side-wall bounce for canted V-tails & fuselage flanks
+        float sideFill = pow(abs(R.y), 1.6) * exp(-pow((up + 0.18) * 2.2, 2.0));
+        env += vec3(0.30, 0.34, 0.40) * sideFill * mix(0.85, 0.50, r2);
         return env;
     }
 
-    // Daylight atmospheric blue sky + pale horizon + warm tarmac bounce + sun bank
+    // Daylight atmospheric blue sky + smooth horizon + warm tarmac bounce + diffused sun dome
     vec3 tarmac  = vec3(0.21, 0.20, 0.19);
     vec3 horizon = vec3(0.76, 0.83, 0.92);
     vec3 zenith  = vec3(0.13, 0.33, 0.66);
-    vec3 env = (up >= 0.0) ? mix(horizon, zenith, pow(up, 0.55))
-                           : mix(horizon * 0.55, tarmac, pow(-up, 0.48));
+    vec3 upperSky = mix(horizon, zenith, pow(max(0.0, up), 0.55));
+    vec3 lowerGnd = mix(horizon * 0.62, tarmac, pow(max(0.0, -up), 0.50));
+    vec3 env = mix(lowerGnd, upperSky, skyBlend);
 
-    float horizBand = exp(-abs(up) * mix(11.0, 2.6, r2));
-    env += vec3(0.28, 0.30, 0.34) * horizBand * sharpness;
+    float horizBand = exp(-abs(up) * mix(4.0, 1.8, r2));
+    env += vec3(0.16, 0.18, 0.22) * horizBand * (0.45 + 0.35 * sharpness);
 
-    // Twin subtle overhead sky-dome fill strips for clean metallic curvature reading
-    float skyStripZ = smoothstep(mix(0.64, 0.22, r2), mix(0.88, 0.74, r2), R.z);
-    float skyY1 = smoothstep(mix(0.18, 0.65, r2), 0.0, abs(R.y - 0.34));
-    float skyY2 = smoothstep(mix(0.18, 0.65, r2), 0.0, abs(R.y + 0.34));
-    env += vec3(0.45, 0.52, 0.62) * (skyY1 + skyY2) * skyStripZ * mix(0.85, 0.28, r2);
+    // Broad overhead sky-dome fill lobe for clean metallic curvature reading
+    float skyDome = pow(max(0.0, up), mix(2.0, 1.1, r2));
+    env += vec3(0.34, 0.40, 0.48) * skyDome * mix(0.80, 0.38, r2);
 
     const vec3 sunDir = normalize(vec3(-0.3482, 0.4477, 0.8238));
-    float sun = pow(max(0.0, dot(R, sunDir)), mix(72.0, 6.5, r2));
-    env += vec3(1.55, 1.42, 1.22) * sun * mix(1.0, 0.35, r2);
+    float sun = pow(max(0.0, dot(R, sunDir)), mix(14.0, 3.2, r2));
+    env += vec3(0.75, 0.69, 0.60) * sun * mix(0.92, 0.35, r2);
 
     const vec3 skyRimDir = normalize(vec3(0.60, -0.45, 0.66));
-    float skyRim = pow(max(0.0, dot(R, skyRimDir)), mix(20.0, 3.2, r2));
-    env += vec3(0.48, 0.68, 0.96) * skyRim * mix(0.58, 0.22, r2);
+    float skyRim = pow(max(0.0, dot(R, skyRimDir)), mix(8.0, 2.4, r2));
+    env += vec3(0.36, 0.50, 0.70) * skyRim * mix(0.62, 0.24, r2);
     return env;
 }
 
@@ -478,11 +474,13 @@ void main() {
     float vLen = length(toEye);
     vec3 V = (vLen > 1e-5) ? (toEye / vLen) : vec3(0.0, 0.0, 1.0);
     float ndotv = dot(N, V);
-    if (ndotv < 0.0) {
+    bool isBackface = (ndotv < 0.0);
+    if (isBackface) {
         N = -N;
         ndotv = -ndotv;
     }
     ndotv = clamp(ndotv, 0.0, 1.0);
+    bool isInteriorWall = isBackface && (vColor.a >= 0.95);
 
     bool isDark = (pc.flags.w != 0);
 
@@ -508,6 +506,9 @@ void main() {
     float contactAO    = 1.0 - 0.38 * groundProx * (0.28 + 0.72 * bellyMask);
     float curvCavity   = 1.0 - clamp(length(fwidth(N)) * 0.22, 0.0, 0.16);
     float cavityAO     = (0.78 + 0.22 * hemi) * contactAO * curvCavity;
+    if (isInteriorWall) {
+        cavityAO *= 0.62;
+    }
     vec3 groundBounceCol = isDark ? vec3(0.16, 0.18, 0.22) : vec3(0.22, 0.21, 0.20);
     vec3 groundBounce    = groundBounceCol * max(0.0, -N.z) * (0.45 + 0.55 * groundProx);
 
@@ -594,6 +595,9 @@ void main() {
             baseLinear *= 0.94;
             roughness   = clamp(roughness + 0.045, 0.08, 0.96);
         }
+        if (isInteriorWall) {
+            roughness = max(roughness, 0.72);
+        }
 
         float smooth1 = 1.0 - roughness;
 
@@ -639,6 +643,13 @@ void main() {
 
         // Crisp brushed-alloy grazing Fresnel highlight along metallic contours
         float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotvS, 3.0) * 0.18;
+        if (isInteriorWall) {
+            // Concave interior walls of hollow tubes/ducts: muted wrap diffuse, matte cavity, no studio ceiling mirror.
+            diffuse = baseLinear * max(kd, 0.28) * (ambCol + keyCol * diff0W * 0.42 + fillCol * diff1W * 0.28 + rimLCol * diff2W * 0.20);
+            directSpec *= 0.12;
+            iblSpec *= 0.10;
+            metalSheen *= 0.10;
+        }
         vec3 linearCol = (diffuse + directSpec + iblSpec) * cavityAO + baseLinear * metalSheen;
 
         // Calibrated exposure + ACES filmic tone map + sRGB encode
@@ -698,7 +709,10 @@ void main() {
     vec3 baseLin = srgbToLinear(vColor.rgb);
     float specMul = (vMat.z > 0.0) ? vMat.z : 1.0;
     float hwMetal = smoothstep(0.92, 1.50, specMul);
-    float hwRough = clamp(mix(0.36, 0.20, hwMetal), 0.14, 0.65);
+    float hwRough = clamp(mix(0.48, 0.30, hwMetal), 0.22, 0.90);
+    if (isInteriorWall) {
+        hwRough = max(hwRough, 0.72);
+    }
     float hwSmooth = 1.0 - hwRough;
 
     vec3 F0_hw = mix(vec3(0.045), max(baseLin, vec3(0.32)), hwMetal);
@@ -717,6 +731,15 @@ void main() {
     vec3 hwSpec = evalGGXDirect(N, V, L0, ndotv, hwRough, F0_hw) * keyCol * 0.86
                 + evalGGXDirect(N, V, L2, ndotv, hwRough, F0_hw) * rimLCol * 0.54;
     vec3 hwIBL  = mix(envRefl, ambCol * 1.22, hwRough * hwRough * 0.50) * F_hw * mix(0.34, 0.94, hwMetal);
+    if (isInteriorWall) {
+        const float iWrap = 0.35;
+        float iDiff0 = max(0.0, (dot(N, L0) + iWrap) / (1.0 + iWrap));
+        float iDiff1 = max(0.0, (dot(N, L1) + iWrap) / (1.0 + iWrap));
+        float iDiff2 = max(0.0, (dot(N, L2) + iWrap) / (1.0 + iWrap));
+        hwDiff = baseLin * max(1.0 - 0.80 * hwMetal, 0.30) * (ambCol + keyCol * iDiff0 * 0.42 + fillCol * iDiff1 * 0.26 + rimLCol * iDiff2 * 0.18);
+        hwSpec *= 0.12;
+        hwIBL  *= 0.10;
+    }
     vec3 hwLin  = (hwDiff + hwSpec + hwIBL) * cavityAO;
 
     // X-Ray ghost shell / non-selection subtle rim
