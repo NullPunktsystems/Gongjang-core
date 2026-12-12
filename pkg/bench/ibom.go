@@ -158,7 +158,13 @@ func BuildAssemblyChecklist(board *IBOMBoard) (*AssemblyChecklist, error) {
 		if groups[i].Footprint != groups[j].Footprint {
 			return groups[i].Footprint < groups[j].Footprint
 		}
-		return groups[i].MPN < groups[j].MPN
+		if groups[i].MPN != groups[j].MPN {
+			return groups[i].MPN < groups[j].MPN
+		}
+		if groups[i].Value != groups[j].Value {
+			return groups[i].Value < groups[j].Value
+		}
+		return strings.Join(groups[i].RefDesList, ",") < strings.Join(groups[j].RefDesList, ",")
 	})
 
 	return &AssemblyChecklist{
