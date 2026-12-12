@@ -9,9 +9,9 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore/schema"
 )
 
-// RegisterTools registers all 8 real-user GUI playtest MCP tools onto srv:
+// RegisterTools registers all 9 real-user GUI playtest MCP tools onto srv:
 // ui_list_widgets, ui_click, ui_swipe, ui_scroll, ui_type, ui_key,
-// ui_screenshot, and ui_playtest_journey.
+// ui_screenshot, ui_playtest_journey, and ui_fuzz_playtest.
 func RegisterTools(srv *mcpcore.Server, drv PlayDriver, prefix string) error {
 	if srv == nil {
 		return fmt.Errorf("uiplay: nil mcpcore.Server")
