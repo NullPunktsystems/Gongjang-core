@@ -1,0 +1,363 @@
+// Package plugins provides the shared Industrial CAD Plugins Manager dockable
+// Gio panel for Nullpunkt desktop apps (Aperture, Trace, Keel, Camber).
+package plugins
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
+)
+
+// Panel is a dockable Plugins Manager workbench panel backed by userplugin.Manager.
+type Panel struct {
+	mgr         *userplugin.Manager
+	scaffoldDir string
+	onStatus    func(msg string)
+
+	searchEd     widget.Editor
+	reloadBtn    widget.Clickable
+	scaffoldBtn  widget.Clickable
+	toggleBtn    widget.Clickable
+	runCmdBtn    widget.Clickable
+	list         widget.List
+	rowClicks    []widget.Clickable
+	selectedID   string
+	lastStatus   string
+	scaffoldSeq  int
+}
+
+// NewPanel creates a Plugins Manager dock.Panel bound to mgr.
+func NewPanel(mgr *userplugin.Manager, scaffoldDir string, onStatus func(msg string)) *Panel {
+	p := &Panel{
+		mgr:         mgr,
+		scaffoldDir: scaffoldDir,
+		onStatus:    onStatus,
+	}
+	p.searchEd.SingleLine = true
+	p.list.Axis = layout.Vertical
+	return p
+}
+
+// ID implements dock.Panel.
+func (p *Panel) ID() dock.PanelID { return "plugins_manager" }
+
+// Title implements dock.Panel.
+func (p *Panel) Title() string { return "Plugins" }
+
+// SelectedID returns the currently inspected plugin ID.
+func (p *Panel) SelectedID() string { return p.selectedID }
+
+// LastStatus returns the most recent action status message.
+func (p *Panel) LastStatus() string { return p.lastStatus }
+
+func (p *Panel) setStatus(msg string) {
+	p.lastStatus = msg
+	if p.onStatus != nil {
+		p.onStatus(msg)
+	}
+}
+
+// Layout renders the Plugins Manager panel in Industrial CAD styling.
+func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p.mgr == nil {
+		lbl := material.Body2(th.Mat, "Plugin manager unavailable")
+		lbl.Color = th.Pal.TextMuted
+		lbl.TextSize = unit.Sp(12)
+		return layout.UniformInset(unit.Dp(12)).Layout(gtx, lbl.Layout)
+	}
+
+	// Handle toolbar actions.
+	if p.reloadBtn.Clicked(gtx) {
+		if err := p.mgr.Reload(); err != nil {
+			p.setStatus("Reload failed: " + err.Error())
+		} else {
+			p.setStatus(fmt.Sprintf("Reloaded %d plugins", len(p.mgr.List())))
+		}
+	}
+	if p.scaffoldBtn.Clicked(gtx) && p.scaffoldDir != "" {
+		p.scaffoldSeq++
+		id := fmt.Sprintf("starter-plugin-%d", p.scaffoldSeq)
+		if _, err := p.mgr.Scaffold(p.scaffoldDir, userplugin.ScaffoldSpec{
+			ID:      id,
+			Name:    fmt.Sprintf("Starter Plugin %d", p.scaffoldSeq),
+			Runtime: userplugin.RuntimeScript,
+		}); err != nil {
+			p.setStatus("Scaffold failed: " + err.Error())
+		} else {
+			_ = p.mgr.Reload()
+			p.selectedID = id
+			p.setStatus("Scaffolded " + id)
+		}
+	}
+
+	all := p.mgr.List()
+	query := strings.ToLower(strings.TrimSpace(p.searchEd.Text()))
+	filtered := make([]userplugin.PluginRecord, 0, len(all))
+	for i := 0; i < len(all); i++ {
+		rec := all[i]
+		if query == "" ||
+			strings.Contains(strings.ToLower(rec.Manifest.ID), query) ||
+			strings.Contains(strings.ToLower(rec.Manifest.Name), query) ||
+			strings.Contains(strings.ToLower(string(rec.Manifest.Runtime)), query) {
+			filtered = append(filtered, rec)
+		}
+	}
+	if p.selectedID == "" && len(filtered) > 0 {
+		p.selectedID = filtered[0].Manifest.ID
+	}
+
+	for len(p.rowClicks) < len(filtered) {
+		p.rowClicks = append(p.rowClicks, widget.Clickable{})
+	}
+	for i := 0; i < len(filtered); i++ {
+		if p.rowClicks[i].Clicked(gtx) {
+			p.selectedID = filtered[i].Manifest.ID
+		}
+	}
+
+	// Paint panel background.
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Op())
+
+	return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return p.layoutToolbar(gtx, th, len(all))
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return p.layoutSearchBox(gtx, th)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Flexed(0.55, func(gtx layout.Context) layout.Dimensions {
+				return p.layoutPluginList(gtx, th, filtered)
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Flexed(0.45, func(gtx layout.Context) layout.Dimensions {
+				return p.layoutInspector(gtx, th)
+			}),
+		)
+	})
+}
+
+func (p *Panel) layoutToolbar(gtx layout.Context, th *theme.Theme, count int) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body1(th.Mat, fmt.Sprintf("USER PLUGINS (%d)", count))
+			lbl.Color = th.Pal.TextPrimary
+			lbl.TextSize = unit.Sp(13)
+			lbl.Font.Weight = font.Bold
+			return lbl.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutButton(gtx, th, &p.reloadBtn, "Reload", false)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutButton(gtx, th, &p.scaffoldBtn, "New Plugin", true)
+		}),
+	)
+}
+
+func (p *Panel) layoutSearchBox(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	ed := material.Editor(th.Mat, &p.searchEd, "Filter plugins by ID, name, or runtime...")
+	ed.Color = th.Pal.TextPrimary
+	ed.HintColor = th.Pal.TextMuted
+	ed.TextSize = unit.Sp(12)
+	return drawBox(gtx, th.Pal.BgCanvas, th.Pal.BorderSubtle, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, ed.Layout)
+	})
+}
+
+func (p *Panel) layoutPluginList(gtx layout.Context, th *theme.Theme, items []userplugin.PluginRecord) layout.Dimensions {
+	if len(items) == 0 {
+		lbl := material.Body2(th.Mat, "No plugins discovered. Click New Plugin to scaffold a starter plugin.")
+		lbl.Color = th.Pal.TextMuted
+		lbl.TextSize = unit.Sp(12)
+		return layout.UniformInset(unit.Dp(8)).Layout(gtx, lbl.Layout)
+	}
+	return material.List(th.Mat, &p.list).Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+		rec := items[i]
+		selected := rec.Manifest.ID == p.selectedID
+		bg := th.Pal.BgPanel
+		if selected {
+			bg = th.Pal.BgSelection
+		}
+		border := th.Pal.BorderSubtle
+		if selected {
+			border = th.Pal.AccentPrimary
+		}
+		statusLabel := "DISABLED"
+		statusCol := th.Pal.TextMuted
+		if rec.LoadError != "" {
+			statusLabel = "ERROR"
+			statusCol = th.Pal.StatusCritical
+		} else if rec.Enabled {
+			statusLabel = "ENABLED"
+			statusCol = th.Pal.StatusNominal
+		}
+		return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return p.rowClicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return drawBox(gtx, bg, border, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, fmt.Sprintf("%s  v%s  [%s]", rec.Manifest.Name, rec.Manifest.Version, rec.Manifest.Runtime))
+								lbl.Color = th.Pal.TextPrimary
+								lbl.TextSize = unit.Sp(12)
+								return lbl.Layout(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								st := material.Body2(th.Mat, statusLabel)
+								st.Color = statusCol
+								st.TextSize = unit.Sp(12)
+								st.Font.Weight = font.Bold
+								return st.Layout(gtx)
+							}),
+						)
+					})
+				})
+			})
+		})
+	})
+}
+
+func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	rec, ok := p.mgr.Get(p.selectedID)
+	if !ok {
+		return layout.Dimensions{}
+	}
+	if p.toggleBtn.Clicked(gtx) {
+		if rec.Enabled {
+			if err := p.mgr.Disable(rec.Manifest.ID); err != nil {
+				p.setStatus("Disable failed: " + err.Error())
+			} else {
+				p.setStatus("Disabled " + rec.Manifest.ID)
+			}
+		} else {
+			if err := p.mgr.Enable(rec.Manifest.ID); err != nil {
+				p.setStatus("Enable failed: " + err.Error())
+			} else {
+				p.setStatus("Enabled " + rec.Manifest.ID)
+			}
+		}
+		rec, _ = p.mgr.Get(p.selectedID)
+	}
+	if p.runCmdBtn.Clicked(gtx) && len(rec.Manifest.Commands) > 0 {
+		cmdID := rec.Manifest.Commands[0].ID
+		res, err := p.mgr.RunCommand(context.Background(), rec.Manifest.ID, cmdID, nil, nil)
+		if err != nil {
+			p.setStatus("Command failed: " + err.Error())
+		} else {
+			p.setStatus(fmt.Sprintf("Ran %s (%d logs, %d findings)", cmdID, len(res.Logs), len(res.Findings)))
+		}
+		rec, _ = p.mgr.Get(p.selectedID)
+	}
+
+	toggleLabel := "Enable"
+	if rec.Enabled {
+		toggleLabel = "Disable"
+	}
+	shaText := "unpinned"
+	if rec.Manifest.SHA256 != "" {
+		shaText = rec.Manifest.SHA256[:min(16, len(rec.Manifest.SHA256))] + "..."
+	}
+	permNames := make([]string, 0, len(rec.Manifest.Permissions))
+	for i := 0; i < len(rec.Manifest.Permissions); i++ {
+		permNames = append(permNames, string(rec.Manifest.Permissions[i]))
+	}
+	summary := fmt.Sprintf("ID: %s | Entry: %s | SHA256: %s | Perms: %s",
+		rec.Manifest.ID, rec.Manifest.Entrypoint, shaText, strings.Join(permNames, ", "))
+
+	return drawBox(gtx, th.Pal.BgHeader, th.Pal.BorderSubtle, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, rec.Manifest.Name)
+							lbl.Color = th.Pal.TextPrimary
+							lbl.TextSize = unit.Sp(13)
+							lbl.Font.Weight = font.Bold
+							return lbl.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layoutButton(gtx, th, &p.toggleBtn, toggleLabel, false)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layoutButton(gtx, th, &p.runCmdBtn, "Run Command", false)
+						}),
+					)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, summary)
+					lbl.Color = th.Pal.TextSecondary
+					lbl.TextSize = unit.Sp(12)
+					return lbl.Layout(gtx)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					msg := p.lastStatus
+					if rec.LoadError != "" {
+						msg = "Load Error: " + rec.LoadError
+					}
+					if msg == "" {
+						return layout.Dimensions{}
+					}
+					lbl := material.Body2(th.Mat, msg)
+					lbl.Color = th.Pal.TextMuted
+					lbl.TextSize = unit.Sp(12)
+					return lbl.Layout(gtx)
+				}),
+			)
+		})
+	})
+}
+
+func layoutButton(gtx layout.Context, th *theme.Theme, btn *widget.Clickable, text string, primary bool) layout.Dimensions {
+	bg := th.Pal.BgElevated
+	fg := th.Pal.TextPrimary
+	border := th.Pal.BorderSubtle
+	if primary {
+		bg = th.Pal.AccentPrimary
+		border = th.Pal.AccentPrimary
+	}
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return drawBox(gtx, bg, border, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, text)
+				lbl.Color = fg
+				lbl.TextSize = unit.Sp(12)
+				return lbl.Layout(gtx)
+			})
+		})
+	})
+}
+
+func drawBox(gtx layout.Context, bg, border color.NRGBA, inner layout.Widget) layout.Dimensions {
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			r := clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(unit.Dp(2)))
+			paint.FillShape(gtx.Ops, bg, r.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: r.Path(gtx.Ops), Width: 1}.Op())
+			return layout.Dimensions{Size: sz}
+		},
+		inner,
+	)
+}

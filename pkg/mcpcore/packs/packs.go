@@ -12,16 +12,18 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/hwvcs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/server"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
 
 // PackConfig supplies optional runtime dependencies and naming prefix for
-// stateful MCP tool packs (server, appmesh, hwvcs). Stateless packs work with
+// stateful MCP tool packs (server, appmesh, hwvcs, plugins). Stateless packs work with
 // the zero value of PackConfig.
 type PackConfig struct {
-	Prefix       string
-	ServerClient *server.Client
-	AppMeshNode  *appmesh.Node
-	VCSRepo      *hwvcs.Repo[json.RawMessage]
+	Prefix        string
+	ServerClient  *server.Client
+	AppMeshNode   *appmesh.Node
+	VCSRepo       *hwvcs.Repo[json.RawMessage]
+	PluginManager *userplugin.Manager
 }
 
 // ToolName prefixes name with prefix if prefix is non-empty.
@@ -47,6 +49,7 @@ func RegisterAll(srv *mcpcore.Server, cfg PackConfig) error {
 		RegisterVaultServer,
 		RegisterCyclesExport,
 		RegisterAppMeshHWVCS,
+		RegisterPlugins,
 	}
 	for _, reg := range registrars {
 		if err := reg(srv, cfg); err != nil {

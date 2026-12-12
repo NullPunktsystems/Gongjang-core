@@ -9,6 +9,7 @@ import (
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/hwvcs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
 )
 
 func callToolJSON(t *testing.T, srv *mcpcore.Server, name string, args any) (map[string]any, bool) {
@@ -321,5 +322,57 @@ func TestMDAOTopologyCyclesExportVaultHWVCSPacks(t *testing.T) {
 	logRes, isErr := callToolJSON(t, srv, "hwvcs_log", map[string]any{"limit": 10})
 	if isErr || logRes["count"].(float64) != 2 {
 		t.Fatalf("hwvcs_log failed: isErr=%v payload=%v", isErr, logRes)
+	}
+}
+
+func TestPluginsPack(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	mgr := userplugin.NewManager(userplugin.ManagerConfig{
+		AppID: "aperture",
+		Roots: []string{root},
+	})
+	srv := mcpcore.NewServer(mcpcore.ServerConfig{Name: "test-plugins"})
+	if err := RegisterPlugins(srv, PackConfig{PluginManager: mgr}); err != nil {
+		t.Fatalf("RegisterPlugins: %v", err)
+	}
+
+	scaf, isErr := callToolJSON(t, srv, "plugins_scaffold", map[string]any{
+		"dir":     root,
+		"id":      "mcp-demo",
+		"name":    "MCP Demo",
+		"runtime": "script",
+	})
+	if isErr || scaf["ok"] != true {
+		t.Fatalf("plugins_scaffold failed: isErr=%v payload=%v", isErr, scaf)
+	}
+
+	listRes, isErr := callToolJSON(t, srv, "plugins_list", map[string]any{})
+	if isErr || listRes["count"].(float64) != 1 {
+		t.Fatalf("plugins_list failed: isErr=%v payload=%v", isErr, listRes)
+	}
+
+	inspRes, isErr := callToolJSON(t, srv, "plugins_inspect", map[string]any{"id": "mcp-demo"})
+	if isErr || inspRes["plugin"] == nil {
+		t.Fatalf("plugins_inspect failed: isErr=%v payload=%v", isErr, inspRes)
+	}
+
+	runRes, isErr := callToolJSON(t, srv, "plugins_run_command", map[string]any{
+		"plugin_id":  "mcp-demo",
+		"command_id": "run_check",
+	})
+	if isErr || runRes["ok"] != true {
+		t.Fatalf("plugins_run_command failed: isErr=%v payload=%v", isErr, runRes)
+	}
+
+	if _, isErr := callToolJSON(t, srv, "plugins_disable", map[string]any{"id": "mcp-demo"}); isErr {
+		t.Fatal("plugins_disable failed")
+	}
+	if _, isErr := callToolJSON(t, srv, "plugins_enable", map[string]any{"id": "mcp-demo"}); isErr {
+		t.Fatal("plugins_enable failed")
+	}
+	if _, isErr := callToolJSON(t, srv, "plugins_reload", map[string]any{}); isErr {
+		t.Fatal("plugins_reload failed")
 	}
 }
