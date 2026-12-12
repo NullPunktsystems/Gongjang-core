@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -26,6 +27,7 @@ const (
 	drawerDefaultDp    = 180
 	drawerMinHeightDp  = 96
 	drawerMaxHeightDp  = 420
+	drawerCompactBarDp = 540
 	ideMinTextSp       = unit.Sp(12)
 )
 
@@ -61,8 +63,9 @@ type LogEntry struct {
 
 // DrawerCustomTab allows host apps to append domain-specific tabs (e.g., Copilot, Git).
 type DrawerCustomTab struct {
-	Title  string
-	Layout func(gtx layout.Context, th *theme.Theme) layout.Dimensions
+	Title        string
+	CompactTitle string
+	Layout       func(gtx layout.Context, th *theme.Theme) layout.Dimensions
 }
 
 // DrawerData supplies per-frame immutable data and callbacks to BottomDrawer.
@@ -90,6 +93,7 @@ type BottomDrawer struct {
 	SeverityFilter string // "", "ERROR", "WARN", "INFO"
 
 	splitter   components.DragSplitter
+	tabList    layout.List
 	tabClicks  []widget.Clickable
 	toggleClk  widget.Clickable
 	filterClks [4]widget.Clickable
@@ -110,6 +114,7 @@ func NewBottomDrawer() *BottomDrawer {
 		HeightDp:      drawerDefaultDp,
 		MinHeightDp:   drawerMinHeightDp,
 		MaxHeightDp:   drawerMaxHeightDp,
+		tabList:       layout.List{Axis: layout.Horizontal},
 		problemsList:  widget.List{List: layout.List{Axis: layout.Vertical}},
 		telemetryList: widget.List{List: layout.List{Axis: layout.Vertical}},
 		logList:       widget.List{List: layout.List{Axis: layout.Vertical}},
@@ -201,15 +206,8 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme, data DrawerDa
 		d.fixClicks = make(map[string]*widget.Clickable)
 	}
 
-	tabs := make([]string, 0, 3+len(data.ExtraTabs))
-	tabs = append(tabs,
-		fmt.Sprintf("Problems (%d)", len(data.Problems)),
-		fmt.Sprintf("Telemetry (%d)", len(data.Telemetry)),
-		fmt.Sprintf("Console Log (%d)", len(data.Logs)),
-	)
-	for _, et := range data.ExtraTabs {
-		tabs = append(tabs, et.Title)
-	}
+	compact := gtx.Constraints.Max.X < gtx.Dp(unit.Dp(drawerCompactBarDp))
+	tabs := drawerTabLabels(data, compact)
 	if d.ActiveTab < 0 || d.ActiveTab >= len(tabs) {
 		d.ActiveTab = 0
 	}
@@ -219,11 +217,9 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme, data DrawerDa
 		d.tabClicks = d.tabClicks[:len(tabs)]
 	}
 
-	activeIdx := d.ActiveTab
 	if !d.Open {
-		activeIdx = -1
-		return components.BottomDrawerHeader(
-			gtx, th, tabs, activeIdx, d.tabClicks, false, &d.toggleClk,
+		return d.layoutHeader(
+			gtx, th, tabs, -1, false, compact,
 			func(idx int) {
 				d.ActiveTab = idx
 				d.Open = true
@@ -240,8 +236,8 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme, data DrawerDa
 			return d.splitter.LayoutHorizontal(gtx, th, &deltaPx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.BottomDrawerHeader(
-				gtx, th, tabs, d.ActiveTab, d.tabClicks, true, &d.toggleClk,
+			return d.layoutHeader(
+				gtx, th, tabs, d.ActiveTab, true, compact,
 				func(idx int) { d.SelectTab(idx) },
 				func() { d.Open = false },
 			)
@@ -287,6 +283,149 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme, data DrawerDa
 		}
 	}
 	return dims
+}
+
+func drawerTabLabels(data DrawerData, compact bool) []string {
+	tabs := make([]string, 0, 3+len(data.ExtraTabs))
+	if compact {
+		tabs = append(tabs,
+			fmt.Sprintf("Prob (%d)", len(data.Problems)),
+			fmt.Sprintf("Telem (%d)", len(data.Telemetry)),
+			fmt.Sprintf("Logs (%d)", len(data.Logs)),
+		)
+	} else {
+		tabs = append(tabs,
+			fmt.Sprintf("Problems (%d)", len(data.Problems)),
+			fmt.Sprintf("Telemetry (%d)", len(data.Telemetry)),
+			fmt.Sprintf("Console Log (%d)", len(data.Logs)),
+		)
+	}
+	for i := 0; i < len(data.ExtraTabs); i++ {
+		et := data.ExtraTabs[i]
+		title := et.Title
+		if compact && strings.TrimSpace(et.CompactTitle) != "" {
+			title = et.CompactTitle
+		}
+		tabs = append(tabs, title)
+	}
+	return tabs
+}
+
+func (d *BottomDrawer) layoutHeader(
+	gtx layout.Context,
+	th *theme.Theme,
+	tabs []string,
+	activeIdx int,
+	open bool,
+	compact bool,
+	onTab func(int),
+	onToggle func(),
+) layout.Dimensions {
+	barH := gtx.Dp(unit.Dp(drawerCollapsedDp))
+	w := gtx.Constraints.Max.X
+	if w < 0 {
+		w = 0
+	}
+
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, max(0, barH-1)),
+		Max: image.Pt(w, barH),
+	}.Op())
+
+	padH := unit.Dp(10)
+	if compact {
+		padH = unit.Dp(7)
+	}
+
+	hgtx := gtx
+	hgtx.Constraints = layout.Exact(image.Pt(w, barH))
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(hgtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			cl := clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Push(gtx.Ops)
+			defer cl.Pop()
+			d.tabList.Axis = layout.Horizontal
+			d.tabList.Layout(gtx, len(tabs), func(gtx layout.Context, idx int) layout.Dimensions {
+				for d.tabClicks[idx].Clicked(gtx) {
+					if onTab != nil {
+						onTab(idx)
+					}
+				}
+				return d.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					isActive := idx == activeIdx
+					hovered := d.tabClicks[idx].Hovered()
+					innerMacro := op.Record(gtx.Ops)
+					innerDims := layout.Inset{Left: padH, Right: padH}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, tabs[idx])
+						lbl.TextSize = ideMinTextSp
+						lbl.MaxLines = 1
+						if isActive {
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+						} else {
+							lbl.Color = th.Pal.TextSecondary
+						}
+						return components.CenteredLabel(gtx, barH, layout.Center, lbl)
+					})
+					innerCall := innerMacro.Stop()
+
+					tabW := innerDims.Size.X
+					if isActive {
+						paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect{Max: image.Pt(tabW, barH)}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+							Min: image.Pt(0, max(0, barH-2)),
+							Max: image.Pt(tabW, barH),
+						}.Op())
+					} else if hovered {
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(tabW, barH)}.Op())
+					}
+					if tabW > 0 {
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+							Min: image.Pt(tabW-1, 0),
+							Max: image.Pt(tabW, barH),
+						}.Op())
+					}
+					innerCall.Add(gtx.Ops)
+					return layout.Dimensions{Size: image.Pt(tabW, barH)}
+				})
+			})
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, barH)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			for d.toggleClk.Clicked(gtx) {
+				if onToggle != nil {
+					onToggle()
+				}
+			}
+			toggleLabel := "Expand"
+			if open {
+				toggleLabel = "Collapse"
+			}
+			return d.toggleClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				innerMacro := op.Record(gtx.Ops)
+				innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, toggleLabel)
+					lbl.TextSize = ideMinTextSp
+					lbl.MaxLines = 1
+					if d.toggleClk.Hovered() {
+						lbl.Color = th.Pal.TextPrimary
+					} else {
+						lbl.Color = th.Pal.TextSecondary
+					}
+					return components.CenteredLabel(gtx, barH, layout.Center, lbl)
+				})
+				innerCall := innerMacro.Stop()
+				bw := innerDims.Size.X
+				if d.toggleClk.Hovered() {
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(bw, barH)}.Op())
+				}
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, barH)}.Op())
+				innerCall.Add(gtx.Ops)
+				return layout.Dimensions{Size: image.Pt(bw, barH)}
+			})
+		}),
+	)
 }
 
 func (d *BottomDrawer) layoutProblemsPane(gtx layout.Context, th *theme.Theme, data DrawerData) layout.Dimensions {

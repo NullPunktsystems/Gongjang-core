@@ -34,6 +34,7 @@ func (m *Manager) RegisterBuiltin(specs ...BuiltinSpec) {
 	if m.disabled == nil {
 		m.disabled = make(map[string]bool)
 	}
+	m.loadPersistedStateLocked()
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, spec := range specs {

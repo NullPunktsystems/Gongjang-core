@@ -20,6 +20,7 @@ const maxPluginErrors = 8
 type ManagerConfig struct {
 	AppID        string   // e.g. "aperture", "trace", "keel", "camber"
 	Roots        []string // Plugin root directories to scan
+	StateFile    string   // Optional JSON file for persisted enable/disable state ("-" disables persistence)
 	AllowExecRPC bool     // Explicit opt-in for exec-rpc subprocess plugins
 	MaxSteps     int      // Script runtime step budget (default 10,000)
 	RPCTimeout   time.Duration
@@ -103,14 +104,16 @@ type ScaffoldSpec struct {
 
 // Manager discovers, validates, enables/disables, hot-reloads, and safely executes user plugins.
 type Manager struct {
-	mu       sync.RWMutex
-	cfg      ManagerConfig
-	plugins  map[string]*PluginRecord
-	builtins map[string]BuiltinSpec
-	disabled map[string]bool
-	onChange func(id string, enabled bool)
-	scriptRT *ScriptRuntime
-	rpcRT    *ExecRPCRuntime
+	mu          sync.RWMutex
+	persistMu   sync.Mutex
+	cfg         ManagerConfig
+	plugins     map[string]*PluginRecord
+	builtins    map[string]BuiltinSpec
+	disabled    map[string]bool
+	stateLoaded bool
+	onChange    func(id string, enabled bool)
+	scriptRT    *ScriptRuntime
+	rpcRT       *ExecRPCRuntime
 }
 
 // NewManager creates a Manager with cfg. Call Discover() to load plugins from cfg.Roots.
@@ -123,7 +126,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 	if cfg.RPCTimeout > 0 {
 		rr.Timeout = cfg.RPCTimeout
 	}
-	return &Manager{
+	m := &Manager{
 		cfg:      cfg,
 		plugins:  make(map[string]*PluginRecord),
 		builtins: make(map[string]BuiltinSpec),
@@ -131,6 +134,8 @@ func NewManager(cfg ManagerConfig) *Manager {
 		scriptRT: sr,
 		rpcRT:    rr,
 	}
+	m.loadPersistedStateLocked()
+	return m
 }
 
 // AppID returns the host application identifier configured on this Manager.
@@ -146,6 +151,7 @@ func (m *Manager) AppID() string {
 func (m *Manager) Discover() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.loadPersistedStateLocked()
 
 	fresh := make(map[string]*PluginRecord)
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -269,6 +275,7 @@ func (m *Manager) Enable(id string) error {
 	rec.Enabled = true
 	cb := m.onChange
 	m.mu.Unlock()
+	m.persistState()
 	if cb != nil {
 		cb(id, true)
 	}
@@ -287,6 +294,7 @@ func (m *Manager) Disable(id string) error {
 	rec.Enabled = false
 	cb := m.onChange
 	m.mu.Unlock()
+	m.persistState()
 	if cb != nil {
 		cb(id, false)
 	}
