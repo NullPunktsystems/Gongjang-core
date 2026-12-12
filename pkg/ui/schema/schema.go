@@ -113,12 +113,8 @@ type DocTabDef struct {
 	SubTabs   []SubTabDef `json:"sub_tabs,omitempty"`
 }
 
-// WorkspaceDef is an alias for DocTabDef for workspace-oriented callers.
-type WorkspaceDef = DocTabDef
-
-// VisibleWorkspaces filters workspaces and their sub-tabs, omitting any entry
-// whose non-empty PluginID is not enabled according to isEnabled.
-func VisibleWorkspaces(all []WorkspaceDef, isEnabled func(id string) bool) []WorkspaceDef {
+// VisibleDocTabs filters legacy DocTabDef slices and their sub-tabs by PluginID.
+func VisibleDocTabs(all []DocTabDef, isEnabled func(id string) bool) []DocTabDef {
 	if len(all) == 0 {
 		return nil
 	}
@@ -131,7 +127,7 @@ func VisibleWorkspaces(all []WorkspaceDef, isEnabled func(id string) bool) []Wor
 		}
 		return isEnabled(pluginID)
 	}
-	out := make([]WorkspaceDef, 0, len(all))
+	out := make([]DocTabDef, 0, len(all))
 	for _, ws := range all {
 		if !enabled(ws.PluginID) {
 			continue
