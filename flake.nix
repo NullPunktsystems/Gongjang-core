@@ -85,6 +85,8 @@
             LINEGUARD_EOF
             chmod +x "$PWD/.nix-bin/go"
             export PATH="$PWD/.nix-bin:$PATH"
+            export NULLPUNKT_BUILD_TIMESTAMP="''${NULLPUNKT_BUILD_TIMESTAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+            export NULLPUNKT_BUILD_LDFLAGS="-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp=$NULLPUNKT_BUILD_TIMESTAMP"
           '';
         };
       });
