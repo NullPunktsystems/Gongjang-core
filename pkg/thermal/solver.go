@@ -68,30 +68,43 @@ func Solve(spec *GridSpec, opts SolveOptions) (*ThermalField, error) {
 		}
 	}
 
-	qTrace20W := make([]float64, nCells)
-	injectTraceJoule20(
-		qTrace20W,
-		spec,
-		nx,
-		ny,
-		originX,
-		originY,
-		dxMM,
-		dyMM,
-	)
+	var qTrace20W []float64
+	if len(spec.Traces) > 0 {
+		qTrace20W = make([]float64, nCells)
+		injectTraceJoule20(
+			qTrace20W,
+			spec,
+			nx,
+			ny,
+			originX,
+			originY,
+			dxMM,
+			dyMM,
+		)
+	}
 
-	clamped := make([]bool, nCells)
+	var clamped []bool
 	hasClamped := false
 	if cfg.Cooling == CoolingColdplate {
+		clamped = make([]bool, nCells)
 		hasClamped = markColdplateCells(clamped, spec, nx, ny, originX, originY, dxMM, dyMM)
 	}
 
 	totalTrace20W := 0.0
+	hasTrace := false
 	for i := range cells {
 		cells[i].qCompW = qCompW[i]
-		cells[i].qTrace20W = qTrace20W[i]
-		cells[i].clamped = clamped[i]
-		totalTrace20W += qTrace20W[i]
+		if len(qTrace20W) > 0 {
+			q := qTrace20W[i]
+			cells[i].qTrace20W = q
+			if q > 0 {
+				totalTrace20W += q
+				hasTrace = true
+			}
+		}
+		if hasClamped {
+			cells[i].clamped = clamped[i]
+		}
 	}
 
 	hEff := effectiveConvectionH(cfg)
@@ -119,10 +132,16 @@ func Solve(spec *GridSpec, opts SolveOptions) (*ThermalField, error) {
 	}
 
 	gridT := make([]float64, nCells)
-	for i := range gridT {
-		if clamped[i] {
-			gridT[i] = cfg.ChassisTempC
-		} else {
+	if hasClamped {
+		for i := range gridT {
+			if clamped[i] {
+				gridT[i] = cfg.ChassisTempC
+			} else {
+				gridT[i] = initT
+			}
+		}
+	} else {
+		for i := range gridT {
 			gridT[i] = initT
 		}
 	}
@@ -132,6 +151,7 @@ func Solve(spec *GridSpec, opts SolveOptions) (*ThermalField, error) {
 		ny:         ny,
 		cells:      cells,
 		hasClamped: hasClamped,
+		hasTrace:   hasTrace,
 		chassisC:   cfg.ChassisTempC,
 		ambientC:   cfg.AmbientC,
 		gConv:      gConv,
@@ -174,7 +194,7 @@ func Solve(spec *GridSpec, opts SolveOptions) (*ThermalField, error) {
 			hotIdx = idx
 		}
 		sumC += temp
-		if qTrace20W[idx] > 0 {
+		if hasTrace && qTrace20W[idx] > 0 {
 			factor := clamp(1.0+copperAlphaC*(temp-20.0), 0.2, 4.0)
 			traceJouleW += qTrace20W[idx] * factor
 		}
@@ -565,6 +585,69 @@ func buildCellStencils(
 	cells := make([]cellStencil, nx*ny)
 	coeffX := thickM * (dyM / dxM)
 	coeffY := thickM * (dxM / dyM)
+
+	if nx > 2 && ny > 2 {
+		// Split interior [1..nx-2, 1..ny-2] to avoid per-cell boundary checks.
+		for iy := 1; iy < ny-1; iy++ {
+			row := iy * nx
+			kRow := kField[row : row+nx]
+			kS := kField[row-nx : row]
+			kN := kField[row+nx : row+2*nx]
+			cRow := cells[row : row+nx]
+			for ix := 1; ix < nx-1; ix++ {
+				kc := kRow[ix]
+				kw := kRow[ix-1]
+				ke := kRow[ix+1]
+				ks := kS[ix]
+				kn := kN[ix]
+				gW := (2.0 * kc * kw / (kc + kw)) * coeffX
+				gE := (2.0 * kc * ke / (kc + ke)) * coeffX
+				gS := (2.0 * kc * ks / (kc + ks)) * coeffY
+				gN := (2.0 * kc * kn / (kc + kn)) * coeffY
+				cRow[ix] = cellStencil{
+					gW:         gW,
+					gE:         gE,
+					gS:         gS,
+					gN:         gN,
+					gNeighbors: gW + gE + gS + gN,
+				}
+			}
+		}
+
+		setBoundaryCell := func(ix, iy int) {
+			idx := iy*nx + ix
+			kc := kField[idx]
+			var c cellStencil
+			if ix > 0 {
+				kw := kField[idx-1]
+				c.gW = (2.0 * kc * kw / (kc + kw)) * coeffX
+			}
+			if ix+1 < nx {
+				ke := kField[idx+1]
+				c.gE = (2.0 * kc * ke / (kc + ke)) * coeffX
+			}
+			if iy > 0 {
+				ks := kField[idx-nx]
+				c.gS = (2.0 * kc * ks / (kc + ks)) * coeffY
+			}
+			if iy+1 < ny {
+				kn := kField[idx+nx]
+				c.gN = (2.0 * kc * kn / (kc + kn)) * coeffY
+			}
+			c.gNeighbors = c.gW + c.gE + c.gS + c.gN
+			cells[idx] = c
+		}
+
+		for ix := range nx {
+			setBoundaryCell(ix, 0)
+			setBoundaryCell(ix, ny-1)
+		}
+		for iy := 1; iy < ny-1; iy++ {
+			setBoundaryCell(0, iy)
+			setBoundaryCell(nx-1, iy)
+		}
+		return cells
+	}
 
 	for iy := range ny {
 		row := iy * nx
