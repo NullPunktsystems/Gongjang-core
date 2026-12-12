@@ -320,6 +320,7 @@ type pdeSystem struct {
 	nx, ny     int
 	cells      []cellStencil
 	hasClamped bool
+	hasTrace   bool
 	chassisC   float64
 	ambientC   float64
 	gConv      float64
@@ -378,6 +379,7 @@ func (s *pdeSystem) runSOR(
 	nx, ny := s.nx, s.ny
 	cells := s.cells
 	hasClamped := s.hasClamped
+	hasTrace := s.hasTrace
 	chassisC := s.chassisC
 	ambC := s.ambientC
 	ambK := ambC + kelvinOffset
@@ -388,6 +390,29 @@ func (s *pdeSystem) runSOR(
 	baseSinkRHS := gConv*ambC + gChassis*chassisC
 	radCoeff := s.radCoeff
 	isTransient := invDtCap != nil
+
+	// Precompute reciprocal diagonal when diag is constant across iterations.
+	var invDiag []float64
+	if radCoeff == 0 {
+		invDiag = make([]float64, nx*ny)
+		for i := range cells {
+			d := cells[i].gNeighbors + gBase
+			if isTransient {
+				d += invDtCap[i]
+			}
+			invDiag[i] = 1.0 / d
+		}
+	}
+
+	// Fast path for steady-state, unclamped, trace-free radiation solves.
+	if !isTransient && !hasClamped && !hasTrace && radCoeff > 0 && nx > 2 && ny > 2 {
+		return s.runSORSteadyNoClampRad(t, omega, maxIter, tolC, gBase, baseSinkRHS, ambC, ambK, ambK2, radCoeff)
+	}
+
+	// Fast path for linear (no-radiation) steady-state/transient unclamped trace-free solves.
+	if !hasClamped && !hasTrace && radCoeff == 0 && nx > 2 && ny > 2 {
+		return s.runSORNoClampLinear(t, invDiag, invDtCap, tPrev, omega, maxIter, tolC, baseSinkRHS, isTransient)
+	}
 
 	for iter := 1; iter <= maxIter; iter++ {
 		maxDiff := 0.0
@@ -406,7 +431,6 @@ func (s *pdeSystem) runSOR(
 
 					tc := t[idx]
 					rhs := c.qCompW + baseSinkRHS
-					diag := c.gNeighbors + gBase
 
 					if c.gW > 0 {
 						rhs += c.gW * t[idx-1]
@@ -421,19 +445,7 @@ func (s *pdeSystem) runSOR(
 						rhs += c.gN * t[idx+nx]
 					}
 
-					if radCoeff > 0 {
-						tk := tc + kelvinOffset
-						if tk < 50.0 {
-							tk = 50.0
-						} else if tk > 2000.0 {
-							tk = 2000.0
-						}
-						gRad := radCoeff * (tk*tk + ambK2) * (tk + ambK)
-						diag += gRad
-						rhs += gRad * ambC
-					}
-
-					if c.qTrace20W > 0 {
+					if hasTrace && c.qTrace20W > 0 {
 						factor := 1.0 + copperAlphaC*(tc-20.0)
 						if factor < 0.2 {
 							factor = 0.2
@@ -443,13 +455,32 @@ func (s *pdeSystem) runSOR(
 						rhs += c.qTrace20W * factor
 					}
 
-					if isTransient {
-						cTerm := invDtCap[idx]
-						diag += cTerm
-						rhs += cTerm * tPrev[idx]
+					var target float64
+					if radCoeff > 0 {
+						diag := c.gNeighbors + gBase
+						tk := tc + kelvinOffset
+						if tk < 50.0 {
+							tk = 50.0
+						} else if tk > 2000.0 {
+							tk = 2000.0
+						}
+						gRad := radCoeff * (tk*tk + ambK2) * (tk + ambK)
+						diag += gRad
+						rhs += gRad * ambC
+						if isTransient {
+							cTerm := invDtCap[idx]
+							diag += cTerm
+							rhs += cTerm * tPrev[idx]
+						}
+						target = rhs / diag
+					} else {
+						if isTransient {
+							rhs += invDtCap[idx] * tPrev[idx]
+						}
+						target = rhs * invDiag[idx]
 					}
 
-					tNew := tc + omega*(rhs/diag-tc)
+					tNew := tc + omega*(target-tc)
 					if tNew < minTempBoundC {
 						tNew = minTempBoundC
 					} else if tNew > maxTempBoundC {
@@ -467,10 +498,13 @@ func (s *pdeSystem) runSOR(
 			}
 		}
 
-		if !isTransient && !s.hasClamped && iter%16 == 0 {
+		if !isTransient && !hasClamped && iter%16 == 0 {
 			dcShift := s.applyDCBalanceShift(t)
-			if math.Abs(dcShift) > maxDiff {
-				maxDiff = math.Abs(dcShift)
+			if dcShift < 0 {
+				dcShift = -dcShift
+			}
+			if dcShift > maxDiff {
+				maxDiff = dcShift
 			}
 		}
 
@@ -487,26 +521,37 @@ func (s *pdeSystem) applyDCBalanceShift(t []float64) float64 {
 	ambK4 := ambK * ambK * ambK * ambK
 	gConv := s.gConv
 	radCoeff := s.radCoeff
+	hasTrace := s.hasTrace
+	cells := s.cells
 
 	netPower := 0.0
 	dLossDT := 0.0
-	for i, tc := range t {
-		c := &s.cells[i]
-		pIn := c.qCompW
-		if c.qTrace20W > 0 {
-			factor := clamp(1.0+copperAlphaC*(tc-20.0), 0.2, 4.0)
-			pIn += c.qTrace20W * factor
-		}
-		pOut := gConv * (tc - ambC)
-		dOut := gConv
-		if radCoeff > 0 {
+	if !hasTrace && radCoeff > 0 {
+		for i, tc := range t {
 			tk := clamp(tc+kelvinOffset, 50.0, 2000.0)
 			tk3 := tk * tk * tk
-			pOut += radCoeff * (tk3*tk - ambK4)
-			dOut += 4.0 * radCoeff * tk3
+			netPower += cells[i].qCompW - (gConv*(tc-ambC) + radCoeff*(tk3*tk-ambK4))
+			dLossDT += gConv + 4.0*radCoeff*tk3
 		}
-		netPower += pIn - pOut
-		dLossDT += dOut
+	} else {
+		for i, tc := range t {
+			c := &cells[i]
+			pIn := c.qCompW
+			if hasTrace && c.qTrace20W > 0 {
+				factor := clamp(1.0+copperAlphaC*(tc-20.0), 0.2, 4.0)
+				pIn += c.qTrace20W * factor
+			}
+			pOut := gConv * (tc - ambC)
+			dOut := gConv
+			if radCoeff > 0 {
+				tk := clamp(tc+kelvinOffset, 50.0, 2000.0)
+				tk3 := tk * tk * tk
+				pOut += radCoeff * (tk3*tk - ambK4)
+				dOut += 4.0 * radCoeff * tk3
+			}
+			netPower += pIn - pOut
+			dLossDT += dOut
+		}
 	}
 	if dLossDT <= 0 {
 		return 0
