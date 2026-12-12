@@ -3,7 +3,6 @@ package powernet
 import (
 	"fmt"
 	"math"
-	"sort"
 )
 
 // PowerNetwork holds all electrical buses, sources, switching elements, cables,
@@ -394,16 +393,20 @@ func (n *PowerNetwork) solveNodal(
 	loadCurrent := make([]float64, len(loadIDs))
 	loadVoltage := make([]float64, len(loadIDs))
 	loadPowered := make([]bool, len(loadIDs))
+	cableCurrent := make(map[string]float64, len(cabIDs))
+
+	mat := make([]float64, m*m)
+	rhs := make([]float64, m)
+	vNew := make([]float64, m)
 
 	const maxIter = 32
 	for iter := 0; iter < maxIter; iter++ {
-		// Step 1: Assemble nodal conductance matrix G * V = I_rhs.
-		mat := make([][]float64, m)
-		rhs := make([]float64, m)
-		for i := range mat {
-			mat[i] = make([]float64, m)
+		// Step 1: Assemble nodal conductance matrix G * V = I_rhs in reusable flat buffers.
+		clear(mat)
+		clear(rhs)
+		for i := range m {
 			// Tiny leakage conductance keeps disconnected buses cleanly grounded at 0V.
-			mat[i][i] = 1e-9
+			mat[i*m+i] = 1e-9
 		}
 
 		// Stamp batteries.
@@ -416,7 +419,7 @@ func (n *PowerNetwork) solveNodal(
 			switch batMode[i] {
 			case 0:
 				g := 1.0 / batR[i]
-				mat[idx][idx] += g
+				mat[idx*m+idx] += g
 				rhs[idx] += batOCV[i] * g
 			case 1:
 				// Max discharge current limit.
@@ -441,7 +444,7 @@ func (n *PowerNetwork) solveNodal(
 			switch genMode[i] {
 			case 0:
 				cond := 1.0 / genR[i]
-				mat[idx][idx] += cond
+				mat[idx*m+idx] += cond
 				rhs[idx] += g.RatedV * cond
 			case 1:
 				rhs[idx] += g.MaxCurrentA
@@ -463,10 +466,10 @@ func (n *PowerNetwork) solveNodal(
 			cond := 1.0 / r
 			iFrom := busIndex[c.FromBusID]
 			iTo := busIndex[c.ToBusID]
-			mat[iFrom][iFrom] += cond
-			mat[iTo][iTo] += cond
-			mat[iFrom][iTo] -= cond
-			mat[iTo][iFrom] -= cond
+			mat[iFrom*m+iFrom] += cond
+			mat[iTo*m+iTo] += cond
+			mat[iFrom*m+iTo] -= cond
+			mat[iTo*m+iFrom] -= cond
 		}
 
 		// Stamp load currents from previous iteration (on iter==0, evaluate at initial guess after first open-circuit solve).
@@ -481,9 +484,8 @@ func (n *PowerNetwork) solveNodal(
 			}
 		}
 
-		// Solve linear system.
-		vNew, err := solveLinearSystem(mat, rhs)
-		if err != nil {
+		// Solve linear system in place.
+		if err := solveLinearSystemInPlace(m, mat, rhs, vNew); err != nil {
 			return err
 		}
 		for i := range vNew {
@@ -545,14 +547,28 @@ func (n *PowerNetwork) solveNodal(
 			}
 		}
 
-		// Evaluate load currents at vNew.
+		// Evaluate load currents at vNew, accounting for shared feeder cable drops.
 		maxLoadDelta := 0.0
+		maxLoadVDelta := 0.0
 		for i, id := range loadIDs {
 			ld := n.Loads[id]
 			vb := vNew[busIndex[ld.BusID]]
-			newI, newV, powered := n.evaluateLoad(ld, vb, cableR)
+			var otherCableI float64
+			if ld.CableID != "" {
+				otherCableI = cableCurrent[ld.CableID] - loadCurrent[i]
+				if otherCableI < 0 {
+					otherCableI = 0
+				}
+			}
+			newI, newV, powered := n.evaluateLoad(ld, vb, otherCableI, cableR)
+			if ld.CableID != "" {
+				cableCurrent[ld.CableID] = otherCableI + newI
+			}
 			if d := math.Abs(newI - loadCurrent[i]); d > maxLoadDelta {
 				maxLoadDelta = d
+			}
+			if d := math.Abs(newV - loadVoltage[i]); d > maxLoadVDelta {
+				maxLoadVDelta = d
 			}
 			loadCurrent[i] = newI
 			loadVoltage[i] = newV
@@ -567,7 +583,7 @@ func (n *PowerNetwork) solveNodal(
 			vBus[i] = vNew[i]
 		}
 
-		if iter > 0 && !modeChanged && maxVDelta < 1e-6 && maxLoadDelta < 1e-6 {
+		if iter > 0 && !modeChanged && maxVDelta < 1e-6 && maxLoadDelta < 1e-6 && maxLoadVDelta < 1e-6 {
 			break
 		}
 	}
@@ -698,7 +714,7 @@ func (n *PowerNetwork) solveNodal(
 	return nil
 }
 
-func (n *PowerNetwork) evaluateLoad(ld *Load, vBus float64, cableR map[string]float64) (currentA, loadV float64, powered bool) {
+func (n *PowerNetwork) evaluateLoad(ld *Load, vBus, otherCableI float64, cableR map[string]float64) (currentA, loadV float64, powered bool) {
 	if ld.Disabled || vBus <= 0.1 {
 		return 0, 0, false
 	}
@@ -716,9 +732,15 @@ func (n *PowerNetwork) evaluateLoad(ld *Load, vBus float64, cableR map[string]fl
 		rCable = cableR[ld.CableID]
 	}
 
+	// Effective Thevenin voltage at the load end of a (potentially shared) feeder cable.
+	vEff := vBus - otherCableI*rCable
+	if vEff <= 0 {
+		return 0, 0, false
+	}
+
 	if ld.DemandAmps > 0 {
 		curr := ld.DemandAmps
-		vLoad := vBus - curr*rCable
+		vLoad := vEff - curr*rCable
 		if vLoad <= 0 || vLoad < ld.MinOperatingV {
 			return 0, 0, false
 		}
@@ -726,26 +748,26 @@ func (n *PowerNetwork) evaluateLoad(ld *Load, vBus float64, cableR map[string]fl
 	}
 
 	if ld.NominalWatts <= 0 {
-		if vBus < ld.MinOperatingV {
+		if vEff < ld.MinOperatingV {
 			return 0, 0, false
 		}
-		return 0, vBus, true
+		return 0, vEff, true
 	}
 
 	// Constant-power load through series cable resistance:
-	// V_load * (V_bus - V_load) / R_cable = P  =>  V_load^2 - V_bus*V_load + P*R_cable = 0
+	// V_load * (vEff - V_load) / R_cable = P  =>  V_load^2 - vEff*V_load + P*R_cable = 0
 	if rCable <= 1e-12 {
-		if vBus < ld.MinOperatingV {
+		if vEff < ld.MinOperatingV {
 			return 0, 0, false
 		}
-		return ld.NominalWatts / vBus, vBus, true
+		return ld.NominalWatts / vEff, vEff, true
 	}
-	disc := vBus*vBus - 4.0*rCable*ld.NominalWatts
+	disc := vEff*vEff - 4.0*rCable*ld.NominalWatts
 	if disc < 0 {
 		// Cable resistance too high to deliver requested power (voltage collapse).
 		return 0, 0, false
 	}
-	vLoad := 0.5 * (vBus + math.Sqrt(disc))
+	vLoad := 0.5 * (vEff + math.Sqrt(disc))
 	if vLoad <= 0 || vLoad < ld.MinOperatingV {
 		return 0, 0, false
 	}
@@ -853,145 +875,4 @@ func (n *PowerNetwork) updateBatteries(batIDs []string, dtSec float64) {
 		}
 		bat.TempC += ((qGen - qCool) / thermalMass) * dtSec
 	}
-}
-
-func (n *PowerNetwork) buildSnapshot(
-	busIDs, batIDs, genIDs, conIDs, brkIDs, cabIDs, loadIDs []string,
-) *PowerSnapshot {
-	snap := &PowerSnapshot{
-		SimTimeSec: n.SimTimeSec,
-		Buses:      make(map[string]Bus, len(busIDs)),
-		Batteries:  make(map[string]Battery, len(batIDs)),
-		Generators: make(map[string]Generator, len(genIDs)),
-		Contactors: make(map[string]Contactor, len(conIDs)),
-		Breakers:   make(map[string]Breaker, len(brkIDs)),
-		Cables:     make(map[string]Cable, len(cabIDs)),
-		Loads:      make(map[string]Load, len(loadIDs)),
-	}
-
-	for _, id := range busIDs {
-		b := *n.Buses[id]
-		snap.Buses[id] = b
-		if b.UnderVoltage {
-			snap.AnyUnderVoltage = true
-		}
-	}
-	for _, id := range batIDs {
-		bat := *n.Batteries[id]
-		snap.Batteries[id] = bat
-		if bat.PowerW > 0 {
-			snap.TotalGenerationW += bat.PowerW
-		}
-	}
-	for _, id := range genIDs {
-		g := *n.Generators[id]
-		snap.Generators[id] = g
-		snap.TotalGenerationW += g.PowerW
-	}
-	for _, id := range conIDs {
-		snap.Contactors[id] = *n.Contactors[id]
-	}
-	for _, id := range brkIDs {
-		brk := *n.Breakers[id]
-		snap.Breakers[id] = brk
-		if brk.Tripped {
-			snap.AnyBreakerTripped = true
-		}
-	}
-	for _, id := range cabIDs {
-		cab := *n.Cables[id]
-		snap.Cables[id] = cab
-		snap.TotalCableLossW += cab.PowerLossW
-		if cab.AmpacityRatio > 1.0 {
-			snap.AnyCableOverAmpacity = true
-		}
-	}
-	for _, id := range loadIDs {
-		ld := *n.Loads[id]
-		snap.Loads[id] = ld
-		snap.TotalLoadW += ld.PowerW
-	}
-	return snap
-}
-
-func batteryMaxDischargeA(bat *Battery) float64 {
-	cRate := bat.MaxBurstC
-	if cRate <= 0 {
-		cRate = bat.MaxContinuousC
-	}
-	if cRate <= 0 {
-		return 0
-	}
-	return cRate * bat.CapacityAh
-}
-
-func batteryMaxChargeA(bat *Battery) float64 {
-	cRate := bat.MaxContinuousC
-	if cRate <= 0 {
-		return 0
-	}
-	return cRate * bat.CapacityAh
-}
-
-// solveLinearSystem solves A*x = b via Gaussian elimination with partial pivoting.
-func solveLinearSystem(a [][]float64, b []float64) ([]float64, error) {
-	n := len(b)
-	if n == 0 {
-		return []float64{}, nil
-	}
-	m := make([][]float64, n)
-	rhs := make([]float64, n)
-	for i := range n {
-		m[i] = make([]float64, n)
-		copy(m[i], a[i])
-		rhs[i] = b[i]
-	}
-
-	for col := range n {
-		pivot := col
-		maxVal := math.Abs(m[col][col])
-		for row := col + 1; row < n; row++ {
-			if v := math.Abs(m[row][col]); v > maxVal {
-				maxVal = v
-				pivot = row
-			}
-		}
-		if maxVal < 1e-18 {
-			return nil, fmt.Errorf("%w: singular nodal matrix", ErrInvalidParam)
-		}
-		if pivot != col {
-			m[col], m[pivot] = m[pivot], m[col]
-			rhs[col], rhs[pivot] = rhs[pivot], rhs[col]
-		}
-		diag := m[col][col]
-		for row := col + 1; row < n; row++ {
-			factor := m[row][col] / diag
-			if factor == 0 {
-				continue
-			}
-			for k := col + 1; k < n; k++ {
-				m[row][k] -= factor * m[col][k]
-			}
-			rhs[row] -= factor * rhs[col]
-		}
-	}
-
-	x := make([]float64, n)
-	for row := n - 1; row >= 0; row-- {
-		sum := rhs[row]
-		for k := row + 1; k < n; k++ {
-			sum -= m[row][k] * x[k]
-		}
-		x[row] = sum / m[row][row]
-	}
-	return x, nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

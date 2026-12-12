@@ -200,7 +200,8 @@ func (b *Battery) ComputeEffectiveRint() float64 {
 	soc := clamp(b.SoC, 0, 1)
 	socFactor := 1.0
 	if soc < 0.20 {
-		socFactor = 1.0 + 2.5*math.Pow((0.20-soc)/0.20, 2)
+		d := (0.20 - soc) * 5.0
+		socFactor = 1.0 + 2.5*d*d
 	}
 
 	rEff := base * tempFactor * socFactor

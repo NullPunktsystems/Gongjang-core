@@ -29,13 +29,35 @@ type RBFSurrogate struct {
 	Dim     int
 }
 
-// FitRBF fits an RBF surrogate to training samples X (in [0,1]^D) and values Y.
-func FitRBF(X [][]float64, Y []float64, kernel RBFKernel, reg float64) (*RBFSurrogate, error) {
+func validateSurrogateSamples(X [][]float64, Y []float64, minSamples int) (int, error) {
 	n := len(X)
-	if n == 0 || len(Y) != n {
-		return nil, errors.New("mdao: invalid RBF training data")
+	if n < minSamples || len(Y) != n {
+		return 0, errors.New("mdao: invalid surrogate training sample count")
 	}
 	dim := len(X[0])
+	if dim == 0 {
+		return 0, errors.New("mdao: zero-dimensional surrogate training samples")
+	}
+	for i := 0; i < n; i++ {
+		if len(X[i]) != dim || math.IsNaN(Y[i]) || math.IsInf(Y[i], 0) {
+			return 0, errors.New("mdao: inconsistent or non-finite surrogate training data")
+		}
+		for d := 0; d < dim; d++ {
+			if math.IsNaN(X[i][d]) || math.IsInf(X[i][d], 0) {
+				return 0, errors.New("mdao: non-finite surrogate feature coordinate")
+			}
+		}
+	}
+	return dim, nil
+}
+
+// FitRBF fits an RBF surrogate to training samples X (in [0,1]^D) and values Y.
+func FitRBF(X [][]float64, Y []float64, kernel RBFKernel, reg float64) (*RBFSurrogate, error) {
+	dim, err := validateSurrogateSamples(X, Y, 1)
+	if err != nil {
+		return nil, err
+	}
+	n := len(X)
 	if reg <= 0 {
 		reg = 1e-8
 	}
@@ -86,7 +108,7 @@ func FitRBF(X [][]float64, Y []float64, kernel RBFKernel, reg float64) (*RBFSurr
 // Predict evaluates the RBF surrogate at query point u.
 func (r *RBFSurrogate) Predict(u []float64) float64 {
 	sum := r.Poly[0]
-	for d := 0; d < r.Dim; d++ {
+	for d := 0; d < r.Dim && d < len(u); d++ {
 		sum += r.Poly[1+d] * u[d]
 	}
 	for i, c := range r.Centers {
@@ -139,11 +161,10 @@ type KrigingSurrogate struct {
 // FitKriging fits an Ordinary Kriging surrogate by maximizing the concentrated
 // log-likelihood over anisotropic length-scales Theta.
 func FitKriging(X [][]float64, Y []float64, kernel KrigingKernel, seed uint64) (*KrigingSurrogate, error) {
-	n := len(X)
-	if n < 2 || len(Y) != n {
-		return nil, errors.New("mdao: Kriging requires >= 2 training samples")
+	dim, err := validateSurrogateSamples(X, Y, 2)
+	if err != nil {
+		return nil, err
 	}
-	dim := len(X[0])
 	nugget := 1e-6
 
 	// Candidate theta grid + deterministic random search for fast, robust MLE.
@@ -318,7 +339,8 @@ func (k *KrigingSurrogate) LeaveOneOutR2() float64 {
 func krigingCorr(a, b, theta []float64, kernel KrigingKernel) float64 {
 	const sqrt5 = 2.2360679774997896
 	prod := 1.0
-	for d := range a {
+	n := min(len(a), min(len(b), len(theta)))
+	for d := 0; d < n; d++ {
 		diff := math.Abs(a[d] - b[d])
 		td := theta[d] * diff
 		if kernel == KernelGaussian {
@@ -334,7 +356,8 @@ func krigingCorr(a, b, theta []float64, kernel KrigingKernel) float64 {
 
 func distEuclid(a, b []float64) float64 {
 	var sum float64
-	for i := range a {
+	n := min(len(a), len(b))
+	for i := 0; i < n; i++ {
 		d := a[i] - b[i]
 		sum += d * d
 	}
@@ -352,7 +375,10 @@ type EGOConfig struct {
 // OptimizeEGO runs Kriging-based Efficient Global Optimization with Constrained
 // Expected Improvement (EIC = EI * prod P(g_j <= 0)) for hard constraints.
 func OptimizeEGO(ctx context.Context, p *Problem, cfg EGOConfig) (OptResult, error) {
-	dim := p.Space.Dim()
+	dim, err := validateProblem(ctx, p)
+	if err != nil {
+		return OptResult{}, err
+	}
 	if cfg.InitSamples <= 0 {
 		cfg.InitSamples = max(8, 4*dim)
 	}

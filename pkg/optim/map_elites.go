@@ -137,7 +137,12 @@ func NewArchive[T any](cfg MAPElitesConfig) *Archive[T] {
 // Insert places candidate c into its behavioral cell if empty or strictly higher-scoring.
 // Returns true if the archive was updated.
 func (a *Archive[T]) Insert(c Candidate[T], bx, by, sigma float64, gradRefined bool) bool {
-	if c.ConstraintViol > 1e5 || math.IsNaN(bx) || math.IsNaN(by) || math.IsInf(bx, 0) || math.IsInf(by, 0) {
+	if a == nil || a.Rows <= 0 || a.Cols <= 0 || len(a.grid) < a.Rows {
+		return false
+	}
+	if math.IsNaN(c.ConstraintViol) || c.ConstraintViol > 1e5 ||
+		math.IsNaN(c.ScalarScore) || math.IsInf(c.ScalarScore, 0) ||
+		math.IsNaN(bx) || math.IsNaN(by) || math.IsInf(bx, 0) || math.IsInf(by, 0) {
 		return false
 	}
 	spanX := a.AxisXMax - a.AxisXMin
@@ -197,6 +202,9 @@ func (a *Archive[T]) Elites() []Candidate[T] {
 
 // RebuildSummary refreshes Cells, ArchetypeChampions, CoveragePct, and QDScore.
 func (a *Archive[T]) RebuildSummary() {
+	if a == nil || a.Rows <= 0 || a.Cols <= 0 {
+		return
+	}
 	cells := make([]Cell[T], 0, a.Rows*a.Cols)
 	champions := make(map[string]Candidate[T])
 	qd := 0.0

@@ -128,7 +128,16 @@ func Check3DMechanicalClashes(
 
 	bodies := make([]resolvedBody3D, 0, len(spec.Bodies))
 	for _, b := range spec.Bodies {
+		if err := validateBody3D(b, customBodies); err != nil {
+			return ClashReport{}, err
+		}
 		bodies = append(bodies, buildResolvedBody3D(b, baseThick, customBodies))
+	}
+	for _, obs := range spec.Obstacles {
+		if !isFinite3D(obs.XMM) || !isFinite3D(obs.YMM) || !isFinite3D(obs.WidthMM) ||
+			!isFinite3D(obs.LengthMM) || !isFinite3D(obs.RadiusMM) || !isFinite3D(obs.MaxHeightZMM) {
+			return ClashReport{}, fmt.Errorf("step3d: obstacle %q has non-finite geometry", obs.ID)
+		}
 	}
 
 	report := ClashReport{
@@ -233,6 +242,32 @@ func Check3DMechanicalClashes(
 		report.Passed = false
 	}
 	return report, nil
+}
+
+func isFinite3D(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func validateBody3D(b Body3D, customBodies map[string]Mesh3D) error {
+	if !isFinite3D(b.XMM) || !isFinite3D(b.YMM) || !isFinite3D(b.ZMM) ||
+		!isFinite3D(b.WidthMM) || !isFinite3D(b.LengthMM) || !isFinite3D(b.HeightZMM) ||
+		!isFinite3D(b.RotationDeg) || b.WidthMM < 0 || b.LengthMM < 0 {
+		return fmt.Errorf("step3d: body %q has invalid or non-finite geometry", b.ID)
+	}
+	var verts [][3]float64
+	if b.Mesh != nil && len(b.Mesh.Vertices) > 0 {
+		verts = b.Mesh.Vertices
+	} else if customBodies != nil {
+		if m, ok := customBodies[strings.TrimSpace(b.ID)]; ok {
+			verts = m.Vertices
+		}
+	}
+	for _, v := range verts {
+		if !isFinite3D(v[0]) || !isFinite3D(v[1]) || !isFinite3D(v[2]) {
+			return fmt.Errorf("step3d: body %q mesh contains non-finite vertex", b.ID)
+		}
+	}
+	return nil
 }
 
 func isValidEnclosure(e EnclosureBox) bool {
@@ -494,7 +529,9 @@ func bodyIntersectsObstacleXY(b resolvedBody3D, obs Obstacle3D) bool {
 		ly := dx*b.obb.vx + dy*b.obb.vy
 		cx := math.Max(-b.obb.hx, math.Min(lx, b.obb.hx))
 		cy := math.Max(-b.obb.hy, math.Min(ly, b.obb.hy))
-		return math.Hypot(lx-cx, ly-cy) < obs.RadiusMM
+		dxC := lx - cx
+		dyC := ly - cy
+		return dxC*dxC+dyC*dyC < obs.RadiusMM*obs.RadiusMM
 	}
 	if obs.WidthMM <= 0 || obs.LengthMM <= 0 {
 		return false

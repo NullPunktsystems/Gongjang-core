@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/controls"
@@ -435,4 +436,30 @@ func TestQuickStartAndValidation(t *testing.T) {
 			t.Fatalf("expected marine engine %s running after QuickStartReadyForTakeoff", eng.ID)
 		}
 	}
+}
+
+func TestConcurrentQuickStartAndStepRaceSafe(t *testing.T) {
+	t.Parallel()
+
+	plant := vehiclesim.DefaultJetSystemsPlant()
+	env := vehiclesim.StandardAmbientEnv()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if _, err := plant.QuickStartReadyForTakeoff(); err != nil {
+			t.Errorf("QuickStartReadyForTakeoff: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 15; i++ {
+			if _, err := plant.Step(0.05, env, nil); err != nil {
+				t.Errorf("concurrent Step: %v", err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
 }

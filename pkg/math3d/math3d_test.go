@@ -187,3 +187,42 @@ func TestPCHIPAndMultilinear(t *testing.T) {
 		t.Fatalf("MultilinearND got %g (clamped=%v), want %g", got, clamped, want)
 	}
 }
+
+func TestInterpRejectsNonFiniteGridsAndShortQueryNoPanic(t *testing.T) {
+	t.Parallel()
+
+	// IEEE-754 NaN comparisons (NaN <= x is false) previously bypassed NewPCHIP1D & NewMultilinearND checks.
+	if _, err := NewPCHIP1D([]float64{math.NaN(), 1.0, 2.0}, []float64{0, 1, 2}); err == nil {
+		t.Fatal("expected NewPCHIP1D to reject NaN knot")
+	}
+	if _, err := NewPCHIP1D([]float64{0.0, math.Inf(1)}, []float64{0, 1}); err == nil {
+		t.Fatal("expected NewPCHIP1D to reject +Inf knot")
+	}
+	if _, err := NewPCHIP1D([]float64{0.0, 1.0}, []float64{0, math.NaN()}); err == nil {
+		t.Fatal("expected NewPCHIP1D to reject NaN value")
+	}
+
+	if _, err := NewMultilinearND([][]float64{{math.NaN(), 1.0}}, []float64{1.0, 2.0}); err == nil {
+		t.Fatal("expected NewMultilinearND to reject NaN axis")
+	}
+	if _, err := NewMultilinearND([][]float64{{0.0, 1.0}}, []float64{1.0, math.Inf(-1)}); err == nil {
+		t.Fatal("expected NewMultilinearND to reject Inf value")
+	}
+
+	grid, err := NewMultilinearND([][]float64{{0, 1}, {0, 1}}, []float64{10, 20, 30, 40})
+	if err != nil {
+		t.Fatalf("NewMultilinearND: %v", err)
+	}
+	// Short query slice must clamp cleanly instead of panicking with index out of range.
+	val, clamped := grid.Eval([]float64{0.5})
+	if !clamped || math.Abs(val-20.0) > 1e-12 {
+		t.Fatalf("short query Eval = (%g, clamped=%v), want (20, true)", val, clamped)
+	}
+
+	// Zero-rotation Transform{Translation: v} must invert cleanly.
+	trZero := Transform{Translation: Vec3{3, -4, 5}}
+	round := trZero.Inverse().ApplyPoint(trZero.ApplyPoint(Vec3{1, 2, 3}))
+	if round.Dist(Vec3{1, 2, 3}) > 1e-13 {
+		t.Fatalf("zero-quat Transform.Inverse round-trip = %v, want {1,2,3}", round)
+	}
+}

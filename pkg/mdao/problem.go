@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -72,6 +73,9 @@ func (c Constraint) Violation(val float64) float64 {
 
 // SignedValue returns g(x) <= 0 for satisfied constraints (used by Kriging EIC).
 func (c Constraint) SignedValue(val float64) float64 {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		return 1e6
+	}
 	scale := c.Scale
 	if scale <= 0 {
 		scale = math.Max(1.0, math.Abs(c.Limit))
@@ -138,6 +142,12 @@ func (r EvalResult) Beats(other EvalResult) bool {
 	if !r.Feasible && !other.Feasible {
 		return r.Violation < other.Violation
 	}
+	if len(r.Objectives) == 0 || len(other.Objectives) == 0 {
+		if len(r.Objectives) != len(other.Objectives) {
+			return len(r.Objectives) > len(other.Objectives)
+		}
+		return r.SoftPenalty < other.SoftPenalty
+	}
 	return r.Objectives[0]+r.SoftPenalty < other.Objectives[0]+other.SoftPenalty
 }
 
@@ -195,12 +205,26 @@ type Problem struct {
 	startTime time.Time
 }
 
+func validateProblem(ctx context.Context, p *Problem) (int, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
+	if p == nil || p.Space == nil || p.Space.Dim() <= 0 {
+		return 0, errors.New("mdao: problem requires non-empty DesignSpace")
+	}
+	return p.Space.Dim(), nil
+}
+
 // Evaluate computes one candidate u in [0,1]^D with deterministic memoization.
 func (p *Problem) Evaluate(ctx context.Context, u []float64) (EvalResult, error) {
-	if err := ctx.Err(); err != nil {
-		return EvalResult{}, err
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return EvalResult{}, err
+		}
 	}
-	if p.Space == nil {
+	if p == nil || p.Space == nil {
 		return EvalResult{}, errors.New("mdao: nil DesignSpace")
 	}
 	if p.Evaluator == nil && p.EvalFn == nil {
@@ -390,7 +414,7 @@ func quantizeKey(x []float64) string {
 		if i > 0 {
 			buf = append(buf, ',')
 		}
-		buf = fmt.Appendf(buf, "%.12g", v)
+		buf = strconv.AppendFloat(buf, v, 'g', 12, 64)
 	}
 	return string(buf)
 }

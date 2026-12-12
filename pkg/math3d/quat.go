@@ -164,7 +164,7 @@ func (tr Transform) ApplyVector(v Vec3) Vec3 {
 }
 
 func (tr Transform) Inverse() Transform {
-	invRot := tr.Rotation.Conj()
+	invRot := tr.Rotation.Normalized().Conj()
 	return Transform{
 		Rotation:    invRot,
 		Translation: invRot.RotateVec(tr.Translation.Neg()),

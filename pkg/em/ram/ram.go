@@ -57,17 +57,29 @@ var IEEEBands = func() map[Band]BandSpec {
 	return bands
 }()
 
-// presetStack returns a fresh copy of the named stack from data/ram_stacks.json.
-func presetStack(key string) *Stack {
+var parsedPresetStacks = func() map[string]*Stack {
 	var stacks map[string]*Stack
 	if err := json.Unmarshal(ramStacksJSON, &stacks); err != nil {
 		panic(fmt.Sprintf("ram: invalid data/ram_stacks.json: %v", err))
 	}
-	s, ok := stacks[key]
+	return stacks
+}()
+
+var orderedBands = [8]Band{BandVHF, BandUHF, BandL, BandS, BandC, BandX, BandKu, BandKa}
+
+// presetStack returns a fresh deep copy of the named stack from data/ram_stacks.json.
+func presetStack(key string) *Stack {
+	src, ok := parsedPresetStacks[key]
 	if !ok {
 		panic(fmt.Sprintf("ram: missing preset %q in data/ram_stacks.json", key))
 	}
-	return s
+	layers := make([]Layer, len(src.Layers))
+	copy(layers, src.Layers)
+	return &Stack{
+		Name:    src.Name,
+		Backing: src.Backing,
+		Layers:  layers,
+	}
 }
 
 // Wavelength returns the free-space wavelength lambda0 = c0 / f [m].
@@ -85,7 +97,7 @@ func WaveNumber(freqHz float64) float64 {
 
 // BandForFreq returns the IEEE radar band containing freqHz.
 func BandForFreq(freqHz float64) Band {
-	for _, b := range []Band{BandVHF, BandUHF, BandL, BandS, BandC, BandX, BandKu, BandKa} {
+	for _, b := range orderedBands {
 		sp := IEEEBands[b]
 		if freqHz >= sp.MinFreqHz && freqHz <= sp.MaxFreqHz {
 			return b

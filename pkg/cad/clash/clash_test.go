@@ -1,6 +1,7 @@
 package clash
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -159,5 +160,44 @@ func TestCheckAssemblyClash_InvalidInputsRejected(t *testing.T) {
 	invItem := AssemblyItem{ID: "INV_BOX", BoundsMin: [3]float64{2, 0, 0}, BoundsMax: [3]float64{1, 1, 1}}
 	if _, err := CheckAssemblyClash([]AssemblyItem{invItem}, 1.0); err == nil {
 		t.Fatalf("expected inverted bounds error")
+	}
+}
+
+func TestCheckAssemblyClash_DegenerateSliverTrianglesNoNaN(t *testing.T) {
+	t.Parallel()
+
+	// Collapsed-edge (a == b) and collinear triangles previously caused 0/0 = NaN in pointTriDist.
+	d, cp := pointTriDist([3]float64{0.5, 1.0, 0.0}, [3]float64{0, 0, 0}, [3]float64{0, 0, 0}, [3]float64{1, 0, 0})
+	if math.IsNaN(d) || math.Abs(d-1.0) > 1e-12 || !finiteVec(cp) {
+		t.Fatalf("collapsed-edge pointTriDist = (%v, %v), want (1.0, [0.5 0 0])", d, cp)
+	}
+	dCol, cpCol := pointTriDist([3]float64{1.2, 2.0, 0.0}, [3]float64{1, 0, 0}, [3]float64{0, 0, 0}, [3]float64{2, 0, 0})
+	if math.IsNaN(dCol) || math.Abs(dCol-2.0) > 1e-12 || !finiteVec(cpCol) {
+		t.Fatalf("collinear pointTriDist = (%v, %v), want (2.0, [1.2 0 0])", dCol, cpCol)
+	}
+
+	// Build an item containing a collapsed-pole triangle lying coplanar inside a plate face.
+	degenMesh := &scene.MeshBuffer{
+		Positions: []float32{
+			0.02, 0.02, 0.05,
+			0.02, 0.02, 0.05, // duplicate pole vertex a == b
+			0.04, 0.02, 0.05,
+		},
+		Indices: []uint32{0, 1, 2},
+	}
+	degenMesh.ComputeBBox()
+
+	plate := AssemblyItem{ID: "PLATE", Meshes: []*scene.MeshBuffer{makeBoxMesh(0, 0, 0, 0.10, 0.10, 0.05)}}
+	degenTouch := AssemblyItem{ID: "DEGEN_POLE", Meshes: []*scene.MeshBuffer{degenMesh}}
+
+	rep, err := CheckAssemblyClash([]AssemblyItem{plate, degenTouch}, 5.0)
+	if err != nil {
+		t.Fatalf("CheckAssemblyClash with degenerate triangle: %v", err)
+	}
+	if rep.Passed || rep.IntersectionCount != 1 {
+		t.Fatalf("expected coplanar degenerate triangle to register intersection, got %+v", rep)
+	}
+	if _, err := json.Marshal(rep); err != nil {
+		t.Fatalf("json.Marshal(ClashReport) failed (NaN leak): %v", err)
 	}
 }

@@ -33,9 +33,9 @@ func SampleSuperellipseRing(sec CrossSectionSpec, nCirc int) []math3d.Vec3 {
 	}
 
 	ring := make([]math3d.Vec3, nCirc)
+	dTh := 2.0 * math.Pi / float64(nCirc)
 	for j := 0; j < nCirc; j++ {
-		th := 2.0 * math.Pi * float64(j) / float64(nCirc)
-		ct, st := math.Cos(th), math.Sin(th)
+		st, ct := math.Sincos(dTh * float64(j))
 		exp := baseExp
 		if st >= 0 && sec.TopExp > 0 {
 			exp = sec.TopExp
@@ -115,6 +115,13 @@ func BuildTubeMesh(centerline []math3d.Vec3, radii []float64, nCirc int, compID,
 	uAxis := tangents[0].Cross(ref).Normalized()
 	vAxis := tangents[0].Cross(uAxis).Normalized()
 
+	cosTab := make([]float64, nCirc)
+	sinTab := make([]float64, nCirc)
+	dTh := 2.0 * math.Pi / float64(nCirc)
+	for j := 0; j < nCirc; j++ {
+		sinTab[j], cosTab[j] = math.Sincos(dTh * float64(j))
+	}
+
 	rings := make([][]math3d.Vec3, n)
 	for i := 0; i < n; i++ {
 		if i > 0 {
@@ -127,10 +134,11 @@ func BuildTubeMesh(centerline []math3d.Vec3, radii []float64, nCirc int, compID,
 		}
 		r := math.Max(radii[i], 1e-4)
 		ring := make([]math3d.Vec3, nCirc)
+		c := centerline[i]
+		ru := uAxis.Scale(r)
+		rv := vAxis.Scale(r)
 		for j := 0; j < nCirc; j++ {
-			th := 2.0 * math.Pi * float64(j) / float64(nCirc)
-			ct, st := math.Cos(th), math.Sin(th)
-			ring[j] = centerline[i].Add(uAxis.Scale(r * ct)).Add(vAxis.Scale(r * st))
+			ring[j] = c.Add(ru.Scale(cosTab[j])).Add(rv.Scale(sinTab[j]))
 		}
 		rings[i] = ring
 	}

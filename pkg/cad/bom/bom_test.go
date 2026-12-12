@@ -152,4 +152,16 @@ func TestBuildBOM_RejectsInvalidInputs(t *testing.T) {
 			}
 		})
 	}
+
+	// Multiline descriptions must not split Markdown table rows.
+	rep, err := BuildBOM([]PartEntry{
+		{PartNumber: "P-ML", Description: "Line1\nLine2|Pipe", Quantity: 1, UnitMassKG: 0.5, UnitCostEUR: 10},
+	})
+	if err != nil {
+		t.Fatalf("BuildBOM multiline: %v", err)
+	}
+	md := FormatMarkdown(rep)
+	if strings.Contains(md, "Line1\nLine2") {
+		t.Fatalf("FormatMarkdown leaked raw newline inside table cell:\n%s", md)
+	}
 }

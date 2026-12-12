@@ -3,6 +3,7 @@ package ram
 import (
 	"math"
 	"math/cmplx"
+	"sync"
 	"testing"
 )
 
@@ -96,4 +97,23 @@ func TestBandClassification(t *testing.T) {
 	if got := BandForFreq(3.0e9); got != BandS {
 		t.Fatalf("BandForFreq(3GHz) = %s, want S", got)
 	}
+}
+
+func TestConcurrentPresetStacksIsolatedLayers(t *testing.T) {
+	t.Parallel()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			thick := 0.001 + 0.0002*float64(idx)
+			s := CarbonylIronRAM(thick)
+			if s.Layers[0].ThicknessM != thick {
+				t.Errorf("CarbonylIronRAM ThicknessM = %g, want %g", s.Layers[0].ThicknessM, thick)
+			}
+			_ = BroadbandStealthRAM().Evaluate(10e9, 0.2)
+		}(i)
+	}
+	wg.Wait()
 }

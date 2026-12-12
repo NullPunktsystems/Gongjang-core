@@ -19,7 +19,10 @@ type NelderMeadConfig struct {
 // OptimizeNelderMead runs Gao-Han (2012) dimension-adaptive Nelder-Mead simplex
 // optimization starting from u0 in [0,1]^D.
 func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg NelderMeadConfig) (OptResult, error) {
-	dim := p.Space.Dim()
+	dim, err := validateProblem(ctx, p)
+	if err != nil {
+		return OptResult{}, err
+	}
 	if cfg.MaxEvals <= 0 {
 		cfg.MaxEvals = 100 * dim
 	}
@@ -39,12 +42,16 @@ func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg Nelde
 		}
 	}
 
-	// Gao-Han adaptive parameters.
+	// Gao-Han (2012) adaptive parameters for dim >= 2; standard Nelder-Mead for dim == 1
+	// (where 1 - 1/dim would otherwise be 0 and collapse the simplex on first shrink).
 	dF := float64(dim)
 	alpha := 1.0
-	gamma := 1.0 + 2.0/dF
-	rho := 0.75 - 1.0/(2.0*dF)
-	sigma := 1.0 - 1.0/dF
+	gamma, rho, sigma := 2.0, 0.5, 0.5
+	if dim >= 2 {
+		gamma = 1.0 + 2.0/dF
+		rho = 0.75 - 1.0/(2.0*dF)
+		sigma = 1.0 - 1.0/dF
+	}
 
 	initPts := make([][]float64, dim+1)
 	initPts[0] = clampUnit(u0)
@@ -203,7 +210,10 @@ type PowellConfig struct {
 // OptimizePowell minimizes using Powell's direction-set method with bounded Brent
 // 1D line searches inside [0,1]^D.
 func OptimizePowell(ctx context.Context, p *Problem, u0 []float64, cfg PowellConfig) (OptResult, error) {
-	dim := p.Space.Dim()
+	dim, err := validateProblem(ctx, p)
+	if err != nil {
+		return OptResult{}, err
+	}
 	if cfg.MaxEvals <= 0 {
 		cfg.MaxEvals = 120 * dim
 	}
@@ -406,9 +416,14 @@ type DEConfig struct {
 // OptimizeDE runs Differential Evolution (DE/rand/1/bin or JADE) with Deb's
 // feasibility-first selection and parallel generation evaluation.
 func OptimizeDE(ctx context.Context, p *Problem, cfg DEConfig) (OptResult, error) {
-	dim := p.Space.Dim()
+	dim, err := validateProblem(ctx, p)
+	if err != nil {
+		return OptResult{}, err
+	}
 	if cfg.PopSize <= 0 {
 		cfg.PopSize = max(12, 8*dim)
+	} else if cfg.PopSize < 4 {
+		cfg.PopSize = 4
 	}
 	if cfg.MaxEvals <= 0 {
 		cfg.MaxEvals = 10 * cfg.PopSize
@@ -544,7 +559,10 @@ type NSGA2Config struct {
 // OptimizeNSGA2 runs NSGA-II (fast non-dominated sorting, crowding distance, SBX,
 // polynomial mutation, constrained dominance) and returns the non-dominated Pareto front.
 func OptimizeNSGA2(ctx context.Context, p *Problem, cfg NSGA2Config) (OptResult, error) {
-	dim := p.Space.Dim()
+	dim, err := validateProblem(ctx, p)
+	if err != nil {
+		return OptResult{}, err
+	}
 	if cfg.PopSize <= 0 {
 		cfg.PopSize = max(20, 8*dim)
 	}
@@ -859,9 +877,18 @@ func reflectUnit(v float64) float64 {
 }
 
 func pickDistinct(rng *rand.Rand, n, a, b, c int) int {
+	if n <= 1 {
+		return 0
+	}
 	for tries := 0; tries < 64; tries++ {
 		idx := rng.IntN(n)
 		if idx != a && idx != b && idx != c {
+			return idx
+		}
+	}
+	for step := 1; step < n; step++ {
+		idx := (a + step) % n
+		if idx != b && idx != c {
 			return idx
 		}
 	}

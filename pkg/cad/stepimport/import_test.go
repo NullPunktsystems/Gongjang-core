@@ -177,3 +177,37 @@ func TestParseSTEP_HostileInputsRejected(t *testing.T) {
 		})
 	}
 }
+
+func TestParseSTEP_QuotedSectionMarkersUnclosedParensAndUnitIsolation(t *testing.T) {
+	t.Parallel()
+
+	// Quoted 'DATA;' / 'ENDSEC;' in HEADER and 'SI_UNIT .METRE.' in a PRODUCT string
+	// must not hijack section extraction or override millimeter SI_UNIT scaling.
+	stepText := "ISO-10303-21;\nHEADER;\n" +
+		"FILE_DESCRIPTION(('Note containing DATA; and ENDSEC; tokens'),'2;1');\n" +
+		"ENDSEC;\nDATA;\n" +
+		"#1=PRODUCT('SI_UNIT .METRE. description','P1','',());\n" +
+		"#2=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n" +
+		buildBoxSTEP(100, "PART #1", 0, 0, 0, 10, 10, 5) +
+		"ENDSEC;\nEND-ISO-10303-21;\n"
+
+	imp, err := ParseSTEP([]byte(stepText))
+	if err != nil {
+		t.Fatalf("ParseSTEP with quoted markers failed: %v", err)
+	}
+	if imp.UnitName != "mm" || math.Abs(imp.UnitScaleToMeters-0.001) > 1e-12 {
+		t.Fatalf("PRODUCT string hijacked units: got %s (%g), want mm (0.001)", imp.UnitName, imp.UnitScaleToMeters)
+	}
+	if len(imp.Solids) != 1 || imp.Solids[0].Name != "PART #1" {
+		t.Fatalf("unexpected solids: %+v", imp.Solids)
+	}
+
+	// Unclosed '(' in entity must return an error.
+	if _, err := ParseSTEP([]byte("ISO-10303-21;DATA;#1=CARTESIAN_POINT('',(0.,0.,0.);ENDSEC;")); err == nil {
+		t.Fatal("expected error on unclosed parenthesis")
+	}
+	// Unterminated quote must return an error.
+	if _, err := ParseSTEP([]byte("ISO-10303-21;DATA;#1=CARTESIAN_POINT('unclosed,(0.,0.,0.));ENDSEC;")); err == nil {
+		t.Fatal("expected error on unterminated string literal")
+	}
+}

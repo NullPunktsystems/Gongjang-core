@@ -367,4 +367,25 @@ func TestCheck3DMechanicalClashes(t *testing.T) {
 			t.Errorf("expected ClashKeepoutZone for BOLT_BOSS, got %+v", rep.Violations)
 		}
 	})
+
+	t.Run("rejects non-finite or negative body dimensions", func(t *testing.T) {
+		t.Parallel()
+		nanSpec := AssemblySpec{
+			Bodies: []Body3D{
+				{ID: "U1", XMM: math.NaN(), YMM: 0, WidthMM: 10, LengthMM: 10, HeightZMM: 2},
+				{ID: "U2", XMM: 0, YMM: 0, WidthMM: 10, LengthMM: 10, HeightZMM: 2},
+			},
+		}
+		if _, err := Check3DMechanicalClashes(nanSpec, nil, 0.5); err == nil {
+			t.Fatal("expected error for NaN body coordinate instead of silent pass")
+		}
+		negSpec := AssemblySpec{
+			Bodies: []Body3D{
+				{ID: "U_NEG", XMM: 0, YMM: 0, WidthMM: -10, LengthMM: 10, HeightZMM: 2},
+			},
+		}
+		if _, err := Check3DMechanicalClashes(negSpec, nil, 0.5); err == nil {
+			t.Fatal("expected error for negative body width")
+		}
+	})
 }

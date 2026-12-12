@@ -13,6 +13,21 @@ import (
 // FindSpan returns the knot span index i such that U[i] <= u < U[i+1]
 // (Piegl & Tiller Algorithm A2.1), with n = numCtrlPts - 1 and degree p.
 func FindSpan(n, p int, u float64, knots []float64) int {
+	if len(knots) == 0 || n < 0 {
+		return 0
+	}
+	if p < 0 {
+		p = 0
+	}
+	if n+1 >= len(knots) {
+		n = len(knots) - 2
+		if n < 0 {
+			return 0
+		}
+	}
+	if p > n {
+		p = n
+	}
 	if u >= knots[n+1] {
 		return n
 	}
@@ -21,7 +36,7 @@ func FindSpan(n, p int, u float64, knots []float64) int {
 	}
 	low, high := p, n+1
 	mid := (low + high) >> 1
-	for u < knots[mid] || u >= knots[mid+1] {
+	for low+1 < high && (u < knots[mid] || u >= knots[mid+1]) {
 		if u < knots[mid] {
 			high = mid
 		} else {
@@ -35,9 +50,24 @@ func FindSpan(n, p int, u float64, knots []float64) int {
 // BasisFuns computes the p+1 non-vanishing B-spline basis functions N_{i-p,p}(u) .. N_{i,p}(u)
 // (Piegl & Tiller Algorithm A2.2).
 func BasisFuns(span int, u float64, p int, knots []float64) []float64 {
+	if p < 0 {
+		return nil
+	}
 	N := make([]float64, p+1)
-	left := make([]float64, p+1)
-	right := make([]float64, p+1)
+	basisFunsInto(N, span, u, p, knots)
+	return N
+}
+
+func basisFunsInto(N []float64, span int, u float64, p int, knots []float64) {
+	var leftStack, rightStack [16]float64
+	var left, right []float64
+	if p < len(leftStack) {
+		left = leftStack[:p+1]
+		right = rightStack[:p+1]
+	} else {
+		left = make([]float64, p+1)
+		right = make([]float64, p+1)
+	}
 	N[0] = 1.0
 	for j := 1; j <= p; j++ {
 		left[j] = u - knots[span+1-j]
@@ -54,7 +84,13 @@ func BasisFuns(span int, u float64, p int, knots []float64) []float64 {
 		}
 		N[j] = saved
 	}
-	return N
+}
+
+func safeDiv(num, den float64) float64 {
+	if den == 0 {
+		return 0
+	}
+	return num / den
 }
 
 // DersBasisFuns computes non-vanishing basis functions and their derivatives up to order nDers
@@ -104,7 +140,7 @@ func DersBasisFuns(span int, u float64, p, nDers int, knots []float64) [][]float
 			rk := r - k
 			pk := p - k
 			if r >= k {
-				a[s2][0] = a[s1][0] / ndu[pk+1][rk]
+				a[s2][0] = safeDiv(a[s1][0], ndu[pk+1][rk])
 				d = a[s2][0] * ndu[rk][pk]
 			}
 			j1 := 1
@@ -116,11 +152,11 @@ func DersBasisFuns(span int, u float64, p, nDers int, knots []float64) [][]float
 				j2 = p - r
 			}
 			for j := j1; j <= j2; j++ {
-				a[s2][j] = (a[s1][j] - a[s1][j-1]) / ndu[pk+1][rk+j]
+				a[s2][j] = safeDiv(a[s1][j]-a[s1][j-1], ndu[pk+1][rk+j])
 				d += a[s2][j] * ndu[rk+j][pk]
 			}
 			if r <= pk {
-				a[s2][k] = -a[s1][k-1] / ndu[pk+1][r]
+				a[s2][k] = safeDiv(-a[s1][k-1], ndu[pk+1][r])
 				d += a[s2][k] * ndu[r][pk]
 			}
 			ders[k][r] = d
@@ -162,11 +198,26 @@ type NURBSCurve struct {
 	Weights []float64
 }
 
+func (c *NURBSCurve) valid() bool {
+	return c != nil && len(c.CtrlPts) > 0 && c.Degree >= 0 && c.Degree < len(c.CtrlPts) &&
+		len(c.Knots) >= len(c.CtrlPts)+c.Degree+1
+}
+
 // Eval evaluates the curve point C(u) at u in [0, 1].
 func (c *NURBSCurve) Eval(u float64) math3d.Vec3 {
+	if !c.valid() {
+		return math3d.Vec3{}
+	}
 	n := len(c.CtrlPts) - 1
 	span := FindSpan(n, c.Degree, u, c.Knots)
-	N := BasisFuns(span, u, c.Degree, c.Knots)
+	var nStack [16]float64
+	var N []float64
+	if c.Degree < len(nStack) {
+		N = nStack[:c.Degree+1]
+	} else {
+		N = make([]float64, c.Degree+1)
+	}
+	basisFunsInto(N, span, u, c.Degree, c.Knots)
 	var num math3d.Vec3
 	var den float64
 	for j := 0; j <= c.Degree; j++ {
@@ -187,6 +238,9 @@ func (c *NURBSCurve) Eval(u float64) math3d.Vec3 {
 
 // EvalDeriv evaluates C(u) and first derivative C'(u).
 func (c *NURBSCurve) EvalDeriv(u float64) (pt, d1 math3d.Vec3) {
+	if !c.valid() {
+		return math3d.Vec3{}, math3d.Vec3{}
+	}
 	n := len(c.CtrlPts) - 1
 	span := FindSpan(n, c.Degree, u, c.Knots)
 	ders := DersBasisFuns(span, u, c.Degree, 1, c.Knots)
@@ -227,12 +281,36 @@ type NURBSSurface struct {
 	Weights []float64
 }
 
+func (s *NURBSSurface) valid() bool {
+	return s != nil && s.NumU > 0 && s.NumV > 0 &&
+		s.DegreeU >= 0 && s.DegreeV >= 0 &&
+		s.DegreeU < s.NumU && s.DegreeV < s.NumV &&
+		len(s.CtrlPts) >= s.NumU*s.NumV &&
+		len(s.KnotsU) >= s.NumU+s.DegreeU+1 &&
+		len(s.KnotsV) >= s.NumV+s.DegreeV+1
+}
+
 // Eval evaluates S(u, v) at (u, v) in [0, 1]^2.
 func (s *NURBSSurface) Eval(u, v float64) math3d.Vec3 {
+	if !s.valid() {
+		return math3d.Vec3{}
+	}
 	spanU := FindSpan(s.NumU-1, s.DegreeU, u, s.KnotsU)
 	spanV := FindSpan(s.NumV-1, s.DegreeV, v, s.KnotsV)
-	Nu := BasisFuns(spanU, u, s.DegreeU, s.KnotsU)
-	Nv := BasisFuns(spanV, v, s.DegreeV, s.KnotsV)
+	var nuStack, nvStack [16]float64
+	var Nu, Nv []float64
+	if s.DegreeU < len(nuStack) {
+		Nu = nuStack[:s.DegreeU+1]
+	} else {
+		Nu = make([]float64, s.DegreeU+1)
+	}
+	if s.DegreeV < len(nvStack) {
+		Nv = nvStack[:s.DegreeV+1]
+	} else {
+		Nv = make([]float64, s.DegreeV+1)
+	}
+	basisFunsInto(Nu, spanU, u, s.DegreeU, s.KnotsU)
+	basisFunsInto(Nv, spanV, v, s.DegreeV, s.KnotsV)
 
 	var num math3d.Vec3
 	var den float64
@@ -258,6 +336,9 @@ func (s *NURBSSurface) Eval(u, v float64) math3d.Vec3 {
 
 // EvalDeriv evaluates S(u,v), partial derivatives Su, Sv, and unit normal (Su x Sv).Normalized().
 func (s *NURBSSurface) EvalDeriv(u, v float64) (pt, su, sv, normal math3d.Vec3) {
+	if !s.valid() {
+		return math3d.Vec3{}, math3d.Vec3{}, math3d.Vec3{}, math3d.Vec3{}
+	}
 	spanU := FindSpan(s.NumU-1, s.DegreeU, u, s.KnotsU)
 	spanV := FindSpan(s.NumV-1, s.DegreeV, v, s.KnotsV)
 	du := DersBasisFuns(spanU, u, s.DegreeU, 1, s.KnotsU)
@@ -369,16 +450,17 @@ func (s *NURBSSurface) ApproxArea(nu, nv int) float64 {
 	}
 	du := 1.0 / float64(nu)
 	dv := 1.0 / float64(nv)
+	dA := du * dv
 	var area float64
 	for i := 0; i < nu; i++ {
 		u := (float64(i) + 0.5) * du
 		for j := 0; j < nv; j++ {
 			v := (float64(j) + 0.5) * dv
 			_, su, sv, _ := s.EvalDeriv(u, v)
-			area += su.Cross(sv).Norm() * du * dv
+			area += su.Cross(sv).Norm()
 		}
 	}
-	return area
+	return area * dA
 }
 
 // ExactUnitCircleCurve constructs a rational quadratic NURBS quarter-circle in XY (for V&V).

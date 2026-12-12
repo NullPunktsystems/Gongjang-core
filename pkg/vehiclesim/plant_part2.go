@@ -134,11 +134,17 @@ func (p *VehiclePlant) resolveElectricDriveSupply(powerSnap *powernet.PowerSnaps
 			return bus.Energized && !bus.UnderVoltage, bus.VoltageV
 		}
 	}
-	// Fallback: check any energized bus.
-	for _, bus := range powerSnap.Buses {
-		if bus.Energized && !bus.UnderVoltage {
-			return true, bus.VoltageV
+	// Deterministic fallback: select lexicographically first energized non-undervoltage bus.
+	var bestID string
+	var bestV float64
+	for id, bus := range powerSnap.Buses {
+		if bus.Energized && !bus.UnderVoltage && (bestID == "" || id < bestID) {
+			bestID = id
+			bestV = bus.VoltageV
 		}
+	}
+	if bestID != "" {
+		return true, bestV
 	}
 	return false, 0
 }

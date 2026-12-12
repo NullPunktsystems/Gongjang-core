@@ -280,24 +280,34 @@ func prepareItem(it AssemblyItem) ([3]float64, [3]float64, []tri3, error) {
 func narrowPhaseMeshPair(trisA, trisB []tri3, minClearanceM float64) (intersect bool, penM, minDist float64, contact [3]float64) {
 	minDist = math.Inf(1)
 	cutoff := minClearanceM + 1e-12
+	cutoffSq := cutoff * cutoff
+	minDistSq := cutoffSq
 
 	for i := range trisA {
 		ta := &trisA[i]
 		for j := range trisB {
 			tb := &trisB[j]
-			if aabbDistSq(ta.bMin, ta.bMax, tb.bMin, tb.bMax) > cutoff*cutoff {
+			dSq := aabbDistSq(ta.bMin, ta.bMax, tb.bMin, tb.bMax)
+			if dSq > cutoffSq {
 				continue
 			}
-			if hit, pt := triTriIntersect(ta.a, ta.b, ta.c, tb.a, tb.b, tb.c); hit {
-				ov := aabbOverlapDepth(ta.bMin, ta.bMax, tb.bMin, tb.bMax)
-				if ov < 1e-6 {
-					ov = 1e-6
+			if dSq <= 1e-18 {
+				if hit, pt := triTriIntersect(ta.a, ta.b, ta.c, tb.a, tb.b, tb.c); hit {
+					ov := aabbOverlapDepth(ta.bMin, ta.bMax, tb.bMin, tb.bMax)
+					if ov < 1e-6 {
+						ov = 1e-6
+					}
+					return true, ov, 0, pt
 				}
-				return true, ov, 0, pt
+			} else if dSq >= minDistSq {
+				continue
 			}
 			d, pt := triTriClosestDist(ta.a, ta.b, ta.c, tb.a, tb.b, tb.c)
 			if d < minDist {
 				minDist = d
+				if sq := d * d; sq < minDistSq {
+					minDistSq = sq
+				}
 				contact = pt
 			}
 		}
@@ -444,9 +454,35 @@ func triTriClosestDist(a0, a1, a2, b0, b1, b2 [3]float64) (float64, [3]float64) 
 	return bestD, bestPt
 }
 
+func pointSegDist(p, s0, s1 [3]float64) (float64, [3]float64) {
+	d := sub3(s1, s0)
+	lenSq := dot3(d, d)
+	if lenSq <= 1e-28 {
+		return dist3(p, s0), s0
+	}
+	t := clamp01(dot3(sub3(p, s0), d) / lenSq)
+	cp := addScaled3(s0, d, t)
+	return dist3(p, cp), cp
+}
+
+func pointDegenerateTriDist(p, a, b, c [3]float64) (float64, [3]float64) {
+	bestD, bestCP := pointSegDist(p, a, b)
+	if d, cp := pointSegDist(p, b, c); d < bestD {
+		bestD, bestCP = d, cp
+	}
+	if d, cp := pointSegDist(p, c, a); d < bestD {
+		bestD, bestCP = d, cp
+	}
+	return bestD, bestCP
+}
+
 func pointTriDist(p, a, b, c [3]float64) (float64, [3]float64) {
 	ab := sub3(b, a)
 	ac := sub3(c, a)
+	n := cross3(ab, ac)
+	if dot3(n, n) <= 1e-28 {
+		return pointDegenerateTriDist(p, a, b, c)
+	}
 	ap := sub3(p, a)
 	d1 := dot3(ab, ap)
 	d2 := dot3(ac, ap)
@@ -461,6 +497,9 @@ func pointTriDist(p, a, b, c [3]float64) (float64, [3]float64) {
 	}
 	vc := d1*d4 - d3*d2
 	if vc <= 0 && d1 >= 0 && d3 <= 0 {
+		if d1 == d3 {
+			return dist3(p, a), a
+		}
 		v := d1 / (d1 - d3)
 		cp := addScaled3(a, ab, v)
 		return dist3(p, cp), cp
@@ -473,17 +512,28 @@ func pointTriDist(p, a, b, c [3]float64) (float64, [3]float64) {
 	}
 	vb := d5*d2 - d1*d6
 	if vb <= 0 && d2 >= 0 && d6 <= 0 {
+		if d2 == d6 {
+			return dist3(p, a), a
+		}
 		w := d2 / (d2 - d6)
 		cp := addScaled3(a, ac, w)
 		return dist3(p, cp), cp
 	}
 	va := d3*d6 - d5*d4
 	if va <= 0 && (d4-d3) >= 0 && (d5-d6) >= 0 {
-		w := (d4 - d3) / ((d4 - d3) + (d5 - d6))
+		denEdge := (d4 - d3) + (d5 - d6)
+		if denEdge == 0 {
+			return dist3(p, b), b
+		}
+		w := (d4 - d3) / denEdge
 		cp := addScaled3(b, sub3(c, b), w)
 		return dist3(p, cp), cp
 	}
-	denom := 1.0 / (va + vb + vc)
+	sumBary := va + vb + vc
+	if sumBary == 0 {
+		return pointDegenerateTriDist(p, a, b, c)
+	}
+	denom := 1.0 / sumBary
 	v := vb * denom
 	w := vc * denom
 	cp := [3]float64{

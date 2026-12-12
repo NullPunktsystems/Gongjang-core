@@ -167,3 +167,32 @@ func TestSweep360BistaticAndFromTriangles(t *testing.T) {
 			bistaticSpec.TotalDBSM, mono30.TotalDBSM)
 	}
 }
+
+func TestBVHOutOfBoundsIndicesAndNilContextSweepNoPanic(t *testing.T) {
+	t.Parallel()
+
+	// Out-of-bounds face vertex indices and omitted FaceIsTri must be safely skipped rather than panicking.
+	pm := &SurfaceMesh{
+		Vertices: []math3d.Vec3{
+			{X: 0, Y: -0.5, Z: -0.5},
+			{X: 0, Y: -0.5, Z: 0.5},
+			{X: 0, Y: 0.5, Z: 0.5},
+		},
+		Faces: [][4]uint32{
+			{0, 1, 2, 2},     // valid triangle encoded via repeated index without FaceIsTri
+			{0, 1, 99, 99},   // OOB triangle index
+			{0, 1, 2, 12345}, // OOB quad index
+		},
+	}
+	cfg := DefaultConfig()
+	cfg.DefaultRAM = ram.BroadbandStealthRAM()
+	cfg.SBRGridN = 12
+	solver := NewSolver(pm, cfg)
+	if len(solver.BVH.Tris) != 1 {
+		t.Fatalf("expected 1 valid triangle in BVH, got %d", len(solver.BVH.Tris))
+	}
+	sw, err := solver.Sweep360(nil, 0, 90.0)
+	if err != nil || len(sw.Samples) != 4 {
+		t.Fatalf("Sweep360(nil ctx) failed: err=%v samples=%d", err, len(sw.Samples))
+	}
+}

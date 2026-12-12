@@ -16,14 +16,21 @@ type PCHIP1D struct {
 	D []float64 // Nodal derivatives dy/dx
 }
 
+func isFiniteScalar(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // NewPCHIP1D constructs a monotone cubic interpolator over strictly increasing x.
 func NewPCHIP1D(x, y []float64) (*PCHIP1D, error) {
 	n := len(x)
 	if n < 2 || len(y) != n {
 		return nil, ErrInvalidGrid
 	}
+	if !isFiniteScalar(x[0]) || !isFiniteScalar(y[0]) {
+		return nil, ErrInvalidGrid
+	}
 	for i := 1; i < n; i++ {
-		if x[i] <= x[i-1] {
+		if !isFiniteScalar(x[i]) || !isFiniteScalar(y[i]) || !(x[i] > x[i-1]) {
 			return nil, ErrInvalidGrid
 		}
 	}
@@ -118,11 +125,11 @@ func NewMultilinearND(axes [][]float64, values []float64) (*MultilinearND, error
 	axesCopy := make([][]float64, dims)
 	for d := dims - 1; d >= 0; d-- {
 		n := len(axes[d])
-		if n < 1 {
+		if n < 1 || !isFiniteScalar(axes[d][0]) {
 			return nil, ErrInvalidGrid
 		}
 		for i := 1; i < n; i++ {
-			if axes[d][i] <= axes[d][i-1] {
+			if !isFiniteScalar(axes[d][i]) || !(axes[d][i] > axes[d][i-1]) {
 				return nil, ErrInvalidGrid
 			}
 		}
@@ -133,6 +140,11 @@ func NewMultilinearND(axes [][]float64, values []float64) (*MultilinearND, error
 	}
 	if len(values) != total {
 		return nil, ErrInvalidGrid
+	}
+	for _, v := range values {
+		if !isFiniteScalar(v) {
+			return nil, ErrInvalidGrid
+		}
 	}
 	valsCopy := make([]float64, total)
 	copy(valsCopy, values)
@@ -151,6 +163,11 @@ func (m *MultilinearND) Eval(q []float64) (float64, bool) {
 	for d := 0; d < dims; d++ {
 		ax := m.Axes[d]
 		n := len(ax)
+		if d >= len(q) || math.IsNaN(q[d]) {
+			clamped = true
+			idx0[d], idx1[d], frac[d] = 0, 0, 0
+			continue
+		}
 		x := q[d]
 		if n == 1 {
 			idx0[d], idx1[d], frac[d] = 0, 0, 0

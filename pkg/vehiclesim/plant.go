@@ -202,7 +202,14 @@ func (p *VehiclePlant) Step(
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.stepLocked(dtSec, env, hil)
+}
 
+func (p *VehiclePlant) stepLocked(
+	dtSec float64,
+	env AmbientEnv,
+	hil *ExternalHILOverride,
+) (*VehicleSnapshot, error) {
 	if p.Deck == nil || p.Power == nil || p.Fluid == nil || p.Rig == nil {
 		return nil, fmt.Errorf("%w: deck, power, fluid, and rig are required", ErrIncompletePlant)
 	}
@@ -312,6 +319,9 @@ func (p *VehiclePlant) Step(
 // the real physics plant until electrical buses, hydraulic pressure, engines,
 // and generators are all online and stabilized.
 func (p *VehiclePlant) QuickStartReadyForTakeoff() (*VehicleSnapshot, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	if p.Deck == nil || p.Power == nil || p.Fluid == nil || p.Rig == nil {
 		return nil, fmt.Errorf("%w: deck, power, fluid, and rig are required", ErrIncompletePlant)
 	}
@@ -374,7 +384,7 @@ func (p *VehiclePlant) QuickStartReadyForTakeoff() (*VehicleSnapshot, error) {
 	var snap *VehicleSnapshot
 	var err error
 	for i := 0; i < 60; i++ {
-		snap, err = p.Step(0.2, env, nil)
+		snap, err = p.stepLocked(0.2, env, nil)
 		if err != nil {
 			return nil, err
 		}

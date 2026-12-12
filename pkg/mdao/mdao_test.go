@@ -265,3 +265,110 @@ func TestCancellationPropagation(t *testing.T) {
 		t.Fatal("expected context.Canceled error")
 	}
 }
+
+func TestNelderMead1DNoPrematureCollapseAndSmallPopDE(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// 1D problem whose step-change barrier triggers a Nelder-Mead shrink step.
+	// Previously sigma = 1 - 1/dim = 0 for dim=1 collapsed the simplex immediately to diameter 0.
+	space, err := NewDesignSpace([]Variable{{Name: "x", Min: 0, Max: 10, Nominal: 1}})
+	if err != nil {
+		t.Fatalf("NewDesignSpace: %v", err)
+	}
+	p1D := &Problem{
+		Space:      space,
+		Objectives: []Objective{{Name: "f", Direction: Minimize}},
+		EvalFn: func(_ context.Context, x []float64) (map[string]float64, error) {
+			v := x[0]
+			// Narrow valley around v = 0.63 with steep walls forcing contraction failure + shrink.
+			f := math.Abs(v-0.63) + 50.0*math.Max(0, math.Abs(v-0.63)-0.08)
+			return map[string]float64{"f": f}, nil
+		},
+		Workers: 1,
+	}
+	res, err := OptimizeNelderMead(ctx, p1D, []float64{0.05}, NelderMeadConfig{
+		MaxEvals: 120,
+		InitStep: 0.40,
+		TolX:     1e-6,
+		TolF:     1e-7,
+	})
+	if err != nil {
+		t.Fatalf("OptimizeNelderMead 1D: %v", err)
+	}
+	if math.Abs(res.Best.X[0]-0.63) > 1e-2 {
+		t.Fatalf("1D Nelder-Mead collapsed prematurely at x=%.5f (f=%.5f), want ~0.63", res.Best.X[0], res.Best.RawObj[0])
+	}
+
+	// DE with PopSize < 4 must clamp to >= 4 distinct individuals and converge cleanly.
+	resDE, err := OptimizeDE(ctx, p1D, DEConfig{PopSize: 2, MaxEvals: 80, Seed: 9})
+	if err != nil {
+		t.Fatalf("OptimizeDE small PopSize: %v", err)
+	}
+	if math.Abs(resDE.Best.X[0]-0.63) > 0.15 {
+		t.Fatalf("1D DE small PopSize poor optimum x=%.4f", resDE.Best.X[0])
+	}
+
+	// LocalSensitivity with nil u0 must use normalized nominal baseline rather than panicking OOB.
+	loc, err := LocalSensitivity(ctx, p1D, nil, "f", 1e-3)
+	if err != nil || len(loc) != 1 || math.IsNaN(loc[0].Gradient) {
+		t.Fatalf("LocalSensitivity(nil u0) failed: err=%v loc=%+v", err, loc)
+	}
+
+	// Empty/nil problem must return a clean error rather than panicking or dividing by zero.
+	if _, err := OptimizeNelderMead(ctx, &Problem{}, nil, NelderMeadConfig{}); err == nil {
+		t.Fatal("expected error for nil DesignSpace")
+	}
+}
+
+func TestConstrainedEGOMissingConstraintMetricAndEmptyObjectivesBeats(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// Feasibility-only EvalResult.Beats with zero objectives must not panic with slice OOB.
+	a := EvalResult{Feasible: true, SoftPenalty: 0.1}
+	b := EvalResult{Feasible: true, SoftPenalty: 0.5}
+	if !a.Beats(b) || b.Beats(a) {
+		t.Fatal("unexpected Beats result for empty-objective feasible results")
+	}
+
+	// Missing constraint metric must produce finite SignedValue (+1e6) so OptimizeEGO
+	// still fits the hard constraint surrogate instead of silently dropping it via NaN.
+	space, _ := NewDesignSpace([]Variable{{Name: "x", Min: 0, Max: 2}})
+	prob := &Problem{
+		Space:       space,
+		Objectives:  []Objective{{Name: "f", Direction: Minimize}},
+		Constraints: []Constraint{{Name: "g", Op: OpLE, Limit: 1.0, Hard: true}},
+		EvalFn: func(_ context.Context, x []float64) (map[string]float64, error) {
+			if x[0] > 1.8 {
+				// Simulate failed secondary solver omitting constraint metric "g".
+				return map[string]float64{"f": -10.0}, nil
+			}
+			return map[string]float64{
+				"f": -x[0],
+				"g": x[0], // feasible iff x <= 1.0
+			}, nil
+		},
+		Workers: 1,
+	}
+	res, err := OptimizeEGO(ctx, prob, EGOConfig{InitSamples: 8, MaxEvals: 18, Seed: 77})
+	if err != nil {
+		t.Fatalf("OptimizeEGO with partial missing constraint metric: %v", err)
+	}
+	if !res.Best.Feasible || res.Best.X[0] > 1.0+1e-9 {
+		t.Fatalf("expected feasible optimum x <= 1.0, got %+v", res.Best)
+	}
+	for _, cVal := range res.Best.Constraints {
+		if math.IsNaN(cVal) || math.IsInf(cVal, 0) {
+			t.Fatalf("non-finite SignedValue leaked into Constraints: %v", res.Best.Constraints)
+		}
+	}
+
+	// Surrogates must reject ragged or NaN training matrices cleanly instead of panicking.
+	if _, err := FitRBF([][]float64{{0.1, 0.2}, {0.3}}, []float64{1, 2}, RBFCubic, 1e-8); err == nil {
+		t.Fatal("expected FitRBF to reject ragged X rows")
+	}
+	if _, err := FitKriging([][]float64{{0.1}, {0.2}}, []float64{1, math.NaN()}, KernelMatern52, 1); err == nil {
+		t.Fatal("expected FitKriging to reject NaN Y")
+	}
+}
