@@ -1,0 +1,571 @@
+// Package license implements Nullpunkt's zero-email ("Mullvad-style") offline
+// Ed25519 cryptographic license verifier (.nplic), feature-gate checks,
+// ASME Y14.5 evaluation watermarks, and explicit user-triggered token refresh.
+//
+// Desktop IDEs and CLIs perform zero background network calls. Verification is
+// purely deterministic over raw JWS-style ASCII bytes (kid + "." + payload_b64)
+// using Go stdlib crypto/ed25519 and an injectable compile-time BuildTimestamp.
+package license
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// Code identifies the deterministic outcome of license verification.
+type Code string
+
+const (
+	CodeOK                      Code = "OK"
+	CodeNoLicense               Code = "ERR_NO_LICENSE"
+	CodeCorruptFile             Code = "ERR_CORRUPT_FILE"
+	CodeBadSignature            Code = "ERR_BAD_SIGNATURE"
+	CodeKeyScopeViolation       Code = "ERR_KEY_SCOPE_VIOLATION"
+	CodeClockBeforeBuild        Code = "ERR_CLOCK_BEFORE_BUILD"
+	CodeExpired                 Code = "ERR_EXPIRED"
+	CodeBuildNewerThanPerpetual Code = "ERR_BUILD_NEWER_THAN_PERPETUAL"
+)
+
+const (
+	KeyClassOnlinePro     = "online_pro"
+	KeyClassOfflineMaster = "offline_master"
+
+	TierPro        = "pro"
+	TierEnterprise = "enterprise"
+	TierEvalEnt    = "eval_ent"
+
+	DefaultOnlineProKID     = "pro-online-2026-v1"
+	DefaultOfflineMasterKID = "master-offline-2026-v1"
+
+	// MaxOnlineProDuration caps online-minted Pro licenses to 375 days (365d + 10d grace)
+	// to bound blast radius if the online API signing key is ever compromised.
+	MaxOnlineProDuration = 375 * 24 * time.Hour
+
+	// IssuedAtClockSkewTolerance allows up to 24 hours of local clock lag behind issued_at.
+	IssuedAtClockSkewTolerance = 24 * time.Hour
+)
+
+// BuildTimestamp is injected in release builds via:
+//
+//	-ldflags "-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp=2026-12-12T00:00:00Z"
+//
+// In local development builds it defaults to "". Call RequireBuildTimestamp() in
+// release binaries to fail closed when unset.
+var BuildTimestamp string
+
+// ErrMissingBuildTimestamp is returned by RequireBuildTimestamp when BuildTimestamp
+// was not injected at link time.
+var ErrMissingBuildTimestamp = errors.New("license: compile-time BuildTimestamp is not set")
+
+// RequireBuildTimestamp validates that BuildTimestamp was injected via -ldflags
+// and parses as a valid RFC3339 or YYYY-MM-DD UTC timestamp.
+func RequireBuildTimestamp() error {
+	raw := strings.TrimSpace(BuildTimestamp)
+	if raw == "" {
+		return ErrMissingBuildTimestamp
+	}
+	if _, err := parseFlexibleTimestamp(raw, false); err != nil {
+		return fmt.Errorf("license: invalid BuildTimestamp %q: %w", raw, err)
+	}
+	return nil
+}
+
+// EffectiveBuildTime returns the parsed compile-time BuildTimestamp when set,
+// or the Unix epoch (1970-01-01T00:00:00Z) in local development builds where
+// BuildTimestamp is empty. If BuildTimestamp is non-empty but malformed, an
+// error is returned.
+func EffectiveBuildTime() (time.Time, error) {
+	raw := strings.TrimSpace(BuildTimestamp)
+	if raw == "" {
+		return time.Unix(0, 0).UTC(), nil
+	}
+	t, err := parseFlexibleTimestamp(raw, false)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("license: invalid BuildTimestamp %q: %w", raw, err)
+	}
+	return t, nil
+}
+
+// KeyEntry binds a key identifier (KID) to a 32-byte Ed25519 public key,
+// blast-radius KeyClass, and optional minimum issuance Unix epoch.
+type KeyEntry struct {
+	KID      string
+	PubKey   ed25519.PublicKey
+	KeyClass string
+	MinEpoch int64
+}
+
+// Keyring maps key identifiers (KID) to trusted Ed25519 public key entries.
+type Keyring map[string]KeyEntry
+
+var (
+	// Static 32-byte Ed25519 public keys embedded for the two-tier Nullpunkt keyring.
+	// Replace via cmd/np-keygen -gen-keys ceremony output before production tag cut.
+	defaultOnlineProPub = [ed25519.PublicKeySize]byte{
+		0x8d, 0x41, 0x9e, 0x2a, 0x7b, 0xc3, 0x54, 0x10,
+		0x6f, 0xe8, 0x39, 0xa2, 0xd5, 0x1c, 0x87, 0x4e,
+		0xb1, 0x09, 0x76, 0xf3, 0x2c, 0x65, 0x9a, 0xd8,
+		0x43, 0xbe, 0x17, 0x52, 0x8c, 0xa9, 0x31, 0x24,
+	}
+	defaultOfflineMasterPub = [ed25519.PublicKeySize]byte{
+		0x3a, 0x7c, 0xf1, 0x58, 0x92, 0xd4, 0x0e, 0x63,
+		0xb7, 0x29, 0x85, 0xce, 0x41, 0xfa, 0x16, 0x7d,
+		0x53, 0x9b, 0xe0, 0x28, 0x64, 0xad, 0x3f, 0x81,
+		0xc6, 0x12, 0x79, 0xb5, 0x4a, 0x90, 0xd3, 0x56,
+	}
+)
+
+// DefaultKeyring returns a fresh copy of the built-in static two-tier keyring
+// containing Key A (pro-online-2026-v1, online_pro) and Key B
+// (master-offline-2026-v1, offline_master).
+func DefaultKeyring() Keyring {
+	onlinePub := make(ed25519.PublicKey, ed25519.PublicKeySize)
+	copy(onlinePub, defaultOnlineProPub[:])
+
+	masterPub := make(ed25519.PublicKey, ed25519.PublicKeySize)
+	copy(masterPub, defaultOfflineMasterPub[:])
+
+	return Keyring{
+		DefaultOnlineProKID: {
+			KID:      DefaultOnlineProKID,
+			PubKey:   onlinePub,
+			KeyClass: KeyClassOnlinePro,
+			MinEpoch: 0,
+		},
+		DefaultOfflineMasterKID: {
+			KID:      DefaultOfflineMasterKID,
+			PubKey:   masterPub,
+			KeyClass: KeyClassOfflineMaster,
+			MinEpoch: 0,
+		},
+	}
+}
+
+// File represents the outer JWS-style JSON envelope of a .nplic license file.
+type File struct {
+	KID        string `json:"kid"`
+	PayloadB64 string `json:"payload_b64"`
+	SigB64     string `json:"sig_b64"`
+}
+
+// Payload represents the cryptographically signed claims inside payload_b64.
+type Payload struct {
+	LicenseID             string  `json:"license_id"`
+	Tier                  string  `json:"tier"`
+	Seats                 int     `json:"seats"`
+	IssuedAt              string  `json:"issued_at"`
+	ValidUntil            string  `json:"valid_until"`
+	PerpetualMaxBuildDate *string `json:"perpetual_max_build_date"`
+	ServerEnabled         bool    `json:"server_enabled"`
+}
+
+// Status describes the full deterministic verification outcome for a license.
+type Status struct {
+	Code              Code     `json:"code"`
+	Valid             bool     `json:"valid"`
+	Unlocked          bool     `json:"unlocked"`
+	PerpetualFallback bool     `json:"perpetual_fallback"`
+	Payload           *Payload `json:"payload,omitempty"`
+	KID               string   `json:"kid,omitempty"`
+	KeyClass          string   `json:"key_class,omitempty"`
+	Source            string   `json:"source,omitempty"`
+	Message           string   `json:"message,omitempty"`
+}
+
+// VerifyOptions provides injectable clock, build timestamp, and keyring overrides
+// for deterministic verification and testing. Zero fields fall back to
+// time.Now().UTC(), EffectiveBuildTime(), and DefaultKeyring() respectively.
+type VerifyOptions struct {
+	Now       time.Time
+	BuildTime time.Time
+	Keyring   Keyring
+}
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// Sign marshals payload once to JSON, encodes it with unpadded Base64URL, signs
+// the exact ASCII string kid + "." + payload_b64 with Ed25519, and returns the
+// pretty-printed .nplic JSON envelope.
+func Sign(priv ed25519.PrivateKey, kid string, payload Payload) ([]byte, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("license: invalid ed25519 private key length %d", len(priv))
+	}
+	kid = strings.TrimSpace(kid)
+	if kid == "" {
+		return nil, errors.New("license: kid must not be empty")
+	}
+
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("license: marshal payload: %w", err)
+	}
+	payloadB64 := base64.RawURLEncoding.EncodeToString(payloadJSON)
+
+	signingInput := make([]byte, 0, len(kid)+1+len(payloadB64))
+	signingInput = append(signingInput, kid...)
+	signingInput = append(signingInput, '.')
+	signingInput = append(signingInput, payloadB64...)
+
+	sig := ed25519.Sign(priv, signingInput)
+	sigB64 := base64.RawURLEncoding.EncodeToString(sig)
+
+	env := File{
+		KID:        kid,
+		PayloadB64: payloadB64,
+		SigB64:     sigB64,
+	}
+	out, err := json.MarshalIndent(env, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("license: marshal envelope: %w", err)
+	}
+	out = append(out, '\n')
+	return out, nil
+}
+
+// stripBOMAndSpace removes any UTF-8 BOM and surrounding ASCII/Unicode whitespace
+// (including Windows CRLF) before JSON parsing.
+func stripBOMAndSpace(raw []byte) []byte {
+	clean := bytes.TrimPrefix(raw, utf8BOM)
+	clean = bytes.TrimSpace(clean)
+	clean = bytes.TrimPrefix(clean, utf8BOM)
+	return bytes.TrimSpace(clean)
+}
+
+// VerifyBytes verifies raw .nplic bytes without ever re-marshaling Payload.
+// It enforces Ed25519 signature authenticity over kid + "." + payload_b64 first,
+// then validates key blast-radius scope and deterministic build/wall-clock bounds.
+func VerifyBytes(raw []byte, opts VerifyOptions) Status {
+	clean := stripBOMAndSpace(raw)
+	if len(clean) == 0 {
+		return Status{
+			Code:    CodeCorruptFile,
+			Message: "license file is empty",
+		}
+	}
+
+	var f File
+	if err := json.Unmarshal(clean, &f); err != nil {
+		return Status{
+			Code:    CodeCorruptFile,
+			Message: fmt.Sprintf("malformed license JSON: %v", err),
+		}
+	}
+	if f.KID == "" || f.PayloadB64 == "" || f.SigB64 == "" {
+		return Status{
+			Code:    CodeCorruptFile,
+			Message: "license envelope missing required kid, payload_b64, or sig_b64 field",
+		}
+	}
+
+	kr := opts.Keyring
+	if kr == nil {
+		kr = DefaultKeyring()
+	}
+	entry, ok := kr[f.KID]
+	if !ok || len(entry.PubKey) != ed25519.PublicKeySize {
+		return Status{
+			Code:    CodeBadSignature,
+			KID:     f.KID,
+			Message: fmt.Sprintf("untrusted or invalid key id %q", f.KID),
+		}
+	}
+
+	sig, err := base64.RawURLEncoding.DecodeString(f.SigB64)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return Status{
+			Code:     CodeBadSignature,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  "invalid ed25519 signature encoding or length",
+		}
+	}
+
+	signingInput := make([]byte, 0, len(f.KID)+1+len(f.PayloadB64))
+	signingInput = append(signingInput, f.KID...)
+	signingInput = append(signingInput, '.')
+	signingInput = append(signingInput, f.PayloadB64...)
+
+	if !ed25519.Verify(entry.PubKey, signingInput, sig) {
+		return Status{
+			Code:     CodeBadSignature,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  "ed25519 signature verification failed",
+		}
+	}
+
+	payloadJSON, err := base64.RawURLEncoding.DecodeString(f.PayloadB64)
+	if err != nil {
+		return Status{
+			Code:     CodeCorruptFile,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  fmt.Sprintf("invalid payload_b64 encoding: %v", err),
+		}
+	}
+
+	var p Payload
+	if err := json.Unmarshal(payloadJSON, &p); err != nil {
+		return Status{
+			Code:     CodeCorruptFile,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  fmt.Sprintf("malformed license payload JSON: %v", err),
+		}
+	}
+	if strings.TrimSpace(p.LicenseID) == "" || strings.TrimSpace(p.Tier) == "" {
+		return Status{
+			Code:     CodeCorruptFile,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  "license payload missing license_id or tier",
+		}
+	}
+
+	issuedAt, err := parseRFC3339Strict(p.IssuedAt)
+	if err != nil {
+		return Status{
+			Code:     CodeCorruptFile,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  fmt.Sprintf("invalid issued_at timestamp: %v", err),
+		}
+	}
+	validUntil, err := parseRFC3339Strict(p.ValidUntil)
+	if err != nil {
+		return Status{
+			Code:     CodeCorruptFile,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  fmt.Sprintf("invalid valid_until timestamp: %v", err),
+		}
+	}
+	if validUntil.Before(issuedAt) {
+		return Status{
+			Code:     CodeCorruptFile,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  "valid_until precedes issued_at",
+		}
+	}
+
+	var perpetualMax *time.Time
+	if p.PerpetualMaxBuildDate != nil {
+		pt, err := parseFlexibleTimestamp(*p.PerpetualMaxBuildDate, true)
+		if err != nil {
+			return Status{
+				Code:     CodeCorruptFile,
+				KID:      f.KID,
+				KeyClass: entry.KeyClass,
+				Message:  fmt.Sprintf("invalid perpetual_max_build_date: %v", err),
+			}
+		}
+		perpetualMax = &pt
+	}
+
+	pCopy := clonePayload(p)
+
+	if scopeMsg := checkKeyScope(entry, p, issuedAt, validUntil); scopeMsg != "" {
+		return Status{
+			Code:     CodeKeyScopeViolation,
+			Payload:  &pCopy,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  scopeMsg,
+		}
+	}
+
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	buildTime := opts.BuildTime
+	if buildTime.IsZero() {
+		bt, err := EffectiveBuildTime()
+		if err != nil {
+			return Status{
+				Code:     CodeClockBeforeBuild,
+				Payload:  &pCopy,
+				KID:      f.KID,
+				KeyClass: entry.KeyClass,
+				Message:  err.Error(),
+			}
+		}
+		buildTime = bt
+	}
+
+	if now.Before(buildTime) {
+		return Status{
+			Code:     CodeClockBeforeBuild,
+			Payload:  &pCopy,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  fmt.Sprintf("system clock (%s) precedes binary build timestamp (%s)", now.UTC().Format(time.RFC3339), buildTime.UTC().Format(time.RFC3339)),
+		}
+	}
+	if now.Add(IssuedAtClockSkewTolerance).Before(issuedAt) {
+		return Status{
+			Code:     CodeClockBeforeBuild,
+			Payload:  &pCopy,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  fmt.Sprintf("system clock (%s) precedes license issued_at (%s) beyond 24h skew tolerance", now.UTC().Format(time.RFC3339), issuedAt.UTC().Format(time.RFC3339)),
+		}
+	}
+
+	if !now.After(validUntil) {
+		return Status{
+			Code:              CodeOK,
+			Valid:             true,
+			Unlocked:          true,
+			PerpetualFallback: false,
+			Payload:           &pCopy,
+			KID:               f.KID,
+			KeyClass:          entry.KeyClass,
+			Message:           "license active",
+		}
+	}
+
+	if perpetualMax != nil {
+		if !buildTime.After(*perpetualMax) {
+			return Status{
+				Code:              CodeOK,
+				Valid:             true,
+				Unlocked:          true,
+				PerpetualFallback: true,
+				Payload:           &pCopy,
+				KID:               f.KID,
+				KeyClass:          entry.KeyClass,
+				Message:           "subscription expired; valid via perpetual fallback for this build",
+			}
+		}
+		return Status{
+			Code:              CodeBuildNewerThanPerpetual,
+			Valid:             false,
+			Unlocked:          false,
+			PerpetualFallback: false,
+			Payload:           &pCopy,
+			KID:               f.KID,
+			KeyClass:          entry.KeyClass,
+			Message:           fmt.Sprintf("binary build (%s) is newer than perpetual fallback max build date (%s)", buildTime.UTC().Format(time.RFC3339), perpetualMax.UTC().Format(time.RFC3339)),
+		}
+	}
+
+	return Status{
+		Code:              CodeExpired,
+		Valid:             false,
+		Unlocked:          false,
+		PerpetualFallback: false,
+		Payload:           &pCopy,
+		KID:               f.KID,
+		KeyClass:          entry.KeyClass,
+		Message:           fmt.Sprintf("license expired at %s", validUntil.UTC().Format(time.RFC3339)),
+	}
+}
+
+// VerifyFile reads a .nplic file from disk and verifies it with VerifyBytes.
+// Missing files return CodeNoLicense; unreadable paths return CodeCorruptFile.
+func VerifyFile(path string, opts VerifyOptions) Status {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Status{
+				Code:    CodeNoLicense,
+				Source:  path,
+				Message: fmt.Sprintf("license file not found at %s", path),
+			}
+		}
+		return Status{
+			Code:    CodeCorruptFile,
+			Source:  path,
+			Message: fmt.Sprintf("read license file %s: %v", path, err),
+		}
+	}
+	st := VerifyBytes(raw, opts)
+	st.Source = path
+	return st
+}
+
+func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time) string {
+	if entry.MinEpoch > 0 && issuedAt.Unix() < entry.MinEpoch {
+		return fmt.Sprintf("license issued_at (%d) precedes key MinEpoch (%d)", issuedAt.Unix(), entry.MinEpoch)
+	}
+
+	switch entry.KeyClass {
+	case KeyClassOnlinePro:
+		if p.Tier != TierPro {
+			return fmt.Sprintf("online_pro key cannot sign tier %q (only %q allowed)", p.Tier, TierPro)
+		}
+		if p.ServerEnabled {
+			return "online_pro key cannot sign server_enabled=true licenses"
+		}
+		if p.Seats != 1 {
+			return fmt.Sprintf("online_pro key cannot sign seats=%d (exact seats=1 required)", p.Seats)
+		}
+		if validUntil.Sub(issuedAt) > MaxOnlineProDuration {
+			return fmt.Sprintf("online_pro key validity (%s) exceeds 375-day maximum", validUntil.Sub(issuedAt))
+		}
+		return ""
+
+	case KeyClassOfflineMaster:
+		switch p.Tier {
+		case TierPro, TierEnterprise, TierEvalEnt:
+		default:
+			return fmt.Sprintf("unknown license tier %q", p.Tier)
+		}
+		if p.Seats < 1 {
+			return fmt.Sprintf("invalid seat count %d (must be >= 1)", p.Seats)
+		}
+		return ""
+
+	default:
+		return fmt.Sprintf("unrecognized key class %q", entry.KeyClass)
+	}
+}
+
+func clonePayload(p Payload) Payload {
+	cp := p
+	if p.PerpetualMaxBuildDate != nil {
+		s := *p.PerpetualMaxBuildDate
+		cp.PerpetualMaxBuildDate = &s
+	}
+	return cp
+}
+
+func parseRFC3339Strict(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, errors.New("empty timestamp")
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC(), nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
+}
+
+func parseFlexibleTimestamp(s string, endOfDayForDateOnly bool) (time.Time, error) {
+	if t, err := parseRFC3339Strict(s); err == nil {
+		return t, nil
+	}
+	s = strings.TrimSpace(s)
+	d, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return time.Time{}, err
+	}
+	d = d.UTC()
+	if endOfDayForDateOnly {
+		return time.Date(d.Year(), d.Month(), d.Day(), 23, 59, 59, int(time.Second-time.Nanosecond), time.UTC), nil
+	}
+	return d, nil
+}
