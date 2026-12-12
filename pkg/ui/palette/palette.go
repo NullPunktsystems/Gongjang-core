@@ -1,0 +1,533 @@
+// Package palette provides a domain-agnostic industrial fuzzy command palette
+// with keyboard navigation, MRU sorting, category tags highlighted exclusively
+// on the focused row, and shortcut hints.
+package palette
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"sort"
+	"strings"
+	"unicode"
+
+	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+)
+
+const (
+	defaultMaxVisible = 32
+	minUITextSp       = unit.Sp(12)
+)
+
+// CommandItem describes a single executable action surfaced in CommandPalette.
+type CommandItem struct {
+	ID       string
+	Category string
+	Title    string
+	Subtitle string
+	Shortcut string
+	Keywords []string
+	Execute  func()
+}
+
+// CommandPalette is a retained-state, keyboard-navigable industrial command
+// launcher with fuzzy matching and MRU (most-recently-used) ranking.
+type CommandPalette struct {
+	Placeholder string
+	MaxVisible  int
+
+	open        bool
+	needFocus   bool
+	queryEd     widget.Editor
+	list        widget.List
+	backdropClk widget.Clickable
+	closeClk    widget.Clickable
+	rowClicks   map[string]*widget.Clickable
+	selectedIdx int
+	prevQuery   string
+
+	mruSeq  uint64
+	mruRank map[string]uint64
+}
+
+// New constructs a retained CommandPalette ready for immediate-mode Layout.
+func New() *CommandPalette {
+	p := &CommandPalette{
+		Placeholder: "Search commands...",
+		MaxVisible:  defaultMaxVisible,
+		list:        widget.List{List: layout.List{Axis: layout.Vertical}},
+		rowClicks:   make(map[string]*widget.Clickable),
+		mruRank:     make(map[string]uint64),
+	}
+	p.queryEd.SingleLine = true
+	p.queryEd.Submit = true
+	return p
+}
+
+// IsOpen reports whether the command palette modal is currently visible.
+func (p *CommandPalette) IsOpen() bool { return p.open }
+
+// Open displays the palette, resets selection to the top match, and requests
+// keyboard focus on the search input.
+func (p *CommandPalette) Open() {
+	p.open = true
+	p.needFocus = true
+	p.selectedIdx = 0
+}
+
+// Close hides the palette.
+func (p *CommandPalette) Close() {
+	p.open = false
+	p.needFocus = false
+}
+
+// Toggle opens the palette if closed, or closes it if open.
+func (p *CommandPalette) Toggle() {
+	if p.open {
+		p.Close()
+	} else {
+		p.Open()
+	}
+}
+
+// Query returns the current search query string.
+func (p *CommandPalette) Query() string {
+	return p.queryEd.Text()
+}
+
+// SetQuery sets the search filter programmatically and resets selection.
+func (p *CommandPalette) SetQuery(q string) {
+	p.queryEd.SetText(q)
+	p.prevQuery = "\x00"
+	p.selectedIdx = 0
+}
+
+// SelectedIndex returns the currently highlighted result index.
+func (p *CommandPalette) SelectedIndex() int {
+	return p.selectedIdx
+}
+
+// RecordUsage records that command id was executed so MRU sorting prioritizes it.
+func (p *CommandPalette) RecordUsage(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	if p.mruRank == nil {
+		p.mruRank = make(map[string]uint64)
+	}
+	p.mruSeq++
+	p.mruRank[id] = p.mruSeq
+}
+
+// MRURank returns the monotonic recency sequence number for id (0 if unused).
+func (p *CommandPalette) MRURank(id string) uint64 {
+	if p.mruRank == nil {
+		return 0
+	}
+	return p.mruRank[id]
+}
+
+func (p *CommandPalette) clickFor(id string) *widget.Clickable {
+	if p.rowClicks == nil {
+		p.rowClicks = make(map[string]*widget.Clickable)
+	}
+	c, ok := p.rowClicks[id]
+	if !ok {
+		c = &widget.Clickable{}
+		p.rowClicks[id] = c
+	}
+	return c
+}
+
+type scoredItem struct {
+	item  CommandItem
+	score int
+	mru   uint64
+}
+
+// Filter scores, MRU-sorts, and caps items matching query.
+func (p *CommandPalette) Filter(items []CommandItem, query string) []CommandItem {
+	q := strings.TrimSpace(query)
+	scored := make([]scoredItem, 0, len(items))
+
+	for _, it := range items {
+		mru := p.MRURank(it.ID)
+		if q == "" {
+			scored = append(scored, scoredItem{
+				item:  it,
+				score: 100,
+				mru:   mru,
+			})
+			continue
+		}
+
+		hay := it.Category + " " + it.Title + " " + it.Subtitle + " " + it.Shortcut + " " + strings.Join(it.Keywords, " ")
+		sc, ok := FuzzyMatchScore(q, hay)
+		if !ok {
+			continue
+		}
+		if titleSc, titleOK := FuzzyMatchScore(q, it.Title); titleOK {
+			sc += 40 + titleSc/4
+		}
+		if mru > 0 {
+			sc += 15
+		}
+		scored = append(scored, scoredItem{
+			item:  it,
+			score: sc,
+			mru:   mru,
+		})
+	}
+
+	sort.SliceStable(scored, func(i, j int) bool {
+		if q == "" {
+			if scored[i].mru != scored[j].mru {
+				return scored[i].mru > scored[j].mru
+			}
+			return false
+		}
+		if scored[i].score != scored[j].score {
+			return scored[i].score > scored[j].score
+		}
+		return scored[i].mru > scored[j].mru
+	})
+
+	limit := p.MaxVisible
+	if limit <= 0 {
+		limit = defaultMaxVisible
+	}
+	if len(scored) > limit {
+		scored = scored[:limit]
+	}
+
+	out := make([]CommandItem, len(scored))
+	for i := range scored {
+		out[i] = scored[i].item
+	}
+	return out
+}
+
+// FuzzyMatchScore returns a positive relevance score if every rune in query
+// appears in order inside target (case-insensitive). Exact prefix matches,
+// contiguous substrings, and word-boundary hits receive higher scores.
+func FuzzyMatchScore(query, target string) (int, bool) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 100, true
+	}
+	t := strings.ToLower(target)
+	if idx := strings.Index(t, q); idx >= 0 {
+		bonus := 80
+		if idx == 0 {
+			bonus = 120
+		} else if idx > 0 && isWordBoundary(rune(t[idx-1])) {
+			bonus = 100
+		}
+		return max(1, bonus-idx/4), true
+	}
+
+	qr := []rune(q)
+	tr := []rune(t)
+	qi := 0
+	consec := 0
+	score := 0
+	for ti := 0; ti < len(tr) && qi < len(qr); ti++ {
+		if tr[ti] == qr[qi] {
+			qi++
+			consec++
+			pts := 6 + consec*3
+			if ti == 0 || isWordBoundary(tr[ti-1]) {
+				pts += 10
+			}
+			score += pts
+		} else {
+			consec = 0
+		}
+	}
+	if qi < len(qr) {
+		return 0, false
+	}
+	return max(1, score), true
+}
+
+func isWordBoundary(r rune) bool {
+	return unicode.IsSpace(r) || r == '-' || r == '_' || r == '.' || r == '/' || r == ':'
+}
+
+func (p *CommandPalette) executeItem(it CommandItem) {
+	p.RecordUsage(it.ID)
+	p.Close()
+	if it.Execute != nil {
+		it.Execute()
+	}
+}
+
+// Layout draws the centered machined 2dp Command Palette modal overlay when open.
+func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []CommandItem) layout.Dimensions {
+	if !p.open || th == nil {
+		return layout.Dimensions{}
+	}
+
+	p.queryEd.SingleLine = true
+	p.queryEd.Submit = true
+	p.list.Axis = layout.Vertical
+
+	curQuery := p.queryEd.Text()
+	if curQuery != p.prevQuery {
+		p.prevQuery = curQuery
+		p.selectedIdx = 0
+	}
+
+	results := p.Filter(items, curQuery)
+	if len(results) == 0 {
+		p.selectedIdx = 0
+	} else if p.selectedIdx >= len(results) {
+		p.selectedIdx = len(results) - 1
+	} else if p.selectedIdx < 0 {
+		p.selectedIdx = 0
+	}
+
+	// Process keyboard navigation (Escape, Up, Down, Enter).
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Name: key.NameEscape},
+			key.Filter{Name: key.NameUpArrow},
+			key.Filter{Name: key.NameDownArrow},
+			key.Filter{Name: key.NameReturn},
+			key.Filter{Name: key.NameEnter},
+		)
+		if !ok {
+			break
+		}
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press {
+			continue
+		}
+		switch ke.Name {
+		case key.NameEscape:
+			p.Close()
+			return layout.Dimensions{}
+		case key.NameUpArrow:
+			if len(results) > 0 {
+				p.selectedIdx = (p.selectedIdx - 1 + len(results)) % len(results)
+			}
+		case key.NameDownArrow:
+			if len(results) > 0 {
+				p.selectedIdx = (p.selectedIdx + 1) % len(results)
+			}
+		case key.NameReturn, key.NameEnter:
+			if p.selectedIdx >= 0 && p.selectedIdx < len(results) {
+				p.executeItem(results[p.selectedIdx])
+				return layout.Dimensions{}
+			}
+		}
+	}
+
+	// Handle Enter submitted directly from widget.Editor.
+	for {
+		ev, ok := p.queryEd.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, submitted := ev.(widget.SubmitEvent); submitted {
+			if p.selectedIdx >= 0 && p.selectedIdx < len(results) {
+				p.executeItem(results[p.selectedIdx])
+				return layout.Dimensions{}
+			}
+		}
+	}
+
+	if p.backdropClk.Clicked(gtx) || p.closeClk.Clicked(gtx) {
+		p.Close()
+		return layout.Dimensions{}
+	}
+
+	if p.needFocus {
+		p.needFocus = false
+		gtx.Execute(key.FocusCmd{Tag: &p.queryEd})
+	}
+
+	winW := gtx.Constraints.Max.X
+	winH := gtx.Constraints.Max.Y
+	modalW := min(gtx.Dp(unit.Dp(620)), max(gtx.Dp(unit.Dp(280)), winW-gtx.Dp(unit.Dp(32))))
+	if modalW > winW {
+		modalW = winW
+	}
+	modalMaxH := min(gtx.Dp(unit.Dp(460)), max(gtx.Dp(unit.Dp(180)), winH-gtx.Dp(unit.Dp(96))))
+	if modalMaxH > winH {
+		modalMaxH = winH
+	}
+	modalX := max(0, (winW-modalW)/2)
+	modalY := min(gtx.Dp(unit.Dp(54)), max(0, (winH-modalMaxH)/4))
+
+	return layout.Stack{}.Layout(gtx,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			scrim := color.NRGBA{R: 0x0B, G: 0x0D, B: 0x10, A: 0x9C}
+			if !th.Dark {
+				scrim = color.NRGBA{R: 0x18, G: 0x1B, B: 0x1F, A: 0x52}
+			}
+			paint.FillShape(gtx.Ops, scrim, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			return p.backdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			st := op.Offset(image.Pt(modalX, modalY)).Push(gtx.Ops)
+			defer st.Pop()
+
+			mgtx := gtx
+			mgtx.Constraints = layout.Exact(image.Pt(modalW, modalMaxH))
+
+			scope := clip.Rect{Max: image.Pt(modalW, modalMaxH)}.Push(mgtx.Ops)
+			event.Op(mgtx.Ops, p)
+			scope.Pop()
+
+			r := gtx.Dp(unit.Dp(2))
+			rect := image.Rect(0, 0, modalW, modalMaxH)
+			rrect := clip.UniformRRect(rect, r)
+			paint.FillShape(mgtx.Ops, th.Pal.BgPanel, rrect.Op(mgtx.Ops))
+			paint.FillShape(mgtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rrect.Path(mgtx.Ops), Width: 1}.Op())
+			paint.FillShape(mgtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(modalW, gtx.Dp(unit.Dp(2)))}.Op())
+
+			return layout.Inset{Top: unit.Dp(2)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.layoutSearchHeader(gtx, th, len(results))
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, 1)}.Op())
+						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						if len(results) == 0 {
+							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, "No matching commands.")
+								lbl.TextSize = minUITextSp
+								lbl.Color = th.Pal.TextMuted
+								return lbl.Layout(gtx)
+							})
+						}
+						return material.List(th.Mat, &p.list).Layout(gtx, len(results), func(gtx layout.Context, idx int) layout.Dimensions {
+							act := results[idx]
+							return p.layoutActionRow(gtx, th, act, idx == p.selectedIdx)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.layoutFooter(gtx, th, len(results), len(items))
+					}),
+				)
+			})
+		}),
+	)
+}
+
+func (p *CommandPalette) layoutSearchHeader(gtx layout.Context, th *theme.Theme, count int) layout.Dimensions {
+	h := gtx.Dp(unit.Dp(40))
+	w := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
+
+	placeholder := p.Placeholder
+	if strings.TrimSpace(placeholder) == "" {
+		placeholder = "Search commands..."
+	}
+
+	return components.HRow(gtx, h, unit.Dp(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, "CMD")
+			lbl.TextSize = minUITextSp
+			lbl.Font.Weight = font.Bold
+			lbl.Color = th.Pal.AccentPrimary
+			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CenteredLabel(gtx, h, layout.W, lbl)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			ed := material.Editor(th.Mat, &p.queryEd, placeholder)
+			ed.TextSize = unit.Sp(13)
+			ed.Color = th.Pal.TextPrimary
+			ed.HintColor = th.Pal.TextMuted
+			return ed.Layout(gtx)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			cnt := material.Body2(th.Mat, fmt.Sprintf("%d hits", count))
+			cnt.TextSize = minUITextSp
+			cnt.Color = th.Pal.TextMuted
+			return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CenteredLabel(gtx, h, layout.E, cnt)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return p.closeClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				box := image.Pt(gtx.Dp(unit.Dp(38)), gtx.Dp(unit.Dp(22)))
+				rr := clip.UniformRRect(image.Rectangle{Max: box}, gtx.Dp(unit.Dp(1)))
+				paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+				l := material.Body2(th.Mat, "ESC")
+				l.TextSize = minUITextSp
+				l.Color = th.Pal.TextSecondary
+				bgtx := gtx
+				bgtx.Constraints = layout.Constraints{Min: image.Pt(box.X, 0), Max: box}
+				components.CenteredLabel(bgtx, box.Y, layout.Center, l)
+				return layout.Dimensions{Size: box}
+			})
+		}),
+	)
+}
+
+func (p *CommandPalette) layoutActionRow(
+	gtx layout.Context,
+	th *theme.Theme,
+	act CommandItem,
+	selected bool,
+) layout.Dimensions {
+	clk := p.clickFor(act.ID)
+	item := components.CommandItem{
+		ID:       act.ID,
+		Category: act.Category,
+		Title:    act.Title,
+		Subtitle: act.Subtitle,
+		Shortcut: act.Shortcut,
+	}
+	return components.CommandPaletteRow(gtx, th, item, selected, clk, func() {
+		p.executeItem(act)
+	})
+}
+
+func (p *CommandPalette) layoutFooter(gtx layout.Context, th *theme.Theme, shown, total int) layout.Dimensions {
+	h := gtx.Dp(unit.Dp(26))
+	w := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
+
+	summary := fmt.Sprintf("%d / %d commands", shown, total)
+	return components.HRow(gtx, h, unit.Dp(10),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, summary)
+			lbl.TextSize = minUITextSp
+			lbl.Color = th.Pal.TextMuted
+			lbl.MaxLines = 1
+			return components.CenteredLabel(gtx, h, layout.W, lbl)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, "Up/Down Navigate   Enter Run   Esc Close")
+			lbl.TextSize = minUITextSp
+			lbl.Color = th.Pal.TextMuted
+			lbl.MaxLines = 1
+			return components.CenteredLabel(gtx, h, layout.E, lbl)
+		}),
+	)
+}
