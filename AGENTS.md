@@ -4,18 +4,18 @@
 
 ## Zero-Context Skills Index
 
-Skills live in the standalone `Ingeniumware/skills` repository (`/mnt/bigdrive/Projects/skills`):
+Skills live in the standalone `NullPunktsystems/Docs` repository (`/mnt/bigdrive/Projects/Docs`):
 
 | Skill | Read When Working On |
 | :--- | :--- |
-| [gongjang-core-overview/SKILL.md](/mnt/bigdrive/Projects/skills/core/gongjang-core-overview/SKILL.md) | Package map, `ext.Registry` and `app.IndustryPlugin` contracts, `archcheck` invariants, release workflow |
-| [gongjang-core-appmesh/SKILL.md](/mnt/bigdrive/Projects/skills/core/gongjang-core-appmesh/SKILL.md) | Zero-daemon Unix-socket mesh (`pkg/appmesh`, `pkg/bus`), auto-failover broker, manifests, menu contributions |
-| [gongjang-core-hwproto-mechatronics/SKILL.md](/mnt/bigdrive/Projects/skills/core/gongjang-core-hwproto-mechatronics/SKILL.md) | Real wire protocols, C99 HAL codegen, `.np-board` contracts, frames, fasteners, joints, 38 open-data parts, controller runtime |
-| [gongjang-core-ui-render/SKILL.md](/mnt/bigdrive/Projects/skills/core/gongjang-core-ui-render/SKILL.md) | Hardware Vulkan 4x MSAA PBR + CAD edges, `swrast`, Precision Dark & Technical Daylight Gio themes, 4-zone dock, UI schemas |
+| [gongjang-core-overview/SKILL.md](/mnt/bigdrive/Projects/Docs/core/gongjang-core-overview/SKILL.md) | Package map, `ext.Registry` and `app.IndustryPlugin` contracts, `archcheck` invariants, release workflow |
+| [gongjang-core-appmesh/SKILL.md](/mnt/bigdrive/Projects/Docs/core/gongjang-core-appmesh/SKILL.md) | Zero-daemon Unix-socket mesh (`pkg/appmesh`, `pkg/bus`), auto-failover broker, manifests, menu contributions |
+| [gongjang-core-hwproto-mechatronics/SKILL.md](/mnt/bigdrive/Projects/Docs/core/gongjang-core-hwproto-mechatronics/SKILL.md) | Real wire protocols, C99 HAL codegen, `.np-board` contracts, frames, fasteners, joints, 38 open-data parts, controller runtime |
+| [gongjang-core-ui-render/SKILL.md](/mnt/bigdrive/Projects/Docs/core/gongjang-core-ui-render/SKILL.md) | Hardware Vulkan 4x MSAA PBR + CAD edges, `swrast`, Precision Dark & Technical Daylight Gio themes, 4-zone dock, UI schemas |
 
 ## Rules
 - **Zero domain leakage**: Never import aircraft, rocket, automotive, or other vertical-domain models into `gongjang-core`. Keep all packages generic and composable.
 - **Nix devShell only**: Run all Go and GLSL commands inside `nix develop --command ...`.
 - **Headless isolation**: Only `pkg/ui/...`, `pkg/app`, and `cmd/...` may import `gioui.org/...`.
 - **Verification**: Always run `nix develop --command go vet ./...` and `nix develop --command go test -race -count=1 ./...` before committing.
-- **Skill maintenance**: Update the matching skill under `/mnt/bigdrive/Projects/skills/core/` whenever packages, plugin contracts, protocols, or invariants change.
+- **Skill maintenance**: Update the matching skill under `/mnt/bigdrive/Projects/Docs/core/` whenever packages, plugin contracts, protocols, or invariants change.
