@@ -39,14 +39,15 @@ func DefaultPluginRoots(workspaceDir string) []string {
 
 // PluginRecord represents a discovered plugin, its runtime status, and fault history.
 type PluginRecord struct {
-	Manifest   Manifest `json:"manifest"`
-	Dir        string   `json:"dir"`
-	EntryPath  string   `json:"entry_path"`
-	Enabled    bool     `json:"enabled"`
-	Verified   bool     `json:"verified"`
-	LoadError  string   `json:"load_error,omitempty"`
-	LastErrors []string `json:"last_errors,omitempty"`
-	LoadedAt   string   `json:"loaded_at"`
+	Manifest    Manifest `json:"manifest"`
+	Dir         string   `json:"dir"`
+	EntryPath   string   `json:"entry_path"`
+	Contributes []string `json:"contributes,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	Verified    bool     `json:"verified"`
+	LoadError   string   `json:"load_error,omitempty"`
+	LastErrors  []string `json:"last_errors,omitempty"`
+	LoadedAt    string   `json:"loaded_at"`
 }
 
 // RegisteredCommand pairs a CommandContrib with its owning plugin ID.
@@ -105,7 +106,9 @@ type Manager struct {
 	mu       sync.RWMutex
 	cfg      ManagerConfig
 	plugins  map[string]*PluginRecord
+	builtins map[string]BuiltinSpec
 	disabled map[string]bool
+	onChange func(id string, enabled bool)
 	scriptRT *ScriptRuntime
 	rpcRT    *ExecRPCRuntime
 }
@@ -123,6 +126,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 	return &Manager{
 		cfg:      cfg,
 		plugins:  make(map[string]*PluginRecord),
+		builtins: make(map[string]BuiltinSpec),
 		disabled: make(map[string]bool),
 		scriptRT: sr,
 		rpcRT:    rr,
@@ -211,6 +215,7 @@ func (m *Manager) Discover() error {
 			fresh[man.ID] = rec
 		}
 	}
+	m.applyBuiltinsLocked(fresh, now)
 	m.plugins = fresh
 	return nil
 }
@@ -243,35 +248,48 @@ func (m *Manager) Get(id string) (PluginRecord, bool) {
 	return cloneRecord(rec), true
 }
 
-// Enable enables a verified plugin.
+// Enable enables a verified plugin and notifies any registered onChange callback.
 func (m *Manager) Enable(id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	rec, ok := m.plugins[id]
 	if !ok {
+		m.mu.Unlock()
 		return fmt.Errorf("%w: %q", ErrPluginNotFound, id)
 	}
 	if !rec.Verified {
-		return fmt.Errorf("%w: %s", ErrInvalidManifest, rec.LoadError)
+		msg := rec.LoadError
+		m.mu.Unlock()
+		return fmt.Errorf("%w: %s", ErrInvalidManifest, msg)
 	}
 	if rec.Manifest.Runtime == RuntimeExecRPC && !m.cfg.AllowExecRPC {
+		m.mu.Unlock()
 		return fmt.Errorf("%w: exec-rpc disabled in host config", ErrPermissionDenied)
 	}
-	delete(m.disabled, id)
+	m.disabled[id] = false
 	rec.Enabled = true
+	cb := m.onChange
+	m.mu.Unlock()
+	if cb != nil {
+		cb(id, true)
+	}
 	return nil
 }
 
-// Disable disables plugin id without uninstalling it.
+// Disable disables plugin id without uninstalling it and notifies any registered onChange callback.
 func (m *Manager) Disable(id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	rec, ok := m.plugins[id]
 	if !ok {
+		m.mu.Unlock()
 		return fmt.Errorf("%w: %q", ErrPluginNotFound, id)
 	}
 	m.disabled[id] = true
 	rec.Enabled = false
+	cb := m.onChange
+	m.mu.Unlock()
+	if cb != nil {
+		cb(id, false)
+	}
 	return nil
 }
 
@@ -291,7 +309,7 @@ func (m *Manager) AuditPermissions(id string) (PermissionAudit, error) {
 		SHA256Configured: rec.Manifest.SHA256 != "",
 		Verified:         rec.Verified,
 	}
-	if rec.Manifest.SHA256 == "" {
+	if rec.Manifest.SHA256 == "" && rec.Manifest.Runtime != RuntimeBuiltin {
 		aud.Warnings = append(aud.Warnings, "no sha256 digest pinned in plugin.json")
 	}
 	if rec.Manifest.Runtime == RuntimeExecRPC {
@@ -605,6 +623,9 @@ func (m *Manager) sortedEnabledLocked() []*PluginRecord {
 
 func cloneRecord(r *PluginRecord) PluginRecord {
 	cp := *r
+	if len(r.Contributes) > 0 {
+		cp.Contributes = append([]string(nil), r.Contributes...)
+	}
 	if len(r.LastErrors) > 0 {
 		cp.LastErrors = append([]string(nil), r.LastErrors...)
 	}

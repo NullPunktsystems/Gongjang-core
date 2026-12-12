@@ -248,6 +248,9 @@ func (m *Manager) GetParams(id string) (map[string]any, error) {
 		out[sp.Key] = sp.Default
 		specByKey[sp.Key] = sp
 	}
+	if strings.TrimSpace(dir) == "" {
+		return out, nil
+	}
 
 	raw, err := safeio.ReadFileBounded(configFilePath(dir), 256<<10)
 	if err != nil {
@@ -323,6 +326,9 @@ func (m *Manager) ResetParams(id string) error {
 }
 
 func writeParamsFile(pluginDir string, vals map[string]any) error {
+	if strings.TrimSpace(pluginDir) == "" {
+		return nil
+	}
 	raw, err := json.MarshalIndent(vals, "", "  ")
 	if err != nil {
 		return fmt.Errorf("userplugin: encode params: %w", err)

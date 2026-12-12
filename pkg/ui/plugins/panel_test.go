@@ -51,3 +51,39 @@ func TestPluginsPanelHeadlessDarkAndLightLayout(t *testing.T) {
 		t.Fatalf("expected auto-selected 'aero-guard', got %q", p.SelectedID())
 	}
 }
+
+func TestPluginsPanelBuiltinInspectorLayout(t *testing.T) {
+	mgr := userplugin.NewManager(userplugin.ManagerConfig{AppID: "aperture"})
+	mgr.RegisterBuiltin(userplugin.BuiltinSpec{
+		Manifest: userplugin.Manifest{
+			ID:          "builtin.stealth",
+			Name:        "Stealth & RCS Suite",
+			Description: "Opt-in radar cross-section and BVR observability workspaces.",
+			Apps:        []string{"aperture"},
+		},
+		DefaultEnabled: false,
+		Contributes:    []string{"Stealth", "RCS Polar"},
+	})
+
+	p := NewPanel(mgr, "", nil)
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.Dark = false
+			th.Pal = theme.TechnicalDaylight()
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(720, 520)),
+		}
+		dims := p.Layout(gtx, th)
+		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			t.Fatalf("dark=%v builtin panel produced empty dimensions %+v", dark, dims.Size)
+		}
+	}
+	if p.SelectedID() != "builtin.stealth" {
+		t.Fatalf("expected auto-selected 'builtin.stealth', got %q", p.SelectedID())
+	}
+}
