@@ -30,14 +30,20 @@ type Panel struct {
 
 	searchEd     widget.Editor
 	reloadBtn    widget.Clickable
+	presetBtn    widget.Clickable
 	scaffoldBtn  widget.Clickable
 	toggleBtn    widget.Clickable
 	runCmdBtn    widget.Clickable
+	resetBtn     widget.Clickable
 	list         widget.List
+	paramList    widget.List
 	rowClicks    []widget.Clickable
+	paramDecBtns []widget.Clickable
+	paramIncBtns []widget.Clickable
 	selectedID   string
 	lastStatus   string
 	scaffoldSeq  int
+	presetIdx    int
 }
 
 // NewPanel creates a Plugins Manager dock.Panel bound to mgr.
@@ -49,6 +55,7 @@ func NewPanel(mgr *userplugin.Manager, scaffoldDir string, onStatus func(msg str
 	}
 	p.searchEd.SingleLine = true
 	p.list.Axis = layout.Vertical
+	p.paramList.Axis = layout.Vertical
 	return p
 }
 
@@ -63,6 +70,14 @@ func (p *Panel) SelectedID() string { return p.selectedID }
 
 // LastStatus returns the most recent action status message.
 func (p *Panel) LastStatus() string { return p.lastStatus }
+
+func (p *Panel) activePreset() string {
+	presets := userplugin.AvailablePresets()
+	if len(presets) == 0 {
+		return "aero-check"
+	}
+	return presets[p.presetIdx%len(presets)]
+}
 
 func (p *Panel) setStatus(msg string) {
 	p.lastStatus = msg
@@ -80,7 +95,6 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(12)).Layout(gtx, lbl.Layout)
 	}
 
-	// Handle toolbar actions.
 	if p.reloadBtn.Clicked(gtx) {
 		if err := p.mgr.Reload(); err != nil {
 			p.setStatus("Reload failed: " + err.Error())
@@ -88,19 +102,22 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			p.setStatus(fmt.Sprintf("Reloaded %d plugins", len(p.mgr.List())))
 		}
 	}
+	if p.presetBtn.Clicked(gtx) {
+		presets := userplugin.AvailablePresets()
+		if len(presets) > 0 {
+			p.presetIdx = (p.presetIdx + 1) % len(presets)
+		}
+	}
 	if p.scaffoldBtn.Clicked(gtx) && p.scaffoldDir != "" {
 		p.scaffoldSeq++
-		id := fmt.Sprintf("starter-plugin-%d", p.scaffoldSeq)
-		if _, err := p.mgr.Scaffold(p.scaffoldDir, userplugin.ScaffoldSpec{
-			ID:      id,
-			Name:    fmt.Sprintf("Starter Plugin %d", p.scaffoldSeq),
-			Runtime: userplugin.RuntimeScript,
-		}); err != nil {
+		preset := p.activePreset()
+		id := fmt.Sprintf("%s-%d", preset, p.scaffoldSeq)
+		if _, err := p.mgr.ScaffoldPreset(p.scaffoldDir, id, preset); err != nil {
 			p.setStatus("Scaffold failed: " + err.Error())
 		} else {
 			_ = p.mgr.Reload()
 			p.selectedID = id
-			p.setStatus("Scaffolded " + id)
+			p.setStatus("Scaffolded " + id + " (" + preset + ")")
 		}
 	}
 
@@ -129,7 +146,6 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		}
 	}
 
-	// Paint panel background.
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Op())
 
 	return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -142,11 +158,11 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 				return p.layoutSearchBox(gtx, th)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Flexed(0.55, func(gtx layout.Context) layout.Dimensions {
+			layout.Flexed(0.45, func(gtx layout.Context) layout.Dimensions {
 				return p.layoutPluginList(gtx, th, filtered)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Flexed(0.45, func(gtx layout.Context) layout.Dimensions {
+			layout.Flexed(0.55, func(gtx layout.Context) layout.Dimensions {
 				return p.layoutInspector(gtx, th)
 			}),
 		)
@@ -167,7 +183,11 @@ func (p *Panel) layoutToolbar(gtx layout.Context, th *theme.Theme, count int) la
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layoutButton(gtx, th, &p.scaffoldBtn, "New Plugin", true)
+			return layoutButton(gtx, th, &p.presetBtn, "Preset: "+p.activePreset(), false)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutButton(gtx, th, &p.scaffoldBtn, "+ Scaffold", true)
 		}),
 	)
 }
@@ -184,7 +204,7 @@ func (p *Panel) layoutSearchBox(gtx layout.Context, th *theme.Theme) layout.Dime
 
 func (p *Panel) layoutPluginList(gtx layout.Context, th *theme.Theme, items []userplugin.PluginRecord) layout.Dimensions {
 	if len(items) == 0 {
-		lbl := material.Body2(th.Mat, "No plugins discovered. Click New Plugin to scaffold a starter plugin.")
+		lbl := material.Body2(th.Mat, "No plugins discovered. Pick a preset and click + Scaffold.")
 		lbl.Color = th.Pal.TextMuted
 		lbl.TextSize = unit.Sp(12)
 		return layout.UniformInset(unit.Dp(8)).Layout(gtx, lbl.Layout)
@@ -266,6 +286,13 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 		}
 		rec, _ = p.mgr.Get(p.selectedID)
 	}
+	if p.resetBtn.Clicked(gtx) && len(rec.Manifest.Params) > 0 {
+		if err := p.mgr.ResetParams(rec.Manifest.ID); err != nil {
+			p.setStatus("Reset failed: " + err.Error())
+		} else {
+			p.setStatus("Reset params for " + rec.Manifest.ID)
+		}
+	}
 
 	toggleLabel := "Enable"
 	if rec.Enabled {
@@ -275,12 +302,23 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 	if rec.Manifest.SHA256 != "" {
 		shaText = rec.Manifest.SHA256[:min(16, len(rec.Manifest.SHA256))] + "..."
 	}
-	permNames := make([]string, 0, len(rec.Manifest.Permissions))
-	for i := 0; i < len(rec.Manifest.Permissions); i++ {
-		permNames = append(permNames, string(rec.Manifest.Permissions[i]))
+	hookLabels := make([]string, 0, len(rec.Manifest.Hooks))
+	for i := 0; i < len(rec.Manifest.Hooks); i++ {
+		h := rec.Manifest.Hooks[i]
+		hookLabels = append(hookLabels, fmt.Sprintf("%s->%s", h.Event, h.Command))
 	}
-	summary := fmt.Sprintf("ID: %s | Entry: %s | SHA256: %s | Perms: %s",
-		rec.Manifest.ID, rec.Manifest.Entrypoint, shaText, strings.Join(permNames, ", "))
+	hooksText := "none"
+	if len(hookLabels) > 0 {
+		hooksText = strings.Join(hookLabels, ", ")
+	}
+	summary := fmt.Sprintf("ID: %s | Entry: %s | SHA256: %s | Hooks: %s",
+		rec.Manifest.ID, rec.Manifest.Entrypoint, shaText, hooksText)
+
+	paramVals, _ := p.mgr.GetParams(rec.Manifest.ID)
+	for len(p.paramDecBtns) < len(rec.Manifest.Params) {
+		p.paramDecBtns = append(p.paramDecBtns, widget.Clickable{})
+		p.paramIncBtns = append(p.paramIncBtns, widget.Clickable{})
+	}
 
 	return drawBox(gtx, th.Pal.BgHeader, th.Pal.BorderSubtle, func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -301,6 +339,10 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layoutButton(gtx, th, &p.runCmdBtn, "Run Command", false)
 						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layoutButton(gtx, th, &p.resetBtn, "Reset", false)
+						}),
 					)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
@@ -310,7 +352,10 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 					lbl.TextSize = unit.Sp(12)
 					return lbl.Layout(gtx)
 				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return p.layoutParamRows(gtx, th, rec, paramVals)
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					msg := p.lastStatus
 					if rec.LoadError != "" {
@@ -326,6 +371,114 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 				}),
 			)
 		})
+	})
+}
+
+func (p *Panel) layoutParamRows(gtx layout.Context, th *theme.Theme, rec userplugin.PluginRecord, vals map[string]any) layout.Dimensions {
+	specs := rec.Manifest.Params
+	if len(specs) == 0 {
+		return layout.Dimensions{}
+	}
+	return material.List(th.Mat, &p.paramList).Layout(gtx, len(specs), func(gtx layout.Context, i int) layout.Dimensions {
+		sp := specs[i]
+		cur := vals[sp.Key]
+		label := sp.Label
+		if label == "" {
+			label = sp.Key
+		}
+
+		switch sp.Type {
+		case userplugin.ParamBool:
+			b, _ := cur.(bool)
+			if p.paramIncBtns[i].Clicked(gtx) {
+				_ = p.mgr.SetParam(rec.Manifest.ID, sp.Key, !b)
+				b = !b
+			}
+			state := "OFF"
+			if b {
+				state = "ON"
+			}
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := material.Body2(th.Mat, label)
+						l.Color = th.Pal.TextSecondary
+						l.TextSize = unit.Sp(12)
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutButton(gtx, th, &p.paramIncBtns[i], state, false)
+					}),
+				)
+			})
+
+		case userplugin.ParamEnum:
+			s, _ := cur.(string)
+			if p.paramIncBtns[i].Clicked(gtx) && len(sp.Options) > 0 {
+				next := sp.Options[0]
+				for oi := 0; oi < len(sp.Options); oi++ {
+					if sp.Options[oi] == s {
+						next = sp.Options[(oi+1)%len(sp.Options)]
+						break
+					}
+				}
+				_ = p.mgr.SetParam(rec.Manifest.ID, sp.Key, next)
+				s = next
+			}
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := material.Body2(th.Mat, label)
+						l.Color = th.Pal.TextSecondary
+						l.TextSize = unit.Sp(12)
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutButton(gtx, th, &p.paramIncBtns[i], s, false)
+					}),
+				)
+			})
+
+		case userplugin.ParamNumber:
+			f, _ := cur.(float64)
+			step := 1.0
+			if sp.Max != nil && sp.Min != nil && (*sp.Max-*sp.Min) <= 5.0 {
+				step = 0.05
+			}
+			if p.paramDecBtns[i].Clicked(gtx) {
+				_ = p.mgr.SetParam(rec.Manifest.ID, sp.Key, f-step)
+				f -= step
+			}
+			if p.paramIncBtns[i].Clicked(gtx) {
+				_ = p.mgr.SetParam(rec.Manifest.ID, sp.Key, f+step)
+				f += step
+			}
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := material.Body2(th.Mat, fmt.Sprintf("%s: %.2f", label, f))
+						l.Color = th.Pal.TextSecondary
+						l.TextSize = unit.Sp(12)
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutButton(gtx, th, &p.paramDecBtns[i], "-", false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutButton(gtx, th, &p.paramIncBtns[i], "+", false)
+					}),
+				)
+			})
+
+		default:
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := material.Body2(th.Mat, fmt.Sprintf("%s: %v", label, cur))
+				l.Color = th.Pal.TextSecondary
+				l.TextSize = unit.Sp(12)
+				return l.Layout(gtx)
+			})
+		}
 	})
 }
 

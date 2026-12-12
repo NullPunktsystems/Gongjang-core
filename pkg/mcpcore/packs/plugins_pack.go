@@ -170,13 +170,14 @@ func RegisterPlugins(srv *mcpcore.Server, cfg PackConfig) error {
 		return err
 	}
 
-	return srv.RegisterTool(mcpcore.ToolSpec{
+	if err := srv.RegisterTool(mcpcore.ToolSpec{
 		Name:        ToolName(cfg.Prefix, "plugins_scaffold"),
-		Description: "Generate a ready-to-use starter user plugin with computed SHA-256 digest and README.",
+		Description: "Generate a ready-to-use starter user plugin (optional domain preset) with computed SHA-256 digest and README.",
 		InputSchema: schema.Object().
 			String("dir", "Parent directory where <id>/ will be created", schema.IsRequired()).
 			String("id", "Plugin slug ID", schema.IsRequired()).
 			String("name", "Human-readable plugin name").
+			String("preset", "Optional domain preset", schema.Enum("aero-check", "pcb-drc-hook", "material-pack", "python-rpc")).
 			String("runtime", "Runtime mode", schema.Enum("json-pack", "script", "exec-rpc"), schema.Default("script")).
 			Array("apps", "Target app IDs or '*'", schema.StringItems()).
 			Build(),
@@ -189,22 +190,99 @@ func RegisterPlugins(srv *mcpcore.Server, cfg PackConfig) error {
 			Dir     string   `json:"dir"`
 			ID      string   `json:"id"`
 			Name    string   `json:"name"`
+			Preset  string   `json:"preset"`
 			Runtime string   `json:"runtime"`
 			Apps    []string `json:"apps"`
 		}
 		if err := json.Unmarshal(args, &req); err != nil || req.Dir == "" || req.ID == "" {
 			return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: "dir and id are required"}
 		}
-		outDir, err := m.Scaffold(req.Dir, userplugin.ScaffoldSpec{
-			ID:      req.ID,
-			Name:    req.Name,
-			Runtime: userplugin.RuntimeKind(req.Runtime),
-			Apps:    req.Apps,
-		})
+		var outDir string
+		if req.Preset != "" {
+			outDir, err = m.ScaffoldPreset(req.Dir, req.ID, req.Preset)
+		} else {
+			outDir, err = m.Scaffold(req.Dir, userplugin.ScaffoldSpec{
+				ID:      req.ID,
+				Name:    req.Name,
+				Runtime: userplugin.RuntimeKind(req.Runtime),
+				Apps:    req.Apps,
+			})
+		}
 		if err != nil {
 			return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: err.Error()}
 		}
 		_ = m.Reload()
-		return map[string]any{"ok": true, "dir": outDir, "id": req.ID}, nil
+		return map[string]any{"ok": true, "dir": outDir, "id": req.ID, "preset": req.Preset}, nil
+	}); err != nil {
+		return err
+	}
+
+	if err := srv.RegisterTool(mcpcore.ToolSpec{
+		Name:        ToolName(cfg.Prefix, "plugins_dispatch_hook"),
+		Description: "Dispatch a lifecycle hook event (on_load, on_save, on_export, on_drc, on_solve, on_part_add, on_route) across all enabled plugins.",
+		InputSchema: schema.Object().
+			String("event", "Lifecycle event name", schema.IsRequired(), schema.Enum(
+				"on_load", "on_save", "on_export", "on_drc", "on_solve", "on_part_add", "on_route",
+			)).
+			Any("payload_json", "Optional model/event JSON payload").
+			Build(),
+	}, func(ctx context.Context, args json.RawMessage) (any, error) {
+		m, err := requireMgr()
+		if err != nil {
+			return nil, err
+		}
+		var req struct {
+			Event       string          `json:"event"`
+			PayloadJSON json.RawMessage `json:"payload_json"`
+		}
+		if err := json.Unmarshal(args, &req); err != nil || req.Event == "" {
+			return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: "event is required"}
+		}
+		results, err := m.DispatchHook(ctx, userplugin.HookEvent(req.Event), req.PayloadJSON)
+		if err != nil {
+			return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: err.Error()}
+		}
+		return map[string]any{"ok": true, "event": req.Event, "count": len(results), "results": results}, nil
+	}); err != nil {
+		return err
+	}
+
+	return srv.RegisterTool(mcpcore.ToolSpec{
+		Name:        ToolName(cfg.Prefix, "plugins_set_param"),
+		Description: "Update and persist a typed configuration parameter on a user plugin (or reset all params to defaults).",
+		InputSchema: schema.Object().
+			String("id", "Plugin ID", schema.IsRequired()).
+			String("key", "Parameter key (ignored if reset=true)").
+			Any("value", "New parameter value").
+			Boolean("reset", "Reset all parameters on this plugin to manifest defaults").
+			Build(),
+	}, func(_ context.Context, args json.RawMessage) (any, error) {
+		m, err := requireMgr()
+		if err != nil {
+			return nil, err
+		}
+		var req struct {
+			ID    string `json:"id"`
+			Key   string `json:"key"`
+			Value any    `json:"value"`
+			Reset bool   `json:"reset"`
+		}
+		if err := json.Unmarshal(args, &req); err != nil || req.ID == "" {
+			return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: "id is required"}
+		}
+		if req.Reset {
+			if err := m.ResetParams(req.ID); err != nil {
+				return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: err.Error()}
+			}
+		} else {
+			if req.Key == "" {
+				return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: "key is required unless reset=true"}
+			}
+			if err := m.SetParam(req.ID, req.Key, req.Value); err != nil {
+				return nil, &mcpcore.DomainError{Code: mcpcore.ErrInvalidParameter, Message: err.Error()}
+			}
+		}
+		params, _ := m.GetParams(req.ID)
+		return map[string]any{"ok": true, "id": req.ID, "params": params}, nil
 	})
 }

@@ -375,4 +375,27 @@ func TestPluginsPack(t *testing.T) {
 	if _, isErr := callToolJSON(t, srv, "plugins_reload", map[string]any{}); isErr {
 		t.Fatal("plugins_reload failed")
 	}
+
+	// Preset scaffold + set_param + dispatch_hook.
+	if _, isErr := callToolJSON(t, srv, "plugins_scaffold", map[string]any{
+		"dir":    root,
+		"id":     "aero-mcp",
+		"preset": "aero-check",
+	}); isErr {
+		t.Fatal("plugins_scaffold preset failed")
+	}
+	if _, isErr := callToolJSON(t, srv, "plugins_set_param", map[string]any{
+		"id":    "aero-mcp",
+		"key":   "min_static_margin",
+		"value": 10.0,
+	}); isErr {
+		t.Fatal("plugins_set_param failed")
+	}
+	disp, isErr := callToolJSON(t, srv, "plugins_dispatch_hook", map[string]any{
+		"event":        "on_solve",
+		"payload_json": map[string]any{"static_margin_pct": 6.0},
+	})
+	if isErr || disp["count"].(float64) != 1 {
+		t.Fatalf("plugins_dispatch_hook failed: isErr=%v payload=%v", isErr, disp)
+	}
 }
