@@ -1,0 +1,50 @@
+{
+  "C": {
+    "band": "C",
+    "min_freq_hz": 4000000000,
+    "max_freq_hz": 8000000000,
+    "center_hz": 5600000000
+  },
+  "Ka": {
+    "band": "Ka",
+    "min_freq_hz": 26500000000,
+    "max_freq_hz": 40000000000,
+    "center_hz": 35000000000
+  },
+  "Ku": {
+    "band": "Ku",
+    "min_freq_hz": 12000000000,
+    "max_freq_hz": 18000000000,
+    "center_hz": 15000000000
+  },
+  "L": {
+    "band": "L",
+    "min_freq_hz": 1000000000,
+    "max_freq_hz": 2000000000,
+    "center_hz": 1300000000
+  },
+  "S": {
+    "band": "S",
+    "min_freq_hz": 2000000000,
+    "max_freq_hz": 4000000000,
+    "center_hz": 3000000000
+  },
+  "UHF": {
+    "band": "UHF",
+    "min_freq_hz": 300000000,
+    "max_freq_hz": 1000000000,
+    "center_hz": 450000000
+  },
+  "VHF": {
+    "band": "VHF",
+    "min_freq_hz": 30000000,
+    "max_freq_hz": 300000000,
+    "center_hz": 150000000
+  },
+  "X": {
+    "band": "X",
+    "min_freq_hz": 8000000000,
+    "max_freq_hz": 12000000000,
+    "center_hz": 10000000000
+  }
+}
