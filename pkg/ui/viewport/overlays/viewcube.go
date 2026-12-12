@@ -1,0 +1,573 @@
+// Package overlays provides shared 3D CAD viewport overlays: interactive
+// ViewCube with face hover highlight and smooth snap-orbit animation, rotating
+// origin axis triad, measurement ruler HUD, section-cut plane HUD, gizmo mode
+// readout, and FPS/frame-time telemetry counter.
+package overlays
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+)
+
+const overlayMinTextSp = unit.Sp(12)
+
+// ProjectedFace describes one front-facing 3D ViewCube quad projected into
+// local ViewCube pixel coordinates.
+type ProjectedFace struct {
+	Name   string
+	Preset camera.Preset
+	Quad   [4]f32.Point
+	Center f32.Point
+	Depth  float64
+	Tone   uint8
+}
+
+// SnapAnimator smoothly interpolates camera YawRad and PitchRad toward a
+// target canonical ViewCube preset over Duration.
+type SnapAnimator struct {
+	Active     bool
+	StartTime  time.Time
+	Duration   time.Duration
+	FromYaw    float64
+	FromPitch  float64
+	ToYaw      float64
+	ToPitch    float64
+	TargetProj camera.Projection
+}
+
+// Start begins a smooth snap-orbit transition from cam toward preset.
+func (a *SnapAnimator) Start(cam camera.State, preset camera.Preset, now time.Time) {
+	dst := cam
+	dst.Snap(preset)
+	a.Active = true
+	a.StartTime = now
+	if a.Duration <= 0 {
+		a.Duration = 220 * time.Millisecond
+	}
+	a.FromYaw = cam.YawRad
+	a.FromPitch = cam.PitchRad
+	a.ToYaw = dst.YawRad
+	a.ToPitch = dst.PitchRad
+	a.TargetProj = dst.Proj
+}
+
+// Step advances the animation at now and writes the interpolated orientation
+// onto cam. Returns true while animation is still in progress.
+func (a *SnapAnimator) Step(cam *camera.State, now time.Time) bool {
+	if !a.Active || cam == nil {
+		return false
+	}
+	dur := a.Duration
+	if dur <= 0 {
+		dur = 220 * time.Millisecond
+	}
+	t := now.Sub(a.StartTime).Seconds() / dur.Seconds()
+	if t >= 1.0 {
+		cam.YawRad = a.ToYaw
+		cam.PitchRad = a.ToPitch
+		cam.Proj = a.TargetProj
+		a.Active = false
+		return false
+	}
+	if t < 0 {
+		t = 0
+	}
+	// Smooth cubic ease-out.
+	u := 1.0 - math.Pow(1.0-t, 3.0)
+	dYaw := wrapAngleDelta(a.ToYaw - a.FromYaw)
+	cam.YawRad = a.FromYaw + dYaw*u
+	cam.PitchRad = a.FromPitch + (a.ToPitch-a.FromPitch)*u
+	return true
+}
+
+func wrapAngleDelta(rad float64) float64 {
+	for rad > math.Pi {
+		rad -= 2 * math.Pi
+	}
+	for rad < -math.Pi {
+		rad += 2 * math.Pi
+	}
+	return rad
+}
+
+// ProjectViewCubeFaces projects all 6 ViewCube faces using the live camera
+// basis, filters front-facing quads, and sorts them back-to-front.
+func ProjectViewCubeFaces(cam camera.State, boxW, boxH int) ([]ProjectedFace, [8]f32.Point) {
+	right, up, fwd := cam.Basis()
+	cubeCX := float32(boxW) * 0.34
+	cubeCY := float32(boxH) * 0.52
+	cubeScale := float32(min(boxW, boxH)) * 0.27
+
+	verts := [8]math3d.Vec3{
+		{X: -1, Y: -1, Z: -1},
+		{X: 1, Y: -1, Z: -1},
+		{X: 1, Y: 1, Z: -1},
+		{X: -1, Y: 1, Z: -1},
+		{X: -1, Y: -1, Z: 1},
+		{X: 1, Y: -1, Z: 1},
+		{X: 1, Y: 1, Z: 1},
+		{X: -1, Y: 1, Z: 1},
+	}
+	var pts [8]f32.Point
+	for i, v := range verts {
+		px := float32(v.Dot(right)) * cubeScale
+		py := -float32(v.Dot(up)) * cubeScale
+		pts[i] = f32.Pt(cubeCX+px, cubeCY+py)
+	}
+
+	type faceSpec struct {
+		name   string
+		preset camera.Preset
+		idx    [4]int
+		normal math3d.Vec3
+		tone   uint8
+	}
+	specs := [6]faceSpec{
+		{"TOP", camera.PresetTop, [4]int{4, 5, 6, 7}, math3d.Vec3{Z: 1}, 0x36},
+		{"BOT", camera.PresetBottom, [4]int{0, 3, 2, 1}, math3d.Vec3{Z: -1}, 0x1E},
+		{"PORT", camera.PresetLeft, [4]int{0, 1, 5, 4}, math3d.Vec3{Y: -1}, 0x2A},
+		{"STBD", camera.PresetRight, [4]int{2, 3, 7, 6}, math3d.Vec3{Y: 1}, 0x26},
+		{"FRONT", camera.PresetFront, [4]int{0, 4, 7, 3}, math3d.Vec3{X: -1}, 0x30},
+		{"AFT", camera.PresetRear, [4]int{1, 2, 6, 5}, math3d.Vec3{X: 1}, 0x22},
+	}
+
+	visible := make([]ProjectedFace, 0, 3)
+	for _, sp := range specs {
+		depth := -sp.normal.Dot(fwd)
+		if depth <= 0.02 {
+			continue
+		}
+		q := [4]f32.Point{pts[sp.idx[0]], pts[sp.idx[1]], pts[sp.idx[2]], pts[sp.idx[3]]}
+		cx := (q[0].X + q[1].X + q[2].X + q[3].X) * 0.25
+		cy := (q[0].Y + q[1].Y + q[2].Y + q[3].Y) * 0.25
+		visible = append(visible, ProjectedFace{
+			Name:   sp.name,
+			Preset: sp.preset,
+			Quad:   q,
+			Center: f32.Pt(cx, cy),
+			Depth:  depth,
+			Tone:   sp.tone,
+		})
+	}
+	sort.Slice(visible, func(i, j int) bool {
+		return visible[i].Depth < visible[j].Depth
+	})
+	return visible, pts
+}
+
+// PointInConvexQuad reports whether pt lies inside or on the boundary of q.
+func PointInConvexQuad(pt f32.Point, q [4]f32.Point) bool {
+	hasPos := false
+	hasNeg := false
+	for i := 0; i < 4; i++ {
+		a := q[i]
+		b := q[(i+1)%4]
+		cross := (b.X-a.X)*(pt.Y-a.Y) - (b.Y-a.Y)*(pt.X-a.X)
+		if cross > 1e-4 {
+			hasPos = true
+		} else if cross < -1e-4 {
+			hasNeg = true
+		}
+		if hasPos && hasNeg {
+			return false
+		}
+	}
+	return true
+}
+
+// HitTestFace returns the front-most projected ViewCube face containing pt.
+func HitTestFace(faces []ProjectedFace, pt f32.Point) (ProjectedFace, bool) {
+	for i := len(faces) - 1; i >= 0; i-- {
+		if PointInConvexQuad(pt, faces[i].Quad) {
+			return faces[i], true
+		}
+	}
+	return ProjectedFace{}, false
+}
+
+// ViewCubeCallbacks wires ViewCube clicks to camera preset snaps and projection toggles.
+type ViewCubeCallbacks struct {
+	OnSnapPreset       func(preset camera.Preset)
+	OnToggleProjection func()
+}
+
+// ViewCube holds retained Gio widget state for the interactive 3D ViewCube
+// and rotating orientation triad overlay.
+type ViewCube struct {
+	Snap SnapAnimator
+
+	vcTop   widget.Clickable
+	vcPort  widget.Clickable
+	vcFront widget.Clickable
+	vcAft   widget.Clickable
+	vcIso   widget.Clickable
+	vcProj  widget.Clickable
+
+	cubeTag       int
+	pointerInside bool
+	hoverPos      f32.Point
+	pressedFace   string
+	forcedHover   string
+}
+
+// SetForcedHoverFace overrides the highlighted ViewCube face (useful for QA tests).
+func (v *ViewCube) SetForcedHoverFace(name string) {
+	v.forcedHover = strings.ToUpper(strings.TrimSpace(name))
+}
+
+// Layout draws the top-right machined 3D ViewCube, live rotating XYZ triad,
+// clickable face buttons (TOP, PORT, FRONT, AFT, ISO), and PERSP/ORTHO toggle.
+func (v *ViewCube) Layout(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	physW, physH int,
+	cb ViewCubeCallbacks,
+) layout.Dimensions {
+	if th == nil || physW < 300 || physH < 200 {
+		return layout.Dimensions{}
+	}
+
+	boxW := gtx.Dp(unit.Dp(156))
+	cubeH := gtx.Dp(unit.Dp(74))
+	btnH := gtx.Dp(unit.Dp(22))
+	boxH := cubeH + 2*btnH + 2
+	marginR := gtx.Dp(unit.Dp(10))
+	marginT := gtx.Dp(unit.Dp(10))
+	ox := max(4, physW-boxW-marginR)
+	oy := marginT
+
+	off := op.Offset(image.Pt(ox, oy)).Push(gtx.Ops)
+	defer off.Pop()
+
+	plateBg := plateBackground(th)
+	rect := image.Rect(0, 0, boxW, boxH)
+	paint.FillShape(gtx.Ops, plateBg, clip.Rect(rect).Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+
+	v.drawInteractiveCube(gtx, th, cam, boxW, cubeH, cb)
+
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, cubeH), Max: image.Pt(boxW, cubeH+1)}.Op())
+
+	// Row 1: TOP | PORT | FRONT
+	row1Off := op.Offset(image.Pt(0, cubeH+1)).Push(gtx.Ops)
+	r1Gtx := gtx
+	r1Gtx.Constraints = layout.Exact(image.Pt(boxW, btnH))
+	layout.Flex{Axis: layout.Horizontal}.Layout(r1Gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return viewCubeBtn(gtx, th, &v.vcTop, "TOP", false, btnH, func() {
+				v.triggerSnap(cam, camera.PresetTop, gtx.Now, cb)
+			})
+		}),
+		vHairline(th, btnH),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return viewCubeBtn(gtx, th, &v.vcPort, "PORT", false, btnH, func() {
+				v.triggerSnap(cam, camera.PresetLeft, gtx.Now, cb)
+			})
+		}),
+		vHairline(th, btnH),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return viewCubeBtn(gtx, th, &v.vcFront, "FRONT", false, btnH, func() {
+				v.triggerSnap(cam, camera.PresetFront, gtx.Now, cb)
+			})
+		}),
+	)
+	row1Off.Pop()
+
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, cubeH+1+btnH), Max: image.Pt(boxW, cubeH+2+btnH)}.Op())
+
+	// Row 2: AFT | ISO | PERSP/ORTHO
+	isOrtho := cam.Proj == camera.Orthographic
+	projLbl := "PERSP"
+	if isOrtho {
+		projLbl = "ORTHO"
+	}
+	row2Off := op.Offset(image.Pt(0, cubeH+2+btnH)).Push(gtx.Ops)
+	r2Gtx := gtx
+	r2Gtx.Constraints = layout.Exact(image.Pt(boxW, btnH))
+	layout.Flex{Axis: layout.Horizontal}.Layout(r2Gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return viewCubeBtn(gtx, th, &v.vcAft, "AFT", false, btnH, func() {
+				v.triggerSnap(cam, camera.PresetRear, gtx.Now, cb)
+			})
+		}),
+		vHairline(th, btnH),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return viewCubeBtn(gtx, th, &v.vcIso, "ISO", false, btnH, func() {
+				v.triggerSnap(cam, camera.PresetIso, gtx.Now, cb)
+			})
+		}),
+		vHairline(th, btnH),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return viewCubeBtn(gtx, th, &v.vcProj, projLbl, isOrtho, btnH, func() {
+				if cb.OnToggleProjection != nil {
+					cb.OnToggleProjection()
+				}
+			})
+		}),
+	)
+	row2Off.Pop()
+
+	return layout.Dimensions{Size: image.Pt(boxW, boxH)}
+}
+
+func (v *ViewCube) triggerSnap(cam camera.State, preset camera.Preset, now time.Time, cb ViewCubeCallbacks) {
+	v.Snap.Start(cam, preset, now)
+	if cb.OnSnapPreset != nil {
+		cb.OnSnapPreset(preset)
+	}
+}
+
+func (v *ViewCube) drawInteractiveCube(
+	gtx layout.Context,
+	th *theme.Theme,
+	cam camera.State,
+	boxW, boxH int,
+	cb ViewCubeCallbacks,
+) {
+	faces, pts := ProjectViewCubeFaces(cam, boxW, boxH)
+
+	cubeArea := clip.Rect{Max: image.Pt(boxW, boxH)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &v.cubeTag)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &v.cubeTag,
+			Kinds:  pointer.Move | pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel,
+		})
+		if !ok {
+			break
+		}
+		pe, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch pe.Kind {
+		case pointer.Enter, pointer.Move:
+			v.pointerInside = true
+			v.hoverPos = pe.Position
+		case pointer.Leave, pointer.Cancel:
+			v.pointerInside = false
+			v.pressedFace = ""
+		case pointer.Press:
+			v.pointerInside = true
+			v.hoverPos = pe.Position
+			if hit, ok := HitTestFace(faces, pe.Position); ok {
+				v.pressedFace = hit.Name
+			} else {
+				v.pressedFace = ""
+			}
+		case pointer.Release:
+			if hit, ok := HitTestFace(faces, pe.Position); ok {
+				if v.pressedFace == "" || v.pressedFace == hit.Name {
+					v.triggerSnap(cam, hit.Preset, gtx.Now, cb)
+				}
+			}
+			v.pressedFace = ""
+		}
+	}
+
+	hoveredName := v.forcedHover
+	if v.pointerInside {
+		if hit, ok := HitTestFace(faces, v.hoverPos); ok {
+			hoveredName = hit.Name
+			pointer.CursorPointer.Add(gtx.Ops)
+		}
+	}
+	if hoveredName == "" {
+		switch {
+		case v.vcTop.Hovered():
+			hoveredName = "TOP"
+		case v.vcPort.Hovered():
+			hoveredName = "PORT"
+		case v.vcFront.Hovered():
+			hoveredName = "FRONT"
+		case v.vcAft.Hovered():
+			hoveredName = "AFT"
+		}
+	}
+
+	var hoveredFace *ProjectedFace
+	for i := range faces {
+		f := &faces[i]
+		var fp clip.Path
+		fp.Begin(gtx.Ops)
+		fp.MoveTo(f.Quad[0])
+		fp.LineTo(f.Quad[1])
+		fp.LineTo(f.Quad[2])
+		fp.LineTo(f.Quad[3])
+		fp.Close()
+
+		var fill color.NRGBA
+		if f.Name == hoveredName {
+			fill = color.NRGBA{
+				R: th.Pal.AccentPrimary.R,
+				G: th.Pal.AccentPrimary.G,
+				B: th.Pal.AccentPrimary.B,
+				A: 85,
+			}
+			hoveredFace = f
+		} else if th.Dark {
+			fill = color.NRGBA{R: f.Tone, G: f.Tone + 2, B: f.Tone + 5, A: 0xD8}
+		} else {
+			tone := uint8(248 - int(f.Tone))
+			fill = color.NRGBA{R: tone, G: tone - 2, B: tone - 4, A: 0xD8}
+		}
+		paint.FillShape(gtx.Ops, fill, clip.Outline{Path: fp.End()}.Op())
+	}
+
+	edges := [12][2]int{
+		{0, 1}, {1, 2}, {2, 3}, {3, 0},
+		{4, 5}, {5, 6}, {6, 7}, {7, 4},
+		{0, 4}, {1, 5}, {2, 6}, {3, 7},
+	}
+	var wire clip.Path
+	wire.Begin(gtx.Ops)
+	for _, e := range edges {
+		wire.MoveTo(pts[e[0]])
+		wire.LineTo(pts[e[1]])
+	}
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: wire.End(), Width: 1.1}.Op())
+
+	if hoveredFace != nil {
+		var hp clip.Path
+		hp.Begin(gtx.Ops)
+		hp.MoveTo(hoveredFace.Quad[0])
+		hp.LineTo(hoveredFace.Quad[1])
+		hp.LineTo(hoveredFace.Quad[2])
+		hp.LineTo(hoveredFace.Quad[3])
+		hp.Close()
+		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: hp.End(), Width: 1.5}.Op())
+
+		drawTextAt(gtx, th, hoveredFace.Name, int(math.Round(float64(hoveredFace.Center.X)))-14, int(math.Round(float64(hoveredFace.Center.Y)))-7, th.Pal.TextPrimary, true)
+	}
+
+	// Rotating XYZ orientation triad on right half of the ViewCube canvas.
+	DrawTriad(gtx, th, cam, float32(boxW)*0.76, float32(boxH)*0.54, float32(min(boxW, boxH))*0.30, boxW, boxH)
+	cubeArea.Pop()
+}
+
+// DrawTriad draws a live-rotating XYZ orientation triad centered at (cx, cy).
+func DrawTriad(gtx layout.Context, th *theme.Theme, cam camera.State, cx, cy, scale float32, maxW, maxH int) {
+	right, up, _ := cam.Basis()
+	origin := f32.Pt(cx, cy)
+	axes := [3]struct {
+		dir   math3d.Vec3
+		col   color.NRGBA
+		label string
+	}{
+		{math3d.Vec3{X: 1}, th.Pal.StatusCritical, "X"},
+		{math3d.Vec3{Y: 1}, th.Pal.StatusCaution, "Y"},
+		{math3d.Vec3{Z: 1}, th.Pal.AxisZ, "Z"},
+	}
+	for _, ax := range axes {
+		tip := f32.Pt(cx+float32(ax.dir.Dot(right))*scale, cy-float32(ax.dir.Dot(up))*scale)
+		var ap clip.Path
+		ap.Begin(gtx.Ops)
+		ap.MoveTo(origin)
+		ap.LineTo(tip)
+		paint.FillShape(gtx.Ops, ax.col, clip.Stroke{Path: ap.End(), Width: 2.0}.Op())
+		lx := clampInt(int(tip.X)-4, 2, max(2, maxW-14))
+		ly := clampInt(int(tip.Y)-8, 2, max(2, maxH-16))
+		drawTextAt(gtx, th, ax.label, lx, ly, ax.col, true)
+	}
+}
+
+func vHairline(th *theme.Theme, h int) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, h)}.Op())
+		return layout.Dimensions{Size: image.Pt(1, h)}
+	})
+}
+
+func viewCubeBtn(
+	gtx layout.Context,
+	th *theme.Theme,
+	clk *widget.Clickable,
+	label string,
+	active bool,
+	h int,
+	onClick func(),
+) layout.Dimensions {
+	if clk.Clicked(gtx) && onClick != nil {
+		onClick()
+	}
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		w := gtx.Constraints.Max.X
+		if w <= 0 {
+			w = gtx.Dp(unit.Dp(48))
+		}
+		rect := image.Rect(0, 0, w, h)
+		if active {
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(w, h)}.Op())
+		} else if clk.Hovered() {
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+		}
+		lbl := material.Body2(th.Mat, label)
+		lbl.TextSize = overlayMinTextSp
+		lbl.MaxLines = 1
+		if active {
+			lbl.Color = th.Pal.AccentPrimary
+			lbl.Font.Weight = font.SemiBold
+		} else {
+			lbl.Color = th.Pal.TextPrimary
+			lbl.Font.Weight = font.Medium
+		}
+		cgtx := gtx
+		cgtx.Constraints = layout.Exact(image.Pt(w, h))
+		components.CenteredLabel(cgtx, h, layout.Center, lbl)
+		return layout.Dimensions{Size: image.Pt(w, h)}
+	})
+}
+
+func plateBackground(th *theme.Theme) color.NRGBA {
+	bg := th.Pal.BgHeader
+	bg.A = 0xEC
+	return bg
+}
+
+func drawTextAt(gtx layout.Context, th *theme.Theme, txt string, x, y int, col color.NRGBA, bold bool) {
+	st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	defer st.Pop()
+	tgtx := gtx
+	tgtx.Constraints.Min = image.Point{}
+	lbl := material.Body2(th.Mat, txt)
+	lbl.TextSize = overlayMinTextSp
+	lbl.Color = col
+	lbl.MaxLines = 1
+	if bold {
+		lbl.Font.Weight = font.SemiBold
+	}
+	lbl.Layout(tgtx)
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
