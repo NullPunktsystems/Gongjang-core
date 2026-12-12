@@ -67,6 +67,44 @@ func (r *Registry) List() []ToolSpec {
 	return out
 }
 
+// Spec returns the specification registered under name.
+func (r *Registry) Spec(name string) (ToolSpec, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	s, ok := r.specs[name]
+	return s, ok
+}
+
+// Has reports whether a tool is registered under name.
+func (r *Registry) Has(name string) bool {
+	_, ok := r.Spec(name)
+	return ok
+}
+
+// Len returns the number of registered tools.
+func (r *Registry) Len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.specs)
+}
+
+// Unregister removes a tool and reports whether it was present.
+func (r *Registry) Unregister(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.specs[name]
+	delete(r.specs, name)
+	delete(r.handlers, name)
+	return ok
+}
+
+func (r *Registry) handler(name string) (ToolHandler, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	fn, ok := r.handlers[name]
+	return fn, ok
+}
+
 // Call invokes a registered tool by name.
 func (r *Registry) Call(ctx context.Context, name string, args json.RawMessage) (any, error) {
 	r.mu.RLock()
