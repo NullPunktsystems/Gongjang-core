@@ -207,14 +207,15 @@ func (c *Coordinator) Register(ep BridgeEndpoint) error {
 	if ep == nil {
 		return errors.New("cosim: nil endpoint")
 	}
-	id := strings.TrimSpace(ep.ID())
-	if id == "" || len(id) > maxNameBytes {
+	rawID := ep.ID()
+	id := strings.TrimSpace(rawID)
+	if id == "" || len(rawID) > maxNameBytes {
 		return errors.New("cosim: endpoint id missing or too long")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, e := range c.endpoints {
-		if e.ID() == ep.ID() {
+		if e.ID() == rawID || strings.TrimSpace(e.ID()) == id {
 			return fmt.Errorf("cosim: duplicate endpoint %q", id)
 		}
 	}
@@ -253,11 +254,14 @@ func (c *Coordinator) Trace() []map[string]StateFrame {
 // against the previous tick's snapshot. The first error (by endpoint ID
 // order) aborts the tick, leaving the published state and clock unchanged.
 func (c *Coordinator) Step(ctx context.Context) error {
+	if c == nil || c.clock == nil {
+		return errors.New("cosim: nil clock")
+	}
 	c.mu.Lock()
 	eps := append([]BridgeEndpoint(nil), c.endpoints...)
 	snap := make(map[string]StateFrame, len(c.latest))
 	for k, v := range c.latest {
-		snap[k] = v.Clone()
+		snap[k] = v
 	}
 	c.mu.Unlock()
 	if len(eps) == 0 {
@@ -275,6 +279,11 @@ func (c *Coordinator) Step(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					errs[i] = fmt.Errorf("endpoint panic: %v", r)
+				}
+			}()
 			in := make(map[string]StateFrame, len(snap))
 			for k, v := range snap {
 				in[k] = v.Clone()

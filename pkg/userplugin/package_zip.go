@@ -209,6 +209,7 @@ func InstallPluginZip(zipPath, targetParentDir string) (string, error) {
 	}
 
 	entries := make(map[string][]byte, len(zr.File))
+	execEntries := make(map[string]bool, len(zr.File))
 	var totalBytes int64
 	for _, f := range zr.File {
 		if f.Mode()&os.ModeSymlink != 0 {
@@ -241,6 +242,7 @@ func InstallPluginZip(zipPath, targetParentDir string) (string, error) {
 			return "", fmt.Errorf("userplugin install: decompressed zip exceeds %d bytes", maxPluginZipTotalBytes)
 		}
 		entries[cleanRel] = data
+		execEntries[cleanRel] = f.Mode()&0o111 != 0
 	}
 
 	manBytes, ok := entries["plugin.json"]
@@ -297,7 +299,11 @@ func InstallPluginZip(zipPath, targetParentDir string) (string, error) {
 		if _, err := safeio.EnsureSafeDir(filepath.Dir(dst)); err != nil {
 			return "", fmt.Errorf("userplugin install: ensure parent dir for %q: %w", relPath, err)
 		}
-		if err := safeio.WriteFileAtomic(dst, entries[relPath], 0o600); err != nil {
+		perm := fs.FileMode(0o600)
+		if execEntries[relPath] {
+			perm = 0o700
+		}
+		if err := safeio.WriteFileAtomic(dst, entries[relPath], perm); err != nil {
 			return "", fmt.Errorf("userplugin install: write %q: %w", relPath, err)
 		}
 	}

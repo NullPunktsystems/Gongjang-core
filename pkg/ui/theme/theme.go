@@ -6,6 +6,7 @@ package theme
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
 
@@ -202,31 +203,65 @@ func (t *Theme) FormatMass(kg float64) string {
 	}
 }
 
-// ParseLengthSI parses a unit-annotated length string (e.g. "12.5 ft", "420 mm", "3.2 m") into SI meters.
+// ParseLengthSI parses a unit-annotated length string (e.g. "12.5 ft", "420 mm", "250mm", "3.2 m") into SI meters.
 func ParseLengthSI(expr string) (float64, error) {
 	fields := strings.Fields(strings.TrimSpace(expr))
 	if len(fields) == 0 {
 		return 0, fmt.Errorf("empty length expression")
 	}
-	val, err := strconv.ParseFloat(fields[0], 64)
+	if len(fields) > 2 {
+		return 0, fmt.Errorf("unexpected trailing tokens in length expression %q", expr)
+	}
+	numStr := fields[0]
+	unitStr := ""
+	if len(fields) == 2 {
+		unitStr = fields[1]
+	}
+	val, err := strconv.ParseFloat(numStr, 64)
+	if err != nil && len(fields) == 1 {
+		cut := len(numStr)
+		for cut > 0 {
+			c := numStr[cut-1]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+				cut--
+			} else {
+				break
+			}
+		}
+		if cut > 0 && cut < len(numStr) {
+			if parsed, pErr := strconv.ParseFloat(numStr[:cut], 64); pErr == nil {
+				val = parsed
+				unitStr = numStr[cut:]
+				err = nil
+			}
+		}
+	}
 	if err != nil {
 		return 0, err
 	}
-	if len(fields) == 1 {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0, fmt.Errorf("non-finite length value in %q", expr)
+	}
+	if unitStr == "" {
 		return val, nil
 	}
-	switch strings.ToLower(fields[1]) {
+	var meters float64
+	switch strings.ToLower(unitStr) {
 	case "m", "meter", "meters":
-		return val, nil
+		meters = val
 	case "mm":
-		return units.MillimetersToMeters(val), nil
+		meters = units.MillimetersToMeters(val)
 	case "ft", "feet":
-		return units.FeetToMeters(val), nil
+		meters = units.FeetToMeters(val)
 	case "in", "inch", "inches":
-		return units.InchesToMeters(val), nil
+		meters = units.InchesToMeters(val)
 	case "nm":
-		return units.NauticalMilesToMeters(val), nil
+		meters = units.NauticalMilesToMeters(val)
 	default:
-		return 0, fmt.Errorf("unknown length unit %q", fields[1])
+		return 0, fmt.Errorf("unknown length unit %q", unitStr)
 	}
+	if math.IsNaN(meters) || math.IsInf(meters, 0) {
+		return 0, fmt.Errorf("length overflow in %q", expr)
+	}
+	return meters, nil
 }

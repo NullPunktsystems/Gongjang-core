@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -289,11 +288,12 @@ func (jm *JobManager) CancelAll() {
 func (jm *JobManager) List() []JobRecord {
 	jm.mu.RLock()
 	defer jm.mu.RUnlock()
-	out := make([]JobRecord, 0, len(jm.jobs))
-	for _, rec := range jm.jobs {
-		out = append(out, rec.snapshot())
+	out := make([]JobRecord, 0, len(jm.order))
+	for _, id := range jm.order {
+		if rec, ok := jm.jobs[id]; ok {
+			out = append(out, rec.snapshot())
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].JobID < out[j].JobID })
 	return out
 }
 

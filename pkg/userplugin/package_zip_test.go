@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -147,5 +148,73 @@ func TestInstallPluginZipSecurityDefenses(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dst3); len(entries) != 0 {
 		t.Fatalf("integrity failure must not leave partial files in target dir")
+	}
+}
+
+func TestInstallPluginZipPreservesExecutableEntrypointMode(t *testing.T) {
+	t.Parallel()
+	srcDir := filepath.Join(t.TempDir(), "bin-rpc")
+	if err := os.MkdirAll(srcDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// Extensionless executable (like a compiled Go/Rust binary) invoked directly by ExecRPCRuntime.
+	binPath := filepath.Join(srcDir, "plugin-bin")
+	binBody := "#!/bin/sh\nread line\nprintf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true,\"props\":{\"mode\":\"exec\"}}}\\n'\n"
+	if err := os.WriteFile(binPath, []byte(binBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := ComputeFileSHA256(binPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	man := Manifest{
+		SchemaVersion: 1,
+		ID:            "bin-rpc",
+		Name:          "Binary RPC",
+		Version:       "1.0.0",
+		Apps:          []string{"*"},
+		Runtime:       RuntimeExecRPC,
+		Entrypoint:    "plugin-bin",
+		SHA256:        digest,
+		Permissions:   []Permission{PermReadModel, PermRegisterCommands, PermExecSubprocess},
+		Commands:      []CommandContrib{{ID: "exec_test", Title: "Exec", Hook: "exec_test"}},
+	}
+	manRaw, err := json.MarshalIndent(man, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "plugin.json"), manRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	zipPath := filepath.Join(t.TempDir(), "bin-rpc.zip")
+	if _, err := ExportPluginZip(srcDir, zipPath); err != nil {
+		t.Fatalf("ExportPluginZip: %v", err)
+	}
+	installRoot := t.TempDir()
+	installedDir, err := InstallPluginZip(zipPath, installRoot)
+	if err != nil {
+		t.Fatalf("InstallPluginZip: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(installedDir, "plugin-bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("installed executable perm = %o, want 0700", info.Mode().Perm())
+	}
+
+	mgr := NewManager(ManagerConfig{
+		AppID:        "aperture",
+		Roots:        []string{installRoot},
+		StateFile:    "-",
+		AllowExecRPC: true,
+	})
+	if err := mgr.Discover(); err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	res, err := mgr.RunCommand(context.Background(), "bin-rpc", "exec_test", nil, nil)
+	if err != nil || !res.OK || res.Props["mode"] != "exec" {
+		t.Fatalf("RunCommand on installed binary plugin failed: res=%+v err=%v", res, err)
 	}
 }

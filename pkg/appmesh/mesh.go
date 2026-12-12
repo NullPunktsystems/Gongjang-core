@@ -224,12 +224,16 @@ func (n *Node) OnStateUpdate(entityType string, fn StateHandler) {
 		return
 	}
 	key := normalizeEntityType(entityType)
+	if key == "" {
+		key = "*"
+	}
 	n.mu.Lock()
+	firstForKey := len(n.stateHandlers[key]) == 0
 	n.stateHandlers[key] = append(n.stateHandlers[key], fn)
 	c := n.client
 	n.mu.Unlock()
 
-	if c != nil {
+	if c != nil && firstForKey {
 		subCtx, cancel := context.WithTimeout(n.ctx, time.Second)
 		defer cancel()
 		_ = n.subscribeEntityTopic(subCtx, c, key)
@@ -327,6 +331,7 @@ func (n *Node) ForeignMenus(ctx context.Context, acceptType string) []ResolvedMe
 				MenuContribution: mc,
 				AppDisplayName:   m.DisplayName,
 				Executable:       m.Executable,
+				Args:             append([]string(nil), m.Args...),
 				Running:          running,
 				PID:              pid,
 			})
@@ -374,7 +379,7 @@ func (n *Node) InvokeMenu(ctx context.Context, menuID string, inv ActionInvocati
 		if strings.TrimSpace(chosen.Executable) == "" {
 			return ActionResult{}, fmt.Errorf("appmesh: target app %q has no registered executable", chosen.TargetAppID)
 		}
-		if err := n.spawnTargetApp(chosen.Executable, inv); err != nil {
+		if err := n.spawnTargetApp(chosen.Executable, chosen.Args, inv); err != nil {
 			return ActionResult{}, err
 		}
 		launched = true
@@ -399,8 +404,8 @@ func (n *Node) InvokeMenu(ctx context.Context, menuID string, inv ActionInvocati
 	return res, nil
 }
 
-func (n *Node) spawnTargetApp(executable string, inv ActionInvocation) error {
-	cmd := exec.Command(executable)
+func (n *Node) spawnTargetApp(executable string, args []string, inv ActionInvocation) error {
+	cmd := exec.Command(executable, args...)
 	cmd.Env = append(os.Environ(),
 		"GONGJANG_BUS_SOCK="+n.sockPath,
 		"NULLPUNKT_APP_REGISTRY="+n.store.Dir(),
@@ -550,7 +555,13 @@ func (n *Node) attachClient(ctx context.Context, c *bus.Client, b *bus.Broker) e
 
 func (n *Node) subscribeEntityTopic(ctx context.Context, c *bus.Client, key string) error {
 	topic := TopicStatePrefix + key
-	return c.Subscribe(ctx, topic, func(_ string, fromApp string, payload json.RawMessage) {
+	if key == "*" {
+		topic = "*"
+	}
+	return c.Subscribe(ctx, topic, func(recvTopic string, fromApp string, payload json.RawMessage) {
+		if !strings.HasPrefix(recvTopic, TopicStatePrefix) {
+			return
+		}
 		if fromApp == n.opts.Manifest.AppID {
 			return
 		}
@@ -561,18 +572,32 @@ func (n *Node) subscribeEntityTopic(ctx context.Context, c *bus.Client, key stri
 		if upd.SenderApp == n.opts.Manifest.AppID {
 			return
 		}
+		upd.EntityType = normalizeEntityType(upd.EntityType)
+		if upd.EntityType == "" {
+			upd.EntityType = normalizeEntityType(strings.TrimPrefix(recvTopic, TopicStatePrefix))
+		}
+		hash := upd.SHA256
+		if hash == "" && len(upd.Payload) > 0 {
+			sum := sha256.Sum256(upd.Payload)
+			hash = hex.EncodeToString(sum[:])
+			upd.SHA256 = hash
+		}
 		cacheKey := upd.EntityType + "/" + upd.EntityID
 		n.mu.Lock()
-		if upd.SHA256 != "" && n.lastStateHash[cacheKey] == upd.SHA256 {
+		if hash != "" && n.lastStateHash[cacheKey] == hash {
 			n.mu.Unlock()
 			return
 		}
-		n.lastStateHash[cacheKey] = upd.SHA256
+		n.lastStateHash[cacheKey] = hash
 		n.latestState[cacheKey] = upd
-		handlers := append([]StateHandler(nil), n.stateHandlers[upd.EntityType]...)
-		if key == "*" {
-			handlers = append(handlers, n.stateHandlers["*"]...)
+		exact := n.stateHandlers[upd.EntityType]
+		var wild []StateHandler
+		if upd.EntityType != "*" {
+			wild = n.stateHandlers["*"]
 		}
+		handlers := make([]StateHandler, 0, len(exact)+len(wild))
+		handlers = append(handlers, exact...)
+		handlers = append(handlers, wild...)
 		n.mu.Unlock()
 
 		for _, h := range handlers {

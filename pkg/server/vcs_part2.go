@@ -90,14 +90,31 @@ func (s *Server) handleCreateCommit(w http.ResponseWriter, r *http.Request, sess
 		}
 
 		commit := buildVCSCommit([]string{branchHead}, branch, authorID, msg, now, candidateJSON)
-		rm.vcs.commits[commit.CommitID] = commit
-		rm.vcs.totalBytes += int64(len(commit.SnapshotJSON))
+		if _, existed := rm.vcs.commits[commit.CommitID]; !existed {
+			rm.vcs.commits[commit.CommitID] = commit
+			rm.vcs.totalBytes += int64(len(commit.SnapshotJSON))
+		}
 		rm.vcs.branches[branch] = commit.CommitID
+		var revEntry docEntry
+		var revSeq int64
+		var syncedMain bool
 		if branch == "main" {
-			s.syncRoomMainLocked(rm, candidateJSON, candidateMeta)
+			revEntry, revSeq, syncedMain = s.syncRoomMainLocked(rm, candidateJSON, candidateMeta)
 		}
 		out := cloneVCSCommit(commit)
 		rm.mu.Unlock()
+
+		if syncedMain {
+			rm.broadcast(EventRevisionApplied, RevisionAppliedEvent{
+				RevisionID:     revEntry.revision,
+				ParentRevision: revEntry.parent,
+				Op:             "vcs_commit",
+				Author:         sess.User.Username,
+				Summary:        msg,
+				ChangedPaths:   []string{"*"},
+				RevisionSeq:    revSeq,
+			})
+		}
 
 		writeJSON(w, http.StatusCreated, CreateCommitResponse{
 			ProjectID:  rm.id,
@@ -168,15 +185,35 @@ func (s *Server) handleCreateCommit(w http.ResponseWriter, r *http.Request, sess
 		mergedJSON,
 	)
 
-	rm.vcs.commits[workerCommit.CommitID] = workerCommit
-	rm.vcs.commits[mergeCommit.CommitID] = mergeCommit
-	rm.vcs.totalBytes += int64(len(workerCommit.SnapshotJSON) + len(mergeCommit.SnapshotJSON))
+	if _, existed := rm.vcs.commits[workerCommit.CommitID]; !existed {
+		rm.vcs.commits[workerCommit.CommitID] = workerCommit
+		rm.vcs.totalBytes += int64(len(workerCommit.SnapshotJSON))
+	}
+	if _, existed := rm.vcs.commits[mergeCommit.CommitID]; !existed {
+		rm.vcs.commits[mergeCommit.CommitID] = mergeCommit
+		rm.vcs.totalBytes += int64(len(mergeCommit.SnapshotJSON))
+	}
 	rm.vcs.branches[branch] = mergeCommit.CommitID
+	var revEntry docEntry
+	var revSeq int64
+	var syncedMain bool
 	if branch == "main" {
-		s.syncRoomMainLocked(rm, mergedJSON, mergedMeta)
+		revEntry, revSeq, syncedMain = s.syncRoomMainLocked(rm, mergedJSON, mergedMeta)
 	}
 	out := cloneVCSCommit(mergeCommit)
 	rm.mu.Unlock()
+
+	if syncedMain {
+		rm.broadcast(EventRevisionApplied, RevisionAppliedEvent{
+			RevisionID:     revEntry.revision,
+			ParentRevision: revEntry.parent,
+			Op:             "vcs_merge",
+			Author:         sess.User.Username,
+			Summary:        "Merge: " + msg,
+			ChangedPaths:   []string{"*"},
+			RevisionSeq:    revSeq,
+		})
+	}
 
 	writeJSON(w, http.StatusCreated, CreateCommitResponse{
 		ProjectID:      rm.id,
@@ -363,8 +400,10 @@ func (s *Server) handleMergeBranch(w http.ResponseWriter, r *http.Request, sess 
 	}
 
 	if extraWorkerCommit != nil {
-		rm.vcs.commits[extraWorkerCommit.CommitID] = extraWorkerCommit
-		rm.vcs.totalBytes += int64(len(extraWorkerCommit.SnapshotJSON))
+		if _, existed := rm.vcs.commits[extraWorkerCommit.CommitID]; !existed {
+			rm.vcs.commits[extraWorkerCommit.CommitID] = extraWorkerCommit
+			rm.vcs.totalBytes += int64(len(extraWorkerCommit.SnapshotJSON))
+		}
 	}
 
 	mergeCommit := buildVCSCommit(
@@ -375,11 +414,16 @@ func (s *Server) handleMergeBranch(w http.ResponseWriter, r *http.Request, sess 
 		now.Add(time.Nanosecond),
 		mergedJSON,
 	)
-	rm.vcs.commits[mergeCommit.CommitID] = mergeCommit
-	rm.vcs.totalBytes += int64(len(mergeCommit.SnapshotJSON))
+	if _, existed := rm.vcs.commits[mergeCommit.CommitID]; !existed {
+		rm.vcs.commits[mergeCommit.CommitID] = mergeCommit
+		rm.vcs.totalBytes += int64(len(mergeCommit.SnapshotJSON))
+	}
 	rm.vcs.branches[targetBranch] = mergeCommit.CommitID
+	var revEntry docEntry
+	var revSeq int64
+	var syncedMain bool
 	if targetBranch == "main" {
-		s.syncRoomMainLocked(rm, mergedJSON, mergedMeta)
+		revEntry, revSeq, syncedMain = s.syncRoomMainLocked(rm, mergedJSON, mergedMeta)
 	}
 	out := cloneVCSCommit(mergeCommit)
 	workerID := ""
@@ -387,6 +431,18 @@ func (s *Server) handleMergeBranch(w http.ResponseWriter, r *http.Request, sess 
 		workerID = extraWorkerCommit.CommitID
 	}
 	rm.mu.Unlock()
+
+	if syncedMain {
+		rm.broadcast(EventRevisionApplied, RevisionAppliedEvent{
+			RevisionID:     revEntry.revision,
+			ParentRevision: revEntry.parent,
+			Op:             "vcs_merge",
+			Author:         sess.User.Username,
+			Summary:        msg,
+			ChangedPaths:   []string{"*"},
+			RevisionSeq:    revSeq,
+		})
+	}
 
 	writeJSON(w, http.StatusCreated, CreateCommitResponse{
 		ProjectID:      rm.id,
@@ -415,12 +471,13 @@ func (s *Server) buildCandidateDocument(
 	return s.canonicalizeDoc(next)
 }
 
-func (s *Server) syncRoomMainLocked(rm *projectRoom, canonicalDoc json.RawMessage, meta ProjectMeta) {
+func (s *Server) syncRoomMainLocked(rm *projectRoom, canonicalDoc json.RawMessage, meta ProjectMeta) (docEntry, int64, bool) {
 	if len(canonicalDoc) == 0 {
-		return
+		return docEntry{}, 0, false
 	}
-	rm.history.commit(canonicalDoc, meta)
+	entry := rm.history.commit(canonicalDoc, meta)
 	rm.updatedAt = time.Now().UTC()
 	rm.revisionSeq++
 	s.persistRoomLocked(rm.id, canonicalDoc)
+	return entry, rm.revisionSeq, true
 }

@@ -238,8 +238,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	s.rooms[projID] = room
-	s.persistRoomLocked(projID, canon)
 	s.roomsMu.Unlock()
+
+	room.mu.Lock()
+	s.persistRoomLocked(projID, canon)
+	room.mu.Unlock()
 
 	writeJSON(w, http.StatusCreated, roomSnapshot(room))
 }
@@ -577,7 +580,7 @@ func decodeJSONOptional(r *http.Request, dst any) error {
 	if err != nil {
 		return err
 	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
 	return json.Unmarshal(raw, dst)

@@ -127,10 +127,7 @@ type KeyMerge[V any] struct {
 // merge cleanly; divergent changes (including modify/delete) are reported as
 // conflicts and keep ours. Output and conflicts are ordered by key.
 func MergeByKey[K comparable, V any](base, ours, theirs map[K]V, spec KeyMerge[V]) ([]V, []Conflict, int) {
-	equal := spec.Equal
-	if equal == nil {
-		equal = func(a, b V) bool { return equalJSON(a, b) }
-	}
+	customEqual := spec.Equal
 	describe := spec.Describe
 	if describe == nil {
 		describe = func(v V) string {
@@ -142,7 +139,7 @@ func MergeByKey[K comparable, V any](base, ours, theirs map[K]V, spec KeyMerge[V
 		}
 	}
 
-	keySet := map[K]struct{}{}
+	keySet := make(map[K]struct{}, max(len(base), max(len(ours), len(theirs))))
 	for _, m := range []map[K]V{base, ours, theirs} {
 		for k := range m {
 			keySet[k] = struct{}{}
@@ -166,47 +163,96 @@ func MergeByKey[K comparable, V any](base, ours, theirs map[K]V, spec KeyMerge[V
 		oVal, inOurs := ours[key.k]
 		tVal, inTheirs := theirs[key.k]
 
-		oursChanged := inOurs != inBase || (inOurs && !equal(bVal, oVal))
-		theirsChanged := inTheirs != inBase || (inTheirs && !equal(bVal, tVal))
-		same := inOurs == inTheirs && (!inOurs || equal(oVal, tVal))
+		var bRaw, oRaw, tRaw []byte
+		var bOK, oOK, tOK bool
+		marshalBase := func() ([]byte, bool) {
+			if !bOK {
+				r, err := json.Marshal(bVal)
+				bRaw, bOK = r, err == nil
+			}
+			return bRaw, bOK
+		}
+		marshalOurs := func() ([]byte, bool) {
+			if !oOK {
+				r, err := json.Marshal(oVal)
+				oRaw, oOK = r, err == nil
+			}
+			return oRaw, oOK
+		}
+		marshalTheirs := func() ([]byte, bool) {
+			if !tOK {
+				r, err := json.Marshal(tVal)
+				tRaw, tOK = r, err == nil
+			}
+			return tRaw, tOK
+		}
+		eqVals := func(a, b V, mA, mB func() ([]byte, bool)) bool {
+			if customEqual != nil {
+				return customEqual(a, b)
+			}
+			ra, okA := mA()
+			rb, okB := mB()
+			return okA && okB && bytes.Equal(ra, rb)
+		}
 
-		switch {
-		case !theirsChanged || same:
+		theirsChanged := inTheirs != inBase || (inTheirs && !eqVals(bVal, tVal, marshalBase, marshalTheirs))
+		if !theirsChanged {
 			if inOurs {
 				out = append(out, oVal)
 			}
-		case !oursChanged:
+			continue
+		}
+
+		oursChanged := inOurs != inBase || (inOurs && !eqVals(bVal, oVal, marshalBase, marshalOurs))
+		if !oursChanged {
 			if inTheirs {
 				out = append(out, tVal)
 			}
 			applied++
-		default:
-			c := Conflict{
-				Kind:   spec.Kind,
-				ID:     key.str,
-				Reason: fmt.Sprintf("both branches modified %s %s", spec.Kind, key.str),
-				Ours:   "deleted",
-				Theirs: "deleted",
-			}
+			continue
+		}
+
+		same := inOurs == inTheirs && (!inOurs || eqVals(oVal, tVal, marshalOurs, marshalTheirs))
+		if same {
 			if inOurs {
-				c.Ours = describe(oVal)
 				out = append(out, oVal)
 			}
-			if inTheirs {
+			continue
+		}
+
+		c := Conflict{
+			Kind:   spec.Kind,
+			ID:     key.str,
+			Reason: fmt.Sprintf("both branches modified %s %s", spec.Kind, key.str),
+			Ours:   "deleted",
+			Theirs: "deleted",
+		}
+		if inOurs {
+			if customEqual == nil && oOK && spec.Describe == nil {
+				c.Ours = string(oRaw)
+			} else {
+				c.Ours = describe(oVal)
+			}
+			out = append(out, oVal)
+		}
+		if inTheirs {
+			if customEqual == nil && tOK && spec.Describe == nil {
+				c.Theirs = string(tRaw)
+			} else {
 				c.Theirs = describe(tVal)
 			}
-			if inOurs != inTheirs {
-				c.Reason = fmt.Sprintf("modify/delete conflict on %s %s", spec.Kind, key.str)
-			} else if spec.Reason != nil {
-				if kind, reason := spec.Reason(oVal, tVal); reason != "" {
-					c.Reason = reason
-					if kind != "" {
-						c.Kind = kind
-					}
+		}
+		if inOurs != inTheirs {
+			c.Reason = fmt.Sprintf("modify/delete conflict on %s %s", spec.Kind, key.str)
+		} else if spec.Reason != nil {
+			if kind, reason := spec.Reason(oVal, tVal); reason != "" {
+				c.Reason = reason
+				if kind != "" {
+					c.Kind = kind
 				}
 			}
-			conflicts = append(conflicts, c)
 		}
+		conflicts = append(conflicts, c)
 	}
 	return out, conflicts, applied
 }

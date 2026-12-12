@@ -100,11 +100,14 @@ func (f Format) IsEncrypted(data []byte) bool {
 // IsEncryptedFile reports whether path is a regular file starting with f's
 // magic. Directories and short files report false with a nil error.
 func (f Format) IsEncryptedFile(path string) (bool, error) {
+	if len(f.Magic) == 0 {
+		return false, nil
+	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		return false, err
 	}
-	if fi.IsDir() {
+	if !fi.Mode().IsRegular() {
 		return false, nil
 	}
 	file, err := os.Open(path)

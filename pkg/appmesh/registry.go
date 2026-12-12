@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 )
 
 // MenuContribution declares a menu item or context-menu action that one app
@@ -70,10 +72,11 @@ type AppManifest struct {
 // (instant focus/sync) or will be launched on demand.
 type ResolvedMenu struct {
 	MenuContribution
-	AppDisplayName string `json:"app_display_name"`
-	Executable     string `json:"executable"`
-	Running        bool   `json:"running"`
-	PID            int    `json:"pid,omitempty"`
+	AppDisplayName string   `json:"app_display_name"`
+	Executable     string   `json:"executable"`
+	Args           []string `json:"args,omitempty"`
+	Running        bool     `json:"running"`
+	PID            int      `json:"pid,omitempty"`
 }
 
 // DefaultRegistryDir returns the per-user app manifest registry directory.
@@ -158,12 +161,17 @@ func (s *ManifestStore) Save(m AppManifest) error {
 		return err
 	}
 	tmpPath := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
 	if _, err := tmp.Write(raw); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
 		return err
@@ -193,7 +201,7 @@ func (s *ManifestStore) LoadAll() ([]AppManifest, error) {
 		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(s.dir, ent.Name()))
+		raw, err := safeio.ReadFileBounded(filepath.Join(s.dir, ent.Name()), 4<<20)
 		if err != nil {
 			continue
 		}

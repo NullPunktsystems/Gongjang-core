@@ -255,6 +255,7 @@ type Server struct {
 
 	mux        *http.ServeMux
 	httpServer *http.Server
+	netMu      sync.RWMutex
 	listener   net.Listener
 	addr       string
 
@@ -412,12 +413,26 @@ func (s *Server) RegisterComputeWithRole(domain ComputeDomain, requireMutate boo
 // Start binds the configured TCP listener synchronously and serves HTTP/SSE in the background.
 // Call Close() to shut down cleanly.
 func (s *Server) Start(ctx context.Context) error {
+	select {
+	case <-s.closedCh:
+		return http.ErrServerClosed
+	default:
+	}
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("server: listen %s: %w", s.cfg.ListenAddr, err)
 	}
+	s.netMu.Lock()
+	select {
+	case <-s.closedCh:
+		s.netMu.Unlock()
+		_ = ln.Close()
+		return http.ErrServerClosed
+	default:
+	}
 	s.listener = ln
 	s.addr = ln.Addr().String()
+	s.netMu.Unlock()
 
 	s.wg.Add(1)
 	go func() {
@@ -441,12 +456,26 @@ func (s *Server) Start(ctx context.Context) error {
 
 // ListenAndServeTLS starts the server with optional TLS certificates (if both cert and key are provided).
 func (s *Server) ListenAndServeTLS(certFile, keyFile string) error {
+	select {
+	case <-s.closedCh:
+		return nil
+	default:
+	}
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("server: listen %s: %w", s.cfg.ListenAddr, err)
 	}
+	s.netMu.Lock()
+	select {
+	case <-s.closedCh:
+		s.netMu.Unlock()
+		_ = ln.Close()
+		return nil
+	default:
+	}
 	s.listener = ln
 	s.addr = ln.Addr().String()
+	s.netMu.Unlock()
 	if certFile != "" && keyFile != "" {
 		err = s.httpServer.ServeTLS(ln, certFile, keyFile)
 	} else {
@@ -478,14 +507,19 @@ func (s *Server) Close() error {
 }
 
 // Addr returns the bound host:port address once started.
-func (s *Server) Addr() string { return s.addr }
+func (s *Server) Addr() string {
+	s.netMu.RLock()
+	defer s.netMu.RUnlock()
+	return s.addr
+}
 
 // URL returns the base HTTP URL (e.g. "http://127.0.0.1:43210") once started.
 func (s *Server) URL() string {
-	if s.addr == "" {
+	addr := s.Addr()
+	if addr == "" {
 		return ""
 	}
-	return "http://" + s.addr
+	return "http://" + addr
 }
 
 // Handler returns the server's HTTP handler (useful for httptest or custom embedding).
