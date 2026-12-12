@@ -73,7 +73,7 @@ func stepString(s string) string {
 }
 
 func stepCleanFloat(v float64) float64 {
-	if math.Abs(v) < 1e-12 {
+	if math.Abs(v) < 1e-15 {
 		return 0
 	}
 	return v
@@ -96,14 +96,14 @@ func (w *stepWriter) alloc() int {
 
 func (w *stepWriter) emitPoint(name string, p math3d.Vec3) int {
 	id := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=CARTESIAN_POINT('%s',(%.8f,%.8f,%.8f));\n",
+	fmt.Fprintf(&w.b, "#%d=CARTESIAN_POINT('%s',(%.12f,%.12f,%.12f));\n",
 		id, name, stepCleanFloat(p.X), stepCleanFloat(p.Y), stepCleanFloat(p.Z))
 	return id
 }
 
 func (w *stepWriter) emitDirection(name string, d math3d.Vec3) int {
 	id := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=DIRECTION('%s',(%.10f,%.10f,%.10f));\n",
+	fmt.Fprintf(&w.b, "#%d=DIRECTION('%s',(%.15f,%.15f,%.15f));\n",
 		id, name, stepCleanFloat(d.X), stepCleanFloat(d.Y), stepCleanFloat(d.Z))
 	return id
 }
