@@ -4,6 +4,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -27,6 +28,7 @@ type Panel struct {
 	mgr         *userplugin.Manager
 	scaffoldDir string
 	onStatus    func(msg string)
+	modelJSONFn func() json.RawMessage
 
 	searchEd     widget.Editor
 	reloadBtn    widget.Clickable
@@ -52,11 +54,37 @@ func NewPanel(mgr *userplugin.Manager, scaffoldDir string, onStatus func(msg str
 		mgr:         mgr,
 		scaffoldDir: scaffoldDir,
 		onStatus:    onStatus,
+		presetIdx:   defaultPresetIndex(mgr),
 	}
 	p.searchEd.SingleLine = true
 	p.list.Axis = layout.Vertical
 	p.paramList.Axis = layout.Vertical
 	return p
+}
+
+// SetModelJSONProvider attaches a callback supplying the live host model JSON
+// snapshot passed into plugin commands when clicked in the Plugins Manager.
+func (p *Panel) SetModelJSONProvider(fn func() json.RawMessage) {
+	p.modelJSONFn = fn
+}
+
+func defaultPresetIndex(mgr *userplugin.Manager) int {
+	want := "material-pack"
+	if mgr != nil {
+		switch strings.ToLower(strings.TrimSpace(mgr.AppID())) {
+		case "aperture":
+			want = "aero-check"
+		case "trace":
+			want = "pcb-drc-hook"
+		}
+	}
+	presets := userplugin.AvailablePresets()
+	for i := 0; i < len(presets); i++ {
+		if presets[i] == want {
+			return i
+		}
+	}
+	return 0
 }
 
 // ID implements dock.Panel.
@@ -158,11 +186,11 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 				return p.layoutSearchBox(gtx, th)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Flexed(0.45, func(gtx layout.Context) layout.Dimensions {
+			layout.Flexed(0.36, func(gtx layout.Context) layout.Dimensions {
 				return p.layoutPluginList(gtx, th, filtered)
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Flexed(0.55, func(gtx layout.Context) layout.Dimensions {
+			layout.Flexed(0.64, func(gtx layout.Context) layout.Dimensions {
 				return p.layoutInspector(gtx, th)
 			}),
 		)
@@ -227,7 +255,7 @@ func (p *Panel) layoutPluginList(gtx layout.Context, th *theme.Theme, items []us
 			statusCol = th.Pal.StatusCritical
 		} else if rec.Enabled {
 			statusLabel = "ENABLED"
-			statusCol = th.Pal.StatusNominal
+			statusCol = th.Pal.TextPrimary
 		}
 		return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return p.rowClicks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -278,7 +306,11 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 	}
 	if p.runCmdBtn.Clicked(gtx) && len(rec.Manifest.Commands) > 0 {
 		cmdID := rec.Manifest.Commands[0].ID
-		res, err := p.mgr.RunCommand(context.Background(), rec.Manifest.ID, cmdID, nil, nil)
+		var modelJSON json.RawMessage
+		if p.modelJSONFn != nil {
+			modelJSON = p.modelJSONFn()
+		}
+		res, err := p.mgr.RunCommand(context.Background(), rec.Manifest.ID, cmdID, modelJSON, nil)
 		if err != nil {
 			p.setStatus("Command failed: " + err.Error())
 		} else {
@@ -305,7 +337,7 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 	hookLabels := make([]string, 0, len(rec.Manifest.Hooks))
 	for i := 0; i < len(rec.Manifest.Hooks); i++ {
 		h := rec.Manifest.Hooks[i]
-		hookLabels = append(hookLabels, fmt.Sprintf("%s->%s", h.Event, h.Command))
+		hookLabels = append(hookLabels, fmt.Sprintf("%s → %s", h.Event, h.Command))
 	}
 	hooksText := "none"
 	if len(hookLabels) > 0 {
@@ -486,9 +518,16 @@ func layoutButton(gtx layout.Context, th *theme.Theme, btn *widget.Clickable, te
 	bg := th.Pal.BgElevated
 	fg := th.Pal.TextPrimary
 	border := th.Pal.BorderSubtle
+	weight := font.Normal
 	if primary {
 		bg = th.Pal.AccentPrimary
 		border = th.Pal.AccentPrimary
+		weight = font.SemiBold
+		if th.Dark {
+			fg = color.NRGBA{R: 0x11, G: 0x12, B: 0x13, A: 0xFF}
+		} else {
+			fg = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
+		}
 	}
 	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return drawBox(gtx, bg, border, func(gtx layout.Context) layout.Dimensions {
@@ -496,6 +535,7 @@ func layoutButton(gtx layout.Context, th *theme.Theme, btn *widget.Clickable, te
 				lbl := material.Body2(th.Mat, text)
 				lbl.Color = fg
 				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = weight
 				return lbl.Layout(gtx)
 			})
 		})
