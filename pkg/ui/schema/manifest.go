@@ -23,16 +23,56 @@ type DiscordManifestDef struct {
 // WorkspaceTabDef describes one top-level workspace tab and its context-aware
 // chrome visibility rules (Nullpunkt Law 10).
 type WorkspaceTabDef struct {
-	ID                string `json:"id"`
-	Label             string `json:"label"`
-	CommandID         string `json:"command_id,omitempty"`
-	IsCanvas          bool   `json:"is_canvas"`
-	ShowToolRail      bool   `json:"show_tool_rail"`
-	ShowSplitSwitcher bool   `json:"show_split_switcher"`
-	ShowExplorer      bool   `json:"show_explorer"`
-	ShowInspector     bool   `json:"show_inspector"`
-	ShowBottomDrawer  bool   `json:"show_bottom_drawer"`
-	ShowLayerStrip    bool   `json:"show_layer_strip,omitempty"`
+	ID                string      `json:"id"`
+	Label             string      `json:"label"`
+	CommandID         string      `json:"command_id,omitempty"`
+	PluginID          string      `json:"plugin_id,omitempty"`
+	SubTabs           []SubTabDef `json:"sub_tabs,omitempty"`
+	IsCanvas          bool        `json:"is_canvas"`
+	ShowToolRail      bool        `json:"show_tool_rail"`
+	ShowSplitSwitcher bool        `json:"show_split_switcher"`
+	ShowExplorer      bool        `json:"show_explorer"`
+	ShowInspector     bool        `json:"show_inspector"`
+	ShowBottomDrawer  bool        `json:"show_bottom_drawer"`
+	ShowLayerStrip    bool        `json:"show_layer_strip,omitempty"`
+}
+
+// WorkspaceDef is an alias for WorkspaceTabDef (AppManifest.Workspaces entry).
+type WorkspaceDef = WorkspaceTabDef
+
+// VisibleWorkspaces filters AppManifest workspaces and their sub-tabs, omitting
+// any entry whose non-empty PluginID is not enabled according to isEnabled.
+func VisibleWorkspaces(all []WorkspaceTabDef, isEnabled func(id string) bool) []WorkspaceTabDef {
+	if len(all) == 0 {
+		return nil
+	}
+	enabled := func(pluginID string) bool {
+		if pluginID == "" {
+			return true
+		}
+		if isEnabled == nil {
+			return false
+		}
+		return isEnabled(pluginID)
+	}
+	out := make([]WorkspaceTabDef, 0, len(all))
+	for _, ws := range all {
+		if !enabled(ws.PluginID) {
+			continue
+		}
+		cp := ws
+		if len(ws.SubTabs) > 0 {
+			subs := make([]SubTabDef, 0, len(ws.SubTabs))
+			for _, st := range ws.SubTabs {
+				if enabled(st.PluginID) {
+					subs = append(subs, st)
+				}
+			}
+			cp.SubTabs = subs
+		}
+		out = append(out, cp)
+	}
+	return out
 }
 
 // ToolRailItemDef describes one icon button in the 36dp vertical Left Tool Rail.

@@ -112,14 +112,14 @@ func TestEnvOverrideAndMissingExplicitError(t *testing.T) {
 func TestWorkspaceSubTabsAndVisibleWorkspaces(t *testing.T) {
 	all := []schema.WorkspaceDef{
 		{
-			ID: "design", Label: "Design", CommandID: "view_design", LayoutKey: "cad",
+			ID: "design", Label: "Design", CommandID: "view_design",
 			SubTabs: []schema.SubTabDef{
 				{ID: "3d", Label: "3D", CommandID: "sub_3d"},
 				{ID: "stealth", Label: "Stealth", CommandID: "sub_stealth", PluginID: "builtin.stealth"},
 			},
 		},
 		{
-			ID: "sim", Label: "Simulation", CommandID: "view_sim", LayoutKey: "aero",
+			ID: "sim", Label: "Simulation", CommandID: "view_sim",
 			PluginID: "builtin.sim",
 			SubTabs: []schema.SubTabDef{
 				{ID: "aero", Label: "Aero", CommandID: "sub_aero"},
