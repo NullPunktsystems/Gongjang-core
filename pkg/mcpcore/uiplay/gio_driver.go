@@ -229,6 +229,19 @@ func parseKeyName(k string) (key.Name, key.Modifiers) {
 	}
 }
 
+// Resize updates the headless viewport dimensions and pumps a fresh frame.
+func (d *HeadlessGioDriver) Resize(width, height int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if width >= 64 {
+		d.width = width
+	}
+	if height >= 64 {
+		d.height = height
+	}
+	d.pumpFrameLocked()
+}
+
 // ListWidgets returns audited visible widgets and viewport dimensions.
 func (d *HeadlessGioDriver) ListWidgets(_ context.Context) ([]WidgetInfo, [2]int, error) {
 	d.mu.Lock()

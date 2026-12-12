@@ -202,7 +202,7 @@ func RegisterTools(srv *mcpcore.Server, drv PlayDriver, prefix string) error {
 		Boolean("require_changed", "Fail step if ChangedPixels == 0").
 		String("out_path", "Optional .png output path")
 
-	return srv.RegisterTool(mcpcore.ToolSpec{
+	if err := srv.RegisterTool(mcpcore.ToolSpec{
 		Name:        name("ui_playtest_journey"),
 		Description: "Execute an ordered multi-step GUI user journey and return step outcomes and visual bug findings.",
 		InputSchema: schema.Object().
@@ -216,5 +216,26 @@ func RegisterTools(srv *mcpcore.Server, drv PlayDriver, prefix string) error {
 			return nil, fmt.Errorf("ui_playtest_journey invalid args: %w", err)
 		}
 		return drv.PlaytestJourney(ctx, req.Steps)
+	}); err != nil {
+		return err
+	}
+
+	return srv.RegisterTool(mcpcore.ToolSpec{
+		Name:        name("ui_fuzz_playtest"),
+		Description: "Automatically discover widgets, click/swipe/scroll/hotkey across viewports, recover panics, and return a structured visual bug report.",
+		InputSchema: schema.Object().
+			Integer("max_actions", "Maximum interactive actions per viewport", schema.Min(1), schema.Max(200), schema.Default(40)).
+			Integer("swipe_steps", "Interpolated drag steps for canvas/slider swipes", schema.Min(2), schema.Max(60), schema.Default(6)).
+			Boolean("include_scroll", "Also test mouse-wheel scrolling on canvas widgets", schema.Default(true)).
+			Array("test_hotkeys", "Keyboard shortcuts to exercise", schema.StringItems()).
+			Build(),
+	}, func(ctx context.Context, args json.RawMessage) (any, error) {
+		var cfg FuzzConfig
+		if len(args) > 0 {
+			if err := json.Unmarshal(args, &cfg); err != nil {
+				return nil, fmt.Errorf("ui_fuzz_playtest invalid args: %w", err)
+			}
+		}
+		return RunAdversarialPlaytest(ctx, drv, cfg)
 	})
 }

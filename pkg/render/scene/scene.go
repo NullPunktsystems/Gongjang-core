@@ -402,6 +402,7 @@ type GizmoMode uint8
 const (
 	GizmoTranslate GizmoMode = iota
 	GizmoScale
+	GizmoRotate
 )
 
 // GizmoState configures an interactive 3D XYZ gizmo rendered on top

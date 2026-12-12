@@ -99,8 +99,8 @@ func TestUIPlayAll8ToolsAndBugDetection(t *testing.T) {
 	if err := RegisterTools(srv, drv, ""); err != nil {
 		t.Fatalf("RegisterTools failed: %v", err)
 	}
-	if got := srv.Registry().Len(); got != 8 {
-		t.Fatalf("registered tools = %d, want 8", got)
+	if got := srv.Registry().Len(); got != 9 {
+		t.Fatalf("registered tools = %d, want 9", got)
 	}
 
 	ctx := context.Background()
