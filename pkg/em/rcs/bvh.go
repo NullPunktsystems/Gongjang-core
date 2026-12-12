@@ -146,16 +146,16 @@ type Hit struct {
 
 type bvhNode struct {
 	BBox  math3d.BBox3
-	Left  int // -1 for leaf
-	Right int
-	Start int // index into triIndices
-	Count int // >0 for leaf
+	Left  int32 // -1 for leaf
+	Right int32
+	Start int32 // index into triIndices
+	Count int32 // >0 for leaf
 }
 
 // BVH is a static median-split AABB Bounding Volume Hierarchy for fast ray tracing.
 type BVH struct {
 	Tris       []Tri
-	triIndices []int
+	triIndices []int32
 	nodes      []bvhNode
 	RootBBox   math3d.BBox3
 	SharpEdges []SharpEdge
@@ -223,9 +223,9 @@ func BuildBVH(pm *SurfaceMesh) *BVH {
 		}
 	}
 
-	idx := make([]int, len(tris))
+	idx := make([]int32, len(tris))
 	for i := range idx {
-		idx[i] = i
+		idx[i] = int32(i)
 	}
 
 	b := &BVH{
@@ -242,8 +242,8 @@ func BuildBVH(pm *SurfaceMesh) *BVH {
 	return b
 }
 
-func (b *BVH) buildNode(start, end int) int {
-	nodeIdx := len(b.nodes)
+func (b *BVH) buildNode(start, end int) int32 {
+	nodeIdx := int32(len(b.nodes))
 	b.nodes = append(b.nodes, bvhNode{Left: -1, Right: -1})
 
 	bb := math3d.EmptyBBox3()
@@ -257,8 +257,8 @@ func (b *BVH) buildNode(start, end int) int {
 
 	count := end - start
 	if count <= 4 {
-		b.nodes[nodeIdx].Start = start
-		b.nodes[nodeIdx].Count = count
+		b.nodes[nodeIdx].Start = int32(start)
+		b.nodes[nodeIdx].Count = int32(count)
 		return nodeIdx
 	}
 
@@ -293,48 +293,27 @@ func (b *BVH) buildNode(start, end int) int {
 	return nodeIdx
 }
 
-func rayIntersectsBBox(orig, invDir math3d.Vec3, bb math3d.BBox3, tMin, tMax float64) bool {
+func rayIntersectsBBox(orig, invDir math3d.Vec3, bb *math3d.BBox3, tMin, tMax float64) bool {
 	tx1 := (bb.Min.X - orig.X) * invDir.X
 	tx2 := (bb.Max.X - orig.X) * invDir.X
-	if tx1 > tx2 {
-		tx1, tx2 = tx2, tx1
-	}
-	if tx1 > tMin {
-		tMin = tx1
-	}
-	if tx2 < tMax {
-		tMax = tx2
-	}
+	tMin = max(tMin, min(tx1, tx2))
+	tMax = min(tMax, max(tx1, tx2))
 	if tMax < tMin {
 		return false
 	}
 
 	ty1 := (bb.Min.Y - orig.Y) * invDir.Y
 	ty2 := (bb.Max.Y - orig.Y) * invDir.Y
-	if ty1 > ty2 {
-		ty1, ty2 = ty2, ty1
-	}
-	if ty1 > tMin {
-		tMin = ty1
-	}
-	if ty2 < tMax {
-		tMax = ty2
-	}
+	tMin = max(tMin, min(ty1, ty2))
+	tMax = min(tMax, max(ty1, ty2))
 	if tMax < tMin {
 		return false
 	}
 
 	tz1 := (bb.Min.Z - orig.Z) * invDir.Z
 	tz2 := (bb.Max.Z - orig.Z) * invDir.Z
-	if tz1 > tz2 {
-		tz1, tz2 = tz2, tz1
-	}
-	if tz1 > tMin {
-		tMin = tz1
-	}
-	if tz2 < tMax {
-		tMax = tz2
-	}
+	tMin = max(tMin, min(tz1, tz2))
+	tMax = min(tMax, max(tz1, tz2))
 	return tMax >= tMin
 }
 
@@ -348,33 +327,41 @@ func safeInv(v float64) float64 {
 	return 1.0 / v
 }
 
+func precomputeInvDir(dir math3d.Vec3) math3d.Vec3 {
+	return math3d.Vec3{X: safeInv(dir.X), Y: safeInv(dir.Y), Z: safeInv(dir.Z)}
+}
+
 // Intersect finds the closest ray-triangle hit in [tMin, tMax].
 func (b *BVH) Intersect(orig, dir math3d.Vec3, tMin, tMax float64) (Hit, bool) {
+	return b.intersectPrecomp(orig, dir, precomputeInvDir(dir), tMin, tMax)
+}
+
+func (b *BVH) intersectPrecomp(orig, dir, invDir math3d.Vec3, tMin, tMax float64) (Hit, bool) {
 	if len(b.nodes) == 0 {
 		return Hit{}, false
 	}
-	invDir := math3d.Vec3{X: safeInv(dir.X), Y: safeInv(dir.Y), Z: safeInv(dir.Z)}
+	nodes := b.nodes
+	triIndices := b.triIndices
+	tris := b.Tris
 
 	bestT := tMax
-	bestTri := -1
+	bestTri := int32(-1)
 
-	var stack [64]int
-	sp := 0
-	stack[sp] = 0
-	sp++
+	var stack [64]int32
+	sp := 1
+	stack[0] = 0
 
 	for sp > 0 {
 		sp--
-		nIdx := stack[sp]
-		node := &b.nodes[nIdx]
-		if !rayIntersectsBBox(orig, invDir, node.BBox, tMin, bestT) {
+		node := &nodes[stack[sp]]
+		if !rayIntersectsBBox(orig, invDir, &node.BBox, tMin, bestT) {
 			continue
 		}
 		if node.Count > 0 {
-			for i := node.Start; i < node.Start+node.Count; i++ {
-				tIdx := b.triIndices[i]
-				tri := &b.Tris[tIdx]
-				if t, ok := rayTriIntersect(orig, dir, tri, tMin, bestT); ok {
+			end := node.Start + node.Count
+			for i := node.Start; i < end; i++ {
+				tIdx := triIndices[i]
+				if t, ok := rayTriIntersect(orig, dir, &tris[tIdx], tMin, bestT); ok {
 					bestT = t
 					bestTri = tIdx
 				}
@@ -394,10 +381,10 @@ func (b *BVH) Intersect(orig, dir math3d.Vec3, tMin, tMax float64) (Hit, bool) {
 	if bestTri < 0 {
 		return Hit{}, false
 	}
-	tri := &b.Tris[bestTri]
+	tri := &tris[bestTri]
 	return Hit{
 		T:      bestT,
-		TriIdx: bestTri,
+		TriIdx: int(bestTri),
 		Point:  orig.Add(dir.Scale(bestT)),
 		Normal: tri.Normal,
 	}, true
@@ -405,25 +392,31 @@ func (b *BVH) Intersect(orig, dir math3d.Vec3, tMin, tMax float64) (Hit, bool) {
 
 // Occluded returns true if any triangle blocks the ray segment [tMin, tMax].
 func (b *BVH) Occluded(orig, dir math3d.Vec3, tMin, tMax float64) bool {
+	return b.occludedPrecomp(orig, dir, precomputeInvDir(dir), tMin, tMax)
+}
+
+func (b *BVH) occludedPrecomp(orig, dir, invDir math3d.Vec3, tMin, tMax float64) bool {
 	if len(b.nodes) == 0 {
 		return false
 	}
-	invDir := math3d.Vec3{X: safeInv(dir.X), Y: safeInv(dir.Y), Z: safeInv(dir.Z)}
+	nodes := b.nodes
+	triIndices := b.triIndices
+	tris := b.Tris
 
-	var stack [64]int
-	sp := 0
-	stack[sp] = 0
-	sp++
+	var stack [64]int32
+	sp := 1
+	stack[0] = 0
 
 	for sp > 0 {
 		sp--
-		node := &b.nodes[stack[sp]]
-		if !rayIntersectsBBox(orig, invDir, node.BBox, tMin, tMax) {
+		node := &nodes[stack[sp]]
+		if !rayIntersectsBBox(orig, invDir, &node.BBox, tMin, tMax) {
 			continue
 		}
 		if node.Count > 0 {
-			for i := node.Start; i < node.Start+node.Count; i++ {
-				if _, ok := rayTriIntersect(orig, dir, &b.Tris[b.triIndices[i]], tMin, tMax); ok {
+			end := node.Start + node.Count
+			for i := node.Start; i < end; i++ {
+				if _, ok := rayTriIntersect(orig, dir, &tris[triIndices[i]], tMin, tMax); ok {
 					return true
 				}
 			}

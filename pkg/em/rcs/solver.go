@@ -351,6 +351,7 @@ func (s *Solver) solvePair(kInc, kScat math3d.Vec3, facetEnergy []float64) Aspec
 	litCount := 0
 	const epsShadow = 1e-4
 	invSqrtPi := 1.0 / math.Sqrt(math.Pi)
+	invKInc := precomputeInvDir(kInc)
 
 	for i := range s.BVH.Tris {
 		tri := &s.BVH.Tris[i]
@@ -360,7 +361,7 @@ func (s *Solver) solvePair(kInc, kScat math3d.Vec3, facetEnergy []float64) Aspec
 		}
 		if s.Cfg.EnableShadowing {
 			orig := tri.Centroid.Add(tri.Normal.Scale(epsShadow))
-			if s.BVH.Occluded(orig, kInc, epsShadow, 1e9) {
+			if s.BVH.occludedPrecomp(orig, kInc, invKInc, epsShadow, 1e9) {
 				continue
 			}
 		}
@@ -478,6 +479,8 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 
 	const epsRay = 1e-4
 	invSqrtPi := 1.0 / math.Sqrt(math.Pi)
+	invD0 := precomputeInvDir(d0)
+	invKScat := precomputeInvDir(kScat)
 
 	var sSBR complex128
 	multiHits := 0
@@ -497,7 +500,13 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 			bounces := 0
 
 			for b := 0; b < s.Cfg.SBRMaxBounces; b++ {
-				hit, ok := s.BVH.Intersect(orig, dir, epsRay, 1e9)
+				var hit Hit
+				var ok bool
+				if b == 0 {
+					hit, ok = s.BVH.intersectPrecomp(orig, dir, invD0, epsRay, 1e9)
+				} else {
+					hit, ok = s.BVH.Intersect(orig, dir, epsRay, 1e9)
+				}
 				if !ok {
 					break
 				}
@@ -533,7 +542,7 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 				if cosScat <= 1e-6 {
 					continue
 				}
-				if s.BVH.Occluded(exitOrig, kScat, epsRay, 1e9) {
+				if s.BVH.occludedPrecomp(exitOrig, kScat, invKScat, epsRay, 1e9) {
 					continue
 				}
 				align := dir.Dot(kScat)
@@ -573,6 +582,7 @@ func (s *Solver) solvePTD(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64) compl
 	var sPTD complex128
 	const epsShadow = 1e-3
 	invSqrtPi := 1.0 / math.Sqrt(math.Pi)
+	invKInc := precomputeInvDir(kInc)
 
 	for i := range s.BVH.SharpEdges {
 		e := &s.BVH.SharpEdges[i]
@@ -587,7 +597,7 @@ func (s *Solver) solvePTD(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64) compl
 		} else {
 			bisect = bisect.Normalized()
 		}
-		if s.Cfg.EnableShadowing && s.BVH.Occluded(e.Mid.Add(bisect.Scale(epsShadow)), kInc, epsShadow, 1e9) {
+		if s.Cfg.EnableShadowing && s.BVH.occludedPrecomp(e.Mid.Add(bisect.Scale(epsShadow)), kInc, invKInc, epsShadow, 1e9) {
 			continue
 		}
 

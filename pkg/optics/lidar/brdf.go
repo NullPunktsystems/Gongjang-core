@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 )
 
 // Vec3 is a 3D Cartesian vector in meters.
@@ -188,85 +187,150 @@ func smithG1GGX(nDotX, alpha2 float64) float64 {
 	return (2.0 * nDotX) / (nDotX + math.Sqrt(alpha2+(1.0-alpha2)*nDotX*nDotX))
 }
 
-// ComputeLCS integrates the monostatic or bistatic Laser Cross Section [m^2]
-// over mesh for incident direction wi (from target to laser) and observation
-// direction wo (from target to receiver). For monostatic LiDAR, pass wo = wi.
-func ComputeLCS(mesh *Mesh, wi, wo Vec3, opts LCSOptions) (*LCSResult, error) {
-	if mesh == nil || len(mesh.Facets) == 0 {
-		return nil, errors.New("lidar: empty target mesh")
-	}
-	wi = wi.normalize()
-	wo = wo.normalize()
-	if wi.length() < 0.5 || wo.length() < 0.5 {
-		return nil, errors.New("lidar: zero incident or observation direction")
-	}
+// preparedFacet caches per-facet geometry, edge vectors, and resolved coating
+// so multi-aspect sweeps avoid recomputing normals/areas/map lookups per angle.
+type preparedFacet struct {
+	index     int
+	id        string
+	v0        Vec3
+	e1, e2    Vec3
+	normal    Vec3
+	areaM2    float64
+	centroid  Vec3
+	coatingID string
+	mat       CoatingMaterial
+	matOK     bool
+}
 
+func prepareMesh(mesh *Mesh, opts LCSOptions) ([]preparedFacet, float64, int, error) {
+	if mesh == nil || len(mesh.Facets) == 0 {
+		return nil, 0, 0, errors.New("lidar: empty target mesh")
+	}
 	wl := opts.WavelengthNM
 	if wl <= 0 {
 		wl = 905.0
 	}
 	cat := opts.Catalog
-	if cat == nil {
+	if cat == nil && opts.OverrideCoating == nil {
 		var err error
 		cat, err = DefaultCatalog()
 		if err != nil {
-			return nil, err
+			return nil, 0, 0, err
 		}
 	}
 	topK := opts.TopHotspots
 	if topK <= 0 {
 		topK = 10
 	}
-
 	defaultID := mesh.DefaultCoatingID
 	if defaultID == "" {
 		defaultID = "matte_primer"
 	}
 
-	res := &LCSResult{
-		WavelengthNM: wl,
-		Hotspots:     []FacetHotspot{},
-	}
-
-	allContribs := make([]FacetHotspot, 0, len(mesh.Facets))
-
+	prepped := make([]preparedFacet, 0, len(mesh.Facets))
 	for i, facet := range mesh.Facets {
-		normal, areaM2, centroid := facet.Geometry()
-		if areaM2 <= 0 {
+		e1 := facet.V1.sub(facet.V0)
+		e2 := facet.V2.sub(facet.V0)
+		n := e1.cross(e2)
+		mag := n.length()
+		if mag <= 1e-15 {
 			continue
 		}
-		nDotL := normal.dot(wi)
-		nDotV := normal.dot(wo)
+		pf := preparedFacet{
+			index:    i,
+			id:       facet.ID,
+			v0:       facet.V0,
+			e1:       e1,
+			e2:       e2,
+			normal:   n.scale(1.0 / mag),
+			areaM2:   0.5 * mag,
+			centroid: facet.V0.add(facet.V1).add(facet.V2).scale(1.0 / 3.0),
+		}
+		if opts.OverrideCoating != nil {
+			pf.mat = *opts.OverrideCoating
+			pf.coatingID = pf.mat.ID
+			pf.matOK = true
+		} else {
+			cid := facet.CoatingID
+			if cid == "" {
+				cid = defaultID
+			}
+			pf.coatingID = cid
+			pf.mat, pf.matOK = cat.Get(cid)
+		}
+		prepped = append(prepped, pf)
+	}
+	return prepped, wl, topK, nil
+}
+
+func insertTopHotspot(top []FacetHotspot, capK int, cand FacetHotspot) []FacetHotspot {
+	n := len(top)
+	if n == capK {
+		last := top[n-1]
+		if cand.LCS_M2 < last.LCS_M2 || (cand.LCS_M2 == last.LCS_M2 && cand.FacetIndex >= last.FacetIndex) {
+			return top
+		}
+	}
+	pos := n
+	for pos > 0 {
+		prev := top[pos-1]
+		if cand.LCS_M2 > prev.LCS_M2 || (cand.LCS_M2 == prev.LCS_M2 && cand.FacetIndex < prev.FacetIndex) {
+			pos--
+		} else {
+			break
+		}
+	}
+	if n < capK {
+		top = append(top, FacetHotspot{})
+		copy(top[pos+1:], top[pos:n])
+		top[pos] = cand
+		return top
+	}
+	copy(top[pos+1:], top[pos:capK-1])
+	top[pos] = cand
+	return top
+}
+
+func computeLCSPrepared(
+	facets []preparedFacet,
+	wi, wo Vec3,
+	wl float64,
+	selfShadow bool,
+	topK int,
+) (*LCSResult, error) {
+	wi = wi.normalize()
+	wo = wo.normalize()
+	if wi.length() < 0.5 || wo.length() < 0.5 {
+		return nil, errors.New("lidar: zero incident or observation direction")
+	}
+
+	res := &LCSResult{
+		WavelengthNM: wl,
+		Hotspots:     make([]FacetHotspot, 0, min(topK, len(facets))),
+	}
+
+	for i := range facets {
+		pf := &facets[i]
+		nDotL := pf.normal.dot(wi)
+		nDotV := pf.normal.dot(wo)
 		if nDotL <= 0 || nDotV <= 0 {
 			continue
 		}
 
-		if opts.EnableSelfShadowing {
-			origin := centroid.add(normal.scale(1e-5))
-			if isOccluded(origin, wi, i, mesh.Facets) || isOccluded(origin, wo, i, mesh.Facets) {
+		if selfShadow {
+			origin := pf.centroid.add(pf.normal.scale(1e-5))
+			if isOccludedPrepared(origin, wi, i, facets) || isOccludedPrepared(origin, wo, i, facets) {
 				res.ShadowedFacets++
 				continue
 			}
 		}
 
-		var mat CoatingMaterial
-		coatingID := facet.CoatingID
-		if coatingID == "" {
-			coatingID = defaultID
-		}
-		if opts.OverrideCoating != nil {
-			mat = *opts.OverrideCoating
-			coatingID = mat.ID
-		} else {
-			var ok bool
-			mat, ok = cat.Get(coatingID)
-			if !ok {
-				return nil, fmt.Errorf("lidar: unknown coating id %q on facet %d", coatingID, i)
-			}
+		if !pf.matOK {
+			return nil, fmt.Errorf("lidar: unknown coating id %q on facet %d", pf.coatingID, pf.index)
 		}
 
-		fd, fs, fr := EvaluateBRDF(normal, wi, wo, mat, wl)
-		geomFactor := 4.0 * math.Pi * nDotL * nDotV * areaM2
+		fd, fs, fr := EvaluateBRDF(pf.normal, wi, wo, pf.mat, wl)
+		geomFactor := 4.0 * math.Pi * nDotL * nDotV * pf.areaM2
 		dLCS := fd * geomFactor
 		sLCS := fs * geomFactor
 		rLCS := fr * geomFactor
@@ -276,15 +340,15 @@ func ComputeLCS(mesh *Mesh, wi, wo Vec3, opts LCSOptions) (*LCSResult, error) {
 		res.SpecularLCS_M2 += sLCS
 		res.RetroLCS_M2 += rLCS
 		res.TotalLCS_M2 += fLCS
-		res.ProjectedAreaM2 += areaM2 * nDotL
+		res.ProjectedAreaM2 += pf.areaM2 * nDotL
 		res.IlluminatedFacets++
 
-		allContribs = append(allContribs, FacetHotspot{
-			FacetIndex: i,
-			FacetID:    facet.ID,
-			CoatingID:  coatingID,
-			Centroid:   centroid,
-			AreaM2:     areaM2,
+		res.Hotspots = insertTopHotspot(res.Hotspots, topK, FacetHotspot{
+			FacetIndex: pf.index,
+			FacetID:    pf.id,
+			CoatingID:  pf.coatingID,
+			Centroid:   pf.centroid,
+			AreaM2:     pf.areaM2,
 			LCS_M2:     fLCS,
 			DiffuseM2:  dLCS,
 			SpecularM2: sLCS,
@@ -294,52 +358,52 @@ func ComputeLCS(mesh *Mesh, wi, wo Vec3, opts LCSOptions) (*LCSResult, error) {
 
 	if res.TotalLCS_M2 > 1e-12 {
 		res.TotalLCS_dBsm = 10.0 * math.Log10(res.TotalLCS_M2)
-		for i := range allContribs {
-			allContribs[i].SharePct = (allContribs[i].LCS_M2 / res.TotalLCS_M2) * 100.0
+		invTotal := 100.0 / res.TotalLCS_M2
+		for i := range res.Hotspots {
+			res.Hotspots[i].SharePct = res.Hotspots[i].LCS_M2 * invTotal
 		}
 	} else {
 		res.TotalLCS_dBsm = -120.0
 	}
-
-	sort.Slice(allContribs, func(i, j int) bool {
-		if allContribs[i].LCS_M2 != allContribs[j].LCS_M2 {
-			return allContribs[i].LCS_M2 > allContribs[j].LCS_M2
-		}
-		return allContribs[i].FacetIndex < allContribs[j].FacetIndex
-	})
-	if len(allContribs) > topK {
-		allContribs = allContribs[:topK]
-	}
-	res.Hotspots = allContribs
 	return res, nil
 }
 
-// isOccluded runs a Möller–Trumbore ray-triangle test against all other facets.
-func isOccluded(origin, dir Vec3, skipIdx int, facets []Facet) bool {
+// ComputeLCS integrates the monostatic or bistatic Laser Cross Section [m^2]
+// over mesh for incident direction wi (from target to laser) and observation
+// direction wo (from target to receiver). For monostatic LiDAR, pass wo = wi.
+func ComputeLCS(mesh *Mesh, wi, wo Vec3, opts LCSOptions) (*LCSResult, error) {
+	facets, wl, topK, err := prepareMesh(mesh, opts)
+	if err != nil {
+		return nil, err
+	}
+	return computeLCSPrepared(facets, wi, wo, wl, opts.EnableSelfShadowing, topK)
+}
+
+// isOccludedPrepared runs a Möller–Trumbore ray-triangle test against precomputed facets.
+func isOccludedPrepared(origin, dir Vec3, skipIdx int, facets []preparedFacet) bool {
 	const eps = 1e-9
-	for i, f := range facets {
+	for i := range facets {
 		if i == skipIdx {
 			continue
 		}
-		e1 := f.V1.sub(f.V0)
-		e2 := f.V2.sub(f.V0)
-		p := dir.cross(e2)
-		det := e1.dot(p)
+		f := &facets[i]
+		p := dir.cross(f.e2)
+		det := f.e1.dot(p)
 		if math.Abs(det) < eps {
 			continue
 		}
 		invDet := 1.0 / det
-		tvec := origin.sub(f.V0)
+		tvec := origin.sub(f.v0)
 		u := tvec.dot(p) * invDet
 		if u < 0 || u > 1 {
 			continue
 		}
-		q := tvec.cross(e1)
+		q := tvec.cross(f.e1)
 		v := dir.dot(q) * invDet
 		if v < 0 || u+v > 1 {
 			continue
 		}
-		t := e2.dot(q) * invDet
+		t := f.e2.dot(q) * invDet
 		if t > 1e-6 {
 			return true
 		}
