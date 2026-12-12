@@ -31,6 +31,7 @@ const (
 	CodeClockBeforeBuild        Code = "ERR_CLOCK_BEFORE_BUILD"
 	CodeExpired                 Code = "ERR_EXPIRED"
 	CodeBuildNewerThanPerpetual Code = "ERR_BUILD_NEWER_THAN_PERPETUAL"
+	CodeRevoked                 Code = "ERR_REVOKED"
 )
 
 const (
@@ -179,13 +180,15 @@ type Status struct {
 	Message           string   `json:"message,omitempty"`
 }
 
-// VerifyOptions provides injectable clock, build timestamp, and keyring overrides
-// for deterministic verification and testing. Zero fields fall back to
-// time.Now().UTC(), EffectiveBuildTime(), and DefaultKeyring() respectively.
+// VerifyOptions provides injectable clock, build timestamp, keyring, and
+// revocation list overrides for deterministic verification and testing. Zero
+// fields fall back to time.Now().UTC(), EffectiveBuildTime(), DefaultKeyring(),
+// and DefaultRevokedLicenseIDs() respectively.
 type VerifyOptions struct {
-	Now       time.Time
-	BuildTime time.Time
-	Keyring   Keyring
+	Now        time.Time
+	BuildTime  time.Time
+	Keyring    Keyring
+	RevokedIDs map[string]string
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -371,6 +374,26 @@ func VerifyBytes(raw []byte, opts VerifyOptions) Status {
 	}
 
 	pCopy := clonePayload(p)
+
+	revokedIDs := opts.RevokedIDs
+	if revokedIDs == nil {
+		revokedIDs = DefaultRevokedLicenseIDs()
+	}
+	if reason, revoked := revokedIDs[strings.TrimSpace(p.LicenseID)]; revoked {
+		msg := fmt.Sprintf("license %s has been revoked", p.LicenseID)
+		if strings.TrimSpace(reason) != "" {
+			msg = fmt.Sprintf("license %s revoked: %s", p.LicenseID, strings.TrimSpace(reason))
+		}
+		return Status{
+			Code:     CodeRevoked,
+			Valid:    false,
+			Unlocked: false,
+			Payload:  &pCopy,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  msg,
+		}
+	}
 
 	if scopeMsg := checkKeyScope(entry, p, issuedAt, validUntil); scopeMsg != "" {
 		return Status{
