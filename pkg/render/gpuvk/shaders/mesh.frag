@@ -530,64 +530,29 @@ void main() {
         return;
     }
 
-    // Case 2: Physically-Based Aerospace Livery (metallic >= 0.0)
+    // Case 2: Physically-Based Aerospace Livery & Class-A CAD Surface (metallic >= 0.0)
     if (vMat.x >= 0.0) {
         float metallic  = clamp(vMat.x, 0.0, 1.0);
         float roughness = clamp(vMat.y, 0.08, 0.96);
 
-        // Separate painted dielectrics / RAM (metallic < 0.25) from bare metals (metallic > 0.55)
+        // Separate matte/satin dielectrics (metallic < 0.25) from bare metals (metallic > 0.55)
         float metalFactor = smoothstep(0.22, 0.68, metallic);
         float ramFactor   = (1.0 - smoothstep(0.15, 0.32, metallic)) * smoothstep(0.45, 0.65, roughness);
 
-        // Pure monolithic aerospace composite / Have Glass V skin (zero brick-wall box seams).
-        float macroSheen = valueNoise3D(vWorldPos * 0.55 + vec3(3.7, 1.9, 0.4)) - 0.5;
+        // Pure, smooth, untextured Class-A CAD / aerospace skin (zero procedural blotches, grain, or speckle noise).
         vec3 Ns = N;
         float ndotvS = clamp(dot(Ns, V), 0.0, 1.0);
-        float diff0S = max(0.0, dot(Ns, L0));
-        float diff1S = max(0.0, dot(Ns, L1));
-        float diff2S = max(0.0, dot(Ns, L2));
         float hemiS  = 0.5 + 0.5 * Ns.z;
 
         vec3 baseLinear = srgbToLinear(vColor.rgb);
-        baseLinear *= (1.0 + macroSheen * 0.032);
-        float cellRand = 0.0;
-        float seam = 0.0;
-        float rivet = 0.0;
 
-        // Material-specific surface micro-detail (anti-aliased via fwidth fade)
-        if (metalFactor > 0.01) {
-            // Directional brushed aluminum/titanium grain along fuselage longitudinal X
-            vec2 grainUV = vec2(vWorldPos.x * 2.4, (vWorldPos.y + vWorldPos.z) * 44.0);
-            float grainFw = length(fwidth(grainUV));
-            float grainFade = 1.0 - smoothstep(0.18, 0.55, grainFw);
-            float brush = (valueNoise3D(vec3(grainUV, 0.5)) - 0.5) * grainFade * metalFactor;
-            baseLinear *= (1.0 + brush * 0.065);
-            roughness = clamp(roughness + brush * 0.06 + cellRand * 0.028 * metalFactor, 0.08, 0.96);
-        }
-        if (ramFactor > 0.01) {
-            // Fine-grain composite RAM micro-roughness (strictly matte, zero glossy stripe)
-            vec3 ramCoord = vWorldPos * 18.0;
-            float ramFw = length(fwidth(ramCoord));
-            float ramFade = 1.0 - smoothstep(0.22, 0.65, ramFw);
-            float micro = (valueNoise3D(ramCoord) - 0.5) * ramFade * ramFactor;
-            roughness = clamp(roughness + micro * 0.07, 0.45, 0.96);
-            baseLinear *= (1.0 + micro * 0.025);
-        }
-
-        // Apply GPU-textured planar decals (512x512 native sharpness) over PBR skin before seams/lighting
+        // Apply GPU-textured planar decals (512x512 native sharpness) over PBR skin before lighting
         if (uDecals.header.x > 0) {
             int roleClass = int(floor(vMat.z + 0.5));
             applyGPUDecals(vWorldPos, Ngeom, roleClass, baseLinear, metallic, roughness);
             metalFactor = smoothstep(0.22, 0.68, metallic);
             ramFactor   = (1.0 - smoothstep(0.15, 0.32, metallic)) * smoothstep(0.45, 0.65, roughness);
         }
-
-        // Apply hair-thin flush bay seam shading (real monolithic stealth/composite skin)
-        float seamDark = mix(0.10, 0.16, metalFactor);
-        seamDark = mix(seamDark, 0.09, ramFactor);
-        float panelOcc = (1.0 - seam * seamDark);
-        baseLinear *= panelOcc;
-        roughness = clamp(roughness + seam * 0.08, 0.08, 0.96);
 
         // Subtle material contrast on movable control-surface assemblies (flaps, ailerons, ruddervators).
         // Physical 3D recessed hinge coves in scene.go supply real beveled specular rims & cavity shadows.
@@ -601,7 +566,7 @@ void main() {
 
         float smooth1 = 1.0 - roughness;
 
-        // Schlick Fresnel: low dielectric F0 (0.04 for RAM/paint), tinted alloy F0 for bare metal
+        // Schlick Fresnel: low dielectric F0 (0.04 for primer/paint/RAM), tinted alloy F0 for bare metal
         vec3 F0 = mix(vec3(0.04), max(baseLinear, vec3(0.26)), metalFactor);
         float fresnelPow = pow(1.0 - ndotvS, 5.0);
         vec3 F_ibl = F0 + (max(vec3(smooth1), F0) - F0) * fresnelPow;
@@ -631,18 +596,19 @@ void main() {
                         + evalGGXDirect(Ns, V, L2, ndotvS, roughness, F0) * rimLCol * 0.74
                         + evalGGXDirect(Ns, V, L3, ndotvS, roughness, F0) * sideCol * 0.56
                         + evalGGXDirect(Ns, V, L4, ndotvS, roughness, F0) * sideCol * 0.56;
-        // Suppress fake specular stripes on strictly matte RAM
-        directSpec *= mix(1.0, 0.32, ramFactor);
+        // Soften direct specular on matte/satin non-metals (CAD primer, matte RAM)
+        directSpec *= mix(1.0, 0.34, ramFactor);
 
         // Analytical Aerospace Studio HDRI IBL reflection along reflected vector R
         vec3 R = reflect(-V, Ns);
         vec3 envRefl = sampleEnvLinear(R, roughness, isDark);
-        vec3 blurredEnv = mix(envRefl, ambCol * 1.18, roughness * roughness * 0.52);
-        float envWeight = mix(0.30 * smooth1 * smooth1, 0.88 + 0.24 * smooth1, metalFactor);
+        vec3 blurredEnv = mix(envRefl, ambCol * 1.12, clamp(roughness * roughness * 0.72, 0.0, 0.85));
+        float nonMetalEnv = 0.24 * smooth1 * smooth1 * mix(1.0, 0.42, ramFactor);
+        float envWeight = mix(nonMetalEnv, 0.82 + 0.22 * smooth1, metalFactor);
         vec3 iblSpec = blurredEnv * F_ibl * envWeight * (0.68 + 0.32 * contactAO);
 
-        // Crisp brushed-alloy grazing Fresnel highlight along metallic contours
-        float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotvS, 3.0) * 0.18;
+        // Clean grazing Fresnel highlight along metallic contours (zero on non-metals)
+        float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotvS, 3.0) * 0.16;
         if (isInteriorWall) {
             // Concave interior walls of hollow tubes/ducts: muted wrap diffuse, matte cavity, no studio ceiling mirror.
             diffuse = baseLinear * max(kd, 0.28) * (ambCol + keyCol * diff0W * 0.42 + fillCol * diff1W * 0.28 + rimLCol * diff2W * 0.20);

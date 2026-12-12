@@ -234,6 +234,22 @@ var catalogList = []MaterialSpec{
 		Roughness:        0.52,
 		Pattern:          PatternPanelLines,
 	},
+	{
+		ID:               "cad_primer_gray",
+		Name:             "CAD Studio Primer Gray",
+		Category:         "civil_finish",
+		AMSSpec:          "MIL-PRF-23377 / CAD-PRIMER",
+		AMS595ColorCode:  "FS 36440",
+		DensityKgM3:      1450.0,
+		YoungsModulusGPa: 4.0,
+		YieldMPa:         55.0,
+		MaxTempK:         420.0,
+		RAMClass:         "NONE",
+		Albedo:           color.RGBA{R: 184, G: 192, B: 202, A: 255},
+		Metallic:         0.05,
+		Roughness:        0.62,
+		Pattern:          PatternSolid,
+	},
 }
 
 var catalogByID map[string]MaterialSpec

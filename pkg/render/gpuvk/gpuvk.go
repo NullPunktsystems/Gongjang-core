@@ -127,10 +127,41 @@ func isBlankLivery(liv *livery.LiverySpec) bool {
 		return true
 	}
 	id := strings.ToLower(strings.TrimSpace(liv.ID))
-	if id == "blank" || id == "primer" || id == "bare" {
+	scheme := strings.ToLower(strings.TrimSpace(liv.BaseScheme))
+	hasOverrides := len(liv.Decals) > 0 || len(liv.ComponentMaterials) > 0
+	if id == "blank" || id == "primer" || id == "bare" || id == "cad_primer" || id == "cad_primer_gray" {
+		return !hasOverrides
+	}
+	if scheme == "cad_primer" || scheme == "blank" {
+		return !hasOverrides
+	}
+	return id == "" && !hasOverrides
+}
+
+func isCADPrimerScheme(liv *livery.LiverySpec) bool {
+	if liv == nil {
 		return true
 	}
-	return id == "" && len(liv.Decals) == 0
+	id := strings.ToLower(strings.TrimSpace(liv.ID))
+	scheme := strings.ToLower(strings.TrimSpace(liv.BaseScheme))
+	return id == "blank" || id == "primer" || id == "bare" || id == "cad_primer" || id == "cad_primer_gray" ||
+		scheme == "cad_primer" || scheme == "blank"
+}
+
+func hasExplicitComponentMaterial(liv *livery.LiverySpec, compName, role string) bool {
+	if liv == nil || len(liv.ComponentMaterials) == 0 {
+		return false
+	}
+	if _, ok := liv.ComponentMaterials[compName]; ok {
+		return true
+	}
+	if _, ok := liv.ComponentMaterials[role]; ok {
+		return true
+	}
+	if _, ok := liv.ComponentMaterials["fuselage"]; ok {
+		return true
+	}
+	return false
 }
 
 func defaultEmptyGridBBox() math3d.BBox3 {
@@ -558,31 +589,19 @@ func sampleCrispSurfaceMaterial(
 	bbox math3d.BBox3,
 	coarseTri bool,
 ) (r, g, b, met, rough float32) {
-	if liv == nil {
-		role := livery.NormalizeComponentRole(compName)
-		if role == "fuselage" && !bbox.IsEmpty() {
-			acLen := bbox.Max.X - bbox.Min.X
-			if acLen > 1e-3 {
-				xFrac := (posCAD.X - bbox.Min.X) / acLen
-				if xFrac < 0.12 {
-					role = "radome"
-				} else if xFrac > 0.88 {
-					role = "aft_deck"
-				}
-			}
-		}
-		switch role {
-		case "radome":
-			return 0.24, 0.26, 0.29, 0.06, 0.42
-		case "aft_deck":
-			return 0.30, 0.31, 0.34, 0.86, 0.28
-		case "canopy":
+	const (
+		cadPrimerR     = float32(184.0 / 255.0)
+		cadPrimerG     = float32(192.0 / 255.0)
+		cadPrimerB     = float32(202.0 / 255.0)
+		cadPrimerMet   = float32(0.05)
+		cadPrimerRough = float32(0.62)
+	)
+	role := livery.NormalizeComponentRole(compName)
+	if liv == nil || (isCADPrimerScheme(liv) && !hasExplicitComponentMaterial(liv, compName, role)) {
+		if role == "canopy" {
 			return 0.82, 0.65, 0.24, 0.06, 0.08
-		case "main_wing", "lerx", "hstab", "vstab", "vtail":
-			return 0.62, 0.65, 0.69, 0.22, 0.44
-		default:
-			return 0.73, 0.76, 0.80, 0.68, 0.36
 		}
+		return cadPrimerR, cadPrimerG, cadPrimerB, cadPrimerMet, cadPrimerRough
 	}
 
 	mat := livery.ResolveMaterial(liv, compName, posCAD, normalCAD, bbox)

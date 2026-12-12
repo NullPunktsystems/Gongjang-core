@@ -16,6 +16,7 @@ func TestCatalogCompletenessAndLookup(t *testing.T) {
 		"airline_gloss_white",
 		"flight_test_orange",
 		"tactical_ghost_gray",
+		"cad_primer_gray",
 	}
 
 	cat := Catalog()
