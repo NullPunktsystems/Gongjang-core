@@ -57,7 +57,7 @@ func TestGongjangCoreArchitectureInvariants(t *testing.T) {
 
 	// 1. Verify zero references to aperture domain repo & strict Gio isolation to pkg/ui and cmd/.
 	for pkg, imps := range pkgImports {
-		allowUI := strings.HasPrefix(pkg, "pkg/ui") || pkg == "pkg/app" || strings.HasPrefix(pkg, "cmd/")
+		allowUI := strings.HasPrefix(pkg, "pkg/ui") || pkg == "pkg/app" || pkg == "pkg/mcpcore/uiplay" || strings.HasPrefix(pkg, "cmd/")
 		for imp := range imps {
 			if strings.Contains(imp, "Ingeniumware/aperture") {
 				t.Errorf("domain leak: %q imports aperture package %q", pkg, imp)
