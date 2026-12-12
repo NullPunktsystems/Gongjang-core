@@ -34,11 +34,23 @@ func TestProcessGateLifecycleAndWatermarks(t *testing.T) {
 	if !bytes.Contains(g.WatermarkDXF([]byte("0\nEOF\n")), []byte(EvalWatermarkText)) {
 		t.Fatalf("expected DXF watermark in evaluation mode")
 	}
-	if !bytes.Contains(g.WatermarkSTEP([]byte("ISO-10303-21;\nEND-ISO-10303-21;\n")), []byte(EvalWatermarkText)) {
-		t.Fatalf("expected STEP watermark in evaluation mode")
+	stepOut := g.WatermarkSTEP([]byte("ISO-10303-21;\nEND-ISO-10303-21;\n"))
+	if !bytes.Contains(stepOut, []byte(EvalWatermarkASCII)) {
+		t.Fatalf("expected ASCII STEP watermark in evaluation mode")
 	}
-	if !bytes.Contains(g.WatermarkGerber([]byte("%FSLAX36Y36*%\n")), []byte(EvalWatermarkText)) {
-		t.Fatalf("expected Gerber watermark in evaluation mode")
+	for i, c := range stepOut {
+		if c > 0x7f {
+			t.Fatalf("STEP watermark emitted non-ASCII byte 0x%02x at offset %d", c, i)
+		}
+	}
+	gbrOut := g.WatermarkGerber([]byte("%FSLAX36Y36*%\n"))
+	if !bytes.Contains(gbrOut, []byte(EvalWatermarkASCII)) {
+		t.Fatalf("expected ASCII Gerber watermark in evaluation mode")
+	}
+	for i, c := range gbrOut {
+		if c > 0x7f {
+			t.Fatalf("Gerber watermark emitted non-ASCII byte 0x%02x at offset %d", c, i)
+		}
 	}
 	if !bytes.Contains(g.WatermarkPDF([]byte("%PDF-1.4\n%%EOF\n")), []byte(EvalWatermarkText)) {
 		t.Fatalf("expected PDF watermark in evaluation mode")

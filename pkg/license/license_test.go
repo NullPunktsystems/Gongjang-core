@@ -714,8 +714,13 @@ func TestFeatureGatesAndWatermarks(t *testing.T) {
 
 	stepIn := []byte("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;\n")
 	stepOut := license.StampWatermarkSTEP(stepIn)
-	if !bytes.HasPrefix(stepOut, []byte("ISO-10303-21;\n/* "+license.EvalWatermarkText+" */\n")) {
+	if !bytes.HasPrefix(stepOut, []byte("ISO-10303-21;\n/* "+license.EvalWatermarkASCII+" */\n")) {
 		t.Fatalf("invalid watermarked STEP:\n%s", string(stepOut))
+	}
+	for i, c := range stepOut {
+		if c > 0x7f {
+			t.Fatalf("watermarked STEP contains non-ASCII byte 0x%02x at %d", c, i)
+		}
 	}
 	if !bytes.Equal(stepOut, license.StampWatermarkSTEP(stepOut)) {
 		t.Fatal("StampWatermarkSTEP is not idempotent")
@@ -723,8 +728,13 @@ func TestFeatureGatesAndWatermarks(t *testing.T) {
 
 	gbrIn := []byte("%FSLAX46Y46*%\n%MOMM*%\nG01*\nM02*\n")
 	gbrOut := license.StampWatermarkGerber(gbrIn)
-	if !bytes.HasPrefix(gbrOut, []byte("G04 "+license.EvalWatermarkText+"*\n%FSLAX46Y46*%")) {
+	if !bytes.HasPrefix(gbrOut, []byte("G04 "+license.EvalWatermarkASCII+"*\n%FSLAX46Y46*%")) {
 		t.Fatalf("invalid watermarked Gerber:\n%s", string(gbrOut))
+	}
+	for i, c := range gbrOut {
+		if c > 0x7f {
+			t.Fatalf("watermarked Gerber contains non-ASCII byte 0x%02x at %d", c, i)
+		}
 	}
 	if !bytes.Equal(gbrOut, license.StampWatermarkGerber(gbrOut)) {
 		t.Fatal("StampWatermarkGerber is not idempotent")
