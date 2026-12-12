@@ -1,0 +1,27 @@
+name: Lineguard (Max 1000 Lines)
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lineguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check 1,000-line hard cap
+        run: |
+          find . \
+            \( -name .git -o -name .worktrees -o -name vendor -o -name node_modules -o -name dist -o -name build -o -name .cache -o -name .unslop-anything -o -name third_party -o -name testdata -o -name .nix-bin \) -prune \
+            -o -type f \
+            \( -name '*.go' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.css' -o -name '*.frag' -o -name '*.vert' -o -name '*.comp' -o -name '*.glsl' -o -name '*.py' -o -name '*.c' -o -name '*.h' -o -name '*.sh' -o -name '*.nix' \) \
+            ! -name '*_generated.go' ! -name '*.pb.go' ! -name '*_string.go' \
+            -print0 | xargs -0 -r awk '
+              FNR == 1001 {
+                f = FILENAME
+                sub(/^\.\//, "", f)
+                printf "%s:1001: exceeds max 1000 lines\n", f > "/dev/stderr"
+                fail = 1
+              }
+              END { exit fail }
+            '

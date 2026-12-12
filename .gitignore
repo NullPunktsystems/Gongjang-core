@@ -10,6 +10,7 @@ coverage.txt
 result
 result-*
 .direnv/
+.nix-bin/
 
 # Editor / OS
 .DS_Store
