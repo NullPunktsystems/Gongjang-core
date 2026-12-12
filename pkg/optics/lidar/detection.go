@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
+	"sync"
 )
 
 // DetectionConfig configures Neyman-Pearson detection probability and polar
@@ -168,8 +170,81 @@ func EvaluateStealth(mesh *Mesh, cfg DetectionConfig) (*StealthSummary, error) {
 	}
 
 	nSteps := max(int(math.Round(360.0/stepDeg)), 1)
-	envelope := make([]PolarEnvelopePoint, 0, nSteps)
+	lcsOpts := LCSOptions{
+		WavelengthNM:        cfg.Sensor.WavelengthNM,
+		Catalog:             cfg.Catalog,
+		OverrideCoating:     cfg.OverrideCoating,
+		EnableSelfShadowing: cfg.EnableSelfShadowing,
+		TopHotspots:         10,
+	}
 
+	prepped, wl, topK, err := prepareMesh(mesh, lcsOpts)
+	if err != nil {
+		return nil, err
+	}
+
+	type stepOut struct {
+		pt       PolarEnvelopePoint
+		hotspots []FacetHotspot
+		err      error
+	}
+	results := make([]stepOut, nSteps)
+	stepSpan := 360.0 / float64(nSteps)
+
+	evalStep := func(i int) {
+		az := float64(i) * stepSpan
+		dir := DirectionFromAzEl(az, cfg.ElevationDeg)
+
+		res, err := computeLCSPrepared(prepped, dir, dir, wl, cfg.EnableSelfShadowing, topK)
+		if err != nil {
+			results[i].err = fmt.Errorf("compute lcs at az=%.1f: %w", az, err)
+			return
+		}
+
+		r50, err := MaxDetectionRangeM(cfg.Sensor, cfg.Atmosphere, res.TotalLCS_M2, pfa, 0.50, maxSearch)
+		if err != nil {
+			results[i].err = err
+			return
+		}
+		r90, err := MaxDetectionRangeM(cfg.Sensor, cfg.Atmosphere, res.TotalLCS_M2, pfa, 0.90, maxSearch)
+		if err != nil {
+			results[i].err = err
+			return
+		}
+
+		results[i] = stepOut{
+			pt: PolarEnvelopePoint{
+				AzimuthDeg:   az,
+				ElevationDeg: cfg.ElevationDeg,
+				LCS_M2:       res.TotalLCS_M2,
+				LCS_dBsm:     res.TotalLCS_dBsm,
+				MaxRange50M:  r50,
+				MaxRange90M:  r90,
+			},
+			hotspots: res.Hotspots,
+		}
+	}
+
+	workers := min(runtime.GOMAXPROCS(0), nSteps)
+	if workers <= 1 {
+		for i := range nSteps {
+			evalStep(i)
+		}
+	} else {
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := range workers {
+			go func(wid int) {
+				defer wg.Done()
+				for i := wid; i < nSteps; i += workers {
+					evalStep(i)
+				}
+			}(w)
+		}
+		wg.Wait()
+	}
+
+	envelope := make([]PolarEnvelopePoint, nSteps)
 	sumLCS := 0.0
 	sumR90 := 0.0
 	peakLCS := -1.0
@@ -179,56 +254,27 @@ func EvaluateStealth(mesh *Mesh, cfg DetectionConfig) (*StealthSummary, error) {
 	maxR90 := 0.0
 	var peakHotspots []FacetHotspot
 
-	lcsOpts := LCSOptions{
-		WavelengthNM:        cfg.Sensor.WavelengthNM,
-		Catalog:             cfg.Catalog,
-		OverrideCoating:     cfg.OverrideCoating,
-		EnableSelfShadowing: cfg.EnableSelfShadowing,
-		TopHotspots:         10,
-	}
-
 	for i := range nSteps {
-		az := float64(i) * (360.0 / float64(nSteps))
-		dir := DirectionFromAzEl(az, cfg.ElevationDeg)
-
-		res, err := ComputeLCS(mesh, dir, dir, lcsOpts)
-		if err != nil {
-			return nil, fmt.Errorf("compute lcs at az=%.1f: %w", az, err)
+		if results[i].err != nil {
+			return nil, results[i].err
 		}
-
-		r50, err := MaxDetectionRangeM(cfg.Sensor, cfg.Atmosphere, res.TotalLCS_M2, pfa, 0.50, maxSearch)
-		if err != nil {
-			return nil, err
+		pt := results[i].pt
+		envelope[i] = pt
+		sumLCS += pt.LCS_M2
+		sumR90 += pt.MaxRange90M
+		if pt.LCS_M2 > peakLCS {
+			peakLCS = pt.LCS_M2
+			peakAz = pt.AzimuthDeg
+			peakHotspots = results[i].hotspots
 		}
-		r90, err := MaxDetectionRangeM(cfg.Sensor, cfg.Atmosphere, res.TotalLCS_M2, pfa, 0.90, maxSearch)
-		if err != nil {
-			return nil, err
+		if pt.LCS_M2 < minLCS {
+			minLCS = pt.LCS_M2
 		}
-
-		envelope = append(envelope, PolarEnvelopePoint{
-			AzimuthDeg:   az,
-			ElevationDeg: cfg.ElevationDeg,
-			LCS_M2:       res.TotalLCS_M2,
-			LCS_dBsm:     res.TotalLCS_dBsm,
-			MaxRange50M:  r50,
-			MaxRange90M:  r90,
-		})
-
-		sumLCS += res.TotalLCS_M2
-		sumR90 += r90
-		if res.TotalLCS_M2 > peakLCS {
-			peakLCS = res.TotalLCS_M2
-			peakAz = az
-			peakHotspots = res.Hotspots
+		if pt.MaxRange50M > maxR50 {
+			maxR50 = pt.MaxRange50M
 		}
-		if res.TotalLCS_M2 < minLCS {
-			minLCS = res.TotalLCS_M2
-		}
-		if r50 > maxR50 {
-			maxR50 = r50
-		}
-		if r90 > maxR90 {
-			maxR90 = r90
+		if pt.MaxRange90M > maxR90 {
+			maxR90 = pt.MaxRange90M
 		}
 	}
 

@@ -281,7 +281,17 @@ func (ea *edgeAdjacency) recordTriangle(
 }
 
 func collectHardEdges(recs []cadEdgeRec, weldPos [][3]float32) []CADEdge {
-	out := make([]CADEdge, 0, len(recs)/4)
+	hardCount := 0
+	for i := range recs {
+		rec := &recs[i]
+		if rec.count == 1 || rec.count >= 3 || (rec.flags&(cadEdgeFlagCrease|cadEdgeFlagPartBound)) != 0 {
+			hardCount++
+		}
+	}
+	if hardCount == 0 {
+		return []CADEdge{}
+	}
+	out := make([]CADEdge, 0, hardCount)
 	for i := range recs {
 		rec := &recs[i]
 		isBoundary := rec.count == 1
@@ -363,7 +373,7 @@ func ExtractMeshCADHardEdges(m *scene.MeshBuffer, creaseAngleDeg float64) []CADE
 	nVerts := len(pos) / 3
 
 	// Pass 1: weld unique vertex positions once per vertex into dense uint32 IDs.
-	wt := newWeldTable(nTris)
+	wt := newWeldTable(max(nTris, nVerts))
 	vertIDs := make([]uint32, nVerts)
 	for v := range nVerts {
 		b := v * 3
@@ -425,6 +435,11 @@ func appendCADHardEdgeLines(
 	edges := ExtractMeshCADHardEdges(m, creaseAngleDeg)
 	if len(edges) == 0 {
 		return dst
+	}
+	if need := len(dst) + len(edges)*2; cap(dst) < need {
+		grown := make([]lineVertex, len(dst), need)
+		copy(grown, dst)
+		dst = grown
 	}
 	r, g, b, a := col[0], col[1], col[2], col[3]
 	for _, e := range edges {
