@@ -4,18 +4,11 @@
 package vault
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/pbkdf2"
-	"crypto/rand"
 	"crypto/sha512"
-	"crypto/subtle"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 )
 
 const (
@@ -36,6 +29,12 @@ const (
 	MinBucketSize uint32 = 64 * 1024
 	MaxBucketSize uint32 = 64 * 1024 * 1024
 
+	// KDFPBKDF2SHA512HKDF identifies PBKDF2-HMAC-SHA512 -> HKDF-SHA512 key derivation.
+	KDFPBKDF2SHA512HKDF uint16 = 1
+
+	// MaxFileSize is the largest well-formed vault blob (header + max bucket + tag).
+	MaxFileSize = HeaderSize + int(MaxBucketSize) + GCMTagSize
+
 	hkdfInfo = "gongjang-core-vault-v1-aead"
 )
 
@@ -48,10 +47,7 @@ var (
 
 // IsEncrypted reports whether data begins with the Gongjang Core vault magic header.
 func IsEncrypted(data []byte) bool {
-	if len(data) < len(Magic) {
-		return false
-	}
-	return subtle.ConstantTimeCompare(data[:len(Magic)], []byte(Magic)) == 1
+	return DefaultFormat.IsEncrypted(data)
 }
 
 // SealBytes encrypts plaintext into a fixed power-of-two padded AEAD vault blob.
@@ -70,62 +66,7 @@ func SealBytes(plaintext []byte, password string, iterations uint32) ([]byte, er
 }
 
 func sealBytesInternal(plaintext []byte, password string, iterations uint32) ([]byte, error) {
-	need := uint64(4) + uint64(len(plaintext))
-	if need > uint64(MaxBucketSize) {
-		return nil, ErrPayloadTooLarge
-	}
-	bucket := MinBucketSize
-	for uint64(bucket) < need {
-		bucket <<= 1
-	}
-
-	var salt [SaltSize]byte
-	var nonce [NonceSize]byte
-	if _, err := rand.Read(salt[:]); err != nil {
-		return nil, fmt.Errorf("vault: salt rng: %w", err)
-	}
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, fmt.Errorf("vault: nonce rng: %w", err)
-	}
-
-	header := make([]byte, HeaderSize)
-	copy(header[0:8], Magic)
-	binary.BigEndian.PutUint16(header[8:10], Version)
-	binary.BigEndian.PutUint16(header[10:12], 1)
-	binary.BigEndian.PutUint32(header[12:16], iterations)
-	binary.BigEndian.PutUint32(header[16:20], bucket)
-	copy(header[20:52], salt[:])
-	copy(header[52:64], nonce[:])
-
-	key, err := deriveKey(password, salt[:], iterations)
-	if err != nil {
-		return nil, err
-	}
-	defer zeroBytes(key)
-
-	padded := make([]byte, bucket)
-	binary.BigEndian.PutUint32(padded[0:4], uint32(len(plaintext)))
-	copy(padded[4:], plaintext)
-	if padLen := int(bucket) - 4 - len(plaintext); padLen > 0 {
-		if _, err := rand.Read(padded[4+len(plaintext):]); err != nil {
-			zeroBytes(padded)
-			return nil, fmt.Errorf("vault: padding rng: %w", err)
-		}
-	}
-	defer zeroBytes(padded)
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, HeaderSize, HeaderSize+int(bucket)+GCMTagSize)
-	copy(out, header)
-	out = gcm.Seal(out, nonce[:], padded, header)
-	return out, nil
+	return DefaultFormat.seal(plaintext, password, iterations)
 }
 
 // OpenBytes authenticates and decrypts a vault blob sealed by SealBytes.
@@ -133,55 +74,7 @@ func OpenBytes(blob []byte, password string) ([]byte, error) {
 	if password == "" {
 		return nil, ErrEmptyPassword
 	}
-	if len(blob) < HeaderSize+GCMTagSize || !IsEncrypted(blob) {
-		return nil, ErrAuthFailed
-	}
-	header := blob[:HeaderSize]
-	ver := binary.BigEndian.Uint16(header[8:10])
-	kdfID := binary.BigEndian.Uint16(header[10:12])
-	iterations := binary.BigEndian.Uint32(header[12:16])
-	bucket := binary.BigEndian.Uint32(header[16:20])
-	if ver != Version || kdfID != 1 || iterations == 0 || iterations > MaxIterations {
-		return nil, ErrAuthFailed
-	}
-	if bucket < MinBucketSize || bucket > MaxBucketSize || (bucket&(bucket-1)) != 0 {
-		return nil, ErrAuthFailed
-	}
-	if len(blob) != HeaderSize+int(bucket)+GCMTagSize {
-		return nil, ErrAuthFailed
-	}
-
-	salt := header[20:52]
-	nonce := header[52:64]
-	key, err := deriveKey(password, salt, iterations)
-	if err != nil {
-		return nil, ErrAuthFailed
-	}
-	defer zeroBytes(key)
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, ErrAuthFailed
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, ErrAuthFailed
-	}
-	padded, err := gcm.Open(nil, nonce, blob[HeaderSize:], header)
-	if err != nil {
-		return nil, ErrAuthFailed
-	}
-	defer zeroBytes(padded)
-	if len(padded) < 4 {
-		return nil, ErrAuthFailed
-	}
-	ptLen := binary.BigEndian.Uint32(padded[0:4])
-	if uint64(ptLen) > uint64(len(padded)-4) {
-		return nil, ErrAuthFailed
-	}
-	out := make([]byte, ptLen)
-	copy(out, padded[4:4+ptLen])
-	return out, nil
+	return DefaultFormat.open(blob, password)
 }
 
 // SealFile atomically writes an encrypted vault file with 0600 permissions.
@@ -190,23 +83,12 @@ func SealFile(path string, plaintext []byte, password string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return WriteFileAtomic(path, blob, 0o600)
 }
 
-// OpenFile reads and decrypts a vault file created by SealFile.
+// OpenFile reads (bounded by MaxFileSize) and decrypts a vault file created by SealFile.
 func OpenFile(path, password string) ([]byte, error) {
-	blob, err := os.ReadFile(path)
+	blob, err := ReadFileBounded(path, MaxFileSize)
 	if err != nil {
 		return nil, err
 	}
@@ -214,16 +96,19 @@ func OpenFile(path, password string) ([]byte, error) {
 }
 
 func deriveKey(password string, salt []byte, iterations uint32) ([]byte, error) {
+	return deriveKeyInfo(password, salt, iterations, hkdfInfo)
+}
+
+// deriveKeyInfo runs PBKDF2-HMAC-SHA512 then HKDF-SHA512 bound to info.
+func deriveKeyInfo(password string, salt []byte, iterations uint32, info string) ([]byte, error) {
 	master, err := pbkdf2.Key(sha512.New, password, salt, int(iterations), 32)
 	if err != nil {
 		return nil, err
 	}
 	defer zeroBytes(master)
-	return hkdf.Key(sha512.New, master, salt, hkdfInfo, 32)
+	return hkdf.Key(sha512.New, master, salt, info, 32)
 }
 
 func zeroBytes(b []byte) {
-	for i := range b {
-		b[i] = 0
-	}
+	clear(b)
 }
