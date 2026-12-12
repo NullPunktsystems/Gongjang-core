@@ -60,6 +60,14 @@ func appendXMLEscaped(dst []byte, s string) []byte {
 	return append(dst, s[last:]...)
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func isFinite2(x, y float64) bool {
+	return isFinite(x) && isFinite(y)
+}
+
 func estimateSVGBytes(doc *SheetDocument) int {
 	est := 4096 +
 		len(doc.Lines)*68 +
@@ -144,6 +152,9 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 		out = append(out, "<g id=\"part_hit_regions\">\n"...)
 		for i := range doc.PartHitRegions {
 			hr := &doc.PartHitRegions[i]
+			if !isFinite2(hr.BoundsMM.MinX, hr.BoundsMM.MinY) || !isFinite2(hr.BoundsMM.MaxX, hr.BoundsMM.MaxY) {
+				continue
+			}
 			rw := hr.BoundsMM.MaxX - hr.BoundsMM.MinX
 			rh := hr.BoundsMM.MaxY - hr.BoundsMM.MinY
 			if rw <= 0 || rh <= 0 {
@@ -232,7 +243,7 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 	layerID := st.ID
 	for i := range doc.Lines {
 		ln := &doc.Lines[i]
-		if ln.Layer != layerID {
+		if ln.Layer != layerID || !isFinite2(ln.A.X, ln.A.Y) || !isFinite2(ln.B.X, ln.B.Y) {
 			continue
 		}
 		out = append(out, "    <line x1=\""...)
@@ -248,6 +259,16 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 	for i := range doc.Polylines {
 		pl := &doc.Polylines[i]
 		if pl.Layer != layerID || len(pl.Points) < 2 {
+			continue
+		}
+		valid := true
+		for _, p := range pl.Points {
+			if !isFinite2(p.X, p.Y) {
+				valid = false
+				break
+			}
+		}
+		if !valid {
 			continue
 		}
 		out = append(out, "    <path d=\""...)
@@ -274,7 +295,7 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 	}
 	for i := range doc.Circles {
 		c := &doc.Circles[i]
-		if c.Layer != layerID {
+		if c.Layer != layerID || !isFinite2(c.Center.X, c.Center.Y) || !(c.Radius > 0) || !isFinite(c.Radius) {
 			continue
 		}
 		out = append(out, "    <circle cx=\""...)
@@ -325,7 +346,9 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 	}
 	for i := range doc.Beziers {
 		bz := &doc.Beziers[i]
-		if bz.Layer != layerID {
+		if bz.Layer != layerID ||
+			!isFinite2(bz.P0.X, bz.P0.Y) || !isFinite2(bz.P1.X, bz.P1.Y) ||
+			!isFinite2(bz.P2.X, bz.P2.Y) || !isFinite2(bz.P3.X, bz.P3.Y) {
 			continue
 		}
 		out = append(out, "    <path d=\"M"...)
@@ -348,7 +371,7 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 	}
 	for i := range doc.Texts {
 		t := &doc.Texts[i]
-		if t.Layer != layerID {
+		if t.Layer != layerID || !isFinite2(t.Pos.X, t.Pos.Y) || !(t.HeightMM > 0) || !isFinite(t.HeightMM) || !isFinite(t.AngleRad) {
 			continue
 		}
 		anchor := "start"
