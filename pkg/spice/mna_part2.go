@@ -10,25 +10,27 @@ import (
 	"sync"
 )
 
-func (c *Circuit) assembleACMatrix(idx *mnaIndex, dcX []float64, omega float64, stampSources bool) *complexMat {
-	mat := newComplexMat(idx.size)
+func (c *Circuit) assembleACMatrixInto(mat *complexMat, idx *mnaIndex, dcX []float64, omega float64, stampSources bool) {
+	mat.reset()
 	for i := 0; i < idx.numNodes; i++ {
 		mat.addA(i, i, complex(1e-12, 0))
 	}
-	for _, e := range c.Elements {
-		switch e.Kind {
+	for i := range idx.elems {
+		ce := &idx.elems[i]
+		e := &c.Elements[ce.elemIdx]
+		switch ce.kind {
 		case ElemResistor:
-			if len(e.Nodes) >= 2 && e.Value > 0 {
-				mat.stampY(idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), complex(1.0/e.Value, 0))
+			if len(e.Nodes) >= 2 && ce.value > 0 {
+				mat.stampY(ce.n0, ce.n1, complex(ce.g, 0))
 			}
 		case ElemCapacitor:
 			if len(e.Nodes) >= 2 {
-				mat.stampY(idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), complex(0, omega*e.Value))
+				mat.stampY(ce.n0, ce.n1, complex(0, omega*ce.value))
 			}
 		case ElemInductor:
 			if len(e.Nodes) >= 2 {
-				br := idx.branchRow(e.Name)
-				np, nn := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
+				br := ce.br
+				np, nn := ce.n0, ce.n1
 				if np > 0 {
 					mat.addA(np-1, br, 1)
 					mat.addA(br, np-1, 1)
@@ -37,12 +39,12 @@ func (c *Circuit) assembleACMatrix(idx *mnaIndex, dcX []float64, omega float64, 
 					mat.addA(nn-1, br, -1)
 					mat.addA(br, nn-1, -1)
 				}
-				mat.addA(br, br, complex(0, -omega*e.Value))
+				mat.addA(br, br, complex(0, -omega*ce.value))
 			}
 		case ElemVSource:
 			if len(e.Nodes) >= 2 {
-				br := idx.branchRow(e.Name)
-				np, nn := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
+				br := ce.br
+				np, nn := ce.n0, ce.n1
 				if np > 0 {
 					mat.addA(np-1, br, 1)
 					mat.addA(br, np-1, 1)
@@ -51,16 +53,14 @@ func (c *Circuit) assembleACMatrix(idx *mnaIndex, dcX []float64, omega float64, 
 					mat.addA(nn-1, br, -1)
 					mat.addA(br, nn-1, -1)
 				}
-				if stampSources && e.ACMag != 0 {
-					ph := e.ACPhaseDeg * math.Pi / 180.0
-					mat.addB(br, cmplx.Rect(e.ACMag, ph))
+				if stampSources && ce.acMag != 0 {
+					mat.addB(br, ce.acVal)
 				}
 			}
 		case ElemISource:
-			if stampSources && len(e.Nodes) >= 2 && e.ACMag != 0 {
-				ph := e.ACPhaseDeg * math.Pi / 180.0
-				ival := cmplx.Rect(e.ACMag, ph)
-				np, nn := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
+			if stampSources && len(e.Nodes) >= 2 && ce.acMag != 0 {
+				ival := ce.acVal
+				np, nn := ce.n0, ce.n1
 				if np > 0 {
 					mat.addB(np-1, -ival)
 				}
@@ -70,9 +70,9 @@ func (c *Circuit) assembleACMatrix(idx *mnaIndex, dcX []float64, omega float64, 
 			}
 		case ElemVCVS:
 			if len(e.Nodes) >= 4 {
-				br := idx.branchRow(e.Name)
-				np, nn := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
-				ncp, ncn := idx.node(e.Nodes[2]), idx.node(e.Nodes[3])
+				br := ce.br
+				np, nn := ce.n0, ce.n1
+				ncp, ncn := ce.n2, ce.n3
 				if np > 0 {
 					mat.addA(np-1, br, 1)
 					mat.addA(br, np-1, 1)
@@ -82,31 +82,29 @@ func (c *Circuit) assembleACMatrix(idx *mnaIndex, dcX []float64, omega float64, 
 					mat.addA(br, nn-1, -1)
 				}
 				if ncp > 0 {
-					mat.addA(br, ncp-1, complex(-e.Value, 0))
+					mat.addA(br, ncp-1, complex(-ce.value, 0))
 				}
 				if ncn > 0 {
-					mat.addA(br, ncn-1, complex(e.Value, 0))
+					mat.addA(br, ncn-1, complex(ce.value, 0))
 				}
 			}
 		case ElemVCCS:
 			if len(e.Nodes) >= 4 {
-				stampComplexVCCS(mat, idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), idx.node(e.Nodes[2]), idx.node(e.Nodes[3]), complex(e.Value, 0))
+				stampComplexVCCS(mat, ce.n0, ce.n1, ce.n2, ce.n3, complex(ce.value, 0))
 			}
 		case ElemDiode:
 			if len(e.Nodes) >= 2 {
-				na, nk := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
+				na, nk := ce.n0, ce.n1
 				vd := nodeV(dcX, na) - nodeV(dcX, nk)
-				m := c.lookupModel(e.ModelName, DefaultDiodeModel(e.ModelName))
-				_, gd := diodeEval(vd, m)
-				mat.stampY(na, nk, complex(gd, omega*m.Cjo))
+				_, gd := diodeEval(vd, ce.model)
+				mat.stampY(na, nk, complex(gd, omega*ce.model.Cjo))
 			}
 		case ElemBJT:
 			if len(e.Nodes) >= 3 {
-				nc, nb, ne := idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), idx.node(e.Nodes[2])
+				nc, nb, ne := ce.n0, ce.n1, ce.n2
 				vbe := nodeV(dcX, nb) - nodeV(dcX, ne)
 				vbc := nodeV(dcX, nb) - nodeV(dcX, nc)
-				m := c.lookupModel(e.ModelName, DefaultBJTModel(e.ModelName, false))
-				_, _, gce, gcc, gbe, gbc := bjtEval(vbe, vbc, m)
+				_, _, gce, gcc, gbe, gbc := bjtEval(vbe, vbc, ce.model)
 				stampComplexVCCS(mat, nc, ne, nb, ne, complex(gce, 0))
 				stampComplexVCCS(mat, nc, ne, nb, nc, complex(gcc, 0))
 				stampComplexVCCS(mat, nb, ne, nb, ne, complex(gbe, 0))
@@ -114,17 +112,15 @@ func (c *Circuit) assembleACMatrix(idx *mnaIndex, dcX []float64, omega float64, 
 			}
 		case ElemMOSFET:
 			if len(e.Nodes) >= 3 {
-				nd, ng, ns := idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), idx.node(e.Nodes[2])
+				nd, ng, ns := ce.n0, ce.n1, ce.n2
 				vgs := nodeV(dcX, ng) - nodeV(dcX, ns)
 				vds := nodeV(dcX, nd) - nodeV(dcX, ns)
-				m := c.lookupModel(e.ModelName, DefaultMOSFETModel(e.ModelName, false))
-				_, gm, gds := mosfetEval(vgs, vds, m)
+				_, gm, gds := mosfetEval(vgs, vds, ce.model)
 				mat.stampY(nd, ns, complex(gds, 0))
 				stampComplexVCCS(mat, nd, ns, ng, ns, complex(gm, 0))
 			}
 		}
 	}
-	return mat
 }
 
 func buildFreqGrid(startHz, stopHz float64, ptsPerDec, linPts int, logScale bool) []float64 {
@@ -193,20 +189,39 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 	}
 	sort.Float64s(bpSet)
 
-	capIPrev := make(map[string]float64)
-	indVPrev := make(map[string]float64)
+	capIPrev := make([]float64, idx.numCaps)
+	indVPrev := make([]float64, idx.numInds)
 
+	estSteps := int(cfg.StopS/cfg.StepS) + 2
+	if estSteps < 16 {
+		estSteps = 16
+	}
+	if estSteps > 500001 {
+		estSteps = 500001
+	}
+
+	times := make([]float64, 1, estSteps)
+	times[0] = 0
+	nodeWaves := make([][]float64, idx.numNodes)
+	branchWaves := make([][]float64, idx.numBranch)
 	res := &TransientResult{
-		Times:          []float64{0},
 		NodeVoltages:   make(map[string][]float64, idx.numNodes),
 		BranchCurrents: make(map[string][]float64, idx.numBranch),
 	}
-	for i := 1; i <= idx.numNodes; i++ {
-		res.NodeVoltages[idx.nodeNames[i]] = []float64{xPrev[i-1]}
+	for i := 0; i < idx.numNodes; i++ {
+		w := make([]float64, 1, estSteps)
+		w[0] = xPrev[i]
+		nodeWaves[i] = w
 	}
-	for i, name := range idx.branchSeq {
-		res.BranchCurrents[name] = []float64{xPrev[idx.numNodes+i]}
+	for i := 0; i < idx.numBranch; i++ {
+		w := make([]float64, 1, estSteps)
+		w[0] = xPrev[idx.numNodes+i]
+		branchWaves[i] = w
 	}
+
+	mat := newDenseMat(idx.size)
+	xCur := make([]float64, idx.size)
+	xNew := make([]float64, idx.size)
 
 	t := 0.0
 	dt := cfg.StepS
@@ -233,7 +248,7 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 
 		useTrap := cfg.Method == MethodTrapezoidal && stepNum > 0 && !hitBP
 
-		xNext, err := c.solveTransientStep(idx, t+curDT, curDT, useTrap, xPrev, capIPrev, indVPrev)
+		xNext, err := c.solveTransientStepScratch(idx, t+curDT, curDT, useTrap, xPrev, capIPrev, indVPrev, mat, xCur, xNew)
 		if err != nil {
 			if curDT > minStep*2 {
 				dt = curDT * 0.5
@@ -242,26 +257,25 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 			return nil, fmt.Errorf("transient step at t=%.6g: %w", t+curDT, err)
 		}
 
-		for _, e := range c.Elements {
-			switch e.Kind {
+		for i := range idx.elems {
+			ce := &idx.elems[i]
+			switch ce.kind {
 			case ElemCapacitor:
-				if len(e.Nodes) < 2 {
+				if ce.capIdx < 0 {
 					continue
 				}
-				n1, n2 := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
-				vPrev := nodeV(xPrev, n1) - nodeV(xPrev, n2)
-				vNext := nodeV(xNext, n1) - nodeV(xNext, n2)
+				vPrev := nodeV(xPrev, ce.n0) - nodeV(xPrev, ce.n1)
+				vNext := nodeV(xNext, ce.n0) - nodeV(xNext, ce.n1)
 				if useTrap {
-					capIPrev[e.Name] = (2.0*e.Value/curDT)*(vNext-vPrev) - capIPrev[e.Name]
+					capIPrev[ce.capIdx] = (2.0*ce.value/curDT)*(vNext-vPrev) - capIPrev[ce.capIdx]
 				} else {
-					capIPrev[e.Name] = (e.Value / curDT) * (vNext - vPrev)
+					capIPrev[ce.capIdx] = (ce.value / curDT) * (vNext - vPrev)
 				}
 			case ElemInductor:
-				if len(e.Nodes) < 2 {
+				if ce.indIdx < 0 {
 					continue
 				}
-				n1, n2 := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
-				indVPrev[e.Name] = nodeV(xNext, n1) - nodeV(xNext, n2)
+				indVPrev[ce.indIdx] = nodeV(xNext, ce.n0) - nodeV(xNext, ce.n1)
 			}
 		}
 
@@ -279,83 +293,99 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 		}
 
 		t += curDT
-		xPrev = xNext
 		stepNum++
 
-		res.Times = append(res.Times, t)
-		for i := 1; i <= idx.numNodes; i++ {
-			res.NodeVoltages[idx.nodeNames[i]] = append(res.NodeVoltages[idx.nodeNames[i]], xNext[i-1])
+		times = append(times, t)
+		for i := 0; i < idx.numNodes; i++ {
+			nodeWaves[i] = append(nodeWaves[i], xNext[i])
 		}
-		for i, name := range idx.branchSeq {
-			res.BranchCurrents[name] = append(res.BranchCurrents[name], xNext[idx.numNodes+i])
+		for i := 0; i < idx.numBranch; i++ {
+			branchWaves[i] = append(branchWaves[i], xNext[idx.numNodes+i])
 		}
+
+		oldPrev := xPrev
+		if idx.size > 0 && &xNext[0] == &xNew[0] {
+			xNew = oldPrev
+		} else {
+			xCur = oldPrev
+		}
+		xPrev = xNext
 
 		if stepNum > 500000 {
 			break
 		}
 	}
 
+	res.Times = times
+	for i := 0; i < idx.numNodes; i++ {
+		res.NodeVoltages[idx.nodeNames[i+1]] = nodeWaves[i]
+	}
+	for i, name := range idx.branchSeq {
+		res.BranchCurrents[name] = branchWaves[i]
+	}
 	return res, nil
 }
 
-func (c *Circuit) solveTransientStep(
+func (c *Circuit) solveTransientStepScratch(
 	idx *mnaIndex,
 	tNext, dt float64,
 	useTrap bool,
-	xPrev []float64,
-	capIPrev, indVPrev map[string]float64,
+	xPrev, capIPrev, indVPrev []float64,
+	mat *denseMat,
+	x, xNew []float64,
 ) ([]float64, error) {
-	x := append([]float64(nil), xPrev...)
+	copy(x, xPrev)
+	hasNL := idx.hasNonlinear
 	maxIter := 1
-	if c.hasNonlinear() {
+	if hasNL {
 		maxIter = 60
 	}
 
 	for iter := 1; iter <= maxIter; iter++ {
-		mat := newDenseMat(idx.size)
+		mat.reset()
 		for i := 0; i < idx.numNodes; i++ {
 			mat.addA(i, i, 1e-12)
 		}
 
-		for _, e := range c.Elements {
-			switch e.Kind {
+		for i := range idx.elems {
+			ce := &idx.elems[i]
+			e := &c.Elements[ce.elemIdx]
+			switch ce.kind {
 			case ElemResistor:
-				if len(e.Nodes) >= 2 && e.Value > 0 {
-					mat.stampG(idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), 1.0/e.Value)
+				if len(e.Nodes) >= 2 && ce.value > 0 {
+					mat.stampG(ce.n0, ce.n1, ce.g)
 				}
 			case ElemCapacitor:
-				if len(e.Nodes) < 2 {
+				if ce.capIdx < 0 {
 					continue
 				}
-				n1, n2 := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
-				vPrev := nodeV(xPrev, n1) - nodeV(xPrev, n2)
+				vPrev := nodeV(xPrev, ce.n0) - nodeV(xPrev, ce.n1)
 				if useTrap {
-					gEq := 2.0 * e.Value / dt
-					iEq := -(gEq*vPrev + capIPrev[e.Name])
-					mat.stampG(n1, n2, gEq)
-					mat.stampCurrent(n1, n2, iEq)
+					gEq := 2.0 * ce.value / dt
+					iEq := -(gEq*vPrev + capIPrev[ce.capIdx])
+					mat.stampG(ce.n0, ce.n1, gEq)
+					mat.stampCurrent(ce.n0, ce.n1, iEq)
 				} else {
-					gEq := e.Value / dt
+					gEq := ce.value / dt
 					iEq := -gEq * vPrev
-					mat.stampG(n1, n2, gEq)
-					mat.stampCurrent(n1, n2, iEq)
+					mat.stampG(ce.n0, ce.n1, gEq)
+					mat.stampCurrent(ce.n0, ce.n1, iEq)
 				}
 			case ElemInductor:
-				if len(e.Nodes) < 2 {
+				if ce.indIdx < 0 {
 					continue
 				}
-				n1, n2 := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
-				br := idx.branchRow(e.Name)
+				br := ce.br
 				iPrev := xPrev[br]
 				if useTrap {
-					rEq := 2.0 * e.Value / dt
-					vEq := -(rEq*iPrev + indVPrev[e.Name])
-					mat.stampVSource(n1, n2, br, vEq)
+					rEq := 2.0 * ce.value / dt
+					vEq := -(rEq*iPrev + indVPrev[ce.indIdx])
+					mat.stampVSource(ce.n0, ce.n1, br, vEq)
 					mat.addA(br, br, -rEq)
 				} else {
-					rEq := e.Value / dt
+					rEq := ce.value / dt
 					vEq := -rEq * iPrev
-					mat.stampVSource(n1, n2, br, vEq)
+					mat.stampVSource(ce.n0, ce.n1, br, vEq)
 					mat.addA(br, br, -rEq)
 				}
 			case ElemVSource:
@@ -363,53 +393,54 @@ func (c *Circuit) solveTransientStep(
 					continue
 				}
 				vVal := e.Wave.Eval(tNext)
-				if e.Wave.Kind == WaveDC && e.Wave.DC == 0 && e.Value != 0 {
-					vVal = e.Value
+				if ce.isDCZero {
+					vVal = ce.value
 				}
-				mat.stampVSource(idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), idx.branchRow(e.Name), vVal)
+				mat.stampVSource(ce.n0, ce.n1, ce.br, vVal)
 			case ElemISource:
 				if len(e.Nodes) < 2 {
 					continue
 				}
 				iVal := e.Wave.Eval(tNext)
-				if e.Wave.Kind == WaveDC && e.Wave.DC == 0 && e.Value != 0 {
-					iVal = e.Value
+				if ce.isDCZero {
+					iVal = ce.value
 				}
-				mat.stampCurrent(idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), iVal)
+				mat.stampCurrent(ce.n0, ce.n1, iVal)
 			case ElemVCVS:
 				if len(e.Nodes) < 4 {
 					continue
 				}
-				br := idx.branchRow(e.Name)
-				mat.stampVSource(idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), br, 0)
-				ncp, ncn := idx.node(e.Nodes[2]), idx.node(e.Nodes[3])
-				if ncp > 0 {
-					mat.addA(br, ncp-1, -e.Value)
+				mat.stampVSource(ce.n0, ce.n1, ce.br, 0)
+				if ce.n2 > 0 {
+					mat.addA(ce.br, ce.n2-1, -ce.value)
 				}
-				if ncn > 0 {
-					mat.addA(br, ncn-1, e.Value)
+				if ce.n3 > 0 {
+					mat.addA(ce.br, ce.n3-1, ce.value)
 				}
 			case ElemVCCS:
 				if len(e.Nodes) >= 4 {
-					stampVCCS(mat, idx.node(e.Nodes[0]), idx.node(e.Nodes[1]), idx.node(e.Nodes[2]), idx.node(e.Nodes[3]), e.Value)
+					stampVCCS(mat, ce.n0, ce.n1, ce.n2, ce.n3, ce.value)
 				}
 			}
 		}
 
-		stampNonlinear(c, idx, mat, x)
-		xNew, err := solveReal(mat)
-		if err != nil {
+		if hasNL {
+			stampNonlinearCompiled(c, idx, mat, x)
+		}
+		if err := solveRealInPlace(mat, xNew); err != nil {
 			return nil, err
 		}
 
 		maxDiff := 0.0
-		for i := range x {
-			if d := math.Abs(xNew[i] - x[i]); d > maxDiff {
-				maxDiff = d
+		if hasNL {
+			for i := range x {
+				if d := math.Abs(xNew[i] - x[i]); d > maxDiff {
+					maxDiff = d
+				}
 			}
 		}
-		x = xNew
-		if !c.hasNonlinear() || maxDiff < 1e-8 {
+		x, xNew = xNew, x
+		if !hasNL || maxDiff < 1e-8 {
 			return x, nil
 		}
 	}
@@ -444,47 +475,50 @@ func (c *Circuit) AnalyzeNoise(cfg NoiseConfig) (*NoiseResult, error) {
 	freqs := buildFreqGrid(cfg.StartHz, cfg.StopHz, cfg.PointsPerDec, 0, true)
 	psd := make([]float64, len(freqs))
 
+	mat := newComplexMat(idx.size)
+	adj := newComplexMat(idx.size)
+	z := make([]complex128, idx.size)
+
 	for fi, fHz := range freqs {
 		omega := 2.0 * math.Pi * fHz
-		mat := c.assembleACMatrix(idx, dcX, omega, false)
-		adj := newComplexMat(idx.size)
+		c.assembleACMatrixInto(mat, idx, dcX, omega, false)
+		adj.reset()
 		for r := 0; r < idx.size; r++ {
 			for col := 0; col < idx.size; col++ {
 				adj.a[r*idx.size+col] = mat.a[col*idx.size+r]
 			}
 		}
 		adj.b[outNode-1] = 1.0
-		z, err := solveComplex(adj)
-		if err != nil {
+		if err := solveComplexInPlace(adj, z); err != nil {
 			return nil, fmt.Errorf("noise adjoint solve at %.3g Hz: %w", fHz, err)
 		}
 
 		vNoiseSq := 0.0
-		for _, e := range c.Elements {
-			switch e.Kind {
+		for i := range idx.elems {
+			ce := &idx.elems[i]
+			e := &c.Elements[ce.elemIdx]
+			switch ce.kind {
 			case ElemResistor:
-				if len(e.Nodes) < 2 || e.Value <= 0 {
+				if len(e.Nodes) < 2 || ce.value <= 0 {
 					continue
 				}
-				n1, n2 := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
 				var zDiff complex128
-				if n1 > 0 {
-					zDiff += z[n1-1]
+				if ce.n0 > 0 {
+					zDiff += z[ce.n0-1]
 				}
-				if n2 > 0 {
-					zDiff -= z[n2-1]
+				if ce.n1 > 0 {
+					zDiff -= z[ce.n1-1]
 				}
-				iNoiseSq := 4.0 * BoltzmannK * tempK / e.Value
+				iNoiseSq := 4.0 * BoltzmannK * tempK * ce.g
 				vNoiseSq += iNoiseSq * real(zDiff*cmplx.Conj(zDiff))
 
 			case ElemDiode:
 				if len(e.Nodes) < 2 {
 					continue
 				}
-				na, nk := idx.node(e.Nodes[0]), idx.node(e.Nodes[1])
+				na, nk := ce.n0, ce.n1
 				vd := nodeV(dcX, na) - nodeV(dcX, nk)
-				m := c.lookupModel(e.ModelName, DefaultDiodeModel(e.ModelName))
-				id, _ := diodeEval(vd, m)
+				id, _ := diodeEval(vd, ce.model)
 				var zDiff complex128
 				if na > 0 {
 					zDiff += z[na-1]
