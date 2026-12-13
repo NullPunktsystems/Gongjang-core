@@ -1,8 +1,13 @@
 package gpuvk
 
 import (
+	"bytes"
 	"image/color"
 	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/livery"
@@ -244,5 +249,69 @@ func TestMultiPartSelectionHighlightsPrimaryAndHardwareSimultaneously(t *testing
 	}
 	if len(geom.overlayLines) == 0 {
 		t.Fatal("expected selection crease lines in overlayLines")
+	}
+}
+
+func TestMeshFragSelectionRimZeroAmberWashoutAndSPIRVUpToDate(t *testing.T) {
+	t.Parallel()
+
+	srcPath := filepath.Join("shaders", "mesh.frag")
+	spvPath := filepath.Join("shaders", "mesh.frag.spv")
+
+	srcBytes, err := os.ReadFile(srcPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", srcPath, err)
+	}
+	src := string(srcBytes)
+
+	// Zero amber/yellow selection tint constants anywhere in mesh.frag.
+	for _, forbidden := range []string{
+		"vec3(0.961, 0.620, 0.043)",
+		"vec3(0.980, 0.800, 0.082)",
+		"mix(col, gold",
+	} {
+		if strings.Contains(src, forbidden) {
+			t.Fatalf("%s must not apply amber/gold surface washout (found %q)", srcPath, forbidden)
+		}
+	}
+
+	// Ensure applySelectionRim short-circuits non-custom (amber/yellow) selection rims,
+	// while preserving X-Ray non-selection rim and CAD silhouette contour.
+	for _, required := range []string{
+		"bool isCustomNonSelectionRim = (rim.g < 0.50 || rim.b > 0.45);",
+		"if (!isCustomNonSelectionRim) {",
+		"if (!isSelAmber && vRim.a > 0.001)",
+		"vec3 applyCADSilhouetteContour(",
+	} {
+		if !strings.Contains(src, required) {
+			t.Fatalf("%s missing required guard %q", srcPath, required)
+		}
+	}
+
+	spvBytes, err := os.ReadFile(spvPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", spvPath, err)
+	}
+	if len(spvBytes) < 20 || len(spvBytes)%4 != 0 {
+		t.Fatalf("%s invalid SPIR-V length: %d", spvPath, len(spvBytes))
+	}
+	wantMagic := []byte{0x03, 0x02, 0x23, 0x07}
+	if !bytes.Equal(spvBytes[:4], wantMagic) {
+		t.Fatalf("%s invalid SPIR-V magic %x, want %x", spvPath, spvBytes[:4], wantMagic)
+	}
+
+	if glslang, err := exec.LookPath("glslangValidator"); err == nil {
+		outPath := filepath.Join(t.TempDir(), "mesh.frag.spv")
+		cmd := exec.Command(glslang, "-V", srcPath, "-o", outPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("glslangValidator failed: %v\n%s", err, string(out))
+		}
+		compiled, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read compiled SPIR-V: %v", err)
+		}
+		if !bytes.Equal(compiled, spvBytes) {
+			t.Fatalf("%s is out of date with %s (compiled %d bytes != checked-in %d bytes)", spvPath, srcPath, len(compiled), len(spvBytes))
+		}
 	}
 }

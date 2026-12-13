@@ -415,24 +415,23 @@ vec3 evalGGXDirect(vec3 N, vec3 V, vec3 L, float ndotv, float roughness, vec3 F0
     return min(spec, vec3(4.0)) * ndotl;
 }
 
-// Tight edge-only warm amber-gold Fresnel + sharp-edge silhouette rim (#FACC15 / #F59E0B).
-// Keeps flat interiors clean while highlighting curved grazing silhouettes and sharp creases
-// with total intensity strictly clamped <= 0.25.
+// Selection surface rim: zero yellow/amber Fresnel washout so selected geometry
+// retains 100% true surface color at all viewing angles (crisp selection outline
+// / edges carry the selection cue). Non-selection custom rims (e.g. failing crimson
+// warning or Signal Orange sub-surface edit highlight) remain active.
 vec3 applySelectionRim(vec3 srgbCol, vec3 N, float ndotv, vec4 rim, float intensityScale) {
     if (rim.a <= 0.001) {
+        return srgbCol;
+    }
+    bool isCustomNonSelectionRim = (rim.g < 0.50 || rim.b > 0.45);
+    if (!isCustomNonSelectionRim) {
         return srgbCol;
     }
     float g = clamp(1.0 - ndotv, 0.0, 1.0);
     float fresnelRim = pow(g, 9.0) * smoothstep(0.82, 0.99, g) * 0.24;
     float edgeCrease = smoothstep(0.28, 0.65, length(fwidth(N))) * 0.25;
     float rimMask    = clamp(max(fresnelRim, edgeCrease) * intensityScale, 0.0, 0.25);
-    vec3 amber = vec3(0.961, 0.620, 0.043); // #F59E0B
-    vec3 gold  = vec3(0.980, 0.800, 0.082); // #FACC15
-    vec3 rimCol = mix(amber, gold, clamp(smoothstep(0.82, 0.99, g) + edgeCrease * 2.0, 0.0, 1.0));
-    if (rim.g < 0.50 || rim.b > 0.45) {
-        rimCol = rim.rgb;
-    }
-    return clamp(mix(srgbCol, rimCol, rimMask), 0.0, 1.0);
+    return clamp(mix(srgbCol, rim.rgb, rimMask), 0.0, 1.0);
 }
 
 // SolidWorks / CATIA razor-thin dark grazing silhouette contour for curved airframe skins
@@ -528,13 +527,9 @@ void main() {
         float lit   = (0.54 + 0.46 * shade) * (0.90 + 0.10 * contactAO);
         vec3 col    = raw * lit + vec3(0.14) * spec;
         if (vRim.a > 0.001) {
-            // Thin edge-only selection rim so scientific colormap data remains pure
-            float g = clamp(1.0 - ndotv, 0.0, 1.0);
-            float fresnelRim = pow(g, 9.0) * smoothstep(0.82, 0.99, g) * 0.24;
-            float edgeCrease = smoothstep(0.28, 0.65, length(fwidth(N))) * 0.25;
-            float rimMask    = clamp(max(fresnelRim, edgeCrease), 0.0, 0.25);
-            vec3 gold = vec3(0.980, 0.800, 0.082);
-            col = mix(col, gold, rimMask);
+            // Zero yellow/gold Fresnel surface tint on selected geometry so scientific
+            // colormap data remains 100% true; non-selection custom rims still apply.
+            col = applySelectionRim(col, N, ndotv, vRim, 1.0);
         }
         outColor = vec4(clamp(col, 0.0, 1.0), vColor.a);
         return;
@@ -696,7 +691,7 @@ void main() {
             srgbCol = applyCADSilhouetteContour(srgbCol, Ngeom, ndotv, isDark);
         }
 
-        // Flyout-style crisp warm amber-gold selection silhouette rim (post-tonemap)
+        // Non-selection custom rim (failing crimson / sub-surface highlight); zero amber washout
         srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
 
         float outAlpha = vColor.a;
