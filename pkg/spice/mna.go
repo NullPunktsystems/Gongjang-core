@@ -343,7 +343,7 @@ func solveRealInPlace(m *denseMat, x []float64) error {
 				pivotRow = row
 			}
 		}
-		if maxAbs < 1e-18 || math.IsNaN(maxAbs) {
+		if maxAbs < 1e-18 || math.IsNaN(maxAbs) || math.IsInf(maxAbs, 0) {
 			return ErrSingularMatrix
 		}
 		if pivotRow != col {
@@ -378,6 +378,9 @@ func solveRealInPlace(m *denseMat, x []float64) error {
 			sum -= rowSlice[k] * x[k]
 		}
 		x[row] = sum / rowSlice[row]
+		if math.IsNaN(x[row]) || math.IsInf(x[row], 0) {
+			return ErrSingularMatrix
+		}
 	}
 	return nil
 }
@@ -447,7 +450,7 @@ func solveComplexInPlace(m *complexMat, x []complex128) error {
 				pivotRow = row
 			}
 		}
-		if maxAbs < 1e-18 || math.IsNaN(maxAbs) {
+		if maxAbs < 1e-18 || math.IsNaN(maxAbs) || math.IsInf(maxAbs, 0) {
 			return ErrSingularMatrix
 		}
 		if pivotRow != col {
@@ -482,6 +485,9 @@ func solveComplexInPlace(m *complexMat, x []complex128) error {
 			sum -= rowSlice[k] * x[k]
 		}
 		x[row] = sum / rowSlice[row]
+		if math.IsNaN(real(x[row])) || math.IsInf(real(x[row]), 0) || math.IsNaN(imag(x[row])) || math.IsInf(imag(x[row]), 0) {
+			return ErrSingularMatrix
+		}
 	}
 	return nil
 }
@@ -695,6 +701,9 @@ func (c *Circuit) solveDCVec(idx *mnaIndex, gmin, srcScale float64, xInit []floa
 		for i := range idx.elems {
 			ce := &idx.elems[i]
 			e := &c.Elements[ce.elemIdx]
+			if math.IsNaN(ce.value) || math.IsInf(ce.value, 0) || math.IsNaN(ce.g) || math.IsInf(ce.g, 0) {
+				return nil, iter, ErrSingularMatrix
+			}
 			switch ce.kind {
 			case ElemResistor:
 				if len(e.Nodes) < 2 || ce.value <= 0 {

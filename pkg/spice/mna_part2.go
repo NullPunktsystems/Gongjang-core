@@ -384,6 +384,9 @@ func (c *Circuit) solveTransientStepGmin(
 		for i := range idx.elems {
 			ce := &idx.elems[i]
 			e := &c.Elements[ce.elemIdx]
+			if math.IsNaN(ce.value) || math.IsInf(ce.value, 0) || math.IsNaN(ce.g) || math.IsInf(ce.g, 0) {
+				return nil, ErrSingularMatrix
+			}
 			switch ce.kind {
 			case ElemResistor:
 				if len(e.Nodes) >= 2 && ce.value > 0 {
@@ -615,6 +618,9 @@ func (c *Circuit) AnalyzeNoise(cfg NoiseConfig) (*NoiseResult, error) {
 		for i := range idx.elems {
 			ce := &idx.elems[i]
 			e := &c.Elements[ce.elemIdx]
+			if math.IsNaN(ce.value) || math.IsInf(ce.value, 0) || math.IsNaN(ce.g) || math.IsInf(ce.g, 0) {
+				return nil, ErrSingularMatrix
+			}
 			switch ce.kind {
 			case ElemResistor:
 				if len(e.Nodes) < 2 || ce.value <= 0 {

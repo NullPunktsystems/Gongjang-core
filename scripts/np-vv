@@ -89,18 +89,21 @@ REPO_PROFILES = {
         "ui_dirs": ["pkg/ui"],
         "fast_pkgs": ["./pkg/license/...", "./pkg/spice/...", "./pkg/blueprint/cadexport/...", "./pkg/geom/mesh/...", "./pkg/server/..."],
         "cli_pkg": None,
+        "hygiene_pkg": "./cmd/np-keygen",
         "ext_args": lambda mode, _cli, _root: ["--mode", "pre-commit" if mode == "pre-commit" else "full"],
     },
     "aperture": {
         "ui_dirs": ["internal/ui", "cmd/aperture"],
         "fast_pkgs": ["./pkg/evalgate/...", "./pkg/geom/...", "./pkg/blueprint/cad/...", "./pkg/mcp/..."],
         "cli_pkg": "./cmd/aperture-cli",
+        "hygiene_pkg": "./cmd/aperture-cli",
         "ext_args": lambda mode, cli, _root: ["--cli", cli, "--fast" if mode == "pre-commit" else "--full"],
     },
     "trace": {
         "ui_dirs": ["internal/ui"],
         "fast_pkgs": ["./pkg/importkicad/...", "./pkg/export/...", "./pkg/pcb/...", "./pkg/evalgate/...", "./pkg/spice/...", "./pkg/hwvcs/...", "./internal/archcheck/..."],
         "cli_pkg": "./cmd/trace-cli",
+        "hygiene_pkg": "./cmd/trace-cli",
         "ext_args": lambda mode, cli, root: ["--cli", cli, "--fast" if mode == "pre-commit" else "--full", "--manifest", str(Path(root) / "testdata/vv_external_manifest.json")],
     },
 }
@@ -584,6 +587,66 @@ def archive_vv_run(repo: str, mode: str, status: str, log_text: str, gitleaks_bi
     return out_file
 
 
+def gate5_fuzz_burst(root: Path, log: TeeLogger) -> None:
+    """Run a 2s native Go fuzz burst on every Fuzz* target in the repo."""
+    _, flist = git_out(["ls-files", "*_test.go"], root)
+    fuzz_re = re.compile(r"^func\s+(Fuzz[A-Za-z0-9_]+)\s*\(\s*[A-Za-z0-9_]+\s+\*testing\.F\s*\)", re.M)
+    targets: list[tuple[str, str]] = []
+    for rel in sorted(flist.splitlines()):
+        if not rel or rel.startswith(".worktrees/"):
+            continue
+        fp = root / rel
+        if not fp.is_file():
+            continue
+        text = fp.read_text(encoding="utf-8", errors="ignore")
+        pkg_dir = "./" + str(Path(rel).parent).replace("\\", "/")
+        for m in fuzz_re.finditer(text):
+            targets.append((pkg_dir, m.group(1)))
+    if not targets:
+        log.info("[Gate 5/5] Fuzz burst: PASS (0 Fuzz* targets discovered)")
+        return
+    log.info(f"[Gate 5/5] Fuzz burst: running {len(targets)} target(s) at -fuzztime=2s...")
+    for pkg_dir, fn in targets:
+        run_go(root, ["test", "-run=^$", f"-fuzz=^{fn}$", "-fuzztime=2s", pkg_dir], log)
+    log.info(f"[Gate 5/5] Fuzz burst: PASS ({len(targets)} target(s) clean)")
+
+
+def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger) -> None:
+    """Build with -trimpath + BuildTimestamp ldflags and audit compiled ELF bytes."""
+    target_pkg = profile.get("hygiene_pkg") or profile.get("cli_pkg")
+    if not target_pkg:
+        return
+    env_ldflags = os.environ.get("NULLPUNKT_BUILD_LDFLAGS", "").strip()
+    if env_ldflags:
+        ldflags = env_ldflags
+        m = re.search(r"BuildTimestamp=([0-9T:+-]+Z?)", ldflags)
+        build_ts = m.group(1) if m else ""
+    else:
+        build_ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ldflags = f"-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp={build_ts}"
+    if not build_ts or not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$", build_ts):
+        raise RuntimeError(f"invalid RFC3339 BuildTimestamp in ldflags: {ldflags!r}")
+
+    fd, tmp_bin = tempfile.mkstemp(prefix=f"np-vv-hygiene-{repo}-")
+    os.close(fd)
+    try:
+        run_go(root, ["build", "-trimpath", "-ldflags", ldflags, "-o", tmp_bin, target_pkg], log)
+        raw = Path(tmp_bin).read_bytes()
+        if build_ts.encode("utf-8") not in raw:
+            raise RuntimeError(f"compiled binary {target_pkg} missing burned-in BuildTimestamp={build_ts}")
+        forbidden = [b"discord.com", b"pdl_sdbx_", b"pdl_live_", b"ghp_", b"NP-PRO-", b"/home/cinder/"]
+        leaked = [tok.decode("ascii") for tok in forbidden if tok in raw]
+        if leaked:
+            raise RuntimeError(f"compiled binary {target_pkg} contains forbidden string(s): {', '.join(leaked)}")
+        log.info(f"[Gate 5/5] Binary hygiene ({target_pkg}): PASS (RFC3339 stamp={build_ts}, 0 forbidden strings)")
+    finally:
+        if os.path.exists(tmp_bin):
+            try:
+                os.unlink(tmp_bin)
+            except OSError:
+                pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Nullpunkt unified fail-closed V&V wrapper")
     parser.add_argument("mode", nargs="?", default="pre-commit", choices=["pre-commit", "pre-push", "full"])
@@ -651,6 +714,9 @@ def main() -> int:
             log.raw(p_ext.stderr)
         if p_ext.returncode != 0:
             raise RuntimeError(f"vv-external.py failed (rc={p_ext.returncode})")
+        if mode in ("pre-push", "full"):
+            gate5_fuzz_burst(root, log)
+            gate5_binary_hygiene(root, repo, profile, log)
         log.info(f"=== PASS: All 6 gates succeeded for {repo} (mode={mode}) ===")
         return 0
     except Exception as exc:
