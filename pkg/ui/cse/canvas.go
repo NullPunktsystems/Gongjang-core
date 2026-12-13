@@ -68,6 +68,22 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			}
 		}
 	}
+	if e.focused {
+		for {
+			ev, ok := gtx.Event(
+				key.Filter{Focus: &e.canvasTag, Name: key.NameDeleteForward},
+				key.Filter{Focus: &e.canvasTag, Name: key.NameDeleteBackward},
+			)
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && ke.Modifiers == 0 {
+				if e.DeleteSelectedVertices() {
+					sec = e.currentSection(sIdx)
+				}
+			}
+		}
+	}
 	dragMoved := false
 	for {
 		ev, ok := gtx.Event(pointer.Filter{

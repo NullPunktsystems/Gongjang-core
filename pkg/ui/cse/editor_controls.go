@@ -67,46 +67,74 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 		e.slBlend.Value = 0.5
 	}
 
+	minVerts := 4
+	if sec.OpenLoop {
+		minVerts = 3
+	}
+	canDelete := len(sel) >= 1 && len(pts)-len(sel) >= minVerts
+
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.FlyoutCategoryHeader(gtx, th, nil, "Vertex Tools & Panel Material", true, nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, &e.btnStraighten, "Straighten", len(sel) >= 3, color.NRGBA{}, func() {
-								if len(sel) < 3 {
-									return
-								}
-								e.mutateStation(sIdx, "Straighten Vertices", func(s *Section) {
-									*s = StraightenVertices(*s, sel)
-								})
-							})
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										gtx.Constraints.Min.X = gtx.Constraints.Max.X
+										return components.CompactActionButton(gtx, th, &e.btnStraighten, "Straighten", len(sel) >= 3, color.NRGBA{}, func() {
+											if len(sel) < 3 {
+												return
+											}
+											e.mutateStation(sIdx, "Straighten Vertices", func(s *Section) {
+												*s = StraightenVertices(*s, sel)
+											})
+										})
+									})
+								}),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										gtx.Constraints.Min.X = gtx.Constraints.Max.X
+										return components.CompactActionButton(gtx, th, &e.btnMergeVerts, "Merge (M)", len(sel) >= 2, color.NRGBA{}, func() {
+											if len(sel) < 2 {
+												return
+											}
+											e.mutateStation(sIdx, "Merge Vertices", func(s *Section) {
+												*s = MergeVertices(*s, sel)
+											})
+										})
+									})
+								}),
+							)
 						})
 					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, &e.btnMergeVerts, "Merge (M)", len(sel) >= 2, color.NRGBA{}, func() {
-								if len(sel) < 2 {
-									return
-								}
-								e.mutateStation(sIdx, "Merge Vertices", func(s *Section) {
-									*s = MergeVertices(*s, sel)
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									gtx.Constraints.Min.X = gtx.Constraints.Max.X
+									delAccent := color.NRGBA{}
+									if canDelete {
+										delAccent = th.Pal.StatusCritical
+									}
+									return components.CompactActionButton(gtx, th, &e.btnDelVerts, "Del Verts", canDelete, delAccent, func() {
+										e.DeleteSelectedVertices()
+									})
 								})
-							})
-						})
-					}),
-					layout.Flexed(0.7, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, &e.btnClearSel, "Clear", false, color.NRGBA{}, func() {
-								clear(e.selectedVerts)
-							})
-						})
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									gtx.Constraints.Min.X = gtx.Constraints.Max.X
+									return components.CompactActionButton(gtx, th, &e.btnClearSel, "Clear", false, color.NRGBA{}, func() {
+										clear(e.selectedVerts)
+									})
+								})
+							}),
+						)
 					}),
 				)
 			})

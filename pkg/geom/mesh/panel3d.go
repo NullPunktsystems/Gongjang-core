@@ -237,10 +237,9 @@ func (m *PanelMesh) ToRenderBuffers() *RenderBuffers {
 			nbN := m.Normals[nb]
 			if fn.Dot(nbN) >= cosCrease {
 				w := m.Areas[nb]
-				if w <= 1e-12 {
-					w = 1e-12
+				if w > 1e-12 {
+					acc = acc.Add(nbN.Scale(w))
 				}
-				acc = acc.Add(nbN.Scale(w))
 			}
 		}
 		sn := acc.Normalized()

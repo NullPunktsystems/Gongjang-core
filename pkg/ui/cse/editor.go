@@ -104,6 +104,7 @@ type Editor struct {
 	marqueeCurrent f32.Point
 	btnStraighten  widget.Clickable
 	btnMergeVerts  widget.Clickable
+	btnDelVerts    widget.Clickable
 	btnClearSel    widget.Clickable
 	btnNudgeYM     widget.Clickable
 	btnNudgeYP     widget.Clickable
@@ -234,6 +235,50 @@ func (e *Editor) SelectedVertices() []int {
 // ClearSelection clears the active vertex selection.
 func (e *Editor) ClearSelection() {
 	clear(e.selectedVerts)
+}
+
+// SetSelectedVertices replaces the active vertex selection with indices.
+func (e *Editor) SetSelectedVertices(indices []int) {
+	if e.selectedVerts == nil {
+		e.selectedVerts = make(map[int]bool, len(indices))
+	} else {
+		clear(e.selectedVerts)
+	}
+	for _, idx := range indices {
+		if idx >= 0 {
+			e.selectedVerts[idx] = true
+		}
+	}
+}
+
+// DeleteSelectedVertices removes the currently selected vertices from the active
+// station, refusing to drop below 4 vertices on a closed loop (or 3 on an open
+// arc), and commits the change through the editor's undo/commit pipeline.
+func (e *Editor) DeleteSelectedVertices() bool {
+	if len(e.sections) == 0 {
+		return false
+	}
+	sIdx := clampInt(e.activeStation, 0, len(e.sections)-1)
+	sec := e.currentSection(sIdx)
+	pts := ContourPoints(sec, e.vertexCount())
+	sel := e.sortedSelectedVerts(len(pts))
+	if len(sel) == 0 {
+		return false
+	}
+	updated, ok := deleteVerticesWithDefault(sec, sel, e.vertexCount())
+	if !ok {
+		return false
+	}
+	clear(e.selectedVerts)
+	e.activeVert = -1
+	e.hoverVert = -1
+	if e.cb.OnVertexFocus != nil {
+		e.cb.OnVertexFocus(-1, -1)
+	}
+	e.mutateStation(sIdx, "Delete Vertices", func(s *Section) {
+		*s = updated.Clone()
+	})
+	return true
 }
 
 // Focused reports whether the 2D cross-section canvas currently holds keyboard focus.

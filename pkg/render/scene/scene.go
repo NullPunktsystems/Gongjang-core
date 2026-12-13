@@ -220,6 +220,7 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 	nCorners := triCount * 3
 	triUnitN := make([][3]float64, triCount)
 	triWeightedN := make([][3]float64, triCount)
+	triDegenerate := make([]bool, triCount)
 	cornerVID := make([]uint32, nCorners)
 	next := make([]int32, nCorners)
 	vt := newSmoothVertTable(triCount)
@@ -253,6 +254,7 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 		b0, b1, b2 := int(i0)*3, int(i1)*3, int(i2)*3
 		if b0+2 >= nPos || b1+2 >= nPos || b2+2 >= nPos {
 			triUnitN[t] = fallbackTriNormal(m, i0)
+			triDegenerate[t] = true
 			continue
 		}
 
@@ -270,6 +272,7 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 			triWeightedN[t] = [3]float64{cx, cy, cz}
 		} else {
 			triUnitN[t] = fallbackTriNormal(m, i0)
+			triDegenerate[t] = true
 		}
 
 		vid0 := vt.intern(smoothVertKey32{
@@ -313,14 +316,18 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 
 	for t := 0; t < triCount; t++ {
 		uN := triUnitN[t]
+		tDegen := triDegenerate[t]
 		t3 := t * 3
 		for k := 0; k < 3; k++ {
 			cIdx := t3 + k
 			var accX, accY, accZ float64
 			for e := head[cornerVID[cIdx]]; e != 0; e = next[e-1] {
 				nt := (e - 1) / 3
+				if triDegenerate[nt] {
+					continue
+				}
 				nU := triUnitN[nt]
-				if uN[0]*nU[0]+uN[1]*nU[1]+uN[2]*nU[2] >= cosCrease {
+				if tDegen || uN[0]*nU[0]+uN[1]*nU[1]+uN[2]*nU[2] >= cosCrease {
 					wN := triWeightedN[nt]
 					accX += wN[0]
 					accY += wN[1]

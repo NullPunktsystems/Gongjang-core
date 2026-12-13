@@ -398,6 +398,45 @@ func MergeVertices(sec Section, selected []int) Section {
 	return out
 }
 
+// DeleteVertices removes the selected contour vertices from sec, refusing to
+// drop below 4 vertices on a closed loop or 3 vertices on an open arc.
+func DeleteVertices(sec Section, selected []int) (Section, bool) {
+	return deleteVerticesWithDefault(sec, selected, DefaultVertexCount)
+}
+
+func deleteVerticesWithDefault(sec Section, selected []int, defaultCount int) (Section, bool) {
+	if len(selected) == 0 {
+		return sec.Clone(), false
+	}
+	out := sec.Clone()
+	bakeContourTransform(&out, sec, defaultCount)
+	n := len(out.ContourYZ)
+	valid := filterSortedIndices(selected, n)
+	if len(valid) == 0 {
+		return sec.Clone(), false
+	}
+	minVerts := 4
+	if out.OpenLoop {
+		minVerts = 3
+	}
+	if n-len(valid) < minVerts {
+		return sec.Clone(), false
+	}
+	delSet := make(map[int]bool, len(valid))
+	for _, idx := range valid {
+		delSet[idx] = true
+	}
+	kept := make([][2]float64, 0, n-len(valid))
+	for i, pt := range out.ContourYZ {
+		if !delSet[i] {
+			kept = append(kept, pt)
+		}
+	}
+	out.ContourYZ = kept
+	recomputeSectionBounds(&out)
+	return out, true
+}
+
 // NudgeVertices translates all selected contour vertices by (dy, dz).
 func NudgeVertices(sec Section, selected []int, dy, dz float64) Section {
 	out := sec.Clone()

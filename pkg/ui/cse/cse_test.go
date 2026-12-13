@@ -373,3 +373,83 @@ func TestBlendSectionPreservesZeroDegAlignmentAndNoDoubleRotate(t *testing.T) {
 		t.Fatalf("expected 32 vertices preserved on preset switch, got %d", len(dense.ContourYZ))
 	}
 }
+
+func TestDeleteSelectedVerticesEnforcesMinimumAndCommitsUndo(t *testing.T) {
+	var commits []string
+	var committedSecs []Section
+	ed := NewEditor(Config{VertexCount: 6}, Callbacks{
+		OnCommit: func(_ int, sec Section, desc string) {
+			commits = append(commits, desc)
+			committedSecs = append(committedSecs, sec.Clone())
+		},
+	})
+
+	// 6-vertex closed hexagon loop.
+	hex := Section{
+		StationX: 1.0,
+		Width:    2.0,
+		Height:   2.0,
+		Shape:    "ellipse",
+		ContourYZ: [][2]float64{
+			{1, 0}, {0.5, 0.866}, {-0.5, 0.866},
+			{-1, 0}, {-0.5, -0.866}, {0.5, -0.866},
+		},
+	}
+	ed.SetSections([]Section{hex}, 0)
+
+	// Deleting 2 vertices leaves 4 (>= 4 minimum) and must succeed + commit Undo.
+	ed.SetSelectedVertices([]int{1, 4})
+	if !ed.DeleteSelectedVertices() {
+		t.Fatalf("expected deleting 2 of 6 closed vertices to succeed")
+	}
+	if len(ed.Sections()[0].ContourYZ) != 4 {
+		t.Fatalf("got %d vertices after deletion, want 4", len(ed.Sections()[0].ContourYZ))
+	}
+	if len(commits) != 1 || commits[0] != "Delete Vertices" {
+		t.Fatalf("expected 1 Undo commit 'Delete Vertices', got %v", commits)
+	}
+	if len(committedSecs[0].ContourYZ) != 4 {
+		t.Fatalf("committed section has %d vertices, want 4", len(committedSecs[0].ContourYZ))
+	}
+	if len(ed.SelectedVertices()) != 0 {
+		t.Fatalf("expected selection cleared after vertex deletion")
+	}
+
+	// Deleting 1 more from a 4-vertex closed loop must be refused (enforces >= 4) with zero Undo commit.
+	ed.SetSelectedVertices([]int{0})
+	if ed.DeleteSelectedVertices() {
+		t.Fatalf("expected DeleteSelectedVertices to refuse dropping closed loop below 4 vertices")
+	}
+	if len(ed.Sections()[0].ContourYZ) != 4 {
+		t.Fatalf("closed loop dropped below 4 vertices: got %d", len(ed.Sections()[0].ContourYZ))
+	}
+	if len(commits) != 1 {
+		t.Fatalf("refused deletion must not emit Undo commit; got %d commits", len(commits))
+	}
+
+	// Open arc enforces >= 3 vertices.
+	openSec := Section{
+		StationX: 2.0,
+		Width:    2.0,
+		Height:   1.0,
+		OpenLoop: true,
+		ContourYZ: [][2]float64{
+			{-1, 0}, {-0.5, -0.8}, {0.5, -0.8}, {1, 0},
+		},
+	}
+	ed.SetSections([]Section{openSec}, 0)
+	ed.SetSelectedVertices([]int{1})
+	if !ed.DeleteSelectedVertices() {
+		t.Fatalf("expected deleting 1 of 4 open-arc vertices to succeed")
+	}
+	if len(ed.Sections()[0].ContourYZ) != 3 {
+		t.Fatalf("got %d open-arc vertices, want 3", len(ed.Sections()[0].ContourYZ))
+	}
+	ed.SetSelectedVertices([]int{0})
+	if ed.DeleteSelectedVertices() {
+		t.Fatalf("expected DeleteSelectedVertices to refuse dropping open arc below 3 vertices")
+	}
+	if len(ed.Sections()[0].ContourYZ) != 3 {
+		t.Fatalf("open arc dropped below 3 vertices: got %d", len(ed.Sections()[0].ContourYZ))
+	}
+}

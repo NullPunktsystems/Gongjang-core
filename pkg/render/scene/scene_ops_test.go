@@ -43,3 +43,47 @@ func TestSceneOpsMergeTransformSliceAndWireframe(t *testing.T) {
 		t.Fatalf("BuildWireframeEdges expected 6 edges, got %d", len(wire))
 	}
 }
+
+func TestComputeSmoothNormals_AreaWeightedAndCreasePreserved(t *testing.T) {
+	// Large horizontal face (area = 2.0, normal +Z) sharing an edge with:
+	// (1) a tiny stretched sliver triangle tilted 30 deg (< 42 deg crease, area ~ 5e-4)
+	// (2) a sharp vertical wall (90 deg > 42 deg crease, normal +Y)
+	// (3) a degenerate zero-area sliver at (0,0,0)
+	mb := &MeshBuffer{
+		Positions: []float32{
+			// Tri 0: large face in XY plane (0,0,0)-(2,0,0)-(0,2,0), normal (0,0,1), area=2.0
+			0, 0, 0, 2, 0, 0, 0, 2, 0,
+			// Tri 1: tiny sliver sharing (0,0,0) and (2,0,0), tilted 30 deg toward -Y
+			0, 0, 0, 0.001, -0.0005, -0.000288675, 2, 0, 0,
+			// Tri 2: 90-deg sharp vertical wall sharing (0,0,0)-(2,0,0), normal (0,-1,0)
+			0, 0, 0, 0, 0, -2, 2, 0, 0,
+			// Tri 3: degenerate zero-area triangle at (0,0,0)
+			0, 0, 0, 0, 0, 0, 0, 0, 0,
+		},
+		Normals:     make([]float32, 12*3),
+		Indices:     []uint32{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
+		ComponentID: []uint32{1, 1, 1, 1},
+		PanelID:     []uint32{1, 2, 3, 4},
+	}
+
+	mb.ComputeSmoothNormals(42.0)
+
+	// Corner 0 of Tri 0 (large face) must remain almost purely +Z despite the tilted sliver.
+	nLarge := mb.SmoothNormals[0]
+	if nLarge[2] < 0.999 {
+		t.Fatalf("tiny stretched triangle corrupted adjacent large face normal: got %v, want ~[0,0,1]", nLarge)
+	}
+
+	// Corner 0 of Tri 2 (90-deg crease) must stay strictly split along -Y.
+	nWall := mb.SmoothNormals[2*3]
+	if nWall[1] > -0.999 || math.Abs(float64(nWall[2])) > 0.01 {
+		t.Fatalf("90-deg crease normal bled across sharp edge: got %v, want [0,-1,0]", nWall)
+	}
+
+	// Degenerate Tri 3 must inherit valid finite neighbor normal rather than zero/NaN.
+	nDeg := mb.SmoothNormals[3*3]
+	l := math.Sqrt(float64(nDeg[0]*nDeg[0] + nDeg[1]*nDeg[1] + nDeg[2]*nDeg[2]))
+	if math.IsNaN(l) || math.Abs(l-1.0) > 1e-4 {
+		t.Fatalf("degenerate triangle received invalid normal %v (len=%v)", nDeg, l)
+	}
+}
