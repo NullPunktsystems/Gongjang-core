@@ -92,8 +92,9 @@ func (s *Server) signOnlineProLicense(now time.Time, validUntil string, perpetua
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
-		"status":  "ok",
-		"service": "np-license-api",
+		"status":          "ok",
+		"service":         "np-license-api",
+		"build_timestamp": license.BuildTimestamp,
 	})
 }
 

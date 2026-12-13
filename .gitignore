@@ -22,3 +22,6 @@ result-*
 # Runtime / scratch
 *.log
 /tmp/
+
+__pycache__/
+*.pyc
