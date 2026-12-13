@@ -493,9 +493,12 @@ func appendPrimaryPTTris(
 			continue
 		}
 
-		var compID uint32
+		var compID, panelID uint32
 		if t < len(m.ComponentID) {
 			compID = m.ComponentID[t]
+		}
+		if t < len(m.PanelID) {
+			panelID = m.PanelID[t]
 		}
 		var compName string
 		if compNames != nil {
@@ -542,6 +545,9 @@ func appendPrimaryPTTris(
 				albR, albG, albB = 0.75, 0.04, 0.04
 				met, rough, coat = 0.15, 0.30, 0.10
 				emR, emG, emB = 0.45, 0.04, 0.04
+			case (panelID & scene.PanelFlagCockpitInterior) != 0:
+				albR, albG, albB = 0.04, 0.045, 0.055
+				met, rough, coat = 0.08, 0.80, 0.0
 			case role == "canopy":
 				// Crystal-clear glossy thin-walled Gold-ITO fighter canopy glass (IOR 1.50)
 				albR, albG, albB = 0.94, 0.88, 0.72

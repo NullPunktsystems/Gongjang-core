@@ -5,7 +5,7 @@ layout(push_constant) uniform MeshPC {
     vec4  eyePos;        // xyz = camera eye, w = groundZ
     vec4  slicePlane;    // xyz = normal, w = d
     vec4  overrideColor; // used for wireframe HLR pass
-    ivec4 flags;         // x=sliceEnabled, y=colormapID (1..4), z=modeOverride (1=solidWire, 2=cadEdges), w=darkTheme (1=dark, 0=light)
+    ivec4 flags;         // x=sliceEnabled, y=colormapID (1..4), z=modeOverride (0=studioPBR, 1=solidWire, 2=cadEdges, 3=cadShaded), w=darkTheme (1=dark, 0=light)
 } pc;
 
 layout(location = 0) in vec3  vWorldPos;
@@ -389,9 +389,15 @@ vec3 evalGGXDirect(vec3 N, vec3 V, vec3 L, float ndotv, float roughness, vec3 F0
     if (ndotl <= 1e-4) {
         return vec3(0.0);
     }
-    vec3 H = normalize(L + V);
+    vec3 hRaw = L + V;
+    float hLen = length(hRaw);
+    if (hLen <= 1e-5) {
+        return vec3(0.0);
+    }
+    vec3 H = hRaw / hLen;
+    float ndotvSafe = max(ndotv, 1e-4);
     float ndoth = max(0.0, dot(N, H));
-    float vdoth = max(0.0, dot(V, H));
+    float vdoth = clamp(dot(V, H), 0.0, 1.0);
 
     float a  = max(roughness * roughness, 0.02);
     float a2 = a * a;
@@ -400,12 +406,12 @@ vec3 evalGGXDirect(vec3 N, vec3 V, vec3 L, float ndotv, float roughness, vec3 F0
 
     float k = (roughness + 1.0);
     k = (k * k) * 0.125;
-    float gV = ndotv / (ndotv * (1.0 - k) + k);
+    float gV = ndotvSafe / (ndotvSafe * (1.0 - k) + k);
     float gL = ndotl / (ndotl * (1.0 - k) + k);
     float G = gV * gL;
 
-    vec3 F = F0 + (vec3(1.0) - F0) * pow(1.0 - vdoth, 5.0);
-    vec3 spec = (D * G * F) / max(4.0 * ndotv * ndotl, 0.05);
+    vec3 F = F0 + (vec3(1.0) - F0) * pow(max(0.0, 1.0 - vdoth), 5.0);
+    vec3 spec = (D * G * F) / max(4.0 * ndotvSafe * ndotl, 0.05);
     return min(spec, vec3(4.0)) * ndotl;
 }
 
@@ -450,6 +456,7 @@ void main() {
         return;
     }
     bool cadEdgesMode = (pc.flags.z == 2);
+    bool cadSolidMode = (pc.flags.z == 2 || pc.flags.z == 3);
     // Special tag: soft elliptical ground contact shadow quad under aircraft
     if (vMat.x < -2.5) {
         float r2 = dot(vColor.rg, vColor.rg);
@@ -527,6 +534,65 @@ void main() {
             col = mix(col, gold, thinRim * 0.75);
         }
         outColor = vec4(clamp(col, 0.0, 1.0), vColor.a);
+        return;
+    }
+
+    // Case 1b: CATIA V5 Full-Colored Solid CAD Mode (pc.flags.z == 2 EDGES or 3 SHADED)
+    // Clean 3-light camera-space CAD rig + satin Blinn-Phong specular; zero HDRI,
+    // zero metallic blackening, zero ACES black crush, ambient >= 0.28.
+    if (cadSolidMode) {
+        vec3 upRef    = (abs(V.z) > 0.98) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+        vec3 camRight = normalize(cross(upRef, V));
+        vec3 camUp    = cross(V, camRight);
+        vec3 lKey     = normalize(V * 0.62 - camRight * 0.52 + camUp * 0.58);
+        vec3 lFill    = normalize(V * 0.35 + camRight * 0.72 - camUp * 0.48);
+
+        float dHead = ndotv;
+        float dKey  = max(0.0, dot(N, lKey));
+        float dFill = max(0.0, dot(N, lFill));
+        float shade = 0.28 + 0.32 * dHead + 0.36 * dKey + 0.16 * dFill;
+
+        vec3 hCadRaw = lKey + V;
+        float hCadLen = length(hCadRaw);
+        vec3 hCad = (hCadLen > 1e-5) ? (hCadRaw / hCadLen) : N;
+        float ndothCad = max(0.0, dot(N, hCad));
+
+        // Translucent CAD canopy / glass (clean tinted glass + crisp rim, no mirror bands)
+        if (vColor.a > 0.12 && vColor.a < 0.95 && vMat.z > 1.5) {
+            float glassSpec = pow(ndothCad, 42.0) * 0.34;
+            vec3 srgbCol = clamp(vColor.rgb * (0.48 + 0.52 * dKey + 0.18 * dFill) + vec3(glassSpec), 0.0, 1.0);
+            if (cadEdgesMode) {
+                float rimInk = 1.0 - smoothstep(0.08, 0.22, ndotv);
+                vec3 inkCol = isDark ? vec3(0.06, 0.08, 0.11) : vec3(0.05, 0.07, 0.10);
+                srgbCol = mix(srgbCol, inkCol, rimInk * 0.72);
+            }
+            if (vRim.a > 0.001) {
+                srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
+            }
+            float outAlpha = clamp(vColor.a + pow(max(0.0, 1.0 - ndotv), 3.0) * 0.24, 0.34, 0.72);
+            outColor = vec4(clamp(srgbCol, 0.0, 1.0), outAlpha);
+            return;
+        }
+
+        vec3 baseSrgb = vColor.rgb;
+        if (vMat.x >= 0.0 && vMat.w > 0.5) {
+            // Subtle shade distinction for hinged control surfaces.
+            baseSrgb *= 0.92;
+        }
+        float specCad = pow(ndothCad, 28.0) * 0.22;
+        if (isInteriorWall) {
+            shade   *= 0.86;
+            specCad *= 0.35;
+        }
+        vec3 srgbCol = clamp(baseSrgb * shade + vec3(specCad), 0.0, 1.0);
+
+        if (cadEdgesMode && vColor.a > 0.95) {
+            srgbCol = applyCADSilhouetteContour(srgbCol, Ngeom, ndotv, isDark);
+        }
+        if (vRim.a > 0.001) {
+            srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
+        }
+        outColor = vec4(clamp(srgbCol, 0.0, 1.0), vColor.a);
         return;
     }
 

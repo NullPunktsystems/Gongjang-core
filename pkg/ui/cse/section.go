@@ -248,6 +248,101 @@ func ApplyVertexDrag(sec Section, idx int, yM, zM float64, xMirror, yMirror bool
 	return out
 }
 
+// ApplyMultiVertexDrag materializes ContourYZ if needed and rigidly translates
+// every vertex in selected from startPts by the anchor delta from startPts[anchorIdx]
+// to (targetY, targetZ). When xMirror/yMirror is active, mirror coordinates are
+// applied only to symmetry partners outside selected so bilateral selections
+// translate cleanly as one group without fighting themselves.
+func ApplyMultiVertexDrag(
+	sec Section,
+	anchorIdx int,
+	selected []int,
+	startPts [][2]float64,
+	targetY, targetZ float64,
+	xMirror, yMirror bool,
+	partners map[int]MirrorPartners,
+) Section {
+	out := sec.Clone()
+	if len(out.ContourYZ) < 3 {
+		vertCount := DefaultVertexCount
+		if len(startPts) >= 3 {
+			vertCount = len(startPts)
+		}
+		out.ContourYZ = ContourPoints(sec, vertCount)
+	}
+	n := len(out.ContourYZ)
+	if anchorIdx < 0 || anchorIdx >= n {
+		return out
+	}
+	basePts := startPts
+	if len(basePts) != n {
+		basePts = make([][2]float64, n)
+		copy(basePts, out.ContourYZ)
+	}
+
+	valid := filterSortedIndices(selected, n)
+	if len(valid) == 0 {
+		return out
+	}
+	selSet := make(map[int]bool, len(valid))
+	for _, idx := range valid {
+		selSet[idx] = true
+	}
+	if !selSet[anchorIdx] {
+		selSet[anchorIdx] = true
+		valid = filterSortedIndices(append(valid, anchorIdx), n)
+	}
+
+	lookupPartner := func(idx int) MirrorPartners {
+		if partners != nil {
+			if mp, ok := partners[idx]; ok {
+				return mp
+			}
+		}
+		return CaptureMirrorPartners(basePts, idx)
+	}
+
+	anchorMP := lookupPartner(anchorIdx)
+	targetY = clampF64(targetY, -5.0, 5.0)
+	targetZ = clampF64(targetZ, -4.5, 4.5)
+	if xMirror && anchorMP.IsCenterY {
+		targetY = 0
+	}
+	if yMirror && anchorMP.IsCenterZ {
+		targetZ = 0
+	}
+
+	dy := targetY - basePts[anchorIdx][0]
+	dz := targetZ - basePts[anchorIdx][1]
+
+	for _, idx := range valid {
+		mp := lookupPartner(idx)
+		ny := clampF64(basePts[idx][0]+dy, -5.0, 5.0)
+		nz := clampF64(basePts[idx][1]+dz, -4.5, 4.5)
+		if xMirror && mp.IsCenterY {
+			ny = 0
+		}
+		if yMirror && mp.IsCenterZ {
+			nz = 0
+		}
+		out.ContourYZ[idx] = [2]float64{ny, nz}
+
+		if xMirror && mp.XIdx >= 0 && mp.XIdx < n && mp.XIdx != idx && !selSet[mp.XIdx] {
+			out.ContourYZ[mp.XIdx] = [2]float64{-ny, nz}
+		}
+		if yMirror && mp.YIdx >= 0 && mp.YIdx < n && mp.YIdx != idx && !selSet[mp.YIdx] {
+			out.ContourYZ[mp.YIdx] = [2]float64{ny, -nz}
+		}
+		if xMirror && yMirror && mp.XYIdx >= 0 && mp.XYIdx < n &&
+			mp.XYIdx != idx && mp.XYIdx != mp.XIdx && mp.XYIdx != mp.YIdx && !selSet[mp.XYIdx] {
+			out.ContourYZ[mp.XYIdx] = [2]float64{-ny, -nz}
+		}
+	}
+
+	recomputeSectionBounds(&out)
+	return out
+}
+
 // StraightenVertices linearly interpolates the selected contour vertices
 // between the first and last selected indices.
 func StraightenVertices(sec Section, selected []int) Section {

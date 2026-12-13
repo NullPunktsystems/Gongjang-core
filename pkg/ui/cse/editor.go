@@ -114,12 +114,14 @@ type Editor struct {
 	matClicks      []widget.Clickable
 
 	// Interactive 2D canvas pointer state
-	canvasTag       int
-	dragVert        int
-	hoverVert       int
-	activeVert      int
-	dragPartners    MirrorPartners
-	cursorValid     bool
+	canvasTag         int
+	dragVert          int
+	hoverVert         int
+	activeVert        int
+	dragPartners      MirrorPartners
+	dragStartPts      [][2]float64
+	dragMultiPartners map[int]MirrorPartners
+	cursorValid       bool
 	cursorYM        float64
 	cursorZM        float64
 	dragPxPerM      float64

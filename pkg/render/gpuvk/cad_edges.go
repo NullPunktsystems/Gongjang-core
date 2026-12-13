@@ -10,23 +10,35 @@ import (
 type ViewportShadingMode uint8
 
 const (
-	// ShadingPBR renders smooth studio PBR with procedural normal-mapped panel seams.
-	ShadingPBR ViewportShadingMode = iota
-	// ShadingPBRWithEdges renders studio PBR overlaid with crisp CAD hard edges and silhouettes.
-	ShadingPBRWithEdges
+	// ShadingCADWithEdges renders CATIA-style full-colored solid CAD overlaid with crisp dark edges (default).
+	ShadingCADWithEdges ViewportShadingMode = iota
+	// ShadingCAD renders CATIA-style full-colored solid CAD without edge lines.
+	ShadingCAD
 	// ShadingWireframe renders clean depth-buffered technical CAD hard-edge wireframe.
 	ShadingWireframe
+	// ShadingStudioPBR renders the dedicated Studio PBR 4x MSAA renderer.
+	ShadingStudioPBR
+)
+
+// Backwards-compatible aliases (do not break external callers).
+const (
+	ShadingPBR          = ShadingCAD
+	ShadingPBRWithEdges = ShadingCADWithEdges
 )
 
 // String returns the compact industrial toolbar label for the shading mode.
 func (m ViewportShadingMode) String() string {
 	switch m {
-	case ShadingPBRWithEdges:
+	case ShadingCADWithEdges:
 		return "EDGES"
+	case ShadingCAD:
+		return "SHADED"
 	case ShadingWireframe:
 		return "WIRE"
+	case ShadingStudioPBR:
+		return "STUDIO"
 	default:
-		return "SHADED"
+		return "EDGES"
 	}
 }
 
@@ -418,11 +430,11 @@ func cadHardEdgeColor(mode ViewportShadingMode, darkTheme bool) [4]float32 {
 		}
 		return [4]float32{17.0 / 255.0, 21.0 / 255.0, 28.0 / 255.0, 0.95}
 	}
-	// ShadingPBRWithEdges: crisp dark charcoal/black ink (#0B0E13 dark, #11151C light).
+	// ShadingCADWithEdges: crisp dark charcoal/black ink (#0D1016 dark, #0A0D12 light).
 	if darkTheme {
-		return [4]float32{11.0 / 255.0, 14.0 / 255.0, 19.0 / 255.0, 0.94}
+		return [4]float32{13.0 / 255.0, 16.0 / 255.0, 22.0 / 255.0, 0.95}
 	}
-	return [4]float32{17.0 / 255.0, 21.0 / 255.0, 28.0 / 255.0, 0.96}
+	return [4]float32{10.0 / 255.0, 13.0 / 255.0, 18.0 / 255.0, 0.96}
 }
 
 func appendCADHardEdgeLines(

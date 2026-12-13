@@ -43,8 +43,9 @@ const defaultSmoothCreaseAngleDeg = 42.0
 // High-bit panel flags stored in MeshBuffer.PanelID (bits 0..15 remain the
 // 16-bit pick panel index masked by pick.EncodePickID).
 const (
-	PanelFlagControlSurface uint32 = 1 << 30
-	PanelFlagHingeGroove    uint32 = 1 << 31
+	PanelFlagCockpitInterior uint32 = 1 << 29
+	PanelFlagControlSurface  uint32 = 1 << 30
+	PanelFlagHingeGroove     uint32 = 1 << 31
 )
 
 // TriangleCount returns the number of triangles in the mesh.

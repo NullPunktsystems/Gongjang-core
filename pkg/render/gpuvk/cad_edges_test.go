@@ -66,10 +66,62 @@ func TestExtractCADHardEdges_IndustrialAssemblyAndVulkanRender(t *testing.T) {
 	cam := camera.DefaultIso()
 	cam.Distance = 1.4
 	dst := image.NewRGBA(image.Rect(0, 0, 640, 360))
-	for _, mode := range []ViewportShadingMode{ShadingPBR, ShadingPBRWithEdges, ShadingWireframe} {
+	for _, mode := range []ViewportShadingMode{ShadingCADWithEdges, ShadingCAD, ShadingWireframe, ShadingStudioPBR} {
 		r.SetViewportShadingMode(mode)
 		if _, err := r.Render(dst, sc, swrast.Options{Camera: cam, DarkTheme: true}, 1); err != nil {
 			t.Fatalf("Vulkan render mode %v failed: %v", mode, err)
 		}
+	}
+}
+
+func TestCockpitInteriorFlagAndConcaveFuselageNoBlackStreaks(t *testing.T) {
+	// Build a fuselage mesh with two triangles:
+	// - Tri 0: concave exterior V-notch (pos.Y * normal.Y < -0.04) WITHOUT PanelFlagCockpitInterior.
+	// - Tri 1: explicit cockpit interior wall WITH PanelFlagCockpitInterior.
+	mb := &scene.MeshBuffer{
+		Positions: []float32{
+			0.0, 0.5, 0.2, 1.0, 0.5, 0.2, 0.5, 0.4, 0.8,
+			0.0, 0.5, 0.2, 1.0, 0.5, 0.2, 0.5, 0.4, 0.8,
+		},
+		Indices:     []uint32{0, 1, 2, 3, 4, 5},
+		ComponentID: []uint32{1, 1},
+		PanelID:     []uint32{1, 2 | scene.PanelFlagCockpitInterior},
+	}
+	mb.ComputeBBox()
+	mb.ComputeSmoothNormals(42.0)
+
+	sc := &scene.Scene{
+		Primary:   mb,
+		CompNames: map[uint32]string{1: "fuselage"},
+	}
+
+	for _, mode := range []ViewportShadingMode{ShadingCADWithEdges, ShadingStudioPBR} {
+		geom := buildSceneGeometryWithMode(sc, swrast.Options{Shading: swrast.ShadingMatte}, mode)
+		if len(geom.opaqueVerts) != 6 {
+			t.Fatalf("mode %v: expected 6 opaque verts, got %d", mode, len(geom.opaqueVerts))
+		}
+		// Tri 0 (unflagged concave notch) must NOT be dark cockpit charcoal (r,g,b < 0.30).
+		v0 := geom.opaqueVerts[0]
+		if v0.r < 0.60 || v0.g < 0.60 || v0.b < 0.60 {
+			t.Fatalf("mode %v: unflagged concave fuselage vertex got dark streak RGB=(%.3f,%.3f,%.3f)", mode, v0.r, v0.g, v0.b)
+		}
+		// Tri 1 (explicit PanelFlagCockpitInterior) MUST be dark cockpit charcoal.
+		v3 := geom.opaqueVerts[3]
+		if v3.r > 0.30 || v3.g > 0.30 || v3.b > 0.35 {
+			t.Fatalf("mode %v: flagged cockpit interior vertex expected dark charcoal, got RGB=(%.3f,%.3f,%.3f)", mode, v3.r, v3.g, v3.b)
+		}
+	}
+}
+
+func TestCADSolidPartColorsDistinctByRole(t *testing.T) {
+	roles := []string{"fuselage", "main_wing", "hstab", "vstab", "canard", "nacelle", "lerx", "radome"}
+	seen := make(map[[3]float32]string, len(roles))
+	for i, role := range roles {
+		r, g, b := cadSolidPartColor(uint32(i+1), role)
+		key := [3]float32{r, g, b}
+		if prev, dup := seen[key]; dup {
+			t.Fatalf("CAD solid color collision between %q and %q: %v", prev, role, key)
+		}
+		seen[key] = role
 	}
 }

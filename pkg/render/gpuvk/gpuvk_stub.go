@@ -38,8 +38,8 @@ func (r *Renderer) ResetPathTraceAccum() {}
 // SetViewportShadingMode is a no-op on stub builds.
 func (r *Renderer) SetViewportShadingMode(ViewportShadingMode) {}
 
-// ViewportShadingMode returns ShadingPBR on stub builds.
-func (r *Renderer) ViewportShadingMode() ViewportShadingMode { return ShadingPBR }
+// ViewportShadingMode returns ShadingCADWithEdges on stub builds.
+func (r *Renderer) ViewportShadingMode() ViewportShadingMode { return ShadingCADWithEdges }
 
 // Render returns ErrUnavailable on stub builds.
 func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, sceneVersion uint64) (*image.RGBA, error) {

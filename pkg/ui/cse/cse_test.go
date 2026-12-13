@@ -100,6 +100,78 @@ func TestVertexDragMirroring(t *testing.T) {
 	if math.Abs(locked.ContourYZ[4][0]) > 1e-9 || math.Abs(locked.ContourYZ[4][1]-1.10) > 1e-6 {
 		t.Fatalf("centerline lock failed: %+v", locked.ContourYZ[4])
 	}
+
+	// Alt-bypass (xMirror=false) frees both single vertex and centerline.
+	free := ApplyVertexDrag(sec, 2, 1.35, 0.95, false, false, &partners)
+	if math.Abs(free.ContourYZ[partners.XIdx][0]-pts[partners.XIdx][0]) > 1e-6 {
+		t.Fatalf("expected X-mirror partner unchanged when xMirror=false, got %v vs %v", free.ContourYZ[partners.XIdx], pts[partners.XIdx])
+	}
+}
+
+func TestMultiVertexDragRigidBilateralAndUnilateralMirror(t *testing.T) {
+	sec := Section{Width: 2.0, Height: 1.6, Shape: "ellipse"}
+	pts := ContourPoints(sec, 32)
+	partners := make(map[int]MirrorPartners, len(pts))
+	for i := range pts {
+		partners[i] = CaptureMirrorPartners(pts, i)
+	}
+
+	t.Run("rigid translation without mirror moves all selected identically", func(t *testing.T) {
+		sel := []int{1, 2, 3, 5}
+		anchor := 2
+		dy, dz := 0.22, -0.31
+		got := ApplyMultiVertexDrag(sec, anchor, sel, pts, pts[anchor][0]+dy, pts[anchor][1]+dz, false, false, partners)
+		selSet := map[int]bool{1: true, 2: true, 3: true, 5: true}
+		for i := range pts {
+			if selSet[i] {
+				if math.Abs(got.ContourYZ[i][0]-(pts[i][0]+dy)) > 1e-6 || math.Abs(got.ContourYZ[i][1]-(pts[i][1]+dz)) > 1e-6 {
+					t.Fatalf("selected vert %d got %v, want (%v,%v)", i, got.ContourYZ[i], pts[i][0]+dy, pts[i][1]+dz)
+				}
+			} else if got.ContourYZ[i] != pts[i] {
+				t.Fatalf("unselected vert %d moved unexpectedly: got %v want %v", i, got.ContourYZ[i], pts[i])
+			}
+		}
+	})
+
+	t.Run("bilateral selection translates downward cleanly with zero mirror fight", func(t *testing.T) {
+		// Top centerline (8 in 32-vert circle is theta=pi/2) + symmetric left/right neighbors (6,7,9,10)
+		// plus lower bilateral vertices (0, 16).
+		sel := []int{6, 7, 8, 9, 10}
+		anchor := 8
+		dz := -0.35
+		// Dragging centerline vertex with xMirror=true: Y stays 0 on anchor & centerline,
+		// so dy=0 and all bilateral vertices translate cleanly by (0, dz) without overwriting each other.
+		got := ApplyMultiVertexDrag(sec, anchor, sel, pts, 0.40, pts[anchor][1]+dz, true, false, partners)
+		for _, idx := range sel {
+			wantY := pts[idx][0]
+			wantZ := pts[idx][1] + dz
+			if math.Abs(got.ContourYZ[idx][0]-wantY) > 1e-6 || math.Abs(got.ContourYZ[idx][1]-wantZ) > 1e-6 {
+				t.Fatalf("bilateral vert %d got %v, want (%.6f, %.6f)", idx, got.ContourYZ[idx], wantY, wantZ)
+			}
+		}
+	})
+
+	t.Run("unilateral selection mirrors unselected opposite partners cleanly", func(t *testing.T) {
+		// Right-upper quadrant only: indices 2, 3, 4
+		sel := []int{2, 3, 4}
+		anchor := 3
+		dy, dz := 0.18, -0.24
+		got := ApplyMultiVertexDrag(sec, anchor, sel, pts, pts[anchor][0]+dy, pts[anchor][1]+dz, true, false, partners)
+		for _, idx := range sel {
+			wantY := pts[idx][0] + dy
+			wantZ := pts[idx][1] + dz
+			if math.Abs(got.ContourYZ[idx][0]-wantY) > 1e-6 || math.Abs(got.ContourYZ[idx][1]-wantZ) > 1e-6 {
+				t.Fatalf("selected vert %d got %v, want (%.6f, %.6f)", idx, got.ContourYZ[idx], wantY, wantZ)
+			}
+			xPartner := partners[idx].XIdx
+			if xPartner < 0 {
+				t.Fatalf("expected X partner for vert %d", idx)
+			}
+			if math.Abs(got.ContourYZ[xPartner][0]+wantY) > 1e-6 || math.Abs(got.ContourYZ[xPartner][1]-wantZ) > 1e-6 {
+				t.Fatalf("mirrored partner %d of %d got %v, want (%.6f, %.6f)", xPartner, idx, got.ContourYZ[xPartner], -wantY, wantZ)
+			}
+		}
+	})
 }
 
 func TestStraightenMergeNudgeAndBlend(t *testing.T) {

@@ -103,7 +103,7 @@ typedef struct VkFrameParams {
     int   sliceEnabled;
     int   colormapID;
     int   hasWire;
-    int   meshModeOverride; // 0=normal PBR/matte, 1=solid HLR occluder fill, 2=PBR + CAD silhouette contour
+    int   meshModeOverride; // 0=Studio PBR, 1=solid HLR occluder fill, 2=CAD solid + edges, 3=CAD solid
     int   skipTranslucentPick;
     int   darkTheme;
 } VkFrameParams;

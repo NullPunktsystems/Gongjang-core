@@ -25,6 +25,7 @@ func appendPrimaryVerts(
 	isGhost bool,
 	sc *scene.Scene,
 	focusOn bool,
+	viewMode ViewportShadingMode,
 ) ([]gpuVertex, []gpuVertex) {
 	nTris := m.TriangleCount()
 	if nTris == 0 {
@@ -73,33 +74,7 @@ func appendPrimaryVerts(
 	if !usePrecomputedN {
 		smoothN = computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
 	}
-
-	// Compute fuselage vertical midpoint once so recessed cockpit tub floors are identified
-	// cleanly even on aircraft with tall vertical tails.
-	hasFuseZ := false
-	fuseMinZ, fuseMaxZ := math.MaxFloat64, -math.MaxFloat64
-	if !isGhost && opts.Shading == swrast.ShadingMatte && compNames != nil {
-		for t := 0; t < nTris && t < len(m.ComponentID); t++ {
-			if livery.NormalizeComponentRole(compNames[m.ComponentID[t]]) != "fuselage" {
-				continue
-			}
-			for k := 0; k < 3; k++ {
-				vi := int(m.Indices[t*3+k])
-				if vi < 0 || vi >= nVerts {
-					continue
-				}
-				z := float64(m.Positions[vi*3+2])
-				if z < fuseMinZ {
-					fuseMinZ = z
-				}
-				if z > fuseMaxZ {
-					fuseMaxZ = z
-				}
-				hasFuseZ = true
-			}
-		}
-	}
-	fuseMidZ := 0.5 * (fuseMinZ + fuseMaxZ)
+	cadMode := isCADViewportMode(viewMode)
 
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
@@ -197,8 +172,11 @@ func appendPrimaryVerts(
 			compName = compNames[compID]
 		}
 		isCanopyGlass := usePBR && !dimNonFocused && isCanopyComponent(compName)
+		isCockpitInterior := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagCockpitInterior) != 0
 		isControlSurf := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagControlSurface) != 0
 		coarseTri := usePBR && !isCanopyGlass && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
+		role := livery.NormalizeComponentRole(compName)
+		cadCustomMat := cadMode && hasDirectComponentMaterial(liv, compName, role)
 
 		verts := [3]struct {
 			px, py, pz float32
@@ -219,21 +197,31 @@ func appendPrimaryVerts(
 			vSp := sp
 			vScl := v.sc
 			if isCanopyGlass {
-				// Smooth optical Fresnel gold-ITO canopy glass: routed to translucent pass,
-				// bypassing Case 2 PBR so zero panel seams, zero rivets, and zero decals appear.
-				cr, cg, cb = 190.0/255.0, 150.0/255.0, 88.0/255.0
-				vAlpha = 0.30
+				if cadMode {
+					// Crisp translucent tinted CAD cyan-blue glass with clean rim readability.
+					cr, cg, cb = 112.0/255.0, 178.0/255.0, 224.0/255.0
+					vAlpha = 0.42
+				} else {
+					// Smooth optical Fresnel gold-ITO canopy glass: routed to translucent pass,
+					// bypassing Case 2 PBR so zero panel seams, zero rivets, and zero decals appear.
+					cr, cg, cb = 190.0/255.0, 150.0/255.0, 88.0/255.0
+					vAlpha = 0.30
+				}
 				vMet, vRough = -1.0, 0.04
 				vSp = 1.90
 				vScl = 0.0
 			} else if usePBR {
 				posV := math3d.Vec3{X: float64(v.px), Y: float64(v.py), Z: float64(v.pz)}
 				nrmV := math3d.Vec3{X: float64(v.nx), Y: float64(v.ny), Z: float64(v.nz)}
-				if isCockpitInteriorVertex(compName, posV, nrmV, m.BBox, hasFuseZ, fuseMidZ) {
-					// Matte anti-glare fighter cockpit tub charcoal instead of bright exterior aluminum.
-					cr, cg, cb = 34.0/255.0, 38.0/255.0, 44.0/255.0
+				if isCockpitInterior {
+					// Matte anti-glare cockpit tub charcoal (explicit PanelFlagCockpitInterior only).
+					cr, cg, cb = 52.0/255.0, 58.0/255.0, 68.0/255.0
 					vMet, vRough = 0.08, 0.80
 					vSp = 4.0
+				} else if cadMode && !cadCustomMat {
+					cr, cg, cb = cadSolidPartColor(compID, compName)
+					vMet, vRough = 0.0, 0.50
+					vSp = roleClass
 				} else {
 					cr, cg, cb, vMet, vRough = sampleCrispSurfaceMaterial(
 						liv,

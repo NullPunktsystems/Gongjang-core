@@ -247,8 +247,8 @@ func (r *Renderer) ResetPathTraceAccum() {
 	r.ptAccumValid = false
 }
 
-// SetViewportShadingMode selects SHADED (ShadingPBR), EDGES (ShadingPBRWithEdges),
-// or WIRE (ShadingWireframe) for hardware Vulkan renders.
+// SetViewportShadingMode selects EDGES (ShadingCADWithEdges), SHADED (ShadingCAD),
+// WIRE (ShadingWireframe), or STUDIO (ShadingStudioPBR) for hardware Vulkan renders.
 func (r *Renderer) SetViewportShadingMode(mode ViewportShadingMode) {
 	if r == nil {
 		return
@@ -261,7 +261,7 @@ func (r *Renderer) SetViewportShadingMode(mode ViewportShadingMode) {
 // ViewportShadingMode returns the active CAD viewport shading mode.
 func (r *Renderer) ViewportShadingMode() ViewportShadingMode {
 	if r == nil {
-		return ShadingPBR
+		return ShadingCADWithEdges
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -403,8 +403,12 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	switch effMode {
 	case ShadingWireframe:
 		params.meshModeOverride = 1
-	case ShadingPBRWithEdges:
+	case ShadingCADWithEdges:
 		params.meshModeOverride = 2
+	case ShadingCAD:
+		params.meshModeOverride = 3
+	case ShadingStudioPBR:
+		params.meshModeOverride = 0
 	}
 	if opts.Shading == swrast.ShadingXRay {
 		params.skipTranslucentPick = 1

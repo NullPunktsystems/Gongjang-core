@@ -172,13 +172,17 @@ func effectiveViewportShadingMode(shading swrast.ShadingMode, mode ViewportShadi
 		return ShadingWireframe
 	}
 	if shading != swrast.ShadingMatte {
-		return ShadingPBR
+		return ShadingStudioPBR
 	}
 	return mode
 }
 
+func isCADViewportMode(mode ViewportShadingMode) bool {
+	return mode == ShadingCADWithEdges || mode == ShadingCAD
+}
+
 func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry {
-	return buildSceneGeometryWithMode(s, opts, ShadingPBR)
+	return buildSceneGeometryWithMode(s, opts, ShadingCADWithEdges)
 }
 
 func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode ViewportShadingMode) builtSceneGeometry {
@@ -215,7 +219,7 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, true, 0)
 		}
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false, s, false)
+			_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false, s, false, effMode)
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
@@ -239,7 +243,7 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 		}
 		if !emptyPrimary {
 			start := len(out.opaqueVerts)
-			out.opaqueVerts, out.translucentVerts = appendPrimaryVerts(out.opaqueVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, cpuLiv, s.CompNames, opts, false, s, focusOn)
+			out.opaqueVerts, out.translucentVerts = appendPrimaryVerts(out.opaqueVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, cpuLiv, s.CompNames, opts, false, s, focusOn, effMode)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -309,7 +313,7 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 	}
 
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Ghost, nil, 0, nil, nil, nil, opts, true, nil, false)
+		_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Ghost, nil, 0, nil, nil, nil, opts, true, nil, false, effMode)
 	}
 
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
@@ -324,7 +328,7 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 		out.overlayLines = appendStreamlineLines(out.overlayLines, s.Streamlines, lut)
 	}
 
-	if effMode == ShadingPBRWithEdges || effMode == ShadingWireframe {
+	if effMode == ShadingCADWithEdges || effMode == ShadingWireframe {
 		edgeCol := cadHardEdgeColor(effMode, opts.DarkTheme)
 		emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
 		if !emptyPrimary {
@@ -553,29 +557,71 @@ func buildGPUDecals(liv *livery.LiverySpec, bbox math3d.BBox3) (gpuDecalUBO, []b
 	return ubo, atlas, atlasW, atlasH, &cpuLiv
 }
 
-func isCockpitInteriorVertex(compName string, posCAD, normalCAD math3d.Vec3, bbox math3d.BBox3, hasFuseZ bool, fuseMidZ float64) bool {
-	if livery.NormalizeComponentRole(compName) != "fuselage" {
+func hasDirectComponentMaterial(liv *livery.LiverySpec, compName, role string) bool {
+	if liv == nil || len(liv.ComponentMaterials) == 0 {
 		return false
 	}
-	// Inward-facing side walls of an OpenLoop cockpit tub (exterior fuselage walls always have Y*Ny >= 0).
-	if posCAD.Y*normalCAD.Y < -0.04 {
+	if _, ok := liv.ComponentMaterials[compName]; ok {
 		return true
 	}
-	// Recessed cockpit tub floor: upward-facing surface strictly below the fuselage vertical midpoint.
-	if hasFuseZ && normalCAD.Z > 0.70 && posCAD.Z < fuseMidZ {
+	if _, ok := liv.ComponentMaterials[role]; ok {
 		return true
-	}
-	// Recessed forward/aft cockpit bulkheads (interior vertical walls, excluding nose/tail end caps).
-	if !bbox.IsEmpty() && math.Abs(normalCAD.X) > 0.75 {
-		acLen := bbox.Max.X - bbox.Min.X
-		if acLen > 1e-3 {
-			xFrac := (posCAD.X - bbox.Min.X) / acLen
-			if xFrac > 0.08 && xFrac < 0.58 && (!hasFuseZ || posCAD.Z < fuseMidZ+0.35) {
-				return true
-			}
-		}
 	}
 	return false
+}
+
+// cadSolidPartColor returns a deterministic CATIA V5-inspired solid CAD color
+// per component role and compID so assemblies are immediately distinguishable.
+func cadSolidPartColor(compID uint32, compName string) (r, g, b float32) {
+	palette := [8][3]float32{
+		{207.0 / 255.0, 213.0 / 255.0, 222.0 / 255.0}, // #CFD5DE light machined aluminum
+		{91.0 / 255.0, 142.0 / 255.0, 201.0 / 255.0},  // #5B8EC9 steel blue
+		{74.0 / 255.0, 158.0 / 255.0, 82.0 / 255.0},   // #4A9E52 engineering green
+		{217.0 / 255.0, 167.0 / 255.0, 90.0 / 255.0},  // #D9A75A machined gold/ochre
+		{200.0 / 255.0, 109.0 / 255.0, 74.0 / 255.0},  // #C86D4A terracotta
+		{75.0 / 255.0, 150.0 / 255.0, 158.0 / 255.0},  // #4B969E slate teal
+		{179.0 / 255.0, 139.0 / 255.0, 89.0 / 255.0},  // #B38B59 warm bronze
+		{123.0 / 255.0, 122.0 / 255.0, 168.0 / 255.0}, // #7B7AA8 muted violet-slate
+	}
+	graphite := [3]float32{92.0 / 255.0, 100.0 / 255.0, 112.0 / 255.0} // #5C6470 dark graphite
+
+	low := strings.ToLower(strings.TrimSpace(compName))
+	role := livery.NormalizeComponentRole(compName)
+	switch {
+	case strings.Contains(low, "nozzle") || strings.Contains(low, "exhaust") ||
+		strings.Contains(low, "tire") || strings.Contains(low, "wheel") ||
+		strings.Contains(low, "grip") || role == "aft_deck":
+		return graphite[0], graphite[1], graphite[2]
+	case strings.Contains(low, "canard"):
+		c := palette[6]
+		return c[0], c[1], c[2]
+	case strings.Contains(low, "nacelle") || strings.Contains(low, "pod") ||
+		strings.Contains(low, "boom") || strings.Contains(low, "tank"):
+		c := palette[4]
+		return c[0], c[1], c[2]
+	case role == "fuselage":
+		c := palette[0]
+		return c[0], c[1], c[2]
+	case role == "main_wing":
+		c := palette[1]
+		return c[0], c[1], c[2]
+	case role == "hstab":
+		c := palette[2]
+		return c[0], c[1], c[2]
+	case role == "vstab" || role == "vtail":
+		c := palette[3]
+		return c[0], c[1], c[2]
+	case role == "lerx":
+		c := palette[5]
+		return c[0], c[1], c[2]
+	case role == "radome":
+		c := palette[7]
+		return c[0], c[1], c[2]
+	default:
+		idx := int(compID % uint32(len(palette)))
+		c := palette[idx]
+		return c[0], c[1], c[2]
+	}
 }
 
 func sampleCrispSurfaceMaterial(

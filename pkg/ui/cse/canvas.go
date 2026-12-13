@@ -93,11 +93,11 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				e.selectedVerts = make(map[int]bool)
 			}
 			if hit >= 0 {
-				partners := CaptureMirrorPartners(contourPts, hit)
-				e.dragPartners = partners
+				deselected := false
 				if pe.Modifiers.Contain(key.ModShift) {
 					if e.selectedVerts[hit] {
 						delete(e.selectedVerts, hit)
+						deselected = true
 					} else {
 						e.selectedVerts[hit] = true
 					}
@@ -106,19 +106,34 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 					e.selectedVerts[hit] = true
 				}
 				e.marqueeActive = false
-				e.dragPxPerM = pxPerM
-				e.dragStaIdx = sIdx
-				e.dragOrigSec = sec.Clone()
-				e.dragCurSec = sec.Clone()
-				e.dragDirty = false
-				if e.pendingSec != nil {
-					cp := e.pendingSec.Clone()
-					e.dragOrigPending = &cp
+				if deselected {
+					e.resetDragState()
 				} else {
-					e.dragOrigPending = nil
+					e.dragPartners = CaptureMirrorPartners(contourPts, hit)
+					e.dragStartPts = make([][2]float64, len(contourPts))
+					copy(e.dragStartPts, contourPts)
+					e.dragMultiPartners = make(map[int]MirrorPartners, len(e.selectedVerts))
+					for idx := range e.selectedVerts {
+						if idx >= 0 && idx < len(contourPts) {
+							e.dragMultiPartners[idx] = CaptureMirrorPartners(contourPts, idx)
+						}
+					}
+					e.dragPxPerM = pxPerM
+					e.dragStaIdx = sIdx
+					e.dragOrigSec = sec.Clone()
+					e.dragCurSec = sec.Clone()
+					e.dragDirty = false
+					if e.pendingSec != nil {
+						cp := e.pendingSec.Clone()
+						e.dragOrigPending = &cp
+					} else {
+						e.dragOrigPending = nil
+					}
 				}
 			} else {
 				e.dragPartners = MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1}
+				e.dragStartPts = nil
+				e.dragMultiPartners = nil
 				if !pe.Modifiers.Contain(key.ModShift) {
 					clear(e.selectedVerts)
 				}
@@ -129,15 +144,31 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		case pointer.Drag:
 			if e.dragVert >= 0 {
 				altHeld := pe.Modifiers.Contain(key.ModAlt)
-				updated := ApplyVertexDrag(
-					sec,
-					e.dragVert,
-					yM,
-					zM,
-					e.xMirror && !altHeld,
-					e.yMirror && !altHeld,
-					&e.dragPartners,
-				)
+				var updated Section
+				if len(e.selectedVerts) > 1 && e.selectedVerts[e.dragVert] {
+					selectedSlice := e.sortedSelectedVerts(len(e.dragStartPts))
+					updated = ApplyMultiVertexDrag(
+						e.dragOrigSec,
+						e.dragVert,
+						selectedSlice,
+						e.dragStartPts,
+						yM,
+						zM,
+						e.xMirror && !altHeld,
+						e.yMirror && !altHeld,
+						e.dragMultiPartners,
+					)
+				} else {
+					updated = ApplyVertexDrag(
+						e.dragOrigSec,
+						e.dragVert,
+						yM,
+						zM,
+						e.xMirror && !altHeld,
+						e.yMirror && !altHeld,
+						&e.dragPartners,
+					)
+				}
 				sec = updated
 				e.dragCurSec = updated.Clone()
 				e.dragDirty = true
@@ -429,6 +460,8 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 func (e *Editor) resetDragState() {
 	e.dragVert = -1
 	e.dragPartners = MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1}
+	e.dragStartPts = nil
+	e.dragMultiPartners = nil
 	e.dragDirty = false
 	e.dragPxPerM = 0
 	e.dragOrigPending = nil
