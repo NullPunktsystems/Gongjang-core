@@ -517,3 +517,15 @@ func TestNonlinearSchmittTriggerHysteresis(t *testing.T) {
 		t.Errorf("Schmitt V_TH- = %.4f V, want ~-1.67 V", vthNeg)
 	}
 }
+
+func TestSpiceRejectsNaNAndInfValues(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		c := NewCircuit("non-finite")
+		c.AddVSource("V1", "in", "0", bad, 0)
+		c.AddResistor("R1", "in", "0", 1000.0)
+		if _, err := c.SolveDC(); err == nil {
+			t.Errorf("SolveDC accepted non-finite source value %v without error", bad)
+		}
+	}
+}
