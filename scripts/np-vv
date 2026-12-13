@@ -304,10 +304,10 @@ def check_human_push_approval(head_short: str, log: TeeLogger) -> bool:
         except EOFError:
             return False
     try:
-        with open("/dev/tty", "r+", encoding="utf-8") as tty:
-            tty.write(prompt)
-            tty.flush()
-            return tty.readline().strip() == f"APPROVE {head_short}"
+        with open("/dev/tty", "w", encoding="utf-8") as tty_out, open("/dev/tty", "r", encoding="utf-8") as tty_in:
+            tty_out.write(prompt)
+            tty_out.flush()
+            return tty_in.readline().strip() == f"APPROVE {head_short}"
     except OSError:
         pass
     log.err(
