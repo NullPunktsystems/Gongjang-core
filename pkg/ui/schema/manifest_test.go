@@ -22,13 +22,7 @@ func sampleManifestFS() fstest.MapFS {
 				"min_width_dp": 1024,
 				"min_height_dp": 700,
 				"first_run_hint": "Press Ctrl+K for commands or hover left rail tools.",
-				"default_workspace_mode": "standard",
-				"discord": {
-					"app_id": "1581062818608971828",
-					"suite_client_id": "1581063260910657548",
-					"app_name": "Trace",
-					"enabled_by_default": true
-				}
+				"default_workspace_mode": "standard"
 			}`),
 		},
 		"manifest/menus.json": &fstest.MapFile{
@@ -140,9 +134,6 @@ func TestLoadManifestFS_Modular(t *testing.T) {
 	}
 	if m.AppID != "trace" || m.DisplayName != "Trace EDA" {
 		t.Fatalf("unexpected identity: %+v", m)
-	}
-	if m.Discord == nil || !m.Discord.EnabledByDefault || m.Discord.AppName != "Trace" {
-		t.Fatalf("unexpected discord manifest: %+v", m.Discord)
 	}
 	if len(m.Menus) != 1 || len(m.Menus[0].Items[2].Submenu) != 2 {
 		t.Fatalf("expected submenu with 2 items, got %+v", m.Menus)

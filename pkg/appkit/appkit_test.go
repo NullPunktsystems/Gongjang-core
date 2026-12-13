@@ -1,12 +1,10 @@
 package appkit_test
 
 import (
-	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/appkit"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/discordrpc"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
@@ -101,17 +99,11 @@ func TestKeymap_ParseAndResolve(t *testing.T) {
 	}
 }
 
-func TestRuntime_ChromeLaw10PaletteAndDiscord(t *testing.T) {
+func TestRuntime_ChromeLaw10AndPalette(t *testing.T) {
 	manifest := &schema.AppManifest{
 		AppID:                "aperture",
 		DisplayName:          "Aperture",
 		DefaultWorkspaceMode: "standard",
-		Discord: &schema.DiscordManifestDef{
-			AppID:            discordrpc.AppIDAperture,
-			SuiteClientID:    discordrpc.AppIDNullpunktSuite,
-			AppName:          "Aperture",
-			EnabledByDefault: false,
-		},
 		Workspaces: []schema.WorkspaceTabDef{
 			{
 				ID:                "model",
@@ -144,13 +136,7 @@ func TestRuntime_ChromeLaw10PaletteAndDiscord(t *testing.T) {
 		},
 	}
 
-	rt := appkit.NewRuntime(
-		manifest,
-		appkit.WithDiscordOptions(
-			discordrpc.WithSocketPath(filepath.Join(t.TempDir(), "nonexistent.sock")),
-			discordrpc.WithPresenceDir(t.TempDir()),
-		),
-	)
+	rt := appkit.NewRuntime(manifest)
 	defer func() {
 		if err := rt.Close(); err != nil {
 			t.Errorf("Close failed: %v", err)
@@ -202,33 +188,5 @@ func TestRuntime_ChromeLaw10PaletteAndDiscord(t *testing.T) {
 	)
 	if len(items) != 3 || items[1].Title != "Reset 3D Viewport" || items[2].ID != "dyn.part" {
 		t.Fatalf("unexpected merged palette items: %+v", items)
-	}
-
-	// Discord auto-wired (disabled by default per manifest, toggleable).
-	if rt.DiscordEnabled() {
-		t.Fatal("expected Discord disabled by default per manifest")
-	}
-	rt.UpdatePresence("Editing X-68", "3D Model", "x68.aperture")
-	rt.SetDiscordEnabled(true)
-	if !rt.DiscordEnabled() {
-		t.Fatal("expected Discord enabled after SetDiscordEnabled(true)")
-	}
-	rt.SetDiscordEnabled(false)
-}
-
-func TestRuntime_DisableDiscordOption(t *testing.T) {
-	rt := appkit.NewRuntime(&schema.AppManifest{
-		AppID:       "marine",
-		DisplayName: "Marine",
-		Discord: &schema.DiscordManifestDef{
-			AppID:            "1234567890",
-			AppName:          "Marine",
-			EnabledByDefault: true,
-		},
-	}, appkit.WithDisableDiscordRPC(true))
-	defer func() { _ = rt.Close() }()
-
-	if rt.DiscordEnabled() {
-		t.Fatal("expected Discord disabled when WithDisableDiscordRPC(true)")
 	}
 }

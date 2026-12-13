@@ -12,14 +12,6 @@ import (
 	"strings"
 )
 
-// DiscordManifestDef configures automatic Discord Rich Presence wiring for an app.
-type DiscordManifestDef struct {
-	AppID            string `json:"app_id"`
-	SuiteClientID    string `json:"suite_client_id,omitempty"`
-	AppName          string `json:"app_name"`
-	EnabledByDefault bool   `json:"enabled_by_default"`
-}
-
 // WorkspaceTabDef describes one top-level workspace tab and its context-aware
 // chrome visibility rules (Nullpunkt Law 10).
 type WorkspaceTabDef struct {
@@ -117,7 +109,6 @@ type AppManifest struct {
 	DefaultHeightDp      int                          `json:"default_height_dp,omitempty"`
 	MinWidthDp           int                          `json:"min_width_dp,omitempty"`
 	MinHeightDp          int                          `json:"min_height_dp,omitempty"`
-	Discord              *DiscordManifestDef          `json:"discord,omitempty"`
 	FirstRunHint         string                       `json:"first_run_hint,omitempty"`
 	DefaultWorkspaceMode string                       `json:"default_workspace_mode,omitempty"`
 	Menus                []MenuDef                    `json:"menus,omitempty"`
@@ -399,10 +390,6 @@ func mergeManifest(base, over *AppManifest) {
 	}
 	if over.MinHeightDp > 0 {
 		base.MinHeightDp = over.MinHeightDp
-	}
-	if over.Discord != nil {
-		cp := *over.Discord
-		base.Discord = &cp
 	}
 	if over.FirstRunHint != "" {
 		base.FirstRunHint = over.FirstRunHint
