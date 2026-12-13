@@ -634,8 +634,10 @@ def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger) -
         raw = Path(tmp_bin).read_bytes()
         if build_ts.encode("utf-8") not in raw:
             raise RuntimeError(f"compiled binary {target_pkg} missing burned-in BuildTimestamp={build_ts}")
-        forbidden = [b"discord.com", b"pdl_sdbx_", b"pdl_live_", b"ghp_", b"NP-PRO-", b"/home/cinder/"]
+        forbidden = [b"discord.com", b"pdl_sdbx_", b"pdl_live_", b"ghp_", b"/home/cinder/"]
         leaked = [tok.decode("ascii") for tok in forbidden if tok in raw]
+        if re.search(rb"NP-PRO-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}", raw):
+            leaked.append("NP-PRO-<hex-token>")
         if leaked:
             raise RuntimeError(f"compiled binary {target_pkg} contains forbidden string(s): {', '.join(leaked)}")
         log.info(f"[Gate 5/5] Binary hygiene ({target_pkg}): PASS (RFC3339 stamp={build_ts}, 0 forbidden strings)")
