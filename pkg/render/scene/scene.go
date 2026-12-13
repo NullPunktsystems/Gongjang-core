@@ -6,6 +6,7 @@ package scene
 import (
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/livery"
@@ -443,6 +444,7 @@ type Scene struct {
 	MachCones           []MachCone
 	Markers             []Marker
 	SelectedComp        uint32
+	SelectedComps       map[uint32]bool    // Optional multi-selection set of 1-based component (or >=1000 hardware) IDs
 	FocusCompID         uint32             // Active 1-based component (or >=1000 hardware) ID isolated by Part Focus
 	FocusSymCompID      uint32             // Optional symmetric twin hardware component ID when focusing symmetric hardware
 	FocusHardwareID     string             // Active hardware item ID isolated by Part Focus
@@ -484,4 +486,74 @@ func (s *Scene) ResolvedFailingComps() map[uint32]bool {
 		return nil
 	}
 	return out
+}
+
+// IsComponentSelected reports whether compID is currently selected via either
+// SelectedComp or the multi-select SelectedComps set.
+func (s *Scene) IsComponentSelected(compID uint32) bool {
+	if s == nil || compID == 0 {
+		return false
+	}
+	if s.SelectedComp == compID {
+		return true
+	}
+	return len(s.SelectedComps) > 0 && s.SelectedComps[compID]
+}
+
+func fnv1aUint32(h uint64, v uint32) uint64 {
+	const prime64 = 1099511628211
+	h ^= uint64(v & 0xff)
+	h *= prime64
+	h ^= uint64((v >> 8) & 0xff)
+	h *= prime64
+	h ^= uint64((v >> 16) & 0xff)
+	h *= prime64
+	h ^= uint64((v >> 24) & 0xff)
+	h *= prime64
+	return h
+}
+
+// SelectedCompsFingerprint returns a deterministic, order-independent 64-bit
+// hash of SelectedComp union SelectedComps (0 when nothing is selected).
+func (s *Scene) SelectedCompsFingerprint() uint64 {
+	if s == nil {
+		return 0
+	}
+	const offset64 = 14695981039346656037
+	if len(s.SelectedComps) == 0 {
+		if s.SelectedComp == 0 {
+			return 0
+		}
+		h := fnv1aUint32(offset64, s.SelectedComp)
+		if h == 0 {
+			return 1
+		}
+		return h
+	}
+	ids := make([]uint32, 0, len(s.SelectedComps)+1)
+	hasSingle := false
+	for id, ok := range s.SelectedComps {
+		if !ok || id == 0 {
+			continue
+		}
+		if id == s.SelectedComp {
+			hasSingle = true
+		}
+		ids = append(ids, id)
+	}
+	if s.SelectedComp != 0 && !hasSingle {
+		ids = append(ids, s.SelectedComp)
+	}
+	if len(ids) == 0 {
+		return 0
+	}
+	slices.Sort(ids)
+	h := uint64(offset64)
+	for _, id := range ids {
+		h = fnv1aUint32(h, id)
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
 }

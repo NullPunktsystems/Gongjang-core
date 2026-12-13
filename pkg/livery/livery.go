@@ -311,6 +311,23 @@ func NormalizeComponentRole(compName string) string {
 	}
 }
 
+func isPlainUniformLivery(liv *LiverySpec) bool {
+	if liv == nil {
+		return true
+	}
+	id := strings.ToLower(strings.TrimSpace(liv.ID))
+	scheme := strings.ToLower(strings.TrimSpace(liv.BaseScheme))
+	switch id {
+	case "", "blank", "primer", "bare", "bare_metal", "cad_primer", "cad_primer_gray":
+		return true
+	}
+	switch scheme {
+	case "blank", "primer", "bare", "bare_metal", "cad_primer", "cad_primer_gray":
+		return true
+	}
+	return false
+}
+
 // ResolveMaterial determines the MaterialSpec for a surface point given the
 // active LiverySpec, component name, and bounding-box-relative fuselage zones
 // (dielectric radome nose and Ti-6Al-4V aft exhaust deck).
@@ -318,8 +335,9 @@ func ResolveMaterial(liv *LiverySpec, compName string, posCAD, normalCAD math3d.
 	role := NormalizeComponentRole(compName)
 
 	// Sub-zone detection on fuselage: nose radome and aft exhaust deck.
-	// Canopy glazing is assigned solely to real canopy/cockpit components.
-	if role == "fuselage" && !bbox.IsEmpty() {
+	// Skip positional sub-zoning for plain blank/primer/bare_metal schemes so
+	// uniform cylinders or custom parts do not get artificial nose/tail bands.
+	if role == "fuselage" && !bbox.IsEmpty() && !isPlainUniformLivery(liv) {
 		acLen := bbox.Max.X - bbox.Min.X
 		if acLen > 1e-3 {
 			xFrac := (posCAD.X - bbox.Min.X) / acLen

@@ -299,23 +299,23 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			tris = projectMovingPart(tris, hp, s.SelectedComp, vp, w, h, opts, true)
+			tris = projectMovingPart(tris, hp, s, vp, w, h, opts, true)
 		}
 		// 1b. Render translucent outer OML shell AFTER opaque hardware (depth-test ON, depth-write OFF).
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, failingComps, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
+			tris = projectMesh(tris, s.Primary, s.Aero, s, failingComps, s.Livery, s.CompNames, vp, w, h, opts, lut, false)
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts, false)
+			tris = projectMovingPart(tris, mp, s, vp, w, h, opts, false)
 		}
 	} else {
 		// 1a. Standard opaque outer OML skin
 		emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
 		if !emptyPrimary {
-			tris = projectMesh(tris, s.Primary, s.Aero, s.SelectedComp, failingComps, sctx.liv, s.CompNames, vp, w, h, opts, lut, false)
+			tris = projectMesh(tris, s.Primary, s.Aero, s, failingComps, sctx.liv, s.CompNames, vp, w, h, opts, lut, false)
 		}
 
 		// 1b. External-only hardware parts (or all hardware when canvas is empty).
@@ -326,7 +326,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 			if !emptyPrimary && !hp.External && !isExternalHardwareRole(hp.Role) {
 				continue
 			}
-			tris = projectMovingPart(tris, hp, s.SelectedComp, vp, w, h, opts, false)
+			tris = projectMovingPart(tris, hp, s, vp, w, h, opts, false)
 		}
 
 		// 1c. Project opaque articulated moving parts (landing gear, flaps, ailerons, TVC nozzles)
@@ -340,12 +340,12 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 				translucentParts = append(translucentParts, mp)
 				continue
 			}
-			tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts, false)
+			tris = projectMovingPart(tris, mp, s, vp, w, h, opts, false)
 		}
 
 		// 1d. Project translucent articulated moving parts (e.g., golden-tinted canopy) after opaque geometry
 		for _, mp := range translucentParts {
-			tris = projectMovingPart(tris, mp, s.SelectedComp, vp, w, h, opts, false)
+			tris = projectMovingPart(tris, mp, s, vp, w, h, opts, false)
 		}
 	}
 
@@ -367,7 +367,7 @@ func renderCore(fb *Framebuffer, s *scene.Scene, opts Options, renderGizmo bool,
 
 	// 4. Project AI-proposed Ghost Diff mesh (translucent violet wireframe)
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		tris = projectMesh(tris, s.Ghost, nil, 0, nil, nil, nil, vp, w, h, opts, lut, true)
+		tris = projectMesh(tris, s.Ghost, nil, nil, nil, nil, nil, vp, w, h, opts, lut, true)
 	}
 
 	fb.triBuf = tris

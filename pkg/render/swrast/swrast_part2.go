@@ -16,7 +16,7 @@ func projectMesh(
 	out []projTri,
 	m *scene.MeshBuffer,
 	aero *scene.AeroOverlay,
-	selectedComp uint32,
+	sc *scene.Scene,
 	failingComps map[uint32]bool,
 	liv *livery.LiverySpec,
 	compNames map[uint32]string,
@@ -239,7 +239,7 @@ func projectMesh(
 				s2 = (v2 - aero.MinVal) / valSpan
 			}
 		}
-		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
+		isSelected := !isGhost && sc.IsComponentSelected(compID)
 		isFailing := !isGhost && len(failingComps) > 0 && failingComps[compID]
 		isColormap := !isGhost && opts.Shading == ShadingColormap && aero != nil && len(aero.Values) > 0
 		if !isGhost && !isColormap {

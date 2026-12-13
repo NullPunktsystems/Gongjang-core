@@ -302,9 +302,11 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 
 	// Upload scene VBOs only when sceneVersion or shading/selection/theme/livery changes.
 	var selComp uint32
+	var selHash uint64
 	var hasLiv, hasAero bool
 	if s != nil {
 		selComp = s.SelectedComp
+		selHash = s.SelectedCompsFingerprint()
 		hasLiv = s.Livery != nil
 		hasAero = s.Aero != nil && len(s.Aero.Values) > 0
 	}
@@ -315,6 +317,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		shading:         opts.Shading,
 		viewportShading: effMode,
 		selectedComp:    selComp,
+		selectedHash:    selHash,
 		focusCompID:     fComp,
 		focusSymCompID:  fSym,
 		focusDimQuant:   fDimQ,
@@ -760,9 +763,11 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 	w, h int,
 ) {
 	var selComp uint32
+	var selHash uint64
 	var hasLiv, hasAero bool
 	if s != nil {
 		selComp = s.SelectedComp
+		selHash = s.SelectedCompsFingerprint()
 		hasLiv = s.Livery != nil
 		hasAero = s.Aero != nil && len(s.Aero.Values) > 0
 	}
@@ -773,6 +778,7 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 		sceneVersion:   sceneVersion,
 		shading:        swrast.ShadingMatte,
 		selectedComp:   selComp,
+		selectedHash:   selHash,
 		focusCompID:    fComp,
 		focusSymCompID: fSym,
 		focusDimQuant:  fDimQ,

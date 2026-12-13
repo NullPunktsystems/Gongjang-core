@@ -1,11 +1,14 @@
 package gpuvk
 
 import (
+	"image/color"
 	"math"
 	"testing"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/livery"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
 func TestDefaultEmptyStudioGrid80mMajorMinor(t *testing.T) {
@@ -109,5 +112,137 @@ func TestSampleCrispSurfaceMaterialCADPrimerAndOverrides(t *testing.T) {
 	_, _, _, met, rough := sampleCrispSurfaceMaterial(metalLiv, "fuselage", pos, nrm, bbox, false)
 	if met < 0.85 || rough > 0.25 {
 		t.Errorf("explicit metallic override got met=%v rough=%v, want polished aluminum (~0.92, ~0.18)", met, rough)
+	}
+}
+
+func TestCADModePureUniformColorZeroDecalsEvenWithLiveryOverrides(t *testing.T) {
+	t.Parallel()
+
+	// Build a fuselage spanning X=[0..10] with triangles at nose (<0.13), mid (0.50), and tail (>0.88).
+	mb := &scene.MeshBuffer{
+		Positions: []float32{
+			0.2, 0.0, 0.0, 0.8, 1.0, 0.0, 0.5, 0.5, 1.0, // nose
+			4.5, 0.0, 0.0, 5.5, 1.0, 0.0, 5.0, 0.5, 1.0, // mid
+			9.2, 0.0, 0.0, 9.8, 1.0, 0.0, 9.5, 0.5, 1.0, // tail
+		},
+		Indices:     []uint32{0, 1, 2, 3, 4, 5, 6, 7, 8},
+		ComponentID: []uint32{1, 1, 1},
+		PanelID:     []uint32{1, 2, 3},
+	}
+	mb.ComputeBBox()
+	mb.ComputeSmoothNormals(42.0)
+
+	liv := &livery.LiverySpec{
+		ID:         "nasa_flight_test",
+		BaseScheme: "custom",
+		ComponentMaterials: map[string]string{
+			"fuselage": "cad_primer_gray",
+			"radome":   "quartz_radome",
+			"aft_deck": "ti_6al_4v_raw",
+		},
+		Decals: []livery.DecalSpec{
+			{
+				ID:        "stripe",
+				Kind:      livery.DecalAirlineStripe,
+				Surface:   livery.SurfaceFuselageSide,
+				AnchorCAD: math3d.Vec3{X: 5, Y: 0, Z: 0},
+				SizeM:     [2]float64{6, 0.5},
+				Tint:      color.RGBA{R: 20, G: 80, B: 200, A: 255},
+				Opacity:   1.0,
+			},
+		},
+	}
+	sc := &scene.Scene{
+		Primary:   mb,
+		CompNames: map[uint32]string{1: "fuselage"},
+		Livery:    liv,
+	}
+
+	wantR, wantG, wantB := cadSolidPartColor(1, "fuselage")
+	for _, mode := range []ViewportShadingMode{ShadingCADWithEdges, ShadingCAD} {
+		geom := buildSceneGeometryWithMode(sc, swrast.Options{Shading: swrast.ShadingMatte}, mode)
+		if geom.decalUBO.count != 0 || len(geom.decalAtlasRGBA) != 0 {
+			t.Fatalf("mode %v: CAD mode must never build/upload GPU decals (count=%d, atlas=%d)", mode, geom.decalUBO.count, len(geom.decalAtlasRGBA))
+		}
+		if len(geom.opaqueVerts) != 9 {
+			t.Fatalf("mode %v: expected 9 opaque verts, got %d", mode, len(geom.opaqueVerts))
+		}
+		for i, v := range geom.opaqueVerts {
+			if math.Abs(float64(v.r-wantR)) > 1e-5 || math.Abs(float64(v.g-wantG)) > 1e-5 || math.Abs(float64(v.b-wantB)) > 1e-5 {
+				t.Fatalf("mode %v vert %d (x=%.2f): got RGB=(%.4f,%.4f,%.4f), want uniform CAD solid (%.4f,%.4f,%.4f)",
+					mode, i, v.px, v.r, v.g, v.b, wantR, wantG, wantB)
+			}
+		}
+	}
+}
+
+func TestCADSolidPartColorDistinctAcrossSameRoleInstances(t *testing.T) {
+	t.Parallel()
+
+	f1r, f1g, f1b := cadSolidPartColor(1, "fuselage")
+	f2r, f2g, f2b := cadSolidPartColor(2, "fuselage_2")
+	f3r, f3g, f3b := cadSolidPartColor(3, "fuselage_3")
+	if [3]float32{f1r, f1g, f1b} == [3]float32{f2r, f2g, f2b} ||
+		[3]float32{f2r, f2g, f2b} == [3]float32{f3r, f3g, f3b} ||
+		[3]float32{f1r, f1g, f1b} == [3]float32{f3r, f3g, f3b} {
+		t.Fatalf("fuselage instances must have distinct CATIA colors: f1=(%.2f,%.2f,%.2f) f2=(%.2f,%.2f,%.2f) f3=(%.2f,%.2f,%.2f)",
+			f1r, f1g, f1b, f2r, f2g, f2b, f3r, f3g, f3b)
+	}
+
+	w1r, w1g, w1b := cadSolidPartColor(2, "main_wing")
+	w2r, w2g, w2b := cadSolidPartColor(3, "wing_2")
+	if [3]float32{w1r, w1g, w1b} == [3]float32{w2r, w2g, w2b} {
+		t.Fatalf("wing instances must have distinct CATIA colors: w1=(%.2f,%.2f,%.2f) w2=(%.2f,%.2f,%.2f)",
+			w1r, w1g, w1b, w2r, w2g, w2b)
+	}
+}
+
+func TestMultiPartSelectionHighlightsPrimaryAndHardwareSimultaneously(t *testing.T) {
+	t.Parallel()
+
+	primary := &scene.MeshBuffer{}
+	primary.AppendBox(math3d.Vec3{X: 0, Y: 0, Z: 0}, 1, 1, 1, 1)
+	primary.AppendBox(math3d.Vec3{X: 3, Y: 0, Z: 0}, 1, 1, 1, 2)
+	primary.AppendBox(math3d.Vec3{X: 6, Y: 0, Z: 0}, 1, 1, 1, 3)
+	primary.ComputeBBox()
+	primary.ComputeSmoothNormals(42.0)
+
+	hwMesh := &scene.MeshBuffer{}
+	hwMesh.AppendBox(math3d.Vec3{X: 0, Y: 2, Z: 0}, 0.5, 0.5, 0.5, 1001)
+	hwMesh.ComputeBBox()
+	hwMesh.ComputeSmoothNormals(42.0)
+
+	sc := &scene.Scene{
+		Primary: primary,
+		HardwareParts: []scene.MovingPartMesh{
+			{Mesh: hwMesh, Role: "hw_pod", External: true},
+		},
+		CompNames:     map[uint32]string{1: "fuselage", 2: "main_wing", 3: "hstab"},
+		SelectedComp:  1,
+		SelectedComps: map[uint32]bool{1: true, 3: true, 1001: true},
+	}
+
+	geom := buildSceneGeometryWithMode(sc, swrast.Options{Shading: swrast.ShadingMatte}, ShadingCADWithEdges)
+
+	highlighted := make(map[uint32]bool)
+	unhighlighted := make(map[uint32]bool)
+	for _, v := range geom.opaqueVerts {
+		compID := v.pickID >> 16
+		if v.rStr > 1.0 && v.rr > 0.9 && v.rg > 0.7 && v.rb < 0.2 {
+			highlighted[compID] = true
+		} else {
+			unhighlighted[compID] = true
+		}
+	}
+	for _, wantSel := range []uint32{1, 3, 1001} {
+		if !highlighted[wantSel] {
+			t.Fatalf("expected compID %d to have amber-gold selection highlight", wantSel)
+		}
+	}
+	if highlighted[2] || !unhighlighted[2] {
+		t.Fatalf("unselected compID 2 must not be highlighted (highlighted=%v, unhighlighted=%v)", highlighted[2], unhighlighted[2])
+	}
+	if len(geom.overlayLines) == 0 {
+		t.Fatal("expected selection crease lines in overlayLines")
 	}
 }

@@ -339,7 +339,7 @@ func movingPartStyle(role string, col color.RGBA, deflected bool) (rBase, gBase,
 func projectMovingPart(
 	dst []projTri,
 	mp scene.MovingPartMesh,
-	selectedComp uint32,
+	sc *scene.Scene,
 	vp camera.Mat4,
 	w, h int,
 	opts Options,
@@ -469,7 +469,7 @@ func projectMovingPart(
 		}
 		rB, gB, bB := rStyle, gStyle, bStyle
 		rr, rg, rb, rs := rimR, rimG, rimB, rimStrength
-		if selectedComp != 0 && compID == selectedComp {
+		if sc.IsComponentSelected(compID) {
 			rr, rg, rb, rs = 250, 204, 21, 1.05
 		}
 		var pid uint32

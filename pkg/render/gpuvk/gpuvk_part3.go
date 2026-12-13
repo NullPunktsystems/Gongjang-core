@@ -12,13 +12,16 @@ import (
 )
 
 // appendSelectedCreaseLines extracts boundary and sharp crease edges (> 50 deg dihedral)
-// of selectedComp and emits a crisp Flyout-style warm amber-gold (#FACC15) outline.
-func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedComp uint32) []lineVertex {
-	if m == nil || selectedComp == 0 || m.TriangleCount() == 0 {
+// of every selected component in sc and emits a crisp Flyout-style warm amber-gold (#FACC15) outline.
+func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.Scene) []lineVertex {
+	if m == nil || sc == nil || sc.SelectedCompsFingerprint() == 0 || m.TriangleCount() == 0 {
 		return dst
 	}
 	type vKey [3]int32
-	type edgeKey struct{ a, b vKey }
+	type edgeKey struct {
+		comp uint32
+		a, b vKey
+	}
 	type edgeInfo struct {
 		p0, p1 [3]float32
 		n0, n1 [3]float32
@@ -45,9 +48,10 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedCo
 	edges := make(map[edgeKey]*edgeInfo, 256)
 	nTris := m.TriangleCount()
 	for t := 0; t < nTris; t++ {
-		if t >= len(m.ComponentID) || m.ComponentID[t] != selectedComp {
+		if t >= len(m.ComponentID) || !sc.IsComponentSelected(m.ComponentID[t]) {
 			continue
 		}
+		compID := m.ComponentID[t]
 		vi0, vi1, vi2 := m.Indices[t*3], m.Indices[t*3+1], m.Indices[t*3+2]
 		p := [3][3]float32{
 			{m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]},
@@ -78,7 +82,7 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, selectedCo
 				ka, kb = kb, ka
 				pa, pb = pb, pa
 			}
-			ek := edgeKey{a: ka, b: kb}
+			ek := edgeKey{comp: compID, a: ka, b: kb}
 			info, ok := edges[ek]
 			if !ok {
 				edges[ek] = &edgeInfo{p0: pa, p1: pb, n0: [3]float32{nx, ny, nz}, n1: [3]float32{nx, ny, nz}, count: 1}

@@ -148,7 +148,7 @@ func appendPrimaryVerts(
 			alpha = 0.22
 		}
 
-		isSelected := !isGhost && selectedComp != 0 && compID == selectedComp
+		isSelected := !isGhost && (sc.IsComponentSelected(compID) || (selectedComp != 0 && compID == selectedComp))
 		isFailing := !isGhost && len(failingComps) > 0 && failingComps[compID]
 		dimNonFocused := !isGhost && focusOn && !isFocusedComp(sc, compID)
 		usePBR := !isGhost && opts.Shading == swrast.ShadingMatte
@@ -174,9 +174,7 @@ func appendPrimaryVerts(
 		isCanopyGlass := usePBR && !dimNonFocused && isCanopyComponent(compName)
 		isCockpitInterior := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagCockpitInterior) != 0
 		isControlSurf := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagControlSurface) != 0
-		coarseTri := usePBR && !isCanopyGlass && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
-		role := livery.NormalizeComponentRole(compName)
-		cadCustomMat := cadMode && hasDirectComponentMaterial(liv, compName, role)
+		coarseTri := usePBR && !cadMode && !isCanopyGlass && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
 
 		verts := [3]struct {
 			px, py, pz float32
@@ -218,7 +216,7 @@ func appendPrimaryVerts(
 					cr, cg, cb = 52.0/255.0, 58.0/255.0, 68.0/255.0
 					vMet, vRough = 0.08, 0.80
 					vSp = 4.0
-				} else if cadMode && !cadCustomMat {
+				} else if cadMode {
 					cr, cg, cb = cadSolidPartColor(compID, compName)
 					vMet, vRough = 0.0, 0.50
 					vSp = roleClass
@@ -281,7 +279,7 @@ func isLiveryControlSurfaceRole(role string) bool {
 func appendMovingPartVerts(
 	dst []gpuVertex,
 	mp scene.MovingPartMesh,
-	selectedComp uint32,
+	sc *scene.Scene,
 	liv *livery.LiverySpec,
 	aircraftBBox math3d.BBox3,
 	opts swrast.Options,
@@ -403,7 +401,7 @@ func appendMovingPartVerts(
 		}
 		if focusAlphaOverride > 0 && focusAlphaOverride < 0.99 {
 			rs = 0.0
-		} else if selectedComp != 0 && compID == selectedComp {
+		} else if sc.IsComponentSelected(compID) {
 			rr, rg, rb, rs = 250.0/255.0, 204.0/255.0, 21.0/255.0, 1.05
 		}
 		var pid uint32

@@ -64,6 +64,7 @@ type meshCacheKey struct {
 	shading         swrast.ShadingMode
 	viewportShading ViewportShadingMode
 	selectedComp    uint32
+	selectedHash    uint64
 	focusCompID     uint32
 	focusSymCompID  uint32
 	focusDimQuant   uint16
@@ -213,10 +214,10 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 				continue
 			}
 			if strings.EqualFold(hp.Role, "hw_exhaust_plume") {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, false, 0)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, math3d.BBox3{}, opts, false, 0)
 				continue
 			}
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, math3d.BBox3{}, opts, true, 0)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s, nil, math3d.BBox3{}, opts, true, 0)
 		}
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
 			_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false, s, false, effMode)
@@ -225,11 +226,12 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, math3d.BBox3{}, opts, false, 0)
+			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, math3d.BBox3{}, opts, false, 0)
 		}
 	} else {
+		cadMode := isCADViewportMode(effMode)
 		var liv *livery.LiverySpec
-		if opts.Shading == swrast.ShadingMatte && !isBlankLivery(s.Livery) {
+		if !cadMode && opts.Shading == swrast.ShadingMatte && !isBlankLivery(s.Livery) {
 			liv = s.Livery
 		}
 		var primaryBBox math3d.BBox3
@@ -238,7 +240,7 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 			primaryBBox = s.Primary.BBox
 		}
 		cpuLiv := liv
-		if liv != nil && len(liv.Decals) > 0 {
+		if !cadMode && liv != nil && len(liv.Decals) > 0 {
 			out.decalUBO, out.decalAtlasRGBA, out.decalAtlasW, out.decalAtlasH, cpuLiv = buildGPUDecals(liv, primaryBBox)
 		}
 		if !emptyPrimary {
@@ -259,16 +261,16 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 				continue
 			}
 			if focusOn && !isFocusedHW {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, primaryBBox, opts, false, focusDim)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, primaryBBox, opts, false, focusDim)
 				continue
 			}
 			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(hp.Role, hp.Color, hp.Deflected)
 			if !isFocusedHW && alpha < 0.999 {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s.SelectedComp, nil, primaryBBox, opts, false, 0)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, primaryBBox, opts, false, 0)
 				continue
 			}
 			start := len(out.opaqueVerts)
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s.SelectedComp, nil, primaryBBox, opts, isFocusedHW, 0)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s, nil, primaryBBox, opts, isFocusedHW, 0)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -280,15 +282,15 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 			}
 			mpComp := meshFirstCompID(mp.Mesh)
 			if focusOn && !isFocusedComp(s, mpComp) {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, primaryBBox, opts, false, focusDim)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, primaryBBox, opts, false, focusDim)
 				continue
 			}
 			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
 			if alpha < 0.999 {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s.SelectedComp, nil, primaryBBox, opts, false, 0)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, primaryBBox, opts, false, 0)
 			} else {
 				start := len(out.opaqueVerts)
-				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s.SelectedComp, cpuLiv, primaryBBox, opts, false, 0)
+				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s, cpuLiv, primaryBBox, opts, false, 0)
 				if opts.Shading == swrast.ShadingWireframeHLR {
 					out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 				}
@@ -353,13 +355,18 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 		}
 	}
 
-	if s.SelectedComp != 0 {
+	if s.SelectedCompsFingerprint() != 0 {
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			out.overlayLines = appendSelectedCreaseLines(out.overlayLines, s.Primary, s.SelectedComp)
+			out.overlayLines = appendSelectedCreaseLines(out.overlayLines, s.Primary, s)
+		}
+		for _, hp := range s.HardwareParts {
+			if hp.Mesh != nil && hp.Mesh.TriangleCount() > 0 {
+				out.overlayLines = appendSelectedCreaseLines(out.overlayLines, hp.Mesh, s)
+			}
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh != nil && mp.Mesh.TriangleCount() > 0 {
-				out.overlayLines = appendSelectedCreaseLines(out.overlayLines, mp.Mesh, s.SelectedComp)
+				out.overlayLines = appendSelectedCreaseLines(out.overlayLines, mp.Mesh, s)
 			}
 		}
 	}
@@ -557,66 +564,78 @@ func buildGPUDecals(liv *livery.LiverySpec, bbox math3d.BBox3) (gpuDecalUBO, []b
 	return ubo, atlas, atlasW, atlasH, &cpuLiv
 }
 
-func hasDirectComponentMaterial(liv *livery.LiverySpec, compName, role string) bool {
-	if liv == nil || len(liv.ComponentMaterials) == 0 {
-		return false
+func trailingInstanceIndex(name string) int {
+	n := len(name)
+	i := n
+	for i > 0 && name[i-1] >= '0' && name[i-1] <= '9' {
+		i--
 	}
-	if _, ok := liv.ComponentMaterials[compName]; ok {
-		return true
+	if i == n {
+		return 1
 	}
-	if _, ok := liv.ComponentMaterials[role]; ok {
-		return true
+	val := 0
+	for _, ch := range name[i:] {
+		val = val*10 + int(ch-'0')
+		if val > 10000 {
+			return 1
+		}
 	}
-	return false
+	if val <= 0 {
+		return 1
+	}
+	return val
 }
 
 // cadSolidPartColor returns a deterministic CATIA V5-inspired solid CAD color
-// per component role and compID so assemblies are immediately distinguishable.
+// per component role, instance index, and compID so assemblies are immediately distinguishable.
 func cadSolidPartColor(compID uint32, compName string) (r, g, b float32) {
 	palette := [8][3]float32{
-		{207.0 / 255.0, 213.0 / 255.0, 222.0 / 255.0}, // #CFD5DE light machined aluminum
-		{91.0 / 255.0, 142.0 / 255.0, 201.0 / 255.0},  // #5B8EC9 steel blue
-		{74.0 / 255.0, 158.0 / 255.0, 82.0 / 255.0},   // #4A9E52 engineering green
-		{217.0 / 255.0, 167.0 / 255.0, 90.0 / 255.0},  // #D9A75A machined gold/ochre
-		{200.0 / 255.0, 109.0 / 255.0, 74.0 / 255.0},  // #C86D4A terracotta
-		{75.0 / 255.0, 150.0 / 255.0, 158.0 / 255.0},  // #4B969E slate teal
-		{179.0 / 255.0, 139.0 / 255.0, 89.0 / 255.0},  // #B38B59 warm bronze
-		{123.0 / 255.0, 122.0 / 255.0, 168.0 / 255.0}, // #7B7AA8 muted violet-slate
+		{207.0 / 255.0, 213.0 / 255.0, 222.0 / 255.0}, // 0: #CFD5DE light machined aluminum
+		{91.0 / 255.0, 142.0 / 255.0, 201.0 / 255.0},  // 1: #5B8EC9 steel blue
+		{74.0 / 255.0, 158.0 / 255.0, 82.0 / 255.0},   // 2: #4A9E52 engineering green
+		{217.0 / 255.0, 167.0 / 255.0, 90.0 / 255.0},  // 3: #D9A75A machined gold/ochre
+		{200.0 / 255.0, 109.0 / 255.0, 74.0 / 255.0},  // 4: #C86D4A terracotta
+		{75.0 / 255.0, 150.0 / 255.0, 158.0 / 255.0},  // 5: #4B969E slate teal
+		{179.0 / 255.0, 139.0 / 255.0, 89.0 / 255.0},  // 6: #B38B59 warm bronze
+		{123.0 / 255.0, 122.0 / 255.0, 168.0 / 255.0}, // 7: #7B7AA8 muted violet-slate
 	}
 	graphite := [3]float32{92.0 / 255.0, 100.0 / 255.0, 112.0 / 255.0} // #5C6470 dark graphite
 
 	low := strings.ToLower(strings.TrimSpace(compName))
 	role := livery.NormalizeComponentRole(compName)
+	inst := trailingInstanceIndex(low)
+
+	pickFrom := func(order []int, idx int) (float32, float32, float32) {
+		c := palette[order[idx%len(order)]]
+		return c[0], c[1], c[2]
+	}
+
 	switch {
 	case strings.Contains(low, "nozzle") || strings.Contains(low, "exhaust") ||
 		strings.Contains(low, "tire") || strings.Contains(low, "wheel") ||
 		strings.Contains(low, "grip") || role == "aft_deck":
 		return graphite[0], graphite[1], graphite[2]
 	case strings.Contains(low, "canard"):
-		c := palette[6]
-		return c[0], c[1], c[2]
+		return pickFrom([]int{6, 3, 5, 7, 1, 2, 4, 0}, inst-1)
 	case strings.Contains(low, "nacelle") || strings.Contains(low, "pod") ||
 		strings.Contains(low, "boom") || strings.Contains(low, "tank"):
-		c := palette[4]
-		return c[0], c[1], c[2]
+		return pickFrom([]int{3, 5, 4, 6, 7, 1, 2, 0}, inst-1)
 	case role == "fuselage":
-		c := palette[0]
-		return c[0], c[1], c[2]
+		offset := inst - 1
+		if offset == 0 && compID > 1 {
+			offset = int(compID - 1)
+		}
+		return pickFrom([]int{0, 3, 5, 7, 1, 2, 4, 6}, offset)
 	case role == "main_wing":
-		c := palette[1]
-		return c[0], c[1], c[2]
+		return pickFrom([]int{1, 2, 5, 3, 4, 6, 7, 0}, inst-1)
 	case role == "hstab":
-		c := palette[2]
-		return c[0], c[1], c[2]
+		return pickFrom([]int{2, 5, 1, 3, 4, 6, 7, 0}, inst-1)
 	case role == "vstab" || role == "vtail":
-		c := palette[3]
-		return c[0], c[1], c[2]
+		return pickFrom([]int{4, 3, 6, 7, 5, 1, 2, 0}, inst-1)
 	case role == "lerx":
-		c := palette[5]
-		return c[0], c[1], c[2]
+		return pickFrom([]int{5, 1, 7, 2, 3, 4, 6, 0}, inst-1)
 	case role == "radome":
-		c := palette[7]
-		return c[0], c[1], c[2]
+		return pickFrom([]int{7, 5, 3, 1, 2, 4, 6, 0}, inst-1)
 	default:
 		idx := int(compID % uint32(len(palette)))
 		c := palette[idx]
