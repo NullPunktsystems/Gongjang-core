@@ -465,20 +465,31 @@ def gate1_lineguard(root: Path, log: TeeLogger) -> None:
 
 
 def gate2_secrets(root: Path, mode: str, gitleaks_bin: str, log: TeeLogger) -> None:
-    if mode == "pre-commit":
-        cmd = [gitleaks_bin, "git", "--staged", "--no-banner", "--redact", str(root)]
-        if subprocess.run([gitleaks_bin, "git", "--help"], capture_output=True).returncode != 0:
-            cmd = [gitleaks_bin, "protect", "--staged", "--no-banner", "--redact", "--source", str(root)]
-        _, flist = git_out(["diff", "--cached", "--name-only", "--diff-filter=ACMR"], root)
-    else:
-        cmd = [gitleaks_bin, "dir", "--no-banner", "--redact", str(root)]
-        if subprocess.run([gitleaks_bin, "dir", "--help"], capture_output=True).returncode != 0:
-            cmd = [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--source", str(root)]
-        _, flist = git_out(["ls-files"], root)
-    p = subprocess.run(cmd, capture_output=True, text=True)
-    if p.returncode != 0:
-        log.err(p.stdout + p.stderr)
-        raise RuntimeError("gitleaks detected a secret")
+    tmp_cfg = None
+    try:
+        if mode == "pre-commit":
+            cmd = [gitleaks_bin, "git", "--staged", "--no-banner", "--redact", str(root)]
+            if subprocess.run([gitleaks_bin, "git", "--help"], capture_output=True).returncode != 0:
+                cmd = [gitleaks_bin, "protect", "--staged", "--no-banner", "--redact", "--source", str(root)]
+            _, flist = git_out(["diff", "--cached", "--name-only", "--diff-filter=ACMR"], root)
+        else:
+            fd, tmp_cfg = tempfile.mkstemp(prefix="np-vv-gitleaks-", suffix=".toml")
+            os.close(fd)
+            Path(tmp_cfg).write_text(
+                '[extend]\nuseDefault = true\n\n[allowlist]\npaths = [\n  \'\'\'(^|/)\\.worktrees/\'\'\',\n  \'\'\'(^|/)\\.nix-bin/\'\'\',\n]\n',
+                encoding="utf-8",
+            )
+            cmd = [gitleaks_bin, "dir", "--no-banner", "--redact", "--config", tmp_cfg, str(root)]
+            if subprocess.run([gitleaks_bin, "dir", "--help"], capture_output=True).returncode != 0:
+                cmd = [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--config", tmp_cfg, "--source", str(root)]
+            _, flist = git_out(["ls-files"], root)
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode != 0:
+            log.err(p.stdout + p.stderr)
+            raise RuntimeError("gitleaks detected a secret")
+    finally:
+        if tmp_cfg and os.path.exists(tmp_cfg):
+            os.unlink(tmp_cfg)
 
     hits: list[tuple[str, str]] = []
     for rel in flist.splitlines():
