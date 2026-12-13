@@ -337,15 +337,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		r.meshCacheValid = true
 	}
 
-	// Upload gizmo pick vertices only (camera-distance scaled); keep gizmoVerts
-	// nil so the flat-vector HUD gizmo renders cleanly without duplicate 3D cones.
-	var gizmoVerts, gizmoPickVerts []gpuVertex
-	if s != nil && s.Gizmo != nil && s.Gizmo.Visible {
-		gizmoPickVerts = buildGizmoVerts(s.Gizmo, opts.Camera, true)
-	}
-	if err := r.uploadGizmoLocked(gizmoVerts, gizmoPickVerts); err != nil {
-		return nil, err
-	}
+	// 3D pick-gizmo removed: the 2D HUD gizmo handles axis hit-testing directly.
 
 	// Build frame push-constant parameters
 	aspect := float64(w) / float64(h)
@@ -413,7 +405,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	case ShadingStudioPBR:
 		params.meshModeOverride = 0
 	}
-	if opts.Shading == swrast.ShadingXRay {
+	if opts.Shading == swrast.ShadingXRay || isFocusActive(s) {
 		params.skipTranslucentPick = 1
 	}
 
@@ -556,25 +548,6 @@ func (r *Renderer) uploadSceneLocked(g *builtSceneGeometry) error {
 	}
 	if rc := C.vk_engine_upload_decals(r.eng, (*C.VkDecalUBO)(unsafe.Pointer(&ubo)), atlasPtr, atlasW, atlasH); rc != 0 {
 		return fmt.Errorf("gpuvk: vk_engine_upload_decals failed (%d)", int(rc))
-	}
-	return nil
-}
-
-func (r *Renderer) uploadGizmoLocked(vis, pickVerts []gpuVertex) error {
-	var pinner runtime.Pinner
-	defer pinner.Unpin()
-
-	pinMesh := func(s []gpuVertex) (*C.VkMeshVertex, C.size_t) {
-		if len(s) == 0 {
-			return nil, 0
-		}
-		pinner.Pin(&s[0])
-		return (*C.VkMeshVertex)(unsafe.Pointer(&s[0])), C.size_t(len(s))
-	}
-	vPtr, vN := pinMesh(vis)
-	pPtr, pN := pinMesh(pickVerts)
-	if rc := C.vk_engine_upload_gizmo(r.eng, vPtr, vN, pPtr, pN); rc != 0 {
-		return fmt.Errorf("gpuvk: vk_engine_upload_gizmo failed (%d)", int(rc))
 	}
 	return nil
 }
@@ -796,12 +769,6 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 			r.meshCacheValid = true
 		}
 	}
-	var gizmoVerts, gizmoPickVerts []gpuVertex
-	if s != nil && s.Gizmo != nil && s.Gizmo.Visible {
-		gizmoPickVerts = buildGizmoVerts(s.Gizmo, opts.Camera, true)
-	}
-	_ = r.uploadGizmoLocked(gizmoVerts, gizmoPickVerts)
-
 	aspect := float64(w) / float64(h)
 	vp := opts.Camera.ViewProj(aspect)
 	eye := opts.Camera.Eye()
@@ -821,6 +788,9 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 		params.slicePlane[1] = C.float(opts.SlicePlane[1])
 		params.slicePlane[2] = C.float(opts.SlicePlane[2])
 		params.slicePlane[3] = C.float(opts.SlicePlane[3])
+	}
+	if opts.Shading == swrast.ShadingXRay || isFocusActive(s) {
+		params.skipTranslucentPick = 1
 	}
 	r.lastParams = params
 	r.lastFrameValid = true

@@ -309,3 +309,67 @@ func TestContourMathConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestBlendSectionPreservesZeroDegAlignmentAndNoDoubleRotate(t *testing.T) {
+	// An anisotropic ellipse (W=4.0, H=1.0) blended toward its own PresetCircle
+	// target must preserve theta=0 at (+2.0, 0.0) without a 90-degree twist.
+	sec := Section{Width: 4.0, Height: 1.0, Shape: "ellipse"}
+	target := PresetSection(sec, PresetCircle, nil)
+	blended := BlendSection(sec, target, 0.5)
+	if len(blended.ContourYZ) != DefaultVertexCount {
+		t.Fatalf("blended len = %d, want %d", len(blended.ContourYZ), DefaultVertexCount)
+	}
+	if math.Abs(blended.ContourYZ[0][0]-2.0) > 1e-6 || math.Abs(blended.ContourYZ[0][1]) > 1e-6 {
+		t.Fatalf("BlendSection twisted vertex 0: got (%.6f, %.6f), want (2.0, 0.0)",
+			blended.ContourYZ[0][0], blended.ContourYZ[0][1])
+	}
+	topIdx := DefaultVertexCount / 4
+	if math.Abs(blended.ContourYZ[topIdx][0]) > 1e-6 || math.Abs(blended.ContourYZ[topIdx][1]-0.5) > 1e-6 {
+		t.Fatalf("BlendSection twisted top vertex %d: got (%.6f, %.6f), want (0.0, 0.5)",
+			topIdx, blended.ContourYZ[topIdx][0], blended.ContourYZ[topIdx][1])
+	}
+
+	// Baking a rotated + offset parametric section into ContourYZ via vertex drag
+	// or blend must zero RotateDeg and OffsetY so downstream 3D lofting does not
+	// double-rotate or double-offset the baked points.
+	rotSec := Section{Width: 2.0, Height: 1.0, Shape: "ellipse", RotateDeg: 45.0, OffsetY: 0.75}
+	origPts := ContourPoints(rotSec, DefaultVertexCount)
+	dragged := ApplyVertexDrag(rotSec, 0, origPts[0][0], origPts[0][1], false, false, nil)
+	if dragged.RotateDeg != 0 || dragged.OffsetY != 0 {
+		t.Fatalf("expected RotateDeg=0 and OffsetY=0 after baking ContourYZ, got rot=%.2f offY=%.2f",
+			dragged.RotateDeg, dragged.OffsetY)
+	}
+	// Applying downstream 3D transform (applyTransformYZ, matching scene.go:681) to
+	// the baked contour must match the original rotated+offset point with zero
+	// double-rotation or double-offset.
+	wantY, wantZ := EvaluatePoint(rotSec, 0)
+	gotY, gotZ := applyTransformYZ(dragged, dragged.ContourYZ[0][0], dragged.ContourYZ[0][1])
+	if math.Abs(gotY-wantY) > 1e-6 || math.Abs(gotZ-wantZ) > 1e-6 {
+		t.Fatalf("baked rotated section double-transformed: got (%.6f, %.6f), want (%.6f, %.6f)",
+			gotY, gotZ, wantY, wantZ)
+	}
+
+	// Blending a rotated + offset section must also zero RotateDeg/OffsetY so
+	// downstream 3D lofting does not double-apply them.
+	rotTarget := PresetSection(rotSec, PresetCircle, nil)
+	rotBlended := BlendSection(rotSec, rotTarget, 0.5)
+	if rotBlended.RotateDeg != 0 || rotBlended.OffsetY != 0 {
+		t.Fatalf("expected BlendSection to zero RotateDeg/OffsetY, got rot=%.2f offY=%.2f",
+			rotBlended.RotateDeg, rotBlended.OffsetY)
+	}
+	bY, bZ := applyTransformYZ(rotBlended, rotBlended.ContourYZ[0][0], rotBlended.ContourYZ[0][1])
+	if math.Abs(bY-wantY) > 1e-6 || math.Abs(bZ-wantZ) > 1e-6 {
+		t.Fatalf("blended rotated section double-transformed: got (%.6f, %.6f), want (%.6f, %.6f)",
+			bY, bZ, wantY, wantZ)
+	}
+
+	// Custom vertex density (32v / 64v) must survive preset resampling.
+	dense := Section{Width: 2.0, Height: 1.4, Shape: "ellipse"}
+	dense.ContourYZ = ContourPoints(dense, 32)
+	prevN := len(dense.ContourYZ)
+	dense.Shape = "chine"
+	resampleContourPreservingCount(&dense, prevN, DefaultVertexCount)
+	if len(dense.ContourYZ) != 32 {
+		t.Fatalf("expected 32 vertices preserved on preset switch, got %d", len(dense.ContourYZ))
+	}
+}

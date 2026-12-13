@@ -25,11 +25,12 @@ type DiscreteMassEntry struct {
 // DiscreteMassHooks connects BuildDiscreteMassRows to caller-managed state and
 // persistent Gio widget pools.
 type DiscreteMassHooks struct {
-	OnAdd    func()
-	OnDelete func(idx int)
-	OnUpdate func(idx int, next DiscreteMassEntry)
-	Click    func(key string) *widget.Clickable
-	Slider   func(key string) *widget.Float
+	OnAdd     func()
+	OnDelete  func(idx int)
+	OnPreview func(idx int, next DiscreteMassEntry)
+	OnUpdate  func(idx int, next DiscreteMassEntry)
+	Click     func(key string) *widget.Clickable
+	Slider    func(key string) *widget.Float
 }
 
 // BuildDiscreteMassRows builds reusable Industrial CAD property-grid rows for
@@ -39,13 +40,16 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 		return nil
 	}
 
-	makeSliderRow := func(key, label, valText string, cur, minV, maxV float64, alt bool, onChange func(float64)) func(layout.Context) layout.Dimensions {
+	makeSliderRow := func(key, label, valText string, cur, minV, maxV float64, alt bool, apply func(float64, bool)) func(layout.Context) layout.Dimensions {
 		return func(gtx layout.Context) layout.Dimensions {
 			fl := hooks.Slider(key)
-			SetSliderNorm(fl, cur, minV, maxV)
-			dims, changed := PropRowSlider(gtx, th, label, valText, alt, fl)
-			if changed && onChange != nil {
-				onChange(SliderValue(fl, minV, maxV))
+			dims, ev := PropRowSliderCoalesced(gtx, th, label, valText, alt, fl, cur, minV, maxV)
+			if apply != nil {
+				if ev.DragEnd {
+					apply(ev.Value, true)
+				} else if ev.Changed {
+					apply(ev.Value, false)
+				}
 			}
 			return dims
 		}
@@ -75,6 +79,20 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 			maxFuelKg = it.FuelMassKg * 2.0
 		}
 
+		dispatch := func(next DiscreteMassEntry, commit bool) {
+			if commit {
+				if hooks.OnUpdate != nil {
+					hooks.OnUpdate(idx, next)
+				}
+				return
+			}
+			if hooks.OnPreview != nil {
+				hooks.OnPreview(idx, next)
+			} else if hooks.OnUpdate != nil {
+				hooks.OnUpdate(idx, next)
+			}
+		}
+
 		rows = append(rows,
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -92,40 +110,30 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 					)
 				})
 			},
-			makeSliderRow(key+"_dry", "Dry Mass (kg)", fmt.Sprintf("%.2f kg", it.DryMassKg), it.DryMassKg, 0.0, maxKg, true, func(v float64) {
-				if hooks.OnUpdate != nil {
-					next := it
-					next.DryMassKg = v
-					hooks.OnUpdate(idx, next)
-				}
+			makeSliderRow(key+"_dry", "Dry Mass (kg)", fmt.Sprintf("%.2f kg", it.DryMassKg), it.DryMassKg, 0.0, maxKg, true, func(v float64, commit bool) {
+				next := it
+				next.DryMassKg = v
+				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_fuel", "Fuel / Wet (kg)", fmt.Sprintf("%.2f kg", it.FuelMassKg), it.FuelMassKg, 0.0, maxFuelKg, false, func(v float64) {
-				if hooks.OnUpdate != nil {
-					next := it
-					next.FuelMassKg = v
-					hooks.OnUpdate(idx, next)
-				}
+			makeSliderRow(key+"_fuel", "Fuel / Wet (kg)", fmt.Sprintf("%.2f kg", it.FuelMassKg), it.FuelMassKg, 0.0, maxFuelKg, false, func(v float64, commit bool) {
+				next := it
+				next.FuelMassKg = v
+				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_cgx", "CG X (m)", fmt.Sprintf("%+.2f m", it.CGCAD.X), it.CGCAD.X, -5.0, 25.0, true, func(v float64) {
-				if hooks.OnUpdate != nil {
-					next := it
-					next.CGCAD.X = v
-					hooks.OnUpdate(idx, next)
-				}
+			makeSliderRow(key+"_cgx", "CG X (m)", fmt.Sprintf("%+.2f m", it.CGCAD.X), it.CGCAD.X, -5.0, 25.0, true, func(v float64, commit bool) {
+				next := it
+				next.CGCAD.X = v
+				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_cgy", "CG Y (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Y), it.CGCAD.Y, -10.0, 10.0, false, func(v float64) {
-				if hooks.OnUpdate != nil {
-					next := it
-					next.CGCAD.Y = v
-					hooks.OnUpdate(idx, next)
-				}
+			makeSliderRow(key+"_cgy", "CG Y (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Y), it.CGCAD.Y, -10.0, 10.0, false, func(v float64, commit bool) {
+				next := it
+				next.CGCAD.Y = v
+				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_cgz", "CG Z (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Z), it.CGCAD.Z, -5.0, 5.0, true, func(v float64) {
-				if hooks.OnUpdate != nil {
-					next := it
-					next.CGCAD.Z = v
-					hooks.OnUpdate(idx, next)
-				}
+			makeSliderRow(key+"_cgz", "CG Z (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Z), it.CGCAD.Z, -5.0, 5.0, true, func(v float64, commit bool) {
+				next := it
+				next.CGCAD.Z = v
+				dispatch(next, commit)
 			}),
 		)
 	}

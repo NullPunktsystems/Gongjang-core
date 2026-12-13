@@ -210,17 +210,6 @@ int vk_engine_upload_scene(
     return 0;
 }
 
-int vk_engine_upload_gizmo(
-    VkEngine *eng,
-    const VkMeshVertex *gizmoVerts, size_t gizmoCount,
-    const VkMeshVertex *gizmoPickVerts, size_t gizmoPickCount
-) {
-    if (!eng) return -1;
-    if (upload_vbo(eng, &eng->vbGizmo, gizmoVerts, gizmoCount, sizeof(VkMeshVertex)) != 0) return -1;
-    if (upload_vbo(eng, &eng->vbGizmoPick, gizmoPickVerts, gizmoPickCount, sizeof(VkMeshVertex)) != 0) return -1;
-    return 0;
-}
-
 int vk_engine_upload_decals(
     VkEngine *eng,
     const VkDecalUBO *ubo,
@@ -357,25 +346,6 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
         vkCmdDraw(eng->cmdBuf, eng->vbOverlayLines.count, 1, 0, 0);
     }
 
-    // 7. Always-on-top 3D RGB XYZ Gizmo (clear depth within render pass, then draw)
-    if (eng->vbGizmo.count > 0) {
-        VkClearAttachment ca = {0};
-        ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        ca.clearValue.depthStencil.depth = 1.0f;
-        VkClearRect cr = {{{0, 0}, {(uint32_t)eng->width, (uint32_t)eng->height}}, 0, 1};
-        vkCmdClearAttachments(eng->cmdBuf, 1, &ca, 1, &cr);
-
-        MeshPushConst gpc = mpc;
-        gpc.flags[0] = 0; // never clip gizmo
-        gpc.flags[1] = 0;
-        gpc.flags[2] = 0;
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshOpaque);
-        vkCmdBindDescriptorSets(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->meshLayout, 0, 1, &eng->meshDescSet, 0, NULL);
-        vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(gpc), &gpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbGizmo.buf, &zeroOff);
-        vkCmdDraw(eng->cmdBuf, eng->vbGizmo.count, 1, 0, 0);
-    }
-
     vkCmdEndRenderPass(eng->cmdBuf);
 
     // Copy resolved RGBA8 image -> persistently-mapped host-coherent staging buffer
@@ -455,20 +425,6 @@ int vk_engine_pick(VkEngine *eng, const VkFrameParams *p, int x, int y, uint32_t
         vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
     }
 
-    if (eng->vbGizmoPick.count > 0) {
-        VkClearAttachment ca = {0};
-        ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        ca.clearValue.depthStencil.depth = 1.0f;
-        VkClearRect cr = {{{0, 0}, {(uint32_t)eng->width, (uint32_t)eng->height}}, 0, 1};
-        vkCmdClearAttachments(eng->cmdBuf, 1, &ca, 1, &cr);
-
-        MeshPushConst gpc = mpc;
-        gpc.flags[0] = 0;
-        vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(gpc), &gpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbGizmoPick.buf, &zeroOff);
-        vkCmdDraw(eng->cmdBuf, eng->vbGizmoPick.count, 1, 0, 0);
-    }
-
     vkCmdEndRenderPass(eng->cmdBuf);
 
     VkBufferImageCopy region = {0};
@@ -545,20 +501,6 @@ int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *p, int x0, int y0, i
     if (!p->skipTranslucentPick && eng->vbTranslucent.count > 0) {
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbTranslucent.buf, &zeroOff);
         vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
-    }
-
-    if (eng->vbGizmoPick.count > 0) {
-        VkClearAttachment ca = {0};
-        ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        ca.clearValue.depthStencil.depth = 1.0f;
-        VkClearRect cr = {{{0, 0}, {(uint32_t)eng->width, (uint32_t)eng->height}}, 0, 1};
-        vkCmdClearAttachments(eng->cmdBuf, 1, &ca, 1, &cr);
-
-        MeshPushConst gpc = mpc;
-        gpc.flags[0] = 0;
-        vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(gpc), &gpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbGizmoPick.buf, &zeroOff);
-        vkCmdDraw(eng->cmdBuf, eng->vbGizmoPick.count, 1, 0, 0);
     }
 
     vkCmdEndRenderPass(eng->cmdBuf);

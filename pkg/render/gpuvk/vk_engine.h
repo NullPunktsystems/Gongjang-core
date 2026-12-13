@@ -127,12 +127,6 @@ int vk_engine_upload_scene(
     const VkLineVertex *overlayLines, size_t overlayCount
 );
 
-int vk_engine_upload_gizmo(
-    VkEngine *eng,
-    const VkMeshVertex *gizmoVerts, size_t gizmoCount,
-    const VkMeshVertex *gizmoPickVerts, size_t gizmoPickCount
-);
-
 // Upload GPU-textured livery decal projection UBO and RGBA8 atlas texture
 int vk_engine_upload_decals(
     VkEngine *eng,

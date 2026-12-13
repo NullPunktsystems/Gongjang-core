@@ -36,12 +36,14 @@ type Callbacks struct {
 	OnClose          func()
 	OnStationChange  func(stationIdx int)
 	OnPreview        func(stationIdx int, sec Section)
+	OnCancelPreview  func()
 	OnCommit         func(stationIdx int, sec Section, desc string)
 	OnAddStation     func(stationIdx int)
 	OnDeleteStation  func(stationIdx int)
 	OnSplitStation   func(stationIdx int)
 	OnExtrudeStation func(stationIdx int)
 	OnVertexFocus    func(activeVert, hoverVert int)
+	OnFocusChange    func(focused bool)
 }
 
 // Editor implements a dockable, interactive 2D Cross-Section / Loop Editor
@@ -115,6 +117,7 @@ type Editor struct {
 
 	// Interactive 2D canvas pointer state
 	canvasTag         int
+	focused           bool
 	dragVert          int
 	hoverVert         int
 	activeVert        int
@@ -232,6 +235,9 @@ func (e *Editor) SelectedVertices() []int {
 func (e *Editor) ClearSelection() {
 	clear(e.selectedVerts)
 }
+
+// Focused reports whether the 2D cross-section canvas currently holds keyboard focus.
+func (e *Editor) Focused() bool { return e.focused }
 
 func (e *Editor) vertexCount() int {
 	if e.cfg.VertexCount < 3 {

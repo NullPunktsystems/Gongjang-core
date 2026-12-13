@@ -35,9 +35,9 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 	pts := ContourPoints(sec, e.vertexCount())
 	sel := e.sortedSelectedVerts(len(pts))
 
-	if len(sel) >= 2 {
+	if e.focused && len(sel) >= 2 {
 		for {
-			ev, ok := gtx.Event(key.Filter{Name: "M"})
+			ev, ok := gtx.Event(key.Filter{Focus: &e.canvasTag, Name: "M"})
 			if !ok {
 				break
 			}
@@ -232,8 +232,8 @@ func (e *Editor) layoutShapeSelector(gtx layout.Context, th *theme.Theme, sIdx i
 					shapes := []string{"ellipse", "chine", "superellipse"}
 					chosen := shapes[idx]
 					e.mutateStation(sIdx, "Station Shape", func(s *Section) {
+						prevN := len(s.ContourYZ)
 						s.Shape = chosen
-						s.ContourYZ = nil
 						if chosen == "ellipse" {
 							s.ExpTop = 2.0
 							s.ExpBot = 2.0
@@ -241,6 +241,7 @@ func (e *Editor) layoutShapeSelector(gtx layout.Context, th *theme.Theme, sIdx i
 							s.ExpTop = 2.2
 							s.ExpBot = 1.6
 						}
+						resampleContourPreservingCount(s, prevN, e.vertexCount())
 					})
 				})
 			})
@@ -249,12 +250,13 @@ func (e *Editor) layoutShapeSelector(gtx layout.Context, th *theme.Theme, sIdx i
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return compactCheckbox(gtx, th, &e.btnOpenLoop, "Open Half-Shell (Cutaway / Hull)", sec.OpenLoop, func() {
 					e.mutateStation(sIdx, "Open Half-Shell", func(s *Section) {
+						prevN := len(s.ContourYZ)
 						s.OpenLoop = !s.OpenLoop
 						if s.OpenLoop && s.OpenArcStartDeg == 0 && s.OpenArcEndDeg == 0 {
 							s.OpenArcStartDeg = 180.0
 							s.OpenArcEndDeg = 360.0
 						}
-						s.ContourYZ = nil
+						resampleContourPreservingCount(s, prevN, e.vertexCount())
 					})
 				})
 			})
@@ -273,22 +275,24 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 	}
 	_, arcStart, arcEnd := sec.EffectiveOpenArc()
 
-	components.SetSliderNorm(&e.slWidth, sec.Width, 0.05, 5.0)
-	components.SetSliderNorm(&e.slHeight, sec.Height, 0.05, 4.5)
-	components.SetSliderNorm(&e.slStationX, sec.StationX, -2.0, 25.0)
-	components.SetSliderNorm(&e.slOffsetY, sec.OffsetY, -2.0, 2.0)
-	components.SetSliderNorm(&e.slCenterZ, sec.CenterZ, -1.5, 1.5)
+	widthHi := math.Max(16.0, sec.Width*1.5)
+	heightHi := math.Max(12.0, sec.Height*1.5)
+	staLo := math.Min(-20.0, sec.StationX-5.0)
+	staHi := math.Max(80.0, sec.StationX+10.0)
+	offYHi := math.Max(15.0, math.Abs(sec.OffsetY)*1.5)
+	offZHi := math.Max(10.0, math.Abs(sec.CenterZ)*1.5)
+
 	components.SetSliderNorm(&e.slRotateDeg, sec.RotateDeg, -180.0, 180.0)
-	components.SetSliderNorm(&e.slExpTop, expTop, 0.6, 5.0)
-	components.SetSliderNorm(&e.slExpBot, expBot, 0.6, 5.0)
+	components.SetSliderNorm(&e.slExpTop, expTop, 0.4, 8.0)
+	components.SetSliderNorm(&e.slExpBot, expBot, 0.4, 8.0)
 	components.SetSliderNorm(&e.slArcStart, arcStart, 0.0, 360.0)
 	components.SetSliderNorm(&e.slArcEnd, arcEnd, 15.0, 540.0)
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Scale Y (Width)", th.FormatLength(sec.Width), &e.slWidth)
-			if ch {
-				v := components.SliderValue(&e.slWidth, 0.05, 5.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Scale Y (Width)", th.FormatLength(sec.Width), &e.slWidth, sec.Width, 0.05, widthHi)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slWidth, sIdx, sec, "Station Width", func(s *Section) {
 					if len(s.ContourYZ) >= 3 && s.Width > 1e-4 {
 						scaleY := v / s.Width
@@ -302,9 +306,9 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Scale Z (Height)", th.FormatLength(sec.Height), &e.slHeight)
-			if ch {
-				v := components.SliderValue(&e.slHeight, 0.05, 4.5)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Scale Z (Height)", th.FormatLength(sec.Height), &e.slHeight, sec.Height, 0.05, heightHi)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slHeight, sIdx, sec, "Station Height", func(s *Section) {
 					if len(s.ContourYZ) >= 3 && s.Height > 1e-4 {
 						scaleZ := v / s.Height
@@ -318,25 +322,25 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Station X", th.FormatLength(sec.StationX), &e.slStationX)
-			if ch {
-				v := components.SliderValue(&e.slStationX, -2.0, 25.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Station X", th.FormatLength(sec.StationX), &e.slStationX, sec.StationX, staLo, staHi)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slStationX, sIdx, sec, "Station X", func(s *Section) { s.StationX = v })
 			}
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Y (Lateral)", th.FormatLength(sec.OffsetY), &e.slOffsetY)
-			if ch {
-				v := components.SliderValue(&e.slOffsetY, -2.0, 2.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Offset Y (Lateral)", th.FormatLength(sec.OffsetY), &e.slOffsetY, sec.OffsetY, -offYHi, offYHi)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slOffsetY, sIdx, sec, "Offset Y", func(s *Section) { s.OffsetY = v })
 			}
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Offset Z (Vertical)", th.FormatLength(sec.CenterZ), &e.slCenterZ)
-			if ch {
-				v := components.SliderValue(&e.slCenterZ, -1.5, 1.5)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Offset Z (Vertical)", th.FormatLength(sec.CenterZ), &e.slCenterZ, sec.CenterZ, -offZHi, offZHi)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slCenterZ, sIdx, sec, "Station Z", func(s *Section) { s.CenterZ = v })
 			}
 			return d
@@ -352,13 +356,14 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			d, ch := components.FlyoutSliderRow(gtx, th, "Upper Chine / Exp", fmt.Sprintf("%.2f", expTop), &e.slExpTop)
 			if ch {
-				v := components.SliderValue(&e.slExpTop, 0.6, 5.0)
+				v := components.SliderValue(&e.slExpTop, 0.4, 8.0)
 				e.handleSliderChange(&e.slExpTop, sIdx, sec, "Upper Exponent", func(s *Section) {
+					prevN := len(s.ContourYZ)
 					if s.Shape == "" || s.Shape == "ellipse" {
 						s.Shape = "superellipse"
 					}
-					s.ContourYZ = nil
 					s.ExpTop = v
+					resampleContourPreservingCount(s, prevN, e.vertexCount())
 				})
 			}
 			return d
@@ -366,13 +371,14 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			d, ch := components.FlyoutSliderRow(gtx, th, "Lower Chine / Exp", fmt.Sprintf("%.2f", expBot), &e.slExpBot)
 			if ch {
-				v := components.SliderValue(&e.slExpBot, 0.6, 5.0)
+				v := components.SliderValue(&e.slExpBot, 0.4, 8.0)
 				e.handleSliderChange(&e.slExpBot, sIdx, sec, "Lower Exponent", func(s *Section) {
+					prevN := len(s.ContourYZ)
 					if s.Shape == "" || s.Shape == "ellipse" {
 						s.Shape = "superellipse"
 					}
-					s.ContourYZ = nil
 					s.ExpBot = v
+					resampleContourPreservingCount(s, prevN, e.vertexCount())
 				})
 			}
 			return d
@@ -386,11 +392,12 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 				if ch {
 					v := components.SliderValue(&e.slArcStart, 0.0, 360.0)
 					e.handleSliderChange(&e.slArcStart, sIdx, sec, "Open Arc Start", func(s *Section) {
+						prevN := len(s.ContourYZ)
 						s.OpenArcStartDeg = v
 						if s.OpenArcEndDeg <= v+15.0 {
 							s.OpenArcEndDeg = math.Min(540.0, v+15.0)
 						}
-						s.ContourYZ = nil
+						resampleContourPreservingCount(s, prevN, e.vertexCount())
 					})
 				}
 				return d
@@ -400,11 +407,12 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 				if ch {
 					v := components.SliderValue(&e.slArcEnd, 15.0, 540.0)
 					e.handleSliderChange(&e.slArcEnd, sIdx, sec, "Open Arc End", func(s *Section) {
+						prevN := len(s.ContourYZ)
 						if v <= s.OpenArcStartDeg+15.0 {
 							v = s.OpenArcStartDeg + 15.0
 						}
 						s.OpenArcEndDeg = v
-						s.ContourYZ = nil
+						resampleContourPreservingCount(s, prevN, e.vertexCount())
 					})
 				}
 				return d
@@ -560,4 +568,16 @@ func (e *Editor) extrudeStationLocally(sIdx int) {
 	}
 	e.sections = append(e.sections, ext)
 	e.activeStation = len(e.sections) - 1
+}
+
+// resampleContourPreservingCount preserves a section's custom vertex density
+// (e.g. 32v/64v) across parametric preset/exponent/open-arc edits while clearing
+// ContourYZ back to nil for default-density sections.
+func resampleContourPreservingCount(s *Section, prevCount, defaultCount int) {
+	s.ContourYZ = nil
+	if prevCount >= 3 && prevCount != defaultCount {
+		s.ContourYZ = ContourPoints(*s, prevCount)
+		s.RotateDeg = 0
+		s.OffsetY = 0
+	}
 }

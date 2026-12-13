@@ -56,6 +56,18 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 
 	area := clip.Rect{Max: sz}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &e.canvasTag)
+	for {
+		ev, ok := gtx.Event(key.FocusFilter{Target: &e.canvasTag})
+		if !ok {
+			break
+		}
+		if fe, ok := ev.(key.FocusEvent); ok && e.focused != fe.Focus {
+			e.focused = fe.Focus
+			if e.cb.OnFocusChange != nil {
+				e.cb.OnFocusChange(fe.Focus)
+			}
+		}
+	}
 	dragMoved := false
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
@@ -82,6 +94,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				}
 			}
 		case pointer.Press:
+			gtx.Execute(key.FocusCmd{Tag: &e.canvasTag})
 			hit := nearestVertex(verts, pe.Position, 18)
 			e.dragVert = hit
 			e.hoverVert = hit
@@ -212,6 +225,8 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				dragMoved = false
 				if !e.autoApply {
 					e.pendingSec = e.dragOrigPending
+				} else if e.cb.OnCancelPreview != nil {
+					e.cb.OnCancelPreview()
 				} else if e.cb.OnPreview != nil {
 					e.cb.OnPreview(e.dragStaIdx, e.dragOrigSec.Clone())
 				}

@@ -105,8 +105,6 @@ struct VkEngine {
     GpuBuffer vbTranslucent;
     GpuBuffer vbGridLines;
     GpuBuffer vbOverlayLines;
-    GpuBuffer vbGizmo;
-    GpuBuffer vbGizmoPick;
 
     // GPU-textured livery decals (mesh fragment descriptor set 0)
     VkDescriptorSetLayout meshDescLayout;

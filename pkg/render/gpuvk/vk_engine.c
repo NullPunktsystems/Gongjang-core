@@ -703,8 +703,6 @@ void vk_engine_destroy(VkEngine *eng) {
         vk_eng_destroy_buffer(eng->device, &eng->vbTranslucent);
         vk_eng_destroy_buffer(eng->device, &eng->vbGridLines);
         vk_eng_destroy_buffer(eng->device, &eng->vbOverlayLines);
-        vk_eng_destroy_buffer(eng->device, &eng->vbGizmo);
-        vk_eng_destroy_buffer(eng->device, &eng->vbGizmoPick);
 
         if (eng->pipePT)       vkDestroyPipeline(eng->device, eng->pipePT, NULL);
         if (eng->ptPipeLayout) vkDestroyPipelineLayout(eng->device, eng->ptPipeLayout, NULL);

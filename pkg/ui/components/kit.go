@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -510,6 +511,132 @@ func SetSliderNorm(fl *widget.Float, val, minVal, maxVal float64) {
 // SliderValue maps widget.Float.Value [0..1] back to [minVal..maxVal].
 func SliderValue(fl *widget.Float, minVal, maxVal float64) float64 {
 	return minVal + float64(fl.Value)*(maxVal-minVal)
+}
+
+// SliderEvent reports the mapped value and drag lifecycle of an interactive slider.
+// Callers should apply live preview updates when Changed && Dragging, and commit
+// a single Undo transaction when DragEnd is true.
+type SliderEvent struct {
+	Value     float64
+	Changed   bool
+	DragStart bool
+	Dragging  bool
+	DragEnd   bool
+}
+
+type sliderDragTrack struct {
+	lo, hi float64
+	dirty  bool
+}
+
+var (
+	sliderDragMu sync.Mutex
+	sliderDrags  = map[*widget.Float]*sliderDragTrack{}
+)
+
+// FreezeSliderBounds returns the latched [minVal, maxVal] range for fl while it
+// is actively being dragged, preventing dynamic upper bounds (e.g. max = cur*2)
+// from running away exponentially during a drag. When idle, it returns the
+// caller's fresh bounds.
+func FreezeSliderBounds(fl *widget.Float, minVal, maxVal float64) (float64, float64) {
+	if fl == nil {
+		return minVal, maxVal
+	}
+	sliderDragMu.Lock()
+	defer sliderDragMu.Unlock()
+	if tr, ok := sliderDrags[fl]; ok {
+		return tr.lo, tr.hi
+	}
+	return minVal, maxVal
+}
+
+func evalSliderLayout(
+	fl *widget.Float,
+	cur, minVal, maxVal float64,
+	layoutFn func() (layout.Dimensions, bool),
+) (layout.Dimensions, SliderEvent) {
+	if fl == nil {
+		dims, _ := layoutFn()
+		return dims, SliderEvent{Value: cur}
+	}
+
+	sliderDragMu.Lock()
+	tr, wasDragging := sliderDrags[fl]
+	lo, hi := minVal, maxVal
+	if wasDragging {
+		lo, hi = tr.lo, tr.hi
+	}
+	sliderDragMu.Unlock()
+
+	if !wasDragging {
+		SetSliderNorm(fl, cur, lo, hi)
+	}
+
+	dims, changed := layoutFn()
+	nowDragging := fl.Dragging()
+	val := SliderValue(fl, lo, hi)
+
+	ev := SliderEvent{
+		Value:    val,
+		Changed:  changed,
+		Dragging: nowDragging,
+	}
+
+	sliderDragMu.Lock()
+	if !wasDragging && nowDragging {
+		ev.DragStart = true
+		sliderDrags[fl] = &sliderDragTrack{lo: lo, hi: hi, dirty: changed}
+	} else if wasDragging && nowDragging {
+		if tr != nil && changed {
+			tr.dirty = true
+		}
+	} else if wasDragging && !nowDragging {
+		wasDirty := changed
+		if tr != nil && tr.dirty {
+			wasDirty = true
+		}
+		delete(sliderDrags, fl)
+		if wasDirty {
+			ev.DragEnd = true
+		}
+	} else if changed {
+		ev.DragStart = true
+		ev.DragEnd = true
+	}
+	sliderDragMu.Unlock()
+
+	return dims, ev
+}
+
+// PropRowSliderCoalesced renders PropRowSlider while freezing [minVal, maxVal]
+// for the entire duration of an active drag and reporting DragStart / Dragging /
+// DragEnd transitions so callers can preview smoothly and commit one Undo step.
+func PropRowSliderCoalesced(
+	gtx layout.Context,
+	th *theme.Theme,
+	label, value string,
+	even bool,
+	fl *widget.Float,
+	cur, minVal, maxVal float64,
+) (layout.Dimensions, SliderEvent) {
+	return evalSliderLayout(fl, cur, minVal, maxVal, func() (layout.Dimensions, bool) {
+		return PropRowSlider(gtx, th, label, value, even, fl)
+	})
+}
+
+// FlyoutSliderRowCoalesced renders FlyoutSliderRow while freezing [minVal, maxVal]
+// for the entire duration of an active drag and reporting DragStart / Dragging /
+// DragEnd transitions so callers can preview smoothly and commit one Undo step.
+func FlyoutSliderRowCoalesced(
+	gtx layout.Context,
+	th *theme.Theme,
+	label, value string,
+	fl *widget.Float,
+	cur, minVal, maxVal float64,
+) (layout.Dimensions, SliderEvent) {
+	return evalSliderLayout(fl, cur, minVal, maxVal, func() (layout.Dimensions, bool) {
+		return FlyoutSliderRow(gtx, th, label, value, fl)
+	})
 }
 
 // TableCell represents one cell in a DataTable. If BadgeTone is non-zero or IsBadge
