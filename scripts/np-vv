@@ -637,7 +637,9 @@ def main() -> int:
         if profile["cli_pkg"]:
             fd, tmp_cli = tempfile.mkstemp(prefix=f"np-vv-{repo}-cli-")
             os.close(fd)
-            run_go(root, ["build", "-o", tmp_cli, profile["cli_pkg"]], log, env_extra={"NULLPUNKT_LINEGUARD_ACTIVE": "1"})
+            build_ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            ldflags = f"-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp={build_ts}"
+            run_go(root, ["build", "-ldflags", ldflags, "-o", tmp_cli, profile["cli_pkg"]], log, env_extra={"NULLPUNKT_LINEGUARD_ACTIVE": "1"})
         ext_args = profile["ext_args"](mode, tmp_cli, str(root))
         ext_cmd = [sys.executable, str(ext_script), *ext_args]
         if not (shutil.which("go") and shutil.which("gcc")) and shutil.which("nix"):

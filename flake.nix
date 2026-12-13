@@ -78,6 +78,21 @@
                     exit 1
                   fi
                 fi
+                if [ "''${NULLPUNKT_ALLOW_UNSTAMPED_BUILD:-0}" != "1" ]; then
+                  has_ts=0
+                  for arg in "$@"; do
+                    case "$arg" in
+                      *Gongjang-core/pkg/license.BuildTimestamp=[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*)
+                        has_ts=1
+                        ;;
+                    esac
+                  done
+                  if [ "$has_ts" != "1" ]; then
+                    echo "FAIL: refusing to build without burned-in license.BuildTimestamp (RFC3339 UTC)!" >&2
+                    echo "  Pass: -ldflags \"\$NULLPUNKT_BUILD_LDFLAGS\"" >&2
+                    exit 1
+                  fi
+                fi
                 ;;
             esac
             export NULLPUNKT_LINEGUARD_ACTIVE=1
