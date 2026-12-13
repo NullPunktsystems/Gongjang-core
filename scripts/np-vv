@@ -1,25 +1,11 @@
 #!/usr/bin/env python3
 """Nullpunkt Unified Fail-Closed V&V & License-Guard Wrapper (Single Source of Truth).
 
-Canonical location: Gongjang-core/scripts/np-vv
-Aperture and Trace invoke this script via thin 30-line launchers (zero 3x drift).
-
-Gates executed in one process:
-  Gate 0: Self-Guarding License & Gate-Integrity Guard (covers pkg/license,
-          pkg/evalgate, cmd/np-keygen, cmd/np-license-api, *-server, .githooks/,
-          flake.nix, and scripts/np-vv itself). Local audit + human approval lock.
-  Gate 1: Lineguard (<= 1000 lines/source file).
-  Gate 2: Secret Scanner (gitleaks + custom Nullpunkt rules on STAGED Git blobs
-          in pre-commit mode; scans *_test.go too unless line has gitleaks:allow).
-  Gate 3: UI Slop Check (detect.js == 0 findings; gracefully skips if absent on CI).
-  Gate 4: Go Vet & Unit / -race Tests.
-  Gate 5: External Ground-Truth Oracles + 2s Fuzz Burst + Compiled ELF Hygiene
-          across ALL shipped binaries (CLI, MCP, Server, AND Desktop GUIs).
-
-Environment overrides (portable across CI, VMs, and laptops):
-  NP_DOCS_DIR   - optional path to sibling Docs repo for sanitized V&V archives
-  NP_DETECT_JS  - optional path to unslop-anything/scripts/detect.js
-  NP_CORE_DIR   - optional path to Gongjang-core checkout (used by app launchers)
+Canonical: Gongjang-core/scripts/np-vv (Aperture/Trace invoke via thin launchers).
+Gates: 0=License/Gate Guard, 1=Lineguard (<=1000L), 2=Secrets (gitleaks+custom),
+3=UI Slop (detect.js), 4=go vet + tests, 5=External Oracles + Fuzz (full/release) + ELF Hygiene.
+Modes: pre-commit | verify (alias: test) | pre-push (Gate 0 + fail-closed stamp check) | full | release.
+Env: NP_DOCS_DIR, NP_DETECT_JS, NP_CORE_DIR, NP_VV_RUN_ON_PUSH=1 (opt-in inline verify on push).
 """
 
 from __future__ import annotations
@@ -69,32 +55,24 @@ SECRET_PATTERNS = [
 
 GITLEAKS_CUSTOM_TOML = r"""[extend]
 useDefault = true
-
 [[rules]]
 id = "nullpunkt-pro-token"
-description = "Nullpunkt Pro accountless token"
+description = "Nullpunkt Pro token"
 regex = '''NP-PRO-[A-F0-9]{4}(?:-[A-F0-9]{4}){4,7}'''
-
 [[rules]]
 id = "nullpunkt-nplic-jws"
-description = "Signed Nullpunkt .nplic JWS token"
+description = "Signed .nplic JWS"
 regex = '''(?:pro-online|ent-master|master-offline)-20[0-9]{2}-v[0-9]+\.[A-Za-z0-9_-]{20,}'''
-
 [[rules]]
 id = "nullpunkt-paddle-secret"
-description = "Paddle API key or webhook signing secret"
+description = "Paddle secret"
 regex = '''pdl_(?:sdbx|live|ntfset)_[A-Za-z0-9_-]{10,}'''
-
 [[rules]]
 id = "nullpunkt-ed25519-hex64"
-description = "Raw 64-byte hex Ed25519 private key"
+description = "Raw 64B Ed25519 key"
 regex = '''\b[0-9a-f]{128}\b'''
-
 [allowlist]
-paths = [
-  '''(^|/)\.worktrees/''',
-  '''(^|/)\.nix-bin/''',
-]
+paths = ['''(^|/)\.worktrees/''', '''(^|/)\.nix-bin/''']
 """
 
 FALLBACK_REDACT = [
@@ -148,34 +126,26 @@ class TeeLogger:
 
     def info(self, msg: str) -> None:
         self.buf.write(msg + "\n")
-        if self.buffered:
-            self._records.append(("out", msg + "\n"))
-        else:
-            print(msg, flush=True)
+        self._records.append(("out", msg + "\n")) if self.buffered else print(msg, flush=True)
 
     def err(self, msg: str) -> None:
         self.buf.write(msg + "\n")
-        if self.buffered:
-            self._records.append(("err", msg + "\n"))
-        else:
-            print(msg, file=sys.stderr, flush=True)
+        self._records.append(("err", msg + "\n")) if self.buffered else print(msg, file=sys.stderr, flush=True)
 
     def raw(self, text: str) -> None:
-        if text:
-            line = text if text.endswith("\n") else text + "\n"
-            self.buf.write(line)
-            if self.buffered:
-                self._records.append(("out", line))
-            else:
-                sys.stdout.write(line)
-                sys.stdout.flush()
+        if not text:
+            return
+        line = text if text.endswith("\n") else text + "\n"
+        self.buf.write(line)
+        if self.buffered:
+            self._records.append(("out", line))
+        else:
+            sys.stdout.write(line)
+            sys.stdout.flush()
 
     def flush_to(self, target: TeeLogger) -> None:
         for stream, text in self._records:
-            if stream == "err":
-                target.err(text.rstrip("\n"))
-            else:
-                target.raw(text)
+            target.err(text.rstrip("\n")) if stream == "err" else target.raw(text)
         self._records.clear()
 
 
@@ -823,7 +793,7 @@ def exec_gate5(root: Path, repo: str, mode: str, profile: dict, run_ext: bool, r
 
         if run_fuzz:
             gate5_fuzz_burst(root, log, timer)
-        elif mode == "pre-push":
+        elif mode in ("verify", "pre-push"):
             timer.steps.append(("Gate 5: Fuzz burst (SKIP)", 0))
             log.info("[Gate 5/5] Fuzz burst: SKIP (runs in release/full mode) [0 ms]")
 
@@ -834,17 +804,63 @@ def exec_gate5(root: Path, repo: str, mode: str, profile: dict, run_ext: bool, r
             Path(tmp_cli).unlink(missing_ok=True)
 
 
+def stamp_path(root: Path) -> Path:
+    rc, gdir = git_out(["rev-parse", "--git-dir"], root)
+    p = Path(gdir) if rc == 0 and gdir else (root / ".git")
+    return (p if p.is_absolute() else (root / p)) / "np-vv-verified.json"
+
+
+def current_git_refs(root: Path) -> tuple[str, str, str]:
+    _, head = git_out(["rev-parse", "HEAD"], root)
+    _, tree = git_out(["rev-parse", "HEAD^{tree}"], root)
+    rc_u, up = git_out(["rev-parse", "@{u}"], root)
+    return head, tree, (up if rc_u == 0 else "")
+
+
+def write_verified_stamp(root: Path, repo: str, wall_ms: int) -> Path:
+    head, tree, up = current_git_refs(root)
+    sp = stamp_path(root)
+    payload = {
+        "repo": repo, "head_sha": head, "tree_sha": tree, "upstream_sha": up,
+        "verified_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "wall_ms": wall_ms, "status": "PASS",
+    }
+    sp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return sp
+
+
+def clear_verified_stamp(root: Path) -> None:
+    stamp_path(root).unlink(missing_ok=True)
+
+
+def check_verified_stamp(root: Path, repo: str, log: TeeLogger) -> bool:
+    head, tree, up = current_git_refs(root)
+    short = head[:7] if head else "UNKNOWN"
+    sp = stamp_path(root)
+    if sp.is_file():
+        try:
+            d = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception:
+            d = {}
+        up_ok = (not up) or (d.get("upstream_sha") == up)
+        if d.get("status") == "PASS" and d.get("repo") == repo and head and d.get("head_sha") == head and tree and d.get("tree_sha") == tree and up_ok:
+            log.info(f"[pre-push] PASS: verified V&V stamp matched HEAD {short} (verified at {d.get('verified_at_utc', '?')}, {d.get('wall_ms', 0)} ms) - skipping duplicate test run")
+            return True
+    log.err(f"BLOCKED: Full V&V verification has not passed for HEAD {short}. Run './scripts/np-vv verify' first (all tests + external oracles must pass before git push).")
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Nullpunkt unified fail-closed V&V wrapper")
-    parser.add_argument("mode", nargs="?", default="pre-commit", choices=["pre-commit", "pre-push", "full", "release"])
-    parser.add_argument("--pre-commit", dest="mode_flag", action="store_const", const="pre-commit")
-    parser.add_argument("--pre-push", dest="mode_flag", action="store_const", const="pre-push")
-    parser.add_argument("--full", dest="mode_flag", action="store_const", const="full")
-    parser.add_argument("--release", dest="mode_flag", action="store_const", const="release")
+    parser.add_argument("mode", nargs="?", default="pre-commit", choices=["pre-commit", "verify", "test", "pre-push", "full", "release"])
+    for fl, val in [("--pre-commit", "pre-commit"), ("--verify", "verify"), ("--test", "verify"), ("--pre-push", "pre-push"), ("--full", "full"), ("--release", "release")]:
+        parser.add_argument(fl, dest="mode_flag", action="store_const", const=val)
     parser.add_argument("--allow-license-edit", action="store_true")
     parser.add_argument("--license-reason", default="")
     args = parser.parse_args()
     mode = args.mode_flag or args.mode
+    if mode == "test":
+        mode = "verify"
 
     rc, top = git_out(["rev-parse", "--show-toplevel"], Path.cwd())
     root = Path(top) if rc == 0 and top else Path.cwd()
@@ -863,37 +879,43 @@ def main() -> int:
 
     timer = StepTimer()
     status = "pass"
+    writes_stamp = mode in ("verify", "full", "release") or (mode == "pre-push" and os.environ.get("NP_VV_RUN_ON_PUSH", "").strip() in ("1", "true", "yes", "YES"))
     try:
         t0 = time.perf_counter()
         if not gate0_license_guard(root, repo, mode, args.allow_license_edit, args.license_reason, gitleaks_bin, docs_dir, log):
             timer.record("Gate 0: License & gate-integrity guard", t0)
+            if writes_stamp:
+                clear_verified_stamp(root)
             status = "fail"
             return 1
         log.info(f"[Gate 0/5] Elapsed: {timer.record('Gate 0: License & gate-integrity guard', t0)} ms")
 
-        t0 = time.perf_counter()
-        gate1_lineguard(root, log)
-        log.info(f"[Gate 1/5] Elapsed: {timer.record('Gate 1: Lineguard', t0)} ms")
+        if mode == "pre-push" and not writes_stamp:
+            t0 = time.perf_counter()
+            ok = check_verified_stamp(root, repo, log)
+            ms_st = timer.record("Gate 1-5: Verified V&V stamp check", t0)
+            if not ok:
+                status = "fail"
+                return 1
+            log.info(f"=== PASS: pre-push gate succeeded for {repo} (stamp check {ms_st} ms, total={timer.total_ms()} ms) ===")
+            return 0
 
-        t0 = time.perf_counter()
-        gate2_secrets(root, mode, gitleaks_bin, log)
-        log.info(f"[Gate 2/5] Elapsed: {timer.record('Gate 2: Secret scanner', t0)} ms")
+        for label, fn in [
+            ("Gate 1: Lineguard", lambda: gate1_lineguard(root, log)),
+            ("Gate 2: Secret scanner", lambda: gate2_secrets(root, mode, gitleaks_bin, log)),
+            ("Gate 3: UI slop (detect.js)", lambda: gate3_ui_slop(root, profile, node_bin, log)),
+        ]:
+            t0 = time.perf_counter()
+            fn()
+            log.info(f"[{label.split(':')[0]}/5] Elapsed: {timer.record(label, t0)} ms")
 
-        t0 = time.perf_counter()
-        gate3_ui_slop(root, profile, node_bin, log)
-        log.info(f"[Gate 3/5] Elapsed: {timer.record('Gate 3: UI slop (detect.js)', t0)} ms")
-
-        # Diff-aware scheduling for pre-push and pre-commit; full & release run everything unconditionally.
         if mode in ("full", "release"):
             run_gate4, run_ext, run_fuzz, run_hygiene = True, True, True, True
-        elif mode == "pre-push":
+        elif mode in ("verify", "pre-push"):
             changed = changed_files_for_push(root)
-            has_code = (changed is None) or any(is_code_or_asset(f) for f in changed)
-            run_gate4 = has_code
-            run_hygiene = has_code
-            run_ext = has_code and impacts_external_oracles(changed, profile)
-            run_fuzz = False
-        else:  # pre-commit
+            run_gate4, run_hygiene, run_fuzz = True, True, False
+            run_ext = impacts_external_oracles(changed or None, profile)
+        else:
             changed = changed_files_for_commit(root)
             has_code = (changed is None) or any(is_code_or_asset(f) for f in changed)
             run_gate4, run_ext, run_fuzz, run_hygiene = has_code, has_code, False, False
@@ -901,12 +923,7 @@ def main() -> int:
         run_gate5 = run_ext or run_fuzz or run_hygiene
         if run_gate4 or run_gate5:
             ensure_go_env(root)
-        if not run_gate4 and not run_gate5:
-            timer.steps.append(("Gate 4: SKIP (0 Go/asset files changed)", 0))
-            log.info("[Gate 4/5] SKIP (0 Go/asset files changed in diff) [0 ms]")
-            timer.steps.append(("Gate 5: SKIP (0 Go/asset files changed)", 0))
-            log.info("[Gate 5/5] SKIP (0 Go/asset files changed in diff) [0 ms]")
-        elif run_gate4 and run_gate5 and mode in ("pre-push", "full", "release"):
+        if run_gate4 and run_gate5 and mode in ("verify", "pre-push", "full", "release"):
             log.info(f"[Gate 4+5] Running Gate 4 & Gate 5 concurrently (mode={mode})...")
             g4_log, g5_log = TeeLogger(buffered=True), TeeLogger(buffered=True)
             g4_timer, g5_timer = StepTimer(), StepTimer()
@@ -927,25 +944,27 @@ def main() -> int:
             timer.steps.extend(g4_timer.steps)
             g5_log.flush_to(log)
             timer.steps.extend(g5_timer.steps)
-            if err4 is not None:
-                raise err4
-            if err5 is not None:
-                raise err5
+            if err4 or err5:
+                raise (err4 or err5)
         else:
-            if run_gate4:
-                exec_gate4(root, mode, profile, log, timer)
-            else:
-                timer.steps.append(("Gate 4: SKIP (0 Go/asset files changed)", 0))
-                log.info("[Gate 4/5] SKIP (0 Go/asset files changed in diff) [0 ms]")
-            if run_gate5:
-                exec_gate5(root, repo, mode, profile, run_ext, run_fuzz, run_hygiene, log, timer)
-            else:
-                timer.steps.append(("Gate 5: SKIP (0 Go/asset files changed)", 0))
-                log.info("[Gate 5/5] SKIP (0 Go/asset files changed in diff) [0 ms]")
+            for num, enabled, run_fn in [
+                (4, run_gate4, lambda: exec_gate4(root, mode, profile, log, timer)),
+                (5, run_gate5, lambda: exec_gate5(root, repo, mode, profile, run_ext, run_fuzz, run_hygiene, log, timer)),
+            ]:
+                if enabled:
+                    run_fn()
+                else:
+                    timer.steps.append((f"Gate {num}: SKIP (0 Go/asset files changed)", 0))
+                    log.info(f"[Gate {num}/5] SKIP (0 Go/asset files changed in diff) [0 ms]")
 
+        if writes_stamp:
+            sp = write_verified_stamp(root, repo, timer.total_ms())
+            log.info(f"[{mode}] Wrote verified V&V stamp: {sp}")
         log.info(f"=== PASS: All 6 gates succeeded for {repo} (mode={mode}, total={timer.total_ms()} ms) ===")
         return 0
     except Exception as exc:
+        if writes_stamp:
+            clear_verified_stamp(root)
         status = "fail"
         log.err(f"FAIL: {exc}")
         return 1
@@ -953,10 +972,7 @@ def main() -> int:
         timer.emit_summary(log)
         try:
             archived = archive_vv_run(repo, mode, status, log.buf.getvalue(), gitleaks_bin, docs_dir)
-            if archived is not None:
-                print(f"ARCHIVED (sanitized + gitleaks clean): {archived}", flush=True)
-            else:
-                print("ARCHIVE: skipped (sibling Docs repo not present; set NP_DOCS_DIR to enable)", flush=True)
+            print(f"ARCHIVED (sanitized + gitleaks clean): {archived}" if archived else "ARCHIVE: skipped (sibling Docs repo not present; set NP_DOCS_DIR to enable)", flush=True)
         except Exception as arch_exc:
             print(f"FAIL: archiving V&V log failed: {arch_exc}", file=sys.stderr, flush=True)
             if status == "pass":
