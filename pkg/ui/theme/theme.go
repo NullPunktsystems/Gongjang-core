@@ -44,24 +44,24 @@ type Palette struct {
 	AxisZ          color.NRGBA
 }
 
-// PrecisionDark returns the default crisp anodized-graphite industrial CAD palette
-// (matching Ingenium's Precision Dark system: #131415 canvas, #1A1C1E panels, #E86F3A signal accent,
-// high-contrast typography, and neutral machined selection surfaces with zero muddy color washes).
+// PrecisionDark returns the default 4-tier industrial CAD dark palette:
+// Tier 0 canvas (#0B0D11), Tier 1 dock panels (#161920), Tier 2 bars/headers (#1D212A),
+// Tier 3 interactive controls/menus (#252A36), with #E86F3A signal accent.
 func PrecisionDark() Palette {
 	return Palette{
-		BgCanvas:       hex(0x131415),
-		BgPanel:        hex(0x1A1C1E),
-		BgElevated:     hex(0x222528),
-		BgHeader:       hex(0x16181A),
-		BgHover:        hex(0x2A2E33),
-		BgSelection:    hex(0x25282D),
-		BgRowAlt:       hex(0x1E2023),
-		BgCategory:     hex(0x202326),
-		BorderSubtle:   hex(0x2F343A),
-		BorderStrong:   hex(0x4A515B),
-		TextPrimary:    hex(0xF2F4F7),
-		TextSecondary:  hex(0xBDC4CE),
-		TextMuted:      hex(0x8F97A3),
+		BgCanvas:       hex(0x0B0D11),
+		BgPanel:        hex(0x161920),
+		BgElevated:     hex(0x252A36),
+		BgHeader:       hex(0x1D212A),
+		BgHover:        hex(0x2E3545),
+		BgSelection:    hex(0x2A3140),
+		BgRowAlt:       hex(0x191D25),
+		BgCategory:     hex(0x1E232D),
+		BorderSubtle:   hex(0x2D3342),
+		BorderStrong:   hex(0x3D4659),
+		TextPrimary:    hex(0xF3F5F8),
+		TextSecondary:  hex(0xB0B8C8),
+		TextMuted:      hex(0x8892A4),
 		AccentPrimary:  hex(0xE86F3A),
 		SelectionCAD:   hex(0xF08A5D),
 		StatusNominal:  hex(0x3DA86A),

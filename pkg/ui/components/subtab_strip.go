@@ -16,9 +16,8 @@ import (
 )
 
 // SubTabStrip renders a flush 24dp secondary workspace sub-tab bar with a
-// BgHeader fill, 1px BorderSubtle bottom hairline, 0dp radius, 1px right
-// separators per tab, and a BgSelection active surface with a 2px bottom
-// AccentPrimary hairline.
+// BgHeader fill, 1px BorderSubtle bottom hairline, clean 2px bottom
+// AccentPrimary active indicator, and bright TextPrimary active label.
 func SubTabStrip(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -74,32 +73,24 @@ func SubTabStrip(
 					lbl.Color = th.Pal.TextPrimary
 				} else {
 					lbl.Color = th.Pal.TextSecondary
+					if hovered {
+						lbl.Color = th.Pal.TextPrimary
+					}
 				}
 				return CenteredLabel(gtx, barH, layout.Center, lbl)
 			})
 			innerCall := innerMacro.Stop()
 
 			tabW := innerDims.Size.X
-			tabRect := image.Rect(0, 0, tabW, barH)
 			if isActive {
-				paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(tabRect).Op())
 				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
 					Min: image.Pt(0, max(0, barH-2)),
 					Max: image.Pt(tabW, barH),
 				}.Op())
 			} else if hovered {
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(tabRect).Op())
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-					Min: image.Pt(0, max(0, barH-1)),
-					Max: image.Pt(tabW, barH),
-				}.Op())
-			}
-
-			// 1px right separator hairline.
-			if tabW > 0 {
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-					Min: image.Pt(tabW-1, 0),
-					Max: image.Pt(tabW, barH),
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{
+					Min: image.Pt(0, 0),
+					Max: image.Pt(tabW, max(0, barH-1)),
 				}.Op())
 			}
 

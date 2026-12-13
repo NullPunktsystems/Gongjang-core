@@ -22,8 +22,9 @@ type SegmentedOpts struct {
 }
 
 // SegmentedControl renders the single canonical clipped machined CAD segmented
-// control (2dp outer radius, 1px hairline border, BgSelection active fill + 2px
-// bottom AccentPrimary bar, hover/pressed states, 1px inner dividers, CenteredLabel >=12sp).
+// mode switcher (2dp outer radius, 1px hairline border, BgSelection active fill
+// with subtle accent highlight border, hover/pressed states, 1px inner dividers,
+// CenteredLabel >=12sp).
 func SegmentedControl(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -166,16 +167,16 @@ func segmentedControlPtrs(
 				switch {
 				case isActive:
 					paint.FillShape(gtx.Ops, activeBg, clip.Rect(segRect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-						Min: image.Pt(0, max(0, innerH-2)),
-						Max: image.Pt(segW, innerH),
+					paint.FillShape(gtx.Ops, withAlpha(th.Pal.AccentPrimary, 140), clip.Stroke{
+						Path:  clip.Rect(segRect).Path(),
+						Width: 1,
 					}.Op())
 				case pressed:
 					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(segRect).Op())
 				case hovered:
 					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(segRect).Op())
 				}
-				if idx > 0 {
+				if idx > 0 && !isActive && idx-1 != activeIdx {
 					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerH)}.Op())
 				}
 				offX := max(0, (segW-innerDims.Size.X)/2)

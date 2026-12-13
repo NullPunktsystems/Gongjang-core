@@ -51,8 +51,8 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.ToolSep(gtx, th); d.Size.Y != 18 {
 			t.Fatalf("ToolSep height = %d, want 18", d.Size.Y)
 		}
-		if d := components.MenuBarItem(gtx, th, &clk, "File", true, nil); d.Size.Y != 24 {
-			t.Fatalf("MenuBarItem height = %d, want 24", d.Size.Y)
+		if d := components.MenuBarItem(gtx, th, &clk, "File", true, nil); d.Size.Y != 26 {
+			t.Fatalf("MenuBarItem height = %d, want 26", d.Size.Y)
 		}
 		menuItems := []components.MenuItem{
 			{Label: "New Aircraft", Shortcut: "Ctrl+N", Click: &clicks[0]},
@@ -76,23 +76,23 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.TreeRow(gtx, th, &clk, 2, true, true, true, "WNG", "Main Wing", "12.4 m", nil); d.Size.Y != 24 {
 			t.Fatalf("TreeRow height = %d, want 24", d.Size.Y)
 		}
-		if d := components.CategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 24 {
-			t.Fatalf("CategoryHeader height = %d, want 24", d.Size.Y)
+		if d := components.CategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 28 {
+			t.Fatalf("CategoryHeader height = %d, want 28", d.Size.Y)
 		}
-		if d := components.PropCategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 24 {
-			t.Fatalf("PropCategoryHeader alias height = %d, want 24", d.Size.Y)
+		if d := components.PropCategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 28 {
+			t.Fatalf("PropCategoryHeader alias height = %d, want 28", d.Size.Y)
 		}
-		if d := components.PropRowText(gtx, th, "Airfoil", "NACA 2412", false); d.Size.Y != 24 {
-			t.Fatalf("PropRowText height = %d, want 24", d.Size.Y)
+		if d := components.PropRowText(gtx, th, "Airfoil", "NACA 2412", false); d.Size.Y != 26 {
+			t.Fatalf("PropRowText height = %d, want 26", d.Size.Y)
 		}
-		if d := components.PropRowStepper(gtx, th, "Stations", "14", true, &clk, &clk2, nil, nil); d.Size.Y != 24 {
-			t.Fatalf("PropRowStepper height = %d, want 24", d.Size.Y)
+		if d := components.PropRowStepper(gtx, th, "Stations", "14", true, &clk, &clk2, nil, nil); d.Size.Y != 26 {
+			t.Fatalf("PropRowStepper height = %d, want 26", d.Size.Y)
 		}
-		if d, _ := components.FlyoutSliderRowCoalesced(gtx, th, "Fuel Fraction", "100%", &fl, 1.0, 0.0, 1.0); d.Size.Y != 50 {
-			t.Fatalf("FlyoutSliderRowCoalesced height = %d, want 50", d.Size.Y)
+		if d, _ := components.FlyoutSliderRowCoalesced(gtx, th, "Fuel Fraction", "100%", &fl, 1.0, 0.0, 1.0); d.Size.Y != 52 {
+			t.Fatalf("FlyoutSliderRowCoalesced height = %d, want 52", d.Size.Y)
 		}
-		if d := components.PropRowToggle(gtx, th, "Symmetric", true, true, &clk, nil); d.Size.Y != 24 {
-			t.Fatalf("PropRowToggle height = %d, want 24", d.Size.Y)
+		if d := components.PropRowToggle(gtx, th, "Symmetric", true, true, &clk, nil); d.Size.Y != 26 {
+			t.Fatalf("PropRowToggle height = %d, want 26", d.Size.Y)
 		}
 		rows := [][]components.TableCell{
 			{{Text: "CLmax"}, {Text: "1.42"}, {Text: "PASS", IsBadge: true, Tone: components.ToneNominal}},
@@ -178,7 +178,9 @@ func TestMenuBarSwitchingAndDismiss(t *testing.T) {
 	var backdropClk widget.Clickable
 	activeMenu := ""
 	itemWidths := make([]int, len(names))
-	const menuBarH = 24
+	const menuBarH = 26
+	var dropClks [2]widget.Clickable
+	itemClicked := 0
 
 	render := func() {
 		var ops op.Ops
@@ -188,7 +190,7 @@ func TestMenuBarSwitchingAndDismiss(t *testing.T) {
 			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: layout.Exact(image.Pt(400, 200)),
 		}
-		// Render top menu bar strip (y = 0..24)
+		// Render top menu bar strip (y = 0..26)
 		layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				d := components.MenuBarItemInteractive(gtx, th, &clks[0], names[0], activeMenu != "", activeMenu == names[0],
@@ -215,11 +217,22 @@ func TestMenuBarSwitchingAndDismiss(t *testing.T) {
 				return d
 			}),
 		)
-		// Render dismiss backdrop ONLY below menuBarH when a menu is open.
+		// Render dismiss backdrop ONLY below menuBarH when a menu is open,
+		// followed by MenuDropdown on top of the backdrop.
 		if activeMenu != "" {
 			components.MenuDismissBackdrop(gtx, menuBarH, &backdropClk, func() {
 				activeMenu = ""
 			})
+			st := op.Offset(image.Pt(0, menuBarH)).Push(gtx.Ops)
+			dgtx := gtx
+			dgtx.Constraints.Min = image.Point{}
+			components.MenuDropdown(dgtx, th, 160, []components.MenuItem{
+				{Label: "Section", IsHeader: true},
+				{Label: "Action", Click: &dropClks[0], OnClick: func() { itemClicked++ }},
+				{Divider: true},
+				{Label: "Other", Click: &dropClks[1]},
+			})
+			st.Pop()
 		}
 		router.Frame(&ops)
 	}
@@ -278,12 +291,22 @@ func TestMenuBarSwitchingAndDismiss(t *testing.T) {
 		t.Fatalf("after clicking open View menu: activeMenu = %q, want empty", activeMenu)
 	}
 
-	// 5. Re-open "File", then click outside below menuBarH -> dismisses in 1 click.
+	// 5. Re-open "File", click on header inside MenuDropdown -> must NOT leak to backdrop.
 	clickAt(fileX, 12)
 	if activeMenu != "File" {
 		t.Fatalf("after re-opening File: activeMenu = %q, want %q", activeMenu, "File")
 	}
-	clickAt(200, 100)
+	clickAt(40, float32(menuBarH+10))
+	if activeMenu != "File" {
+		t.Fatalf("clicking dropdown header leaked to backdrop: activeMenu = %q, want %q", activeMenu, "File")
+	}
+	// Click Action item inside dropdown -> executes callback.
+	clickAt(40, float32(menuBarH+4+22+10))
+	if itemClicked != 1 {
+		t.Fatalf("dropdown Action click count = %d, want 1", itemClicked)
+	}
+	// Click outside below menuBarH and outside dropdown -> dismisses in 1 click.
+	clickAt(300, 100)
 	if activeMenu != "" {
 		t.Fatalf("after outside click dismiss: activeMenu = %q, want empty", activeMenu)
 	}

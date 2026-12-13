@@ -523,19 +523,22 @@ func Button(
 				border = bg
 			}
 		case ButtonGhost:
-			fg = th.Pal.TextPrimary
+			fg = th.Pal.TextSecondary
 			if !active {
 				weight = font.Normal
 			}
 			switch {
 			case active:
 				bg = th.Pal.BgSelection
-				border = th.Pal.AccentPrimary
+				fg = th.Pal.TextPrimary
+				border = withAlpha(th.Pal.AccentPrimary, 140)
 			case pressed:
 				bg = th.Pal.BgSelection
+				fg = th.Pal.TextPrimary
 				border = th.Pal.BorderStrong
 			case hovered:
 				bg = th.Pal.BgHover
+				fg = th.Pal.TextPrimary
 				border = th.Pal.BorderSubtle
 			}
 		case ButtonDanger:
@@ -558,7 +561,7 @@ func Button(
 			switch {
 			case active:
 				bg = th.Pal.BgSelection
-				border = th.Pal.AccentPrimary
+				border = withAlpha(th.Pal.AccentPrimary, 140)
 			case pressed:
 				bg = th.Pal.BgSelection
 			case hovered:

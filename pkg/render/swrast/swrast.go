@@ -506,18 +506,8 @@ func clearBackgroundWithPitch(fb *Framebuffer, dark bool, pitchRad float64) {
 				t := float32(y) * invH
 				var r, g, b uint8
 				if dark {
-					// Rich deep charcoal studio backdrop with subtle slate horizon glow
-					if t < horizonY {
-						u := (horizonY - t) / max32(horizonY, 0.01)
-						r = clampU8f(58 - u*30)
-						g = clampU8f(67 - u*34)
-						b = clampU8f(82 - u*40)
-					} else {
-						u := (t - horizonY) / max32(1.0-horizonY, 0.01)
-						r = clampU8f(48 - u*28)
-						g = clampU8f(56 - u*32)
-						b = clampU8f(69 - u*38)
-					}
+					// Tier 0 flat dark studio canvas (#0B0D11) matching gpuvk and PrecisionDark BgCanvas.
+					r, g, b = 11, 13, 17
 				} else {
 					// Daylight atmospheric blue sky above horizon + neutral airfield tarmac below
 					if t < horizonY {

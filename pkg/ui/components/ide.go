@@ -1,8 +1,14 @@
 package components
 
 import (
+	"image"
+	"image/color"
+	"math"
+
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -10,11 +16,14 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
-	"math"
 )
+
+// MenuBarHeightDp is the canonical compact desktop menu bar height.
+const MenuBarHeightDp = unit.Dp(26)
+
+var menuDropdownBlockerTag byte
 
 // CenteredLabel lays out lbl with relaxed Min constraints so Gio never
 // stretches the label box to h and pins glyphs to y=0, then optically centers
@@ -167,7 +176,7 @@ func ToolSep(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	})
 }
 
-// MenuBarItem renders a crisp 32dp desktop menu bar trigger (File, Edit, View, ...).
+// MenuBarItem renders a crisp 26dp desktop menu bar trigger (File, Edit, View, ...).
 func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, open bool, onClick func()) layout.Dimensions {
 	if clk != nil {
 		for clk.Clicked(gtx) {
@@ -176,7 +185,7 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(24))
+	h := gtx.Dp(MenuBarHeightDp)
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered := clk != nil && clk.Hovered()
@@ -188,7 +197,11 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 			lbl := material.Body2(th.Mat, label)
 			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextPrimary
+			if open || hovered {
+				lbl.Color = th.Pal.TextPrimary
+			} else {
+				lbl.Color = th.Pal.TextSecondary
+			}
 			return CenteredLabel(gtx, h, layout.Center, lbl)
 		})
 		call := macro.Stop()
@@ -220,9 +233,9 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 
 // MenuBarItemInteractive renders a MenuBarItem with standard desktop 1-click
 // toggle and hover-to-switch behavior:
-//   - Clicking toggles this menu open/closed.
+//   - Clicking toggles this menu open/closed in 1 click.
 //   - When anyMenuOpen is true and this menu is not open, hovering immediately
-//     switches to this menu without requiring a click.
+//     switches to this menu on the same frame and invalidates for repaint.
 func MenuBarItemInteractive(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -239,55 +252,75 @@ func MenuBarItemInteractive(
 			clicked = true
 		}
 	}
+	renderOpen := isThisOpen
 	if clicked {
 		if isThisOpen {
+			renderOpen = false
 			if onClose != nil {
 				onClose()
 			}
-		} else if onOpen != nil {
-			onOpen()
+		} else {
+			renderOpen = true
+			if onOpen != nil {
+				onOpen()
+			}
 		}
+		gtx.Execute(op.InvalidateCmd{})
 	} else if anyMenuOpen && !isThisOpen && clk != nil && clk.Hovered() {
+		renderOpen = true
 		if onOpen != nil {
 			onOpen()
 		}
+		gtx.Execute(op.InvalidateCmd{})
 	}
-	return MenuBarItem(gtx, th, clk, label, isThisOpen, nil)
+	return MenuBarItem(gtx, th, clk, label, renderOpen, nil)
 }
 
-// MenuDismissBackdrop lays out a click-outside dismiss hit area starting below
-// excludeTopPx (typically the top menu bar height) so clicks on the menu bar
-// itself pass straight through to MenuBarItemInteractive for 1-click switching.
+// MenuDismissBackdrop lays out a press-outside dismiss hit area strictly clipped
+// to [0, excludeTopPx .. full.X, full.Y] so pointer Move/Enter/Press events on
+// the top menu bar pass straight through to MenuBarItemInteractive.
 func MenuDismissBackdrop(
 	gtx layout.Context,
 	excludeTopPx int,
 	clk *widget.Clickable,
 	onDismiss func(),
 ) layout.Dimensions {
-	if clk != nil {
-		for clk.Clicked(gtx) {
-			if onDismiss != nil {
-				onDismiss()
-			}
-		}
-	}
 	full := gtx.Constraints.Max
 	if excludeTopPx < 0 {
 		excludeTopPx = 0
 	}
-	if excludeTopPx >= full.Y {
+	if excludeTopPx >= full.Y || clk == nil {
 		return layout.Dimensions{Size: full}
 	}
 	remH := full.Y - excludeTopPx
 	st := op.Offset(image.Pt(0, excludeTopPx)).Push(gtx.Ops)
-	bgtx := gtx
-	bgtx.Constraints = layout.Exact(image.Pt(full.X, remH))
-	if clk != nil {
-		clk.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(full.X, remH)}
+	area := clip.Rect{Max: image.Pt(full.X, remH)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, clk)
+	dismissed := false
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: clk,
+			Kinds:  pointer.Press | pointer.Release,
 		})
+		if !ok {
+			break
+		}
+		pe, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		if pe.Kind == pointer.Press {
+			dismissed = true
+		}
 	}
+	area.Pop()
 	st.Pop()
+	if dismissed {
+		if onDismiss != nil {
+			onDismiss()
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	return layout.Dimensions{Size: full}
 }
 
@@ -343,17 +376,22 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 				return layout.Dimensions{Size: rect.Max}
 			}
 			if it.Click != nil {
+				rowClicked := false
 				for it.Click.Clicked(gtx) {
+					rowClicked = true
 					if it.OnClick != nil {
 						it.OnClick()
 					}
+				}
+				if rowClicked {
+					gtx.Execute(op.InvalidateCmd{})
 				}
 			}
 			drawRow := func(gtx layout.Context) layout.Dimensions {
 				hovered := it.Click != nil && it.Click.Hovered()
 				rect := image.Rect(0, 0, w, rowH)
 				if hovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 				}
 				rowGtx := gtx
 				rowGtx.Constraints = layout.Exact(rect.Max)
@@ -402,8 +440,29 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 	call := macro.Stop()
 
 	box := image.Rect(0, 0, w, dims.Size.Y)
+	if th.Dark {
+		halo := image.Rect(-1, -1, w+1, dims.Size.Y+1)
+		paint.FillShape(gtx.Ops, color.NRGBA{A: 72}, clip.Rect(halo).Op())
+	}
 	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
+	blocker := clip.Rect(box).Push(gtx.Ops)
+	event.Op(gtx.Ops, &menuDropdownBlockerTag)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &menuDropdownBlockerTag,
+			Kinds:  pointer.Press | pointer.Release | pointer.Move | pointer.Enter | pointer.Leave,
+		})
+		if !ok {
+			break
+		}
+		if pe, ok := ev.(pointer.Event); ok {
+			if pe.Kind == pointer.Move || pe.Kind == pointer.Enter || pe.Kind == pointer.Leave {
+				gtx.Execute(op.InvalidateCmd{})
+			}
+		}
+	}
+	blocker.Pop()
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: box.Max}
 }
@@ -514,6 +573,9 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 						lbl.Color = th.Pal.TextPrimary
 					} else {
 						lbl.Color = th.Pal.TextSecondary
+						if hovered {
+							lbl.Color = th.Pal.TextPrimary
+						}
 					}
 					return CenteredLabel(gtx, h, layout.Center, lbl)
 				})
@@ -521,19 +583,12 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 
 				tw := dims.Size.X
 				if isActive {
-					// Fill down to y=h to seamlessly cover the bottom baseline
-					paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: image.Pt(tw, h)}.Op())
-					// 2px top steel-blue accent bar
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(tw, 2)}.Op())
-					// 1px left and right borders
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, h)}.Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(tw-1, 0), Max: image.Pt(tw, h)}.Op())
-				} else {
-					if hovered {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(tw, h-1)}.Op())
-					}
-					// Subtle 1px right divider
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(tw-1, 3), Max: image.Pt(tw, h-4)}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+						Min: image.Pt(0, max(0, h-2)),
+						Max: image.Pt(tw, h),
+					}.Op())
+				} else if hovered {
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(tw, h-1)}.Op())
 				}
 				call.Add(gtx.Ops)
 				return layout.Dimensions{Size: image.Pt(tw, h)}
@@ -625,6 +680,9 @@ func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeId
 					lbl.Color = th.Pal.TextPrimary
 				} else {
 					lbl.Color = th.Pal.TextSecondary
+					if hovered {
+						lbl.Color = th.Pal.TextPrimary
+					}
 				}
 				return CenteredLabel(gtx, h, layout.Center, lbl)
 			})
@@ -632,17 +690,10 @@ func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeId
 
 			tw := dims.Size.X
 			if isActive {
-				// Seamlessly attach to pane above by covering top hairline
 				paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(tw, h)}.Op())
-				// 1px left/right hairlines and 2px bottom accent indicator
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, h)}.Op())
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(tw-1, 0), Max: image.Pt(tw, h)}.Op())
 				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(tw, h)}.Op())
-			} else {
-				if hovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Min: image.Pt(0, 1), Max: image.Pt(tw, h)}.Op())
-				}
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(tw-1, 3), Max: image.Pt(tw, h-3)}.Op())
+			} else if hovered {
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Min: image.Pt(0, 1), Max: image.Pt(tw, h)}.Op())
 			}
 			call.Add(gtx.Ops)
 			return layout.Dimensions{Size: image.Pt(tw, h)}

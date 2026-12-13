@@ -14,7 +14,7 @@ import (
 	"image/color"
 )
 
-// CategoryHeader renders the canonical 24dp full-width shaded inspector
+// CategoryHeader renders the canonical 28dp full-width Tier 2 inspector
 // category bar with 1px top/bottom hairlines and a vertically centered disclosure caret.
 func CategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, title string, expanded bool, onToggle func()) layout.Dimensions {
 	if clk != nil {
@@ -24,7 +24,7 @@ func CategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, 
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(24))
+	h := gtx.Dp(unit.Dp(28))
 	w := gtx.Constraints.Max.X
 
 	draw := func(gtx layout.Context) layout.Dimensions {
@@ -70,7 +70,8 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 	return CategoryHeader(gtx, th, clk, title, expanded, onToggle)
 }
 
-// propRowFrame draws a standard 2-column (48% | 52%) hairline-split PropertyGrid row.
+// propRowFrame draws a standard 2-column (48% | 52%) PropertyGrid row with a
+// subtle horizontal bottom hairline only.
 func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even bool, valueWidget func(gtx layout.Context) layout.Dimensions) layout.Dimensions {
 	w := gtx.Constraints.Max.X
 	bg := th.Pal.BgPanel
@@ -82,13 +83,7 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 	labelW := int(float32(w) * 0.48)
 	valW := max(0, w-labelW-1)
 
-	// Vertical 1px center divider
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(labelW, 0),
-		Max: image.Pt(labelW+1, h),
-	}.Op())
-	// Bottom 1px hairline
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+	paint.FillShape(gtx.Ops, withAlpha(th.Pal.BorderSubtle, 150), clip.Rect{
 		Min: image.Pt(0, h-1),
 		Max: image.Pt(w, h),
 	}.Op())
@@ -120,13 +115,15 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// PropRowText renders a 32dp 2-column hairline-split Property | Value row.
+// PropRowText renders a 26dp 2-column read-only telemetry row with a muted
+// label, tabular monospace value, and subtle horizontal bottom hairline only.
 func PropRowText(gtx layout.Context, th *theme.Theme, label, value string, even bool) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(24))
+	h := gtx.Dp(unit.Dp(26))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, value)
 			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Typeface = font.Typeface("monospace")
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextPrimary
 			return CenteredLabel(gtx, h, layout.W, lbl)
@@ -142,7 +139,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 			}
 		}
 	}
-	sz := gtx.Dp(unit.Dp(22))
+	sz := gtx.Dp(unit.Dp(20))
 	draw := func(gtx layout.Context) layout.Dimensions {
 		bg := th.Pal.BgElevated
 		if clk != nil && clk.Hovered() {
@@ -151,7 +148,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 		rect := image.Rect(0, 0, sz, sz)
 		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		bgtx := gtx
 		bgtx.Constraints = layout.Exact(rect.Max)
 		lbl := material.Body2(th.Mat, glyph)
@@ -168,21 +165,39 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 	return clk.Layout(gtx, draw)
 }
 
-// PropRowStepper renders a 32dp 2-column hairline Property | Value [-] [+] row
-// with crisp 24x24dp flat precision stepper buttons on the right of the value cell.
+// PropRowStepper renders a 26dp 2-column editable Property | [Value] [-] [+] row
+// with a recessed Tier 3 value box and precision stepper buttons.
 func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, even bool, minusClk, plusClk *widget.Clickable, onMinus, onPlus func()) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(24))
+	h := gtx.Dp(unit.Dp(26))
+	fieldH := gtx.Dp(unit.Dp(20))
+	fieldR := gtx.Dp(unit.Dp(2))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, value)
-						lbl.TextSize = unit.Sp(12)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return CenteredLabel(gtx, h, layout.W, lbl)
+						fw := gtx.Constraints.Max.X
+						if fw < 1 {
+							return layout.Dimensions{}
+						}
+						rect := image.Rect(0, 0, fw, fieldH)
+						rr := clip.UniformRRect(rect, fieldR)
+						paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						fgtx := gtx
+						fgtx.Constraints = layout.Exact(rect.Max)
+						cl := clip.Rect(rect).Push(gtx.Ops)
+						layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, value)
+							lbl.TextSize = unit.Sp(12)
+							lbl.Font.Typeface = font.Typeface("monospace")
+							lbl.MaxLines = 1
+							lbl.Color = th.Pal.TextPrimary
+							return CenteredLabel(gtx, fieldH, layout.W, lbl)
+						})
+						cl.Pop()
+						return layout.Dimensions{Size: rect.Max}
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -200,7 +215,7 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 	})
 }
 
-// PropRowToggle renders a 24dp 2-column hairline Property | [x] On / [ ] Off checkbox row.
+// PropRowToggle renders a 26dp 2-column Property | [x] On / [ ] Off checkbox row.
 func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool, even bool, clk *widget.Clickable, onToggle func()) layout.Dimensions {
 	if clk != nil {
 		for clk.Clicked(gtx) {
@@ -209,7 +224,7 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(24))
+	h := gtx.Dp(unit.Dp(26))
 	boxSz := gtx.Dp(unit.Dp(16))
 
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
@@ -433,7 +448,7 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// flyoutSliderRow renders the canonical 50dp industrial slider with an inline
+// flyoutSliderRow renders the canonical 52dp industrial slider with an inline
 // "Label  [value]" header above a thin track and sharp rectangular thumb.
 // Right-side track inset (>= thumbW/2 + 6dp) ensures a 100% thumb never clips
 // against the right dock border.
@@ -442,7 +457,7 @@ func flyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 	if fl != nil {
 		changed = fl.Update(gtx)
 	}
-	h := gtx.Dp(unit.Dp(50))
+	h := gtx.Dp(unit.Dp(52))
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, withAlpha(th.Pal.BorderSubtle, 110), clip.Rect{
@@ -467,6 +482,7 @@ func flyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							valLbl := material.Body2(th.Mat, "["+value+"]")
 							valLbl.TextSize = unit.Sp(12)
+							valLbl.Font.Typeface = font.Typeface("monospace")
 							valLbl.Font.Weight = font.SemiBold
 							valLbl.MaxLines = 1
 							valLbl.Color = th.Pal.TextPrimary

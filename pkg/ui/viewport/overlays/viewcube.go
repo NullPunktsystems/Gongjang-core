@@ -249,9 +249,9 @@ func (v *ViewCube) Layout(
 		return layout.Dimensions{}
 	}
 
-	boxW := gtx.Dp(unit.Dp(156))
+	boxW := gtx.Dp(unit.Dp(164))
 	cubeH := gtx.Dp(unit.Dp(74))
-	btnH := gtx.Dp(unit.Dp(22))
+	btnH := gtx.Dp(unit.Dp(24))
 	boxH := cubeH + 2*btnH + 2
 	marginR := gtx.Dp(unit.Dp(10))
 	marginT := gtx.Dp(unit.Dp(10))
@@ -524,32 +524,40 @@ func viewCubeBtn(
 			w = gtx.Dp(unit.Dp(48))
 		}
 		rect := image.Rect(0, 0, w, h)
+		hovered := clk.Hovered()
 		if active {
 			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(w, h)}.Op())
-		} else if clk.Hovered() {
+			accentBorder := th.Pal.AccentPrimary
+			accentBorder.A = 140
+			paint.FillShape(gtx.Ops, accentBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
 		lbl := material.Body2(th.Mat, label)
 		lbl.TextSize = overlayMinTextSp
 		lbl.MaxLines = 1
 		if active {
-			lbl.Color = th.Pal.AccentPrimary
-			lbl.Font.Weight = font.SemiBold
-		} else {
 			lbl.Color = th.Pal.TextPrimary
+			lbl.Font.Weight = font.SemiBold
+		} else if hovered {
+			lbl.Color = th.Pal.TextPrimary
+			lbl.Font.Weight = font.Medium
+		} else {
+			lbl.Color = th.Pal.TextSecondary
 			lbl.Font.Weight = font.Medium
 		}
 		cgtx := gtx
 		cgtx.Constraints = layout.Exact(image.Pt(w, h))
-		components.CenteredLabel(cgtx, h, layout.Center, lbl)
+		layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+			return components.CenteredLabel(gtx, h, layout.Center, lbl)
+		})
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	})
 }
 
 func plateBackground(th *theme.Theme) color.NRGBA {
 	bg := th.Pal.BgHeader
-	bg.A = 0xEC
+	bg.A = 0xEE
 	return bg
 }
 

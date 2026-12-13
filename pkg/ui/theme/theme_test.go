@@ -67,3 +67,19 @@ func TestAIGhostAccentNeutralSteel(t *testing.T) {
 		t.Fatalf("TechnicalDaylight AIGhostAccent = %#v, want #475569", light)
 	}
 }
+
+func TestPrecisionDarkFourTierElevation(t *testing.T) {
+	p := theme.PrecisionDark()
+	if p.BgCanvas.R != 0x0B || p.BgCanvas.G != 0x0D || p.BgCanvas.B != 0x11 {
+		t.Fatalf("Tier 0 BgCanvas = %#v, want #0B0D11", p.BgCanvas)
+	}
+	if p.BgPanel.R != 0x16 || p.BgPanel.G != 0x19 || p.BgPanel.B != 0x20 {
+		t.Fatalf("Tier 1 BgPanel = %#v, want #161920", p.BgPanel)
+	}
+	if p.BgHeader.R != 0x1D || p.BgHeader.G != 0x21 || p.BgHeader.B != 0x2A {
+		t.Fatalf("Tier 2 BgHeader = %#v, want #1D212A", p.BgHeader)
+	}
+	if p.BgElevated.R != 0x25 || p.BgElevated.G != 0x2A || p.BgElevated.B != 0x36 {
+		t.Fatalf("Tier 3 BgElevated = %#v, want #252A36", p.BgElevated)
+	}
+}

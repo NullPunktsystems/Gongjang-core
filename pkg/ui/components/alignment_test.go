@@ -47,18 +47,18 @@ func TestPixelCentering(t *testing.T) {
 	clicks := make([]widget.Clickable, 14)
 
 	// Stack each canonical widget row at known y offsets with 6px vertical gaps:
-	//   Row 0 (y=0,   h=24): MenuBarItem
-	//   Row 1 (y=30,  h=24): DocTabBar
-	//   Row 2 (y=60,  h=26): Button (ButtonStandard)
-	//   Row 3 (y=92,  h=22): Button (ButtonCompact / ToolButton)
-	//   Row 4 (y=120, h=24): StatusCell
-	//   Row 5 (y=150, h=24): HRow with material.Body2 under layout.Exact
-	//   Row 6 (y=180, h=26): SegmentedControl
-	//   Row 7 (y=212, h=26): DockHeader
-	//   Row 8 (y=244, h=24): CategoryHeader
+	//   Row 0 (y=0,   h=26): MenuBarItem
+	//   Row 1 (y=32,  h=24): DocTabBar
+	//   Row 2 (y=62,  h=26): Button (ButtonStandard)
+	//   Row 3 (y=94,  h=22): Button (ButtonCompact / ToolButton)
+	//   Row 4 (y=122, h=24): StatusCell
+	//   Row 5 (y=152, h=24): HRow with material.Body2 under layout.Exact
+	//   Row 6 (y=182, h=26): SegmentedControl
+	//   Row 7 (y=214, h=26): DockHeader
+	//   Row 8 (y=246, h=28): CategoryHeader
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(W, 24)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(W, 26)}.Op())
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.MenuBarItem(gtx, th, &clicks[0], "FILE", false, nil)
@@ -153,15 +153,15 @@ func TestPixelCentering(t *testing.T) {
 		x0   int
 		x1   int
 	}{
-		{"MenuBarItem", 0, 24, 6, 48},
-		{"DocTabBar", 30, 24, 6, 84},
-		{"Button(Standard)", 60, 26, 6, 86},
-		{"Button(Compact)", 92, 22, 6, 86},
-		{"StatusCell", 120, 24, 6, 110},
-		{"HRow", 150, 24, 6, 140},
-		{"SegmentedControl", 180, 26, 6, 64},
-		{"DockHeader", 212, 26, 10, 120},
-		{"CategoryHeader", 244, 24, 26, 160},
+		{"MenuBarItem", 0, 26, 6, 48},
+		{"DocTabBar", 32, 24, 6, 84},
+		{"Button(Standard)", 62, 26, 6, 86},
+		{"Button(Compact)", 94, 22, 6, 86},
+		{"StatusCell", 122, 24, 6, 110},
+		{"HRow", 152, 24, 6, 140},
+		{"SegmentedControl", 182, 26, 6, 64},
+		{"DockHeader", 214, 26, 10, 120},
+		{"CategoryHeader", 246, 28, 26, 160},
 	}
 
 	for _, r := range rows {

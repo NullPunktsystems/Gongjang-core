@@ -1,7 +1,12 @@
 package components
 
 import (
+	"image"
+	"image/color"
+
 	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -9,10 +14,11 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
 )
+
+var contextMenuBlockerTag byte
 
 // ContextMenuItem describes one action entry in FloatingContextMenu.
 type ContextMenuItem struct {
@@ -38,7 +44,7 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 	r := gtx.Dp(unit.Dp(2))
 	rowR := gtx.Dp(unit.Dp(1))
 
-	bg := withAlpha(th.Pal.BgPanel, 0xF5)
+	bg := withAlpha(th.Pal.BgElevated, 0xFA)
 	border := th.Pal.BorderStrong
 	dangerCol := th.Pal.StatusCritical
 	if dangerCol.A == 0 {
@@ -102,8 +108,29 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 	}
 	rect := image.Rect(0, 0, menuW, totalH)
 	rr := clip.UniformRRect(rect, r)
+	if th.Dark {
+		shadowRect := image.Rect(-1, -1, menuW+1, totalH+1)
+		paint.FillShape(gtx.Ops, color.NRGBA{A: 72}, clip.UniformRRect(shadowRect, r+1).Op(gtx.Ops))
+	}
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	blocker := clip.Rect(rect).Push(gtx.Ops)
+	event.Op(gtx.Ops, &contextMenuBlockerTag)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &contextMenuBlockerTag,
+			Kinds:  pointer.Press | pointer.Release | pointer.Move | pointer.Enter | pointer.Leave,
+		})
+		if !ok {
+			break
+		}
+		if pe, ok := ev.(pointer.Event); ok {
+			if pe.Kind == pointer.Move || pe.Kind == pointer.Enter || pe.Kind == pointer.Leave {
+				gtx.Execute(op.InvalidateCmd{})
+			}
+		}
+	}
+	blocker.Pop()
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }

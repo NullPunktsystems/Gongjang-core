@@ -378,10 +378,10 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	}
 	if opts.DarkTheme {
 		params.darkTheme = 1
-		// Pure flat anodized graphite studio viewport (#0F1012) — zero sky gradients
-		params.bgTop = [4]C.float{15.0 / 255.0, 16.0 / 255.0, 18.0 / 255.0, C.float(horizonY)}
-		params.bgMid = [4]C.float{15.0 / 255.0, 16.0 / 255.0, 18.0 / 255.0, 1.0}
-		params.bgBot = [4]C.float{15.0 / 255.0, 16.0 / 255.0, 18.0 / 255.0, C.float(aspect)}
+		// Pure flat anodized graphite studio viewport (#0B0D11) — zero sky gradients
+		params.bgTop = [4]C.float{11.0 / 255.0, 13.0 / 255.0, 17.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{11.0 / 255.0, 13.0 / 255.0, 17.0 / 255.0, 1.0}
+		params.bgBot = [4]C.float{11.0 / 255.0, 13.0 / 255.0, 17.0 / 255.0, C.float(aspect)}
 	} else {
 		params.darkTheme = 0
 		// Pure flat technical drafting vellum viewport (#E8E6DF) — zero blue sky gradients
