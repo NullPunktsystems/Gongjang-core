@@ -2,7 +2,6 @@ package cse
 
 import (
 	"fmt"
-	"image/color"
 	"math"
 	"sort"
 
@@ -59,7 +58,7 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "Vertex Tools", true, nil)
+			return components.CategoryHeader(gtx, th, nil, "Vertex Tools", true, nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -70,7 +69,7 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										gtx.Constraints.Min.X = gtx.Constraints.Max.X
-										return components.CompactActionButton(gtx, th, &e.btnStraighten, "Straighten", len(sel) >= 3, color.NRGBA{}, func() {
+										return components.Button(gtx, th, &e.btnStraighten, "Straighten", components.ButtonSecondary, components.ButtonCompact, len(sel) >= 3, func() {
 											if len(sel) < 3 {
 												return
 											}
@@ -84,7 +83,7 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										gtx.Constraints.Min.X = gtx.Constraints.Max.X
-										return components.CompactActionButton(gtx, th, &e.btnMergeVerts, "Merge (M)", len(sel) >= 2, color.NRGBA{}, func() {
+										return components.Button(gtx, th, &e.btnMergeVerts, "Merge (M)", components.ButtonSecondary, components.ButtonCompact, len(sel) >= 2, func() {
 											if len(sel) < 2 {
 												return
 											}
@@ -103,11 +102,11 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Min.X = gtx.Constraints.Max.X
-									delAccent := color.NRGBA{}
+									delVariant := components.ButtonSecondary
 									if canDelete {
-										delAccent = th.Pal.StatusCritical
+										delVariant = components.ButtonDanger
 									}
-									return components.CompactActionButton(gtx, th, &e.btnDelVerts, "Del Verts", canDelete, delAccent, func() {
+									return components.Button(gtx, th, &e.btnDelVerts, "Del Verts", delVariant, components.ButtonCompact, canDelete, func() {
 										e.DeleteSelectedVertices()
 									})
 								})
@@ -115,7 +114,7 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Min.X = gtx.Constraints.Max.X
-									return components.CompactActionButton(gtx, th, &e.btnClearSel, "Clear", false, color.NRGBA{}, func() {
+									return components.Button(gtx, th, &e.btnClearSel, "Clear", components.ButtonSecondary, components.ButtonCompact, false, func() {
 										e.ClearSelection()
 									})
 								})
@@ -157,11 +156,11 @@ func (e *Editor) layoutShapeSelector(gtx layout.Context, th *theme.Theme, sIdx i
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "Cross-Section Shape & Transform", true, nil)
+			return components.CategoryHeader(gtx, th, nil, "Cross-Section Shape & Transform", true, nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControlFull(gtx, th, []string{"Ellipse", "Chine", "Super", "Square"}, activeShape, e.shapeClicks[:], func(idx int) {
+				return components.SegmentedControl(gtx, th, []string{"Ellipse", "Chine", "Super", "Square"}, activeShape, e.shapeClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
 					shapes := []string{"ellipse", "chine", "superellipse", "square"}
 					chosen := shapes[idx]
 					e.mutateStation(sIdx, "Station Shape", func(s *Section) {

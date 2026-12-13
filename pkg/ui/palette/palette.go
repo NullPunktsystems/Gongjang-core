@@ -495,15 +495,81 @@ func (p *CommandPalette) layoutActionRow(
 	selected bool,
 ) layout.Dimensions {
 	clk := p.clickFor(act.ID)
-	item := components.CommandItem{
-		ID:       act.ID,
-		Category: act.Category,
-		Title:    act.Title,
-		Subtitle: act.Subtitle,
-		Shortcut: act.Shortcut,
-	}
-	return components.CommandPaletteRow(gtx, th, item, selected, clk, func() {
+	for clk.Clicked(gtx) {
 		p.executeItem(act)
+	}
+	rowH := gtx.Dp(unit.Dp(30))
+	w := gtx.Constraints.Max.X
+
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered := clk.Hovered()
+		rect := image.Rect(0, 0, w, rowH)
+		switch {
+		case selected:
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, rowH)}.Op())
+		case hovered:
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+		}
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+			Min: image.Pt(0, rowH-1),
+			Max: image.Pt(w, rowH),
+		}.Op())
+
+		children := make([]layout.FlexChild, 0, 5)
+		if act.Category != "" {
+			children = append(children,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					catW := gtx.Dp(unit.Dp(76))
+					cgtx := gtx
+					cgtx.Constraints.Min.X = catW
+					cgtx.Constraints.Max.X = catW
+					lbl := material.Body2(th.Mat, strings.ToUpper(act.Category))
+					lbl.TextSize = minUITextSp
+					lbl.MaxLines = 1
+					if selected {
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.AccentPrimary
+					} else {
+						lbl.Color = th.Pal.TextMuted
+					}
+					return components.CenteredLabel(cgtx, rowH, layout.W, lbl)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+			)
+		}
+
+		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			text := act.Title
+			if act.Subtitle != "" {
+				text = act.Title + " - " + act.Subtitle
+			}
+			lbl := material.Body2(th.Mat, text)
+			lbl.TextSize = minUITextSp
+			lbl.MaxLines = 1
+			if selected {
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.TextPrimary
+			} else {
+				lbl.Color = th.Pal.TextSecondary
+			}
+			return components.CenteredLabel(gtx, rowH, layout.W, lbl)
+		}))
+
+		if act.Shortcut != "" {
+			children = append(children,
+				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, act.Shortcut)
+					lbl.TextSize = minUITextSp
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextMuted
+					return components.CenteredLabel(gtx, rowH, layout.E, lbl)
+				}),
+			)
+		}
+
+		return components.HRow(gtx, rowH, unit.Dp(10), children...)
 	})
 }
 

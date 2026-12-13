@@ -246,251 +246,6 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 	return layout.Dimensions{Size: rect.Max}
 }
 
-// SegmentedControl renders a crisp machined CAD segmented bar (2dp bevel,
-// 1px hairline border, flat active segment with 2px bottom accent bar).
-func SegmentedControl(gtx layout.Context, th *theme.Theme, labels []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	trackBg := th.Pal.BgHeader
-	thumbBg := th.Pal.BgSelection
-	border := th.Pal.BorderSubtle
-	if !th.Dark {
-		thumbBg = th.Pal.BgElevated
-	}
-	r := gtx.Dp(unit.Dp(2))
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		n := min(len(labels), len(clicks))
-		curX := 0
-		maxH := 0
-		for idx := 0; idx < n; idx++ {
-			lblText := labels[idx]
-			for clicks[idx].Clicked(gtx) {
-				if onSelect != nil {
-					onSelect(idx)
-				}
-			}
-			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
-			segGtx := gtx
-			segGtx.Constraints.Min = image.Point{}
-			segGtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-curX)
-			d := clicks[idx].Layout(segGtx, func(gtx layout.Context) layout.Dimensions {
-				isActive := idx == activeIdx
-				hovered := clicks[idx].Hovered()
-				innerMacro := op.Record(gtx.Ops)
-				segH := gtx.Dp(unit.Dp(24))
-				innerDims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, lblText)
-					lbl.TextSize = unit.Sp(12.5)
-					lbl.MaxLines = 1
-					if isActive {
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-					} else {
-						lbl.Color = th.Pal.TextSecondary
-					}
-					return CenteredLabel(gtx, segH, layout.Center, lbl)
-				})
-				innerCall := innerMacro.Stop()
-				thumbRect := image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y)
-				if isActive {
-					paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
-				} else if hovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
-				}
-				if idx > 0 {
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
-				}
-				innerCall.Add(gtx.Ops)
-				return innerDims
-			})
-			off.Pop()
-			curX += d.Size.X
-			if d.Size.Y > maxH {
-				maxH = d.Size.Y
-			}
-		}
-		return layout.Dimensions{Size: image.Pt(curX, maxH)}
-	})
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-	rr := clip.UniformRRect(rect, r)
-	paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return dims
-}
-
-// SegmentedControlFull renders a full-width machined CAD segmented strip with
-// equal-width Flexed(1) segments aligned edge-to-edge.
-func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, activeIdx int, clicks []widget.Clickable, onSelect func(int)) layout.Dimensions {
-	trackBg := th.Pal.BgHeader
-	thumbBg := th.Pal.BgSelection
-	border := th.Pal.BorderSubtle
-	if !th.Dark {
-		thumbBg = th.Pal.BgElevated
-	}
-	r := gtx.Dp(unit.Dp(2))
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		n := min(len(labels), len(clicks))
-		if n == 0 {
-			return layout.Dimensions{}
-		}
-		totalW := gtx.Constraints.Max.X
-		curX := 0
-		maxH := 0
-		for idx := 0; idx < n; idx++ {
-			lblText := labels[idx]
-			for clicks[idx].Clicked(gtx) {
-				if onSelect != nil {
-					onSelect(idx)
-				}
-			}
-			segW := totalW / n
-			if idx == n-1 {
-				segW = max(0, totalW-curX)
-			}
-			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
-			segGtx := gtx
-			segGtx.Constraints.Min = image.Pt(segW, 0)
-			segGtx.Constraints.Max.X = segW
-			d := clicks[idx].Layout(segGtx, func(gtx layout.Context) layout.Dimensions {
-				isActive := idx == activeIdx
-				hovered := clicks[idx].Hovered()
-				innerMacro := op.Record(gtx.Ops)
-				segH := gtx.Dp(unit.Dp(26))
-				innerDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, lblText)
-					lbl.TextSize = unit.Sp(12.5)
-					lbl.MaxLines = 1
-					if isActive {
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-					} else {
-						lbl.Color = th.Pal.TextSecondary
-					}
-					return CenteredLabel(gtx, segH, layout.Center, lbl)
-				})
-				innerCall := innerMacro.Stop()
-				h := innerDims.Size.Y
-				thumbRect := image.Rect(0, 0, segW, h)
-				cl := clip.Rect(thumbRect).Push(gtx.Ops)
-				if isActive {
-					paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
-				} else if hovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
-				}
-				if idx > 0 {
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, h)}.Op())
-				}
-				innerCall.Add(gtx.Ops)
-				cl.Pop()
-				return layout.Dimensions{Size: image.Pt(segW, h)}
-			})
-			off.Pop()
-			curX += segW
-			if d.Size.Y > maxH {
-				maxH = d.Size.Y
-			}
-		}
-		return layout.Dimensions{Size: image.Pt(totalW, maxH)}
-	})
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, r)
-	paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: rect.Max}
-}
-
-// SliderRow renders a machined CAD engineering slider with a thin rectangular track,
-// sharp rectangular thumb (zero Material circle thumb), label on left, and readout on right.
-// Returns true when value changed.
-func SliderRow(gtx layout.Context, th *theme.Theme, label, valueText string, fl *widget.Float, minVal, maxVal float32) (layout.Dimensions, bool) {
-	changed := fl.Update(gtx)
-	dims := layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, label)
-						lbl.TextSize = unit.Sp(12.5)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						val := material.Body2(th.Mat, valueText)
-						val.TextSize = unit.Sp(12.5)
-						val.Font.Weight = font.SemiBold
-						val.MaxLines = 1
-						val.Color = th.Pal.TextPrimary
-						return val.Layout(gtx)
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				trackW := gtx.Constraints.Max.X
-				trackH := gtx.Dp(unit.Dp(24))
-				if trackW < 8 {
-					return layout.Dimensions{Size: image.Pt(trackW, trackH)}
-				}
-				barH := max(3, gtx.Dp(unit.Dp(4)))
-				thumbW := max(7, gtx.Dp(unit.Dp(8)))
-				thumbH := max(13, gtx.Dp(unit.Dp(14)))
-				midY := trackH / 2
-
-				val := fl.Value
-				if val < 0 {
-					val = 0
-				} else if val > 1 {
-					val = 1
-				}
-
-				trackCol := th.Pal.BorderSubtle
-				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
-				paint.FillShape(gtx.Ops, trackCol, clip.Rect(trackRect).Op())
-
-				usableW := max(0, trackW-thumbW)
-				thumbX := int(val * float32(usableW))
-				fillEnd := min(trackW, thumbX+thumbW/2)
-				fillCol := th.Pal.BorderStrong
-				if !th.Dark {
-					fillCol = th.Pal.TextMuted
-				}
-				if fl.Dragging() {
-					fillCol = th.Pal.AccentPrimary
-				}
-				if fillEnd > 0 {
-					paint.FillShape(gtx.Ops, fillCol, clip.Rect(image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)).Op())
-				}
-
-				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
-				thumbCol := th.Pal.TextPrimary
-				if fl.Dragging() {
-					thumbCol = th.Pal.AccentPrimary
-				}
-				paint.FillShape(gtx.Ops, thumbCol, clip.Rect(thumbRect).Op())
-				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(thumbRect).Path(), Width: 1}.Op())
-
-				fgtx := gtx
-				fgtx.Constraints = layout.Exact(image.Pt(trackW, trackH))
-				fl.Layout(fgtx, layout.Horizontal, unit.Dp(4))
-				return layout.Dimensions{Size: image.Pt(trackW, trackH)}
-			}),
-		)
-	})
-	_ = minVal
-	_ = maxVal
-	return dims, changed
-}
-
 // SetSliderNorm sets widget.Float to normalized [0..1] from value in [minVal..maxVal]
 // only when the user is not actively dragging it.
 func SetSliderNorm(fl *widget.Float, val, minVal, maxVal float64) {
@@ -610,25 +365,9 @@ func evalSliderLayout(
 	return dims, ev
 }
 
-// PropRowSliderCoalesced renders PropRowSlider while freezing [minVal, maxVal]
-// for the entire duration of an active drag and reporting DragStart / Dragging /
-// DragEnd transitions so callers can preview smoothly and commit one Undo step.
-func PropRowSliderCoalesced(
-	gtx layout.Context,
-	th *theme.Theme,
-	label, value string,
-	even bool,
-	fl *widget.Float,
-	cur, minVal, maxVal float64,
-) (layout.Dimensions, SliderEvent) {
-	return evalSliderLayout(fl, cur, minVal, maxVal, func() (layout.Dimensions, bool) {
-		return PropRowSlider(gtx, th, label, value, even, fl)
-	})
-}
-
-// FlyoutSliderRowCoalesced renders FlyoutSliderRow while freezing [minVal, maxVal]
-// for the entire duration of an active drag and reporting DragStart / Dragging /
-// DragEnd transitions so callers can preview smoothly and commit one Undo step.
+// FlyoutSliderRowCoalesced renders the canonical machined engineering slider
+// while freezing [minVal, maxVal] for the duration of an active drag and
+// reporting DragStart / Dragging / DragEnd transitions for coalesced Undo.
 func FlyoutSliderRowCoalesced(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -637,7 +376,7 @@ func FlyoutSliderRowCoalesced(
 	cur, minVal, maxVal float64,
 ) (layout.Dimensions, SliderEvent) {
 	return evalSliderLayout(fl, cur, minVal, maxVal, func() (layout.Dimensions, bool) {
-		return FlyoutSliderRow(gtx, th, label, value, fl)
+		return flyoutSliderRow(gtx, th, label, value, fl)
 	})
 }
 
@@ -719,66 +458,179 @@ func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []
 	})
 }
 
-// contrastInk selects dark ink (#111213) or pure white (#FFFFFF) for WCAG AA+
-// text contrast against an arbitrary opaque fill color.
-func contrastInk(bg color.NRGBA) color.NRGBA {
-	lin := func(c uint8) float64 {
-		v := float64(c) / 255.0
-		if v <= 0.03928 {
-			return v / 12.92
-		}
-		return math.Pow((v+0.055)/1.055, 2.4)
-	}
-	l := 0.2126*lin(bg.R) + 0.7152*lin(bg.G) + 0.0722*lin(bg.B)
-	if (l+0.05)/0.0556 >= 1.05/(l+0.05) {
-		return color.NRGBA{R: 0x11, G: 0x12, B: 0x13, A: 0xFF}
-	}
-	return color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
-}
+// ButtonVariant selects one of the 4 canonical machined CAD button styles.
+type ButtonVariant uint8
 
-// ActionButton renders a crisp single-line machined CAD button (2dp bevel, 1px hairline border).
-func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, primary bool, bgOverride color.NRGBA, onClick func()) layout.Dimensions {
-	for clk.Clicked(gtx) {
-		if onClick != nil {
-			onClick()
+const (
+	ButtonPrimary   ButtonVariant = iota // Solid AccentPrimary fill, ContrastFg text (max 1 per view)
+	ButtonSecondary                      // BgElevated fill, TextPrimary text, BorderStrong border
+	ButtonGhost                          // Transparent at rest; BgHover on hover; BgSelection+AccentPrimary when active
+	ButtonDanger                         // BgElevated fill, StatusCritical text & border
+)
+
+// ButtonSize selects the canonical button height.
+type ButtonSize uint8
+
+const (
+	ButtonStandard ButtonSize = iota // 26dp height, 10dp horizontal padding
+	ButtonCompact                    // 22dp height, 8dp horizontal padding
+)
+
+// Button renders the single canonical machined CAD button with ONE shared 2dp
+// corner radius, 1px hairline border, hover/pressed feedback, and CenteredLabel (>=12sp).
+func Button(
+	gtx layout.Context,
+	th *theme.Theme,
+	clk *widget.Clickable,
+	label string,
+	variant ButtonVariant,
+	size ButtonSize,
+	active bool,
+	onClick func(),
+) layout.Dimensions {
+	if clk != nil {
+		for clk.Clicked(gtx) {
+			if onClick != nil {
+				onClick()
+			}
 		}
 	}
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := th.Pal.BgElevated
-		fg := th.Pal.TextPrimary
-		border := th.Pal.BorderStrong
-		if bgOverride.A > 0 {
-			bg = bgOverride
-			fg = contrastInk(bgOverride)
-			border = bgOverride
-		} else if primary {
+	btnH := gtx.Dp(unit.Dp(26))
+	padX := unit.Dp(10)
+	if size == ButtonCompact {
+		btnH = gtx.Dp(unit.Dp(22))
+		padX = unit.Dp(8)
+	}
+	radius := gtx.Dp(unit.Dp(2))
+
+	draw := func(gtx layout.Context) layout.Dimensions {
+		hovered := clk != nil && clk.Hovered()
+		pressed := clk != nil && clk.Pressed()
+
+		var bg, fg, border color.NRGBA
+		weight := font.SemiBold
+
+		switch variant {
+		case ButtonPrimary:
 			bg = th.Pal.AccentPrimary
 			fg = th.Mat.ContrastFg
 			border = th.Pal.AccentPrimary
-		} else if clk.Hovered() {
-			bg = th.Pal.BgHover
+			if pressed {
+				bg = scaleNRGBA(bg, 0.85)
+				border = bg
+			} else if hovered {
+				bg = scaleNRGBA(bg, 1.08)
+				border = bg
+			}
+		case ButtonGhost:
+			fg = th.Pal.TextPrimary
+			if !active {
+				weight = font.Normal
+			}
+			switch {
+			case active:
+				bg = th.Pal.BgSelection
+				border = th.Pal.AccentPrimary
+			case pressed:
+				bg = th.Pal.BgSelection
+				border = th.Pal.BorderStrong
+			case hovered:
+				bg = th.Pal.BgHover
+				border = th.Pal.BorderSubtle
+			}
+		case ButtonDanger:
+			danger := th.Pal.StatusCritical
+			if danger.A == 0 {
+				danger = color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 0xFF}
+			}
+			bg = th.Pal.BgElevated
+			fg = danger
+			border = danger
+			if pressed {
+				bg = withAlpha(danger, 56)
+			} else if hovered {
+				bg = withAlpha(danger, 36)
+			}
+		default: // ButtonSecondary
+			bg = th.Pal.BgElevated
+			fg = th.Pal.TextPrimary
+			border = th.Pal.BorderStrong
+			switch {
+			case active:
+				bg = th.Pal.BgSelection
+				border = th.Pal.AccentPrimary
+			case pressed:
+				bg = th.Pal.BgSelection
+			case hovered:
+				bg = th.Pal.BgHover
+			}
 		}
+
 		macro := op.Record(gtx.Ops)
-		btnH := gtx.Dp(unit.Dp(26))
 		bgtx := gtx
 		bgtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, 0)
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+		bgtx.Constraints.Max.Y = btnH
+		dims := layout.Inset{Left: padX, Right: padX}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12.5)
-			lbl.Font.Weight = font.SemiBold
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = weight
 			lbl.MaxLines = 1
 			lbl.Color = fg
 			return CenteredLabel(gtx, btnH, layout.Center, lbl)
 		})
 		call := macro.Stop()
+
 		w := max(dims.Size.X, gtx.Constraints.Min.X)
-		r := image.Rect(0, 0, w, dims.Size.Y)
-		rr := clip.UniformRRect(r, gtx.Dp(unit.Dp(2)))
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
+			w = gtx.Constraints.Max.X
+		}
+		rect := image.Rect(0, 0, w, btnH)
+		rr := clip.UniformRRect(rect, radius)
+		if bg.A > 0 {
+			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		}
+		if border.A > 0 {
+			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		}
+		cl := clip.Rect(rect).Push(gtx.Ops)
+		offX := max(0, (w-dims.Size.X)/2)
+		st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: r.Max}
-	})
+		st.Pop()
+		cl.Pop()
+		return layout.Dimensions{Size: rect.Max}
+	}
+
+	if clk == nil {
+		return draw(gtx)
+	}
+	return clk.Layout(gtx, draw)
+}
+
+func scaleNRGBA(c color.NRGBA, f float64) color.NRGBA {
+	clamp := func(v uint8) uint8 {
+		n := int(math.Round(float64(v) * f))
+		if n < 0 {
+			return 0
+		}
+		if n > 255 {
+			return 255
+		}
+		return uint8(n)
+	}
+	return color.NRGBA{R: clamp(c.R), G: clamp(c.G), B: clamp(c.B), A: c.A}
+}
+
+// ActionButton is a compatibility forwarding alias for Trace callers;
+// new code should call Button directly.
+func ActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, primary bool, bgOverride color.NRGBA, onClick func()) layout.Dimensions {
+	variant := ButtonSecondary
+	if primary {
+		variant = ButtonPrimary
+	} else if bgOverride.A > 0 && bgOverride == th.Pal.StatusCritical {
+		variant = ButtonDanger
+	}
+	return Button(gtx, th, clk, label, variant, ButtonStandard, false, onClick)
 }
 
 // Divider renders a subtle 1px horizontal separator line with vertical breathing room.

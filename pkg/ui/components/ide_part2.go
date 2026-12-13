@@ -14,9 +14,9 @@ import (
 	"image/color"
 )
 
-// PropCategoryHeader renders a 32dp full-width shaded PropertyGrid category bar
-// with 1px top/bottom hairlines and a vertically centered disclosure caret.
-func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, title string, expanded bool, onToggle func()) layout.Dimensions {
+// CategoryHeader renders the canonical 24dp full-width shaded inspector
+// category bar with 1px top/bottom hairlines and a vertically centered disclosure caret.
+func CategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, title string, expanded bool, onToggle func()) layout.Dimensions {
 	if clk != nil {
 		for clk.Clicked(gtx) {
 			if onToggle != nil {
@@ -41,25 +41,20 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 		rgtx.Constraints = layout.Exact(rect.Max)
 		triW := gtx.Dp(unit.Dp(16))
 		triSz := gtx.Dp(unit.Dp(8))
-		layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						drawDisclosureTriangle(gtx.Ops, float32(triW)*0.4, float32(triSz)*0.5, float32(triSz), expanded, th.Pal.TextSecondary)
-						return layout.Dimensions{Size: image.Pt(triW, triSz)}
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return CenteredLabel(gtx, h, layout.W, lbl)
-					}),
-				)
-			})
-		})
+		HRow(rgtx, h, unit.Dp(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				drawDisclosureTriangle(gtx.Ops, float32(triW)*0.4, float32(triSz)*0.5, float32(triSz), expanded, th.Pal.TextSecondary)
+				return layout.Dimensions{Size: image.Pt(triW, triSz)}
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, title)
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Weight = font.SemiBold
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextPrimary
+				return CenteredLabel(gtx, h, layout.W, lbl)
+			}),
+		)
 		return layout.Dimensions{Size: rect.Max}
 	}
 
@@ -67,6 +62,12 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 		return draw(gtx)
 	}
 	return clk.Layout(gtx, draw)
+}
+
+// PropCategoryHeader is a compatibility forwarding alias for Trace callers;
+// new code should call CategoryHeader directly.
+func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, title string, expanded bool, onToggle func()) layout.Dimensions {
+	return CategoryHeader(gtx, th, clk, title, expanded, onToggle)
 }
 
 // propRowFrame draws a standard 2-column (48% | 52%) hairline-split PropertyGrid row.
@@ -199,94 +200,7 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 	})
 }
 
-// PropRowSlider renders a 32dp 2-column hairline Property | [compact thin bar] Value
-// inline scrubber row (high-density CAD control, never a tall Material slider).
-// Returns dimensions and true when fl's value changed.
-func PropRowSlider(gtx layout.Context, th *theme.Theme, label, value string, even bool, fl *widget.Float) (layout.Dimensions, bool) {
-	changed := false
-	if fl != nil {
-		changed = fl.Update(gtx)
-	}
-	h := gtx.Dp(unit.Dp(24))
-	dims := propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						trackW := gtx.Constraints.Max.X
-						if trackW < 8 {
-							return layout.Dimensions{Size: image.Pt(trackW, h)}
-						}
-						// Draw compact thin engineering scrubber bar + interactive widget.Float hit area
-						barH := max(3, gtx.Dp(unit.Dp(4)))
-						thumbW := max(6, gtx.Dp(unit.Dp(7)))
-						thumbH := max(12, gtx.Dp(unit.Dp(14)))
-						midY := h / 2
-
-						val := float32(0)
-						if fl != nil {
-							val = fl.Value
-						}
-						if val < 0 {
-							val = 0
-						} else if val > 1 {
-							val = 1
-						}
-
-						// Background track
-						trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
-						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect(trackRect).Op())
-
-						// Active filled portion (quiet machined steel at rest; Signal Orange while dragging)
-						usableW := max(0, trackW-thumbW)
-						thumbX := int(val * float32(usableW))
-						fillEnd := min(trackW, thumbX+thumbW/2)
-						fillCol := th.Pal.BorderStrong
-						if !th.Dark {
-							fillCol = th.Pal.TextMuted
-						}
-						if fl != nil && fl.Dragging() {
-							fillCol = th.Pal.AccentPrimary
-						}
-						if fillEnd > 0 {
-							fillRect := image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)
-							paint.FillShape(gtx.Ops, fillCol, clip.Rect(fillRect).Op())
-						}
-
-						// Crisp flat rectangular thumb
-						thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
-						thumbCol := th.Pal.TextPrimary
-						if fl != nil && fl.Dragging() {
-							thumbCol = th.Pal.AccentPrimary
-						}
-						paint.FillShape(gtx.Ops, thumbCol, clip.Rect(thumbRect).Op())
-						paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(thumbRect).Path(), Width: 1}.Op())
-
-						if fl != nil {
-							fgtx := gtx
-							fgtx.Constraints = layout.Exact(image.Pt(trackW, h))
-							fl.Layout(fgtx, layout.Horizontal, unit.Dp(4))
-						}
-						return layout.Dimensions{Size: image.Pt(trackW, h)}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, value)
-							lbl.TextSize = unit.Sp(12)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextPrimary
-							return CenteredLabel(gtx, h, layout.W, lbl)
-						})
-					}),
-				)
-			})
-		})
-	})
-	return dims, changed
-}
-
-// PropRowToggle renders a 32dp 2-column hairline Property | [x] On / [ ] Off checkbox row.
+// PropRowToggle renders a 24dp 2-column hairline Property | [x] On / [ ] Off checkbox row.
 func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool, even bool, clk *widget.Clickable, onToggle func()) layout.Dimensions {
 	if clk != nil {
 		for clk.Clicked(gtx) {
@@ -519,68 +433,11 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// FlyoutCategoryHeader renders a crisp 32dp dark industrial inspector category bar
-// with left-aligned 13.5sp title, vertically centered disclosure caret, and 1px hairlines.
-func FlyoutCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, title string, expanded bool, onToggle func()) layout.Dimensions {
-	if clk != nil {
-		for clk.Clicked(gtx) {
-			if onToggle != nil {
-				onToggle()
-			}
-		}
-	}
-	h := gtx.Dp(unit.Dp(24))
-	w := gtx.Constraints.Max.X
-
-	draw := func(gtx layout.Context) layout.Dimensions {
-		bg := th.Pal.BgHeader
-		if !th.Dark {
-			bg = th.Pal.BgCategory
-		}
-		if clk != nil && clk.Hovered() {
-			bg = th.Pal.BgHover
-		}
-		rect := image.Rect(0, 0, w, h)
-		paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-
-		rgtx := gtx
-		rgtx.Constraints = layout.Exact(rect.Max)
-		triW := gtx.Dp(unit.Dp(16))
-		triSz := gtx.Dp(unit.Dp(8))
-		layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						drawDisclosureTriangle(gtx.Ops, float32(triW)*0.4, float32(triSz)*0.5, float32(triSz), expanded, th.Pal.TextSecondary)
-						return layout.Dimensions{Size: image.Pt(triW, triSz)}
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return CenteredLabel(gtx, h, layout.W, lbl)
-					}),
-				)
-			})
-		})
-		return layout.Dimensions{Size: rect.Max}
-	}
-
-	if clk == nil {
-		return draw(gtx)
-	}
-	return clk.Layout(gtx, draw)
-}
-
-// FlyoutSliderRow renders a sleek 50dp industrial slider with an inline
-// "Label  [value]" header above a full-width thin track and crisp rectangular thumb.
-// Returns dimensions and true when fl's value changed.
-func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, fl *widget.Float) (layout.Dimensions, bool) {
+// flyoutSliderRow renders the canonical 50dp industrial slider with an inline
+// "Label  [value]" header above a thin track and sharp rectangular thumb.
+// Right-side track inset (>= thumbW/2 + 6dp) ensures a 100% thumb never clips
+// against the right dock border.
+func flyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, fl *widget.Float) (layout.Dimensions, bool) {
 	changed := false
 	if fl != nil {
 		changed = fl.Update(gtx)
@@ -619,14 +476,17 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 				)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				trackW := gtx.Constraints.Max.X
+				fullW := gtx.Constraints.Max.X
 				trackH := gtx.Constraints.Max.Y
-				if trackW < 8 || trackH < 6 {
-					return layout.Dimensions{Size: image.Pt(trackW, trackH)}
-				}
 				barH := max(4, gtx.Dp(unit.Dp(4)))
 				thumbW := max(7, gtx.Dp(unit.Dp(8)))
 				thumbH := max(13, gtx.Dp(unit.Dp(14)))
+				// Right-side track inset >= half thumb width + 6dp so 100% thumb never clips.
+				rightInset := thumbW/2 + gtx.Dp(unit.Dp(6))
+				trackW := fullW - rightInset
+				if trackW < thumbW+4 || trackH < 6 {
+					return layout.Dimensions{Size: image.Pt(fullW, trackH)}
+				}
 				midY := trackH / 2
 
 				val := float32(0)
@@ -639,9 +499,8 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 					val = 1
 				}
 
-				trackCol := th.Pal.BorderSubtle
 				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
-				paint.FillShape(gtx.Ops, trackCol, clip.Rect(trackRect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect(trackRect).Op())
 
 				usableW := max(0, trackW-thumbW)
 				thumbX := int(val * float32(usableW))
@@ -671,7 +530,7 @@ func FlyoutSliderRow(gtx layout.Context, th *theme.Theme, label, value string, f
 					fgtx.Constraints = layout.Exact(image.Pt(trackW, trackH))
 					fl.Layout(fgtx, layout.Horizontal, unit.Dp(4))
 				}
-				return layout.Dimensions{Size: image.Pt(trackW, trackH)}
+				return layout.Dimensions{Size: image.Pt(fullW, trackH)}
 			}),
 		)
 	})
@@ -698,63 +557,4 @@ func FloatingHUDPlate(gtx layout.Context, th *theme.Theme, body layout.Widget) l
 	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return dims
-}
-
-// HUDActionButton renders a crisp 34dp button inside a FloatingHUDPlate.
-// When accentCol.A > 0 and active is true, accentCol is used for the highlight border/fill.
-func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, accentCol color.NRGBA, onClick func()) layout.Dimensions {
-	if clk != nil {
-		for clk.Clicked(gtx) {
-			if onClick != nil {
-				onClick()
-			}
-		}
-	}
-	h := gtx.Dp(unit.Dp(24))
-	r := gtx.Dp(unit.Dp(1))
-
-	draw := func(gtx layout.Context) layout.Dimensions {
-		hovered := clk != nil && clk.Hovered()
-		macro := op.Record(gtx.Ops)
-		igtx := gtx
-		igtx.Constraints.Min = image.Point{}
-		igtx.Constraints.Max.Y = h
-		dims := layout.Inset{Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12)
-			lbl.MaxLines = 1
-			if active {
-				lbl.Font.Weight = font.SemiBold
-				lbl.Color = th.Pal.TextPrimary
-			} else {
-				lbl.Color = th.Pal.TextSecondary
-				if hovered {
-					lbl.Color = th.Pal.TextPrimary
-				}
-			}
-			return CenteredLabel(gtx, h, layout.Center, lbl)
-		})
-		call := macro.Stop()
-
-		rect := image.Rect(0, 0, dims.Size.X, h)
-		rr := clip.UniformRRect(rect, r)
-		if active {
-			ac := th.Pal.AccentPrimary
-			if accentCol.A > 0 {
-				ac = accentCol
-			}
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, ac, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		} else if hovered {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		}
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Max}
-	}
-
-	if clk == nil {
-		return draw(gtx)
-	}
-	return clk.Layout(gtx, draw)
 }

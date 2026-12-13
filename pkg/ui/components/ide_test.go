@@ -4,7 +4,11 @@ import (
 	"image"
 	"image/color"
 	"testing"
+	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -41,8 +45,8 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		var fl widget.Float
 		fl.Value = 0.5
 
-		if d := components.ToolButton(gtx, th, &clk, "Select", true, nil); d.Size.Y != 24 {
-			t.Fatalf("ToolButton height = %d, want 24", d.Size.Y)
+		if d := components.ToolButton(gtx, th, &clk, "Select", true, nil); d.Size.Y != 22 {
+			t.Fatalf("ToolButton height = %d, want 22", d.Size.Y)
 		}
 		if d := components.ToolSep(gtx, th); d.Size.Y != 18 {
 			t.Fatalf("ToolSep height = %d, want 18", d.Size.Y)
@@ -63,8 +67,8 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		}
 		if d := components.DockHeader(gtx, th, "Model Tree", func(gtx layout.Context) layout.Dimensions {
 			return components.ToolButton(gtx, th, nil, "+", false, nil)
-		}); d.Size.Y != 24 {
-			t.Fatalf("DockHeader height = %d, want 24", d.Size.Y)
+		}); d.Size.Y != 26 {
+			t.Fatalf("DockHeader height = %d, want 26", d.Size.Y)
 		}
 		if d := components.BottomTabStrip(gtx, th, []string{"Project", "Primitives", "Loop 2D"}, 1, clicks, nil); d.Size.Y != 24 {
 			t.Fatalf("BottomTabStrip height = %d, want 24", d.Size.Y)
@@ -72,8 +76,11 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.TreeRow(gtx, th, &clk, 2, true, true, true, "WNG", "Main Wing", "12.4 m", nil); d.Size.Y != 24 {
 			t.Fatalf("TreeRow height = %d, want 24", d.Size.Y)
 		}
+		if d := components.CategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 24 {
+			t.Fatalf("CategoryHeader height = %d, want 24", d.Size.Y)
+		}
 		if d := components.PropCategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 24 {
-			t.Fatalf("PropCategoryHeader height = %d, want 24", d.Size.Y)
+			t.Fatalf("PropCategoryHeader alias height = %d, want 24", d.Size.Y)
 		}
 		if d := components.PropRowText(gtx, th, "Airfoil", "NACA 2412", false); d.Size.Y != 24 {
 			t.Fatalf("PropRowText height = %d, want 24", d.Size.Y)
@@ -81,8 +88,8 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.PropRowStepper(gtx, th, "Stations", "14", true, &clk, &clk2, nil, nil); d.Size.Y != 24 {
 			t.Fatalf("PropRowStepper height = %d, want 24", d.Size.Y)
 		}
-		if d, _ := components.PropRowSlider(gtx, th, "Semi-Span", "6.200 m", false, &fl); d.Size.Y != 24 {
-			t.Fatalf("PropRowSlider height = %d, want 24", d.Size.Y)
+		if d, _ := components.FlyoutSliderRowCoalesced(gtx, th, "Fuel Fraction", "100%", &fl, 1.0, 0.0, 1.0); d.Size.Y != 50 {
+			t.Fatalf("FlyoutSliderRowCoalesced height = %d, want 50", d.Size.Y)
 		}
 		if d := components.PropRowToggle(gtx, th, "Symmetric", true, true, &clk, nil); d.Size.Y != 24 {
 			t.Fatalf("PropRowToggle height = %d, want 24", d.Size.Y)
@@ -124,23 +131,160 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.StatusDot(gtx, th.Pal.StatusCaution, unit.Dp(8)); d.Size.X != 2 || d.Size.Y != 8 {
 			t.Fatalf("StatusDot dims = %v, want (2, 8) vertical hairline", d.Size)
 		}
-		if d := components.SegmentedControl(gtx, th, []string{"A", "B", "C"}, 1, clicks, nil); d.Size.X <= 0 || d.Size.Y <= 0 {
-			t.Fatalf("SegmentedControl dims = %v, want non-zero", d.Size)
+		if d := components.SegmentedControl(gtx, th, []string{"A", "B", "C"}, 1, clicks, components.SegmentedOpts{}, nil); d.Size.X <= 0 || d.Size.Y != 26 {
+			t.Fatalf("SegmentedControl dims = %v, want h=26", d.Size)
 		}
-		if d := components.SegmentedControlFull(gtx, th, []string{"A", "B", "C"}, 1, clicks, nil); d.Size.X != 320 || d.Size.Y <= 0 {
-			t.Fatalf("SegmentedControlFull dims = %v, want width 320", d.Size)
-		}
-		if d, _ := components.SliderRow(gtx, th, "Sweep", "28 deg", &fl, 0, 60); d.Size.Y <= 0 {
-			t.Fatalf("SliderRow dims = %v, want height > 0", d.Size)
+		if d := components.SegmentedControl(gtx, th, []string{"A", "B", "C"}, 1, clicks, components.SegmentedOpts{FullWidth: true}, nil); d.Size.X != 320 || d.Size.Y != 26 {
+			t.Fatalf("SegmentedControl(FullWidth) dims = %v, want (320, 26)", d.Size)
 		}
 		if d := components.DataTable(gtx, th, []string{"Metric", "Value", "Status"}, []float32{1.2, 1, 0.8}, rows); d.Size.Y <= 0 {
 			t.Fatalf("DataTable dims = %v, want height > 0", d.Size)
 		}
-		if d := components.ActionButton(gtx, th, &clk, "Confirm", false, color.NRGBA{R: 0xE8, G: 0x6F, B: 0x3A, A: 0xFF}, nil); d.Size.Y <= 0 {
-			t.Fatalf("ActionButton(bgOverride) dims = %v, want height > 0", d.Size)
+
+		// All 4 canonical Button variants x 2 sizes
+		variants := []components.ButtonVariant{
+			components.ButtonPrimary,
+			components.ButtonSecondary,
+			components.ButtonGhost,
+			components.ButtonDanger,
 		}
-		if d := components.ActionButton(gtx, th, &clk, "Abort", false, color.NRGBA{R: 0x8B, G: 0x1A, B: 0x1A, A: 0xFF}, nil); d.Size.Y <= 0 {
-			t.Fatalf("ActionButton(dark bgOverride) dims = %v, want height > 0", d.Size)
+		for _, v := range variants {
+			if d := components.Button(gtx, th, &clk, "Run", v, components.ButtonStandard, false, nil); d.Size.Y != 26 {
+				t.Fatalf("Button(variant=%d, Standard) height = %d, want 26", v, d.Size.Y)
+			}
+			if d := components.Button(gtx, th, &clk, "Run", v, components.ButtonCompact, true, nil); d.Size.Y != 22 {
+				t.Fatalf("Button(variant=%d, Compact) height = %d, want 22", v, d.Size.Y)
+			}
 		}
+		if d := components.ActionButton(gtx, th, &clk, "Confirm", true, color.NRGBA{}, nil); d.Size.Y != 26 {
+			t.Fatalf("ActionButton alias height = %d, want 26", d.Size.Y)
+		}
+		if d := components.ActionButton(gtx, th, &clk, "Delete", false, th.Pal.StatusCritical, nil); d.Size.Y != 26 {
+			t.Fatalf("ActionButton(StatusCritical) height = %d, want 26", d.Size.Y)
+		}
+	}
+}
+
+// TestMenuBarSwitchingAndDismiss verifies Addendum Section 3:
+// 1-click switch between menus while backdrop is active, hover-to-switch when
+// a menu is open, same-item click toggle close, and outside click dismiss.
+func TestMenuBarSwitchingAndDismiss(t *testing.T) {
+	t.Parallel()
+
+	th := theme.New()
+	var router input.Router
+	names := []string{"File", "Edit", "View"}
+	clks := make([]widget.Clickable, len(names))
+	var backdropClk widget.Clickable
+	activeMenu := ""
+	itemWidths := make([]int, len(names))
+	const menuBarH = 24
+
+	render := func() {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(400, 200)),
+		}
+		// Render top menu bar strip (y = 0..24)
+		layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d := components.MenuBarItemInteractive(gtx, th, &clks[0], names[0], activeMenu != "", activeMenu == names[0],
+					func() { activeMenu = names[0] },
+					func() { activeMenu = "" },
+				)
+				itemWidths[0] = d.Size.X
+				return d
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d := components.MenuBarItemInteractive(gtx, th, &clks[1], names[1], activeMenu != "", activeMenu == names[1],
+					func() { activeMenu = names[1] },
+					func() { activeMenu = "" },
+				)
+				itemWidths[1] = d.Size.X
+				return d
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				d := components.MenuBarItemInteractive(gtx, th, &clks[2], names[2], activeMenu != "", activeMenu == names[2],
+					func() { activeMenu = names[2] },
+					func() { activeMenu = "" },
+				)
+				itemWidths[2] = d.Size.X
+				return d
+			}),
+		)
+		// Render dismiss backdrop ONLY below menuBarH when a menu is open.
+		if activeMenu != "" {
+			components.MenuDismissBackdrop(gtx, menuBarH, &backdropClk, func() {
+				activeMenu = ""
+			})
+		}
+		router.Frame(&ops)
+	}
+
+	ts := time.Millisecond
+	clickAt := func(x, y float32) {
+		ts += 10 * time.Millisecond
+		router.Queue(
+			pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(x, y), Time: ts},
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, PointerID: 1, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y), Time: ts + time.Millisecond},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, PointerID: 1, Buttons: 0, Position: f32.Pt(x, y), Time: ts + 2*time.Millisecond},
+		)
+		render()
+	}
+	moveTo := func(x, y float32) {
+		ts += 10 * time.Millisecond
+		router.Queue(
+			pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(x, y), Time: ts},
+		)
+		render()
+	}
+
+	// Initial frame registers hit areas.
+	render()
+	fileX := float32(itemWidths[0] / 2)
+	editX := float32(itemWidths[0] + itemWidths[1]/2)
+	viewX := float32(itemWidths[0] + itemWidths[1] + itemWidths[2]/2)
+
+	// 1. Click "File" -> opens File menu.
+	clickAt(fileX, 12)
+	if activeMenu != "File" {
+		t.Fatalf("after clicking File: activeMenu = %q, want %q", activeMenu, "File")
+	}
+
+	// 2. 1-click switch to "Edit" while backdrop is active below menuBarH.
+	// Jump directly with press+release (no prior hover frame) to verify 1-click works without hover.
+	ts += 10 * time.Millisecond
+	router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, PointerID: 1, Buttons: pointer.ButtonPrimary, Position: f32.Pt(editX, 12), Time: ts},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, PointerID: 1, Buttons: 0, Position: f32.Pt(editX, 12), Time: ts + time.Millisecond},
+	)
+	render()
+	if activeMenu != "Edit" {
+		t.Fatalf("after 1-click switch to Edit: activeMenu = %q, want %q", activeMenu, "Edit")
+	}
+
+	// 3. Hover-to-switch to "View" without clicking.
+	moveTo(viewX, 12)
+	if activeMenu != "View" {
+		t.Fatalf("after hovering View while Edit open: activeMenu = %q, want %q", activeMenu, "View")
+	}
+
+	// 4. Same-item click toggles "View" closed.
+	clickAt(viewX, 12)
+	if activeMenu != "" {
+		t.Fatalf("after clicking open View menu: activeMenu = %q, want empty", activeMenu)
+	}
+
+	// 5. Re-open "File", then click outside below menuBarH -> dismisses in 1 click.
+	clickAt(fileX, 12)
+	if activeMenu != "File" {
+		t.Fatalf("after re-opening File: activeMenu = %q, want %q", activeMenu, "File")
+	}
+	clickAt(200, 100)
+	if activeMenu != "" {
+		t.Fatalf("after outside click dismiss: activeMenu = %q, want empty", activeMenu)
 	}
 }

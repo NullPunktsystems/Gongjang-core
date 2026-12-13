@@ -3,7 +3,6 @@ package cse
 import (
 	"fmt"
 	"image"
-	"image/color"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -391,7 +390,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &e.btnCopy, "Copy", false, color.NRGBA{}, func() {
+						return components.Button(gtx, th, &e.btnCopy, "Copy", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							if len(e.sections) > 0 {
 								sIdx := clampInt(e.activeStation, 0, len(e.sections)-1)
 								e.copiedSec = e.currentSection(sIdx).Clone()
@@ -402,7 +401,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &e.btnPaste, "Paste", e.hasCopied, color.NRGBA{}, func() {
+						return components.Button(gtx, th, &e.btnPaste, "Paste", components.ButtonSecondary, components.ButtonCompact, e.hasCopied, func() {
 							if !e.hasCopied || len(e.sections) == 0 {
 								return
 							}
@@ -434,7 +433,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &e.btnApply, "Apply", false, th.Pal.AccentPrimary, func() {
+						return components.Button(gtx, th, &e.btnApply, "Apply", components.ButtonPrimary, components.ButtonCompact, false, func() {
 							e.applyPending()
 						})
 					})
@@ -466,7 +465,7 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.CompactActionButton(gtx, th, &e.btnPrevSta, "<", false, color.NRGBA{}, func() {
+				return components.Button(gtx, th, &e.btnPrevSta, "<", components.ButtonSecondary, components.ButtonCompact, false, func() {
 					if e.activeStation > 0 {
 						e.SetActiveStation(e.activeStation - 1)
 					}
@@ -493,7 +492,7 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.CompactActionButton(gtx, th, &e.btnNextSta, ">", false, color.NRGBA{}, func() {
+				return components.Button(gtx, th, &e.btnNextSta, ">", components.ButtonSecondary, components.ButtonCompact, false, func() {
 					if e.activeStation+1 < nSta {
 						e.SetActiveStation(e.activeStation + 1)
 					}
@@ -527,7 +526,7 @@ func (e *Editor) layoutTopologyActions(gtx layout.Context, th *theme.Theme, sIdx
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return components.CompactActionButton(gtx, th, &e.btnDelSeg, "Delete Station", false, color.NRGBA{}, func() {
+								return components.Button(gtx, th, &e.btnDelSeg, "Delete Station", components.ButtonSecondary, components.ButtonCompact, false, func() {
 									e.pendingSec = nil
 									if e.cb.OnDeleteStation != nil {
 										e.cb.OnDeleteStation(sIdx)
@@ -541,7 +540,7 @@ func (e *Editor) layoutTopologyActions(gtx layout.Context, th *theme.Theme, sIdx
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return components.CompactActionButton(gtx, th, &e.btnSplit, "Insert Station", false, color.NRGBA{}, func() {
+								return components.Button(gtx, th, &e.btnSplit, "Insert Station", components.ButtonSecondary, components.ButtonCompact, false, func() {
 									e.pendingSec = nil
 									if e.cb.OnSplitStation != nil {
 										e.cb.OnSplitStation(sIdx)
@@ -556,7 +555,7 @@ func (e *Editor) layoutTopologyActions(gtx layout.Context, th *theme.Theme, sIdx
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return components.CompactActionButton(gtx, th, &e.btnExtrude, "Extrude End", false, color.NRGBA{}, func() {
+				return components.Button(gtx, th, &e.btnExtrude, "Extrude End", components.ButtonSecondary, components.ButtonCompact, false, func() {
 					e.pendingSec = nil
 					if e.cb.OnExtrudeStation != nil {
 						e.cb.OnExtrudeStation(sIdx)

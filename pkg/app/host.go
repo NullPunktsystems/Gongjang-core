@@ -392,16 +392,15 @@ func (h *Host) layoutTopBar(gtx layout.Context, tabs []TabSpec) layout.Dimension
 		})
 	}))
 
-	for i, tb := range tabs {
-		idx := i
-		tab := tb
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			active := h.ActiveTabIdx == idx
-			return components.ActionButton(gtx, th, &h.tabClicks[idx], tab.Label, active, color.NRGBA{}, func() {
-				h.ActiveTabIdx = idx
-			})
-		}))
+	tabLabels := make([]string, len(tabs))
+	for i := range tabs {
+		tabLabels[i] = tabs[i].Label
 	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.SegmentedControl(gtx, th, tabLabels, h.ActiveTabIdx, h.tabClicks, components.SegmentedOpts{HeightDp: unit.Dp(22)}, func(idx int) {
+			h.ActiveTabIdx = idx
+		})
+	}))
 
 	children = append(children,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -498,7 +497,7 @@ func (h *Host) layoutViewport3D(gtx layout.Context) layout.Dimensions {
 						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.SegmentedControl(gtx, th, []string{"EDGES", "SHADED", "WIRE"}, int(h.Plugin.ViewportShading()), h.shadingClicks, func(idx int) {
+						return components.SegmentedControl(gtx, th, []string{"EDGES", "SHADED", "WIRE"}, int(h.Plugin.ViewportShading()), h.shadingClicks, components.SegmentedOpts{HeightDp: unit.Dp(22)}, func(idx int) {
 							m := gpuvk.ViewportShadingMode(idx)
 							h.Plugin.SetViewportShading(m)
 							if h.VK != nil {

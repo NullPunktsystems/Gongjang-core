@@ -436,7 +436,7 @@ func (p *SystemsPanel) layoutControlDeckCard(gtx layout.Context, th *theme.Theme
 							return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, lbl.Layout)
 						}),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return components.SegmentedControlFull(gtx, th, w.Detents, activeIdx, clicks, func(idx int) {
+							return components.SegmentedControl(gtx, th, w.Detents, activeIdx, clicks, components.SegmentedOpts{FullWidth: true}, func(idx int) {
 								if p.cb.OnSetDetent != nil {
 									p.cb.OnSetDetent(w.ID, idx)
 								}
@@ -456,13 +456,12 @@ func (p *SystemsPanel) layoutControlDeckCard(gtx layout.Context, th *theme.Theme
 				lo, hi = 0, 1
 			}
 			sl := p.analogSlider(w.ID)
-			components.SetSliderNorm(sl, w.Value, lo, hi)
 			rows = append(rows,
 				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					dims, ch := components.SliderRow(gtx, th, strings.ToUpper(w.Label), fmt.Sprintf("%+.2f", w.Value), sl, float32(lo), float32(hi))
-					if ch {
-						val := components.SliderValue(sl, lo, hi)
+					dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, strings.ToUpper(w.Label), fmt.Sprintf("%+.2f", w.Value), sl, w.Value, lo, hi)
+					if ev.Changed {
+						val := ev.Value
 						if w.Kind == controls.Axis2D && p.cb.OnSetAxis2D != nil {
 							p.cb.OnSetAxis2D(w.ID, val, w.ValueY)
 						} else if p.cb.OnSetAnalog != nil {
@@ -478,13 +477,12 @@ func (p *SystemsPanel) layoutControlDeckCard(gtx layout.Context, th *theme.Theme
 					loY, hiY = -1, 1
 				}
 				slY := p.axisYSlider(w.ID)
-				components.SetSliderNorm(slY, w.ValueY, loY, hiY)
 				rows = append(rows,
 					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ch := components.SliderRow(gtx, th, strings.ToUpper(w.Label)+" Y", fmt.Sprintf("%+.2f", w.ValueY), slY, float32(loY), float32(hiY))
-						if ch && p.cb.OnSetAxis2D != nil {
-							p.cb.OnSetAxis2D(w.ID, w.Value, components.SliderValue(slY, loY, hiY))
+						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, strings.ToUpper(w.Label)+" Y", fmt.Sprintf("%+.2f", w.ValueY), slY, w.ValueY, loY, hiY)
+						if ev.Changed && p.cb.OnSetAxis2D != nil {
+							p.cb.OnSetAxis2D(w.ID, w.Value, ev.Value)
 						}
 						return dims
 					}),

@@ -151,66 +151,10 @@ type MenuItem struct {
 	OnClick  func()
 }
 
-// ToolButton renders a flat 26dp tall desktop toolbar button (2dp corner radius,
-// subtle border/highlight only when active or hovered, zero web-pill bloat).
+// ToolButton is a compatibility forwarding alias for Trace callers;
+// new code should call Button(..., ButtonGhost, ButtonCompact, active, onClick).
 func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, onClick func()) layout.Dimensions {
-	if clk != nil {
-		for clk.Clicked(gtx) {
-			if onClick != nil {
-				onClick()
-			}
-		}
-	}
-	h := gtx.Dp(unit.Dp(24))
-	r := gtx.Dp(unit.Dp(1))
-
-	draw := func(gtx layout.Context) layout.Dimensions {
-		hovered := clk != nil && clk.Hovered()
-		fg := th.Pal.TextPrimary
-
-		macro := op.Record(gtx.Ops)
-		innerGtx := gtx
-		innerGtx.Constraints.Min = image.Point{}
-		innerGtx.Constraints.Max.Y = h
-		dims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12)
-			lbl.MaxLines = 1
-			if active {
-				lbl.Font.Weight = font.SemiBold
-			}
-			lbl.Color = fg
-			return CenteredLabel(gtx, h, layout.Center, lbl)
-		})
-		call := macro.Stop()
-
-		w := max(dims.Size.X, gtx.Constraints.Min.X)
-		if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
-			w = gtx.Constraints.Max.X
-		}
-		rect := image.Rect(0, 0, w, h)
-		if active {
-			rr := clip.UniformRRect(rect, r)
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		} else if hovered {
-			rr := clip.UniformRRect(rect, r)
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		}
-		cl := clip.Rect(rect).Push(gtx.Ops)
-		offX := max(0, (w-dims.Size.X)/2)
-		st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		st.Pop()
-		cl.Pop()
-		return layout.Dimensions{Size: rect.Max}
-	}
-
-	if clk == nil {
-		return draw(gtx)
-	}
-	return clk.Layout(gtx, draw)
+	return Button(gtx, th, clk, label, ButtonGhost, ButtonCompact, active, onClick)
 }
 
 // ToolSep renders a crisp 1px x 18dp vertical toolbar divider with 5dp horizontal margin.
@@ -272,6 +216,79 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 		return draw(gtx)
 	}
 	return clk.Layout(gtx, draw)
+}
+
+// MenuBarItemInteractive renders a MenuBarItem with standard desktop 1-click
+// toggle and hover-to-switch behavior:
+//   - Clicking toggles this menu open/closed.
+//   - When anyMenuOpen is true and this menu is not open, hovering immediately
+//     switches to this menu without requiring a click.
+func MenuBarItemInteractive(
+	gtx layout.Context,
+	th *theme.Theme,
+	clk *widget.Clickable,
+	label string,
+	anyMenuOpen bool,
+	isThisOpen bool,
+	onOpen func(),
+	onClose func(),
+) layout.Dimensions {
+	clicked := false
+	if clk != nil {
+		for clk.Clicked(gtx) {
+			clicked = true
+		}
+	}
+	if clicked {
+		if isThisOpen {
+			if onClose != nil {
+				onClose()
+			}
+		} else if onOpen != nil {
+			onOpen()
+		}
+	} else if anyMenuOpen && !isThisOpen && clk != nil && clk.Hovered() {
+		if onOpen != nil {
+			onOpen()
+		}
+	}
+	return MenuBarItem(gtx, th, clk, label, isThisOpen, nil)
+}
+
+// MenuDismissBackdrop lays out a click-outside dismiss hit area starting below
+// excludeTopPx (typically the top menu bar height) so clicks on the menu bar
+// itself pass straight through to MenuBarItemInteractive for 1-click switching.
+func MenuDismissBackdrop(
+	gtx layout.Context,
+	excludeTopPx int,
+	clk *widget.Clickable,
+	onDismiss func(),
+) layout.Dimensions {
+	if clk != nil {
+		for clk.Clicked(gtx) {
+			if onDismiss != nil {
+				onDismiss()
+			}
+		}
+	}
+	full := gtx.Constraints.Max
+	if excludeTopPx < 0 {
+		excludeTopPx = 0
+	}
+	if excludeTopPx >= full.Y {
+		return layout.Dimensions{Size: full}
+	}
+	remH := full.Y - excludeTopPx
+	st := op.Offset(image.Pt(0, excludeTopPx)).Push(gtx.Ops)
+	bgtx := gtx
+	bgtx.Constraints = layout.Exact(image.Pt(full.X, remH))
+	if clk != nil {
+		clk.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(full.X, remH)}
+		})
+	}
+	st.Pop()
+	return layout.Dimensions{Size: full}
 }
 
 // MenuDropdown renders a flat 1px-bordered crisp desktop dropdown menu.
@@ -532,10 +549,10 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 	return layout.Dimensions{Size: image.Pt(totalW, h)}
 }
 
-// DockHeader renders a flat 32dp IDE tool-window title bar with subtle header
-// tint, 13.5sp SemiBold title, optional right widget, and a 1px bottom hairline.
+// DockHeader renders the canonical flat 26dp IDE tool-window title bar with
+// BgHeader fill, 12sp SemiBold title, optional right widget, and 1px bottom hairline.
 func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra layout.Widget) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(24))
+	h := gtx.Dp(unit.Dp(26))
 	w := gtx.Constraints.Max.X
 
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
@@ -546,28 +563,22 @@ func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra la
 
 	hgtx := gtx
 	hgtx.Constraints = layout.Exact(image.Pt(w, h))
-	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, title)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return CenteredLabel(gtx, h, layout.W, lbl)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if rightExtra == nil {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, rightExtra)
-				}),
-			)
-		})
-	})
-	return layout.Dimensions{Size: image.Pt(w, h)}
+	return HRow(hgtx, h, unit.Dp(10),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, title)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextPrimary
+			return CenteredLabel(gtx, h, layout.W, lbl)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if rightExtra == nil {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, rightExtra)
+		}),
+	)
 }
 
 // BottomTabStrip renders classic SCADE-style 30dp bottom-attached pane tabs

@@ -66,7 +66,7 @@ func ExportFormatBar(
 	barH := gtx.Dp(unit.Dp(32))
 	return HRow(gtx, barH, unit.Dp(0),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return SegmentedControl(gtx, th, labels, activeIdx, clicks, func(idx int) {
+			return SegmentedControl(gtx, th, labels, activeIdx, clicks, SegmentedOpts{}, func(idx int) {
 				if idx >= 0 && idx < len(formats) && onSelect != nil {
 					onSelect(formats[idx].ID)
 				}
@@ -81,7 +81,7 @@ func ExportFormatBar(
 				lbl.Color = th.Pal.TextPrimary
 				return CenteredLabel(gtx, barH, layout.Center, lbl)
 			}
-			return ActionButton(gtx, th, primaryClk, ctaLabel, true, color.NRGBA{}, func() {
+			return Button(gtx, th, primaryClk, ctaLabel, ButtonPrimary, ButtonStandard, false, func() {
 				if onExport != nil {
 					onExport(selected)
 				}
@@ -463,11 +463,10 @@ func SchemaInspector(
 				val = store.GetFloat(r.Key)
 			}
 			fl := getOrNewFloat(state.sliders, r.Key)
-			SetSliderNorm(fl, val, r.Min, r.Max)
 			valText := formatPropValue(val, r.Unit, r.Step)
-			dims, changed := PropRowSlider(gtx, th, r.Label, valText, it.even, fl)
-			if changed && store != nil {
-				next := SliderValue(fl, r.Min, r.Max)
+			dims, ev := FlyoutSliderRowCoalesced(gtx, th, r.Label, valText, fl, val, r.Min, r.Max)
+			if ev.Changed && store != nil {
+				next := ev.Value
 				if r.Step > 0 {
 					next = math.Round(next/r.Step) * r.Step
 				}

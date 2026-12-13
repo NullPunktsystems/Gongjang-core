@@ -41,9 +41,10 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 	}
 
 	makeSliderRow := func(key, label, valText string, cur, minV, maxV float64, alt bool, apply func(float64, bool)) func(layout.Context) layout.Dimensions {
+		_ = alt
 		return func(gtx layout.Context) layout.Dimensions {
 			fl := hooks.Slider(key)
-			dims, ev := PropRowSliderCoalesced(gtx, th, label, valText, alt, fl, cur, minV, maxV)
+			dims, ev := FlyoutSliderRowCoalesced(gtx, th, label, valText, fl, cur, minV, maxV)
 			if apply != nil {
 				if ev.DragEnd {
 					apply(ev.Value, true)
@@ -58,7 +59,7 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 	rows := make([]func(layout.Context) layout.Dimensions, 0, 1+len(items)*6)
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return CompactActionButton(gtx, th, hooks.Click("mass_add_item"), "+ Add Mass Item", false, th.Pal.AccentPrimary, func() {
+			return Button(gtx, th, hooks.Click("mass_add_item"), "+ Add Mass Item", ButtonSecondary, ButtonCompact, false, func() {
 				if hooks.OnAdd != nil {
 					hooks.OnAdd()
 				}
@@ -101,7 +102,7 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 							return PropRowText(gtx, th, it.Name, fmt.Sprintf("%.2f kg", it.DryMassKg+it.FuelMassKg), false)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return CompactActionButton(gtx, th, hooks.Click(key+"_del"), "Delete", false, th.Pal.StatusCritical, func() {
+							return Button(gtx, th, hooks.Click(key+"_del"), "Delete", ButtonDanger, ButtonCompact, false, func() {
 								if hooks.OnDelete != nil {
 									hooks.OnDelete(idx)
 								}

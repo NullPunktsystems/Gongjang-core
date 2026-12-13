@@ -285,11 +285,12 @@ func (p *IronBirdPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControlFull(
+				return components.SegmentedControl(
 					gtx, th,
 					[]string{"Hardware Bus APIs", "Controller & Iron-Bird", "C99 Firmware HAL"},
 					p.activeSubTab,
 					p.subTabClicks[:],
+					components.SegmentedOpts{FullWidth: true},
 					func(idx int) {
 						p.activeSubTab = idx
 						if idx == 2 {
@@ -561,6 +562,7 @@ func (p *IronBirdPanel) layoutBusAPIsTab(gtx layout.Context, th *theme.Theme, te
 				[]string{"All", "Propulsion", "Fluid & Valves", "Actuators", "Avionics"},
 				p.filterIdx,
 				p.filterClicks[:],
+				components.SegmentedOpts{},
 				func(idx int) { p.filterIdx = idx },
 			)
 		}),
@@ -624,7 +626,7 @@ func (p *IronBirdPanel) layoutIronBirdTab(gtx layout.Context, th *theme.Theme) l
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.SegmentedControl(gtx, th, scenLabels, p.scenarioIdx, p.scenarioClicks[:], func(idx int) {
+			return components.SegmentedControl(gtx, th, scenLabels, p.scenarioIdx, p.scenarioClicks[:], components.SegmentedOpts{}, func(idx int) {
 				p.scenarioIdx = idx
 				p.runIronBirdNow()
 			})
@@ -673,6 +675,7 @@ func (p *IronBirdPanel) layoutIronBirdTab(gtx layout.Context, th *theme.Theme) l
 				[]string{"Pitch Tracking (deg)", "28V Bus Voltage (V)", "PCB Temp (C) & Current (A)"},
 				p.traceIdx,
 				p.traceClicks[:],
+				components.SegmentedOpts{},
 				func(idx int) { p.traceIdx = idx },
 			)
 		}),

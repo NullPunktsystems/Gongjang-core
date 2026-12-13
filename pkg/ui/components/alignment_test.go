@@ -44,19 +44,18 @@ func TestPixelCentering(t *testing.T) {
 
 	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: image.Pt(W, H)}.Op())
 
-	clicks := make([]widget.Clickable, 12)
-	var toggleClick widget.Clickable
+	clicks := make([]widget.Clickable, 14)
 
-	// Stack each widget row at known y offsets with 6px vertical gaps:
+	// Stack each canonical widget row at known y offsets with 6px vertical gaps:
 	//   Row 0 (y=0,   h=24): MenuBarItem
 	//   Row 1 (y=30,  h=24): DocTabBar
-	//   Row 2 (y=60,  h=24): ToolButton
-	//   Row 3 (y=90,  h=24): StatusCell
-	//   Row 4 (y=120, h=24): HRow with material.Body2 under layout.Exact
-	//   Row 5 (y=150, h=30): CommandPaletteRow (selected)
-	//   Row 6 (y=186, h=30): CommandPaletteRow (unselected)
-	//   Row 7 (y=222, h=24): BottomDrawerHeader
-	//   Row 8 (y=252, h=32): ToolRail (1st item)
+	//   Row 2 (y=60,  h=26): Button (ButtonStandard)
+	//   Row 3 (y=92,  h=22): Button (ButtonCompact / ToolButton)
+	//   Row 4 (y=120, h=24): StatusCell
+	//   Row 5 (y=150, h=24): HRow with material.Body2 under layout.Exact
+	//   Row 6 (y=180, h=26): SegmentedControl
+	//   Row 7 (y=212, h=26): DockHeader
+	//   Row 8 (y=244, h=24): CategoryHeader
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(W, 24)}.Op())
@@ -75,14 +74,27 @@ func TestPixelCentering(t *testing.T) {
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(W, 24)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(W, 26)}.Op())
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &clicks[5], "SINGLE 3D", true, nil)
+					return components.Button(gtx, th, &clicks[5], "BUILD CAD", components.ButtonSecondary, components.ButtonStandard, false, nil)
 				}),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.ToolButton(gtx, th, &clicks[6], "GIZMO", false, nil)
+					return components.Button(gtx, th, &clicks[6], "DELETE", components.ButtonDanger, components.ButtonStandard, false, nil)
+				}),
+			)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(W, 22)}.Op())
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &clicks[7], "SINGLE 3D", true, nil)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.ToolButton(gtx, th, &clicks[8], "GIZMO", false, nil)
 				}),
 			)
 		}),
@@ -101,7 +113,6 @@ func TestPixelCentering(t *testing.T) {
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(W, 24)}.Op())
-			// Deliberately pass layout.Exact to prove HRow clears Min.Y and centers cleanly.
 			egtx := gtx
 			egtx.Constraints = layout.Exact(image.Pt(W, 24))
 			return components.HRow(egtx, 24, unit.Dp(10),
@@ -115,45 +126,15 @@ func TestPixelCentering(t *testing.T) {
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(W, 30)}.Op())
-			return components.CommandPaletteRow(gtx, th, components.CommandItem{
-				ID:       "view.fit",
-				Category: "VIEW",
-				Title:    "FIT ALL GEOMETRY",
-				Shortcut: "F",
-			}, true, &clicks[7], nil)
+			return components.SegmentedControl(gtx, th, []string{"EDGES", "SHADED", "WIRE"}, 0, clicks[9:12], components.SegmentedOpts{}, nil)
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(W, 30)}.Op())
-			return components.CommandPaletteRow(gtx, th, components.CommandItem{
-				ID:       "file.export",
-				Category: "FILE",
-				Title:    "EXPORT STEP ASSEMBLY",
-				Shortcut: "Ctrl+E",
-			}, false, &clicks[8], nil)
+			return components.DockHeader(gtx, th, "INSPECTOR", nil)
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.BottomDrawerHeader(
-				gtx,
-				th,
-				[]string{"CONSOLE", "PROBLEMS"},
-				0,
-				clicks[9:11],
-				true,
-				&toggleClick,
-				nil,
-				nil,
-			)
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			rgtx := gtx
-			rgtx.Constraints = layout.Exact(image.Pt(48, 32))
-			return components.ToolRail(rgtx, th, unit.Dp(48), []components.ToolRailItem{
-				{ID: "sel", Label: "SEL", Active: true, Click: &clicks[11]},
-			})
+			return components.CategoryHeader(gtx, th, &clicks[12], "WING GEOMETRY", true, nil)
 		}),
 	)
 
@@ -174,20 +155,19 @@ func TestPixelCentering(t *testing.T) {
 	}{
 		{"MenuBarItem", 0, 24, 6, 48},
 		{"DocTabBar", 30, 24, 6, 84},
-		{"ToolButton", 60, 24, 6, 86},
-		{"StatusCell", 90, 24, 6, 110},
-		{"HRow", 120, 24, 6, 140},
-		{"CommandPaletteRow(sel)", 150, 30, 90, 260},
-		{"CommandPaletteRow(unsel)", 186, 30, 90, 260},
-		{"BottomDrawerHeader", 222, 24, 6, 86},
-		{"ToolRail", 252, 32, 6, 42},
+		{"Button(Standard)", 60, 26, 6, 86},
+		{"Button(Compact)", 92, 22, 6, 86},
+		{"StatusCell", 120, 24, 6, 110},
+		{"HRow", 150, 24, 6, 140},
+		{"SegmentedControl", 180, 26, 6, 64},
+		{"DockHeader", 212, 26, 10, 120},
+		{"CategoryHeader", 244, 24, 26, 160},
 	}
 
 	for _, r := range rows {
 		minY, maxY := r.h, -1
-		// Skip 2px top/bottom edges so 1px/2px borders and active indicator bars
-		// are excluded from ink glyph measurement.
-		for dy := 2; dy < r.h-2; dy++ {
+		margin := 3
+		for dy := margin; dy < r.h-margin; dy++ {
 			for x := r.x0; x < r.x1; x++ {
 				c := img.RGBAAt(x, r.y0+dy)
 				lum := (int(c.R)*299 + int(c.G)*587 + int(c.B)*114) / 1000
@@ -214,55 +194,5 @@ func TestPixelCentering(t *testing.T) {
 			t.Errorf("%s: vertical centering drift |topGap(%d) - botGap(%d)| = %dpx > %dpx",
 				r.name, topGap, botGap, diff, maxDiffPx)
 		}
-	}
-}
-
-func TestCommandPaletteFilterAndBottomDrawerState(t *testing.T) {
-	t.Parallel()
-
-	items := []components.CommandItem{
-		{ID: "view.fit", Category: "View", Title: "Fit All", Shortcut: "F"},
-		{ID: "file.export", Category: "File", Title: "Export STEP", Subtitle: "AP214 CAD", Shortcut: "Ctrl+E"},
-		{ID: "solver.run", Category: "Aero", Title: "Run VLM Sweep"},
-	}
-
-	var pal components.CommandPalette
-	pal.Show()
-	if !pal.Open {
-		t.Fatal("expected Show() to open palette")
-	}
-	if got := len(pal.Filtered(items)); got != 3 {
-		t.Fatalf("empty query Filtered count = %d, want 3", got)
-	}
-	pal.Query.SetText("step")
-	filtered := pal.Filtered(items)
-	if len(filtered) != 1 || filtered[0].ID != "file.export" {
-		t.Fatalf("query 'step' Filtered = %+v, want [file.export]", filtered)
-	}
-	pal.Close()
-	if pal.Open {
-		t.Fatal("expected Close() to close palette")
-	}
-
-	var drawer components.BottomDrawer
-	if drawer.Open {
-		t.Fatal("zero-value BottomDrawer must start collapsed (Nullpunkt Law 10)")
-	}
-	th := theme.New()
-	var ops op.Ops
-	gtx := layout.Context{
-		Ops:         &ops,
-		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
-		Constraints: layout.Exact(image.Pt(640, 300)),
-	}
-	collapsedDims := drawer.Layout(gtx, th, []string{"Console", "Problems"}, nil)
-	if collapsedDims.Size.Y != 24 {
-		t.Fatalf("collapsed BottomDrawer height = %d, want 24", collapsedDims.Size.Y)
-	}
-	drawer.Open = true
-	ops.Reset()
-	openDims := drawer.Layout(gtx, th, []string{"Console", "Problems"}, nil)
-	if openDims.Size.Y <= 24 {
-		t.Fatalf("expanded BottomDrawer height = %d, want > 24", openDims.Size.Y)
 	}
 }

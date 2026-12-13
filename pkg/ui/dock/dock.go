@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -364,33 +365,21 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 	if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.Y <= 0 {
 		return layout.Dimensions{}
 	}
-	barH := min(gtx.Dp(unit.Dp(32)), gtx.Constraints.Max.Y)
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, max(0, barH-1)),
-		Max: image.Pt(gtx.Constraints.Max.X, barH),
-	}.Op())
-
-	// Single-tab non-viewport leaf: quiet refined header (no blue tab stripe)
+	// Single-tab non-viewport leaf: delegate directly to canonical 26dp DockHeader.
 	if len(n.Tabs) == 1 {
 		title := string(n.Tabs[0])
 		if p, ok := registry[n.Tabs[0]]; ok && p != nil {
 			title = p.Title()
 		}
-		hgtx := gtx
-		hgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, barH))
-		return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min = image.Point{}
-				lbl := material.Body2(th.Mat, title)
-				lbl.TextSize = unit.Sp(13)
-				lbl.Font.Weight = font.SemiBold
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextPrimary
-				return lbl.Layout(gtx)
-			})
-		})
+		return components.DockHeader(gtx, th, title, nil)
 	}
+
+	barH := min(gtx.Dp(unit.Dp(26)), gtx.Constraints.Max.Y)
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
+		Min: image.Pt(0, max(0, barH-1)),
+		Max: image.Pt(gtx.Constraints.Max.X, barH),
+	}.Op())
 
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	gtx.Constraints.Min.Y = barH
@@ -409,21 +398,20 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 		return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Stack{Alignment: layout.S}.Layout(gtx,
 				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = barH
-					return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min = image.Point{}
-							lbl := material.Body2(th.Mat, title)
-							lbl.TextSize = unit.Sp(12.5)
-							lbl.MaxLines = 1
-							if idx == n.Active {
-								lbl.Font.Weight = font.SemiBold
-								lbl.Color = th.Pal.TextPrimary
-							} else {
-								lbl.Color = th.Pal.TextSecondary
-							}
-							return lbl.Layout(gtx)
-						})
+					tgtx := gtx
+					tgtx.Constraints.Min = image.Point{}
+					tgtx.Constraints.Max.Y = barH
+					return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, title)
+						lbl.TextSize = unit.Sp(12)
+						lbl.MaxLines = 1
+						if idx == n.Active {
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+						} else {
+							lbl.Color = th.Pal.TextSecondary
+						}
+						return components.CenteredLabel(gtx, barH, layout.Center, lbl)
 					})
 				}),
 				layout.Expanded(func(gtx layout.Context) layout.Dimensions {

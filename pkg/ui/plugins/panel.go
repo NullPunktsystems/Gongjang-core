@@ -275,9 +275,7 @@ func (p *Panel) layoutSearchBox(gtx layout.Context, th *theme.Theme) layout.Dime
 
 func (p *Panel) layoutFilterStrip(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	labels := []string{"All", "Built-In", "User", "Enabled"}
-	clicks := []*widget.Clickable{&p.filterBtns[0], &p.filterBtns[1], &p.filterBtns[2], &p.filterBtns[3]}
-	active := []bool{p.filterTab == 0, p.filterTab == 1, p.filterTab == 2, p.filterTab == 3}
-	return components.SegmentedStrip(gtx, th, clicks, labels, active, gtx.Dp(unit.Dp(24)), func(idx int) {
+	return components.SegmentedControl(gtx, th, labels, p.filterTab, p.filterBtns[:], components.SegmentedOpts{HeightDp: unit.Dp(26)}, func(idx int) {
 		p.filterTab = idx
 	})
 }

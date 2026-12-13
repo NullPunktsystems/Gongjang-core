@@ -111,9 +111,9 @@ func TestVerifyCoreTextCenterPNG(t *testing.T) {
 			)
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-		// Row 5: FlyoutCategoryHeader + PropRowText
+		// Row 5: CategoryHeader + PropRowText
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, &clicks[4], "Planform Geometry", true, nil)
+			return components.CategoryHeader(gtx, th, &clicks[4], "Planform Geometry", true, nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.PropRowText(gtx, th, "Airfoil Section", "NACA 2412", false)
@@ -124,7 +124,7 @@ func TestVerifyCoreTextCenterPNG(t *testing.T) {
 			return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.SegmentedControl(gtx, th, []string{"Wire", "Solid", "PBR"}, 1, clicks, nil)
+						return components.SegmentedControl(gtx, th, []string{"Wire", "Solid", "PBR"}, 1, clicks, components.SegmentedOpts{}, nil)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

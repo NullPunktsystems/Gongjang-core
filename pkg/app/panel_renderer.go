@@ -79,9 +79,9 @@ func (b *gioPanelBuilder) Slider(id, label string, value, minVal, maxVal float64
 	components.SetSliderNorm(fl, value, minVal, maxVal)
 	valTxt := fmt.Sprintf("%.2f %s", value, unitLabel)
 	b.children = append(b.children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		d, changed := components.SliderRow(gtx, b.th, label, valTxt, fl, float32(minVal), float32(maxVal))
-		if changed && onChange != nil {
-			onChange(components.SliderValue(fl, minVal, maxVal))
+		d, ev := components.FlyoutSliderRowCoalesced(gtx, b.th, label, valTxt, fl, value, minVal, maxVal)
+		if ev.Changed && onChange != nil {
+			onChange(ev.Value)
 		}
 		return d
 	}))
