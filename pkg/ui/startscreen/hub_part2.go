@@ -303,7 +303,7 @@ func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, ShortenPath(entry.Path, 56))
-						lbl.TextSize = unit.Sp(11.5)
+						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextMuted
 						return lbl.Layout(gtx)
@@ -323,7 +323,7 @@ func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 			layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, meta)
-				lbl.TextSize = unit.Sp(11.5)
+				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextSecondary
 				return components.CenteredLabel(gtx, rowH, layout.E, lbl)
@@ -567,7 +567,7 @@ func layoutStrengthBar(gtx layout.Context, th *theme.Theme, score int, label str
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(11.5)
+			lbl.TextSize = unit.Sp(12)
 			lbl.Font.Weight = font.SemiBold
 			lbl.MaxLines = 1
 			lbl.Color = fg

@@ -81,10 +81,9 @@ type Editor struct {
 	btnDelSeg  widget.Clickable
 	btnSplit   widget.Clickable
 	btnExtrude widget.Clickable
-	btnAddLoop widget.Clickable
 
 	// Shape selector, open half-shell & sliders
-	shapeClicks [3]widget.Clickable
+	shapeClicks [4]widget.Clickable
 	btnOpenLoop widget.Clickable
 	slWidth     widget.Float
 	slHeight    widget.Float
@@ -97,7 +96,7 @@ type Editor struct {
 	slArcStart  widget.Float
 	slArcEnd    widget.Float
 
-	// Vertex & material tools
+	// Vertex tools
 	selectedVerts  map[int]bool
 	marqueeActive  bool
 	marqueeStart   f32.Point
@@ -106,15 +105,6 @@ type Editor struct {
 	btnMergeVerts  widget.Clickable
 	btnDelVerts    widget.Clickable
 	btnClearSel    widget.Clickable
-	btnNudgeYM     widget.Clickable
-	btnNudgeYP     widget.Clickable
-	btnNudgeZM     widget.Clickable
-	btnNudgeZP     widget.Clickable
-	blendTargetIdx int
-	blendClicks    [5]widget.Clickable
-	slBlend        widget.Float
-	btnApplyBlend  widget.Clickable
-	matClicks      []widget.Clickable
 
 	// Interactive 2D canvas pointer state
 	canvasTag         int
@@ -171,7 +161,6 @@ func NewEditor(cfg Config, cb Callbacks) *Editor {
 		hoverVert:    -1,
 		activeVert:   -1,
 		dragPartners: MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1},
-		matClicks:    make([]widget.Clickable, len(cfg.MaterialTags)),
 	}
 }
 
@@ -232,9 +221,18 @@ func (e *Editor) SelectedVertices() []int {
 	return e.sortedSelectedVerts(len(pts))
 }
 
-// ClearSelection clears the active vertex selection.
+// HasSelectedVertices reports whether at least one contour vertex is selected.
+func (e *Editor) HasSelectedVertices() bool {
+	return len(e.SelectedVertices()) > 0
+}
+
+// ClearSelection clears the active vertex selection and resets activeVert.
 func (e *Editor) ClearSelection() {
 	clear(e.selectedVerts)
+	e.activeVert = -1
+	if e.cb.OnVertexFocus != nil {
+		e.cb.OnVertexFocus(-1, e.hoverVert)
+	}
 }
 
 // SetSelectedVertices replaces the active vertex selection with indices.
@@ -265,7 +263,8 @@ func (e *Editor) DeleteSelectedVertices() bool {
 	if len(sel) == 0 {
 		return false
 	}
-	updated, ok := deleteVerticesWithDefault(sec, sel, e.vertexCount())
+	expanded := expandSelectionWithMirrors(pts, sel, sec.OffsetY, e.xMirror, e.yMirror)
+	updated, ok := deleteVerticesWithDefault(sec, expanded, e.vertexCount())
 	if !ok {
 		return false
 	}
@@ -365,62 +364,17 @@ func (e *Editor) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 }
 
 func (e *Editor) layoutHeader(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(32))
-	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
-
-	hgtx := gtx
-	hgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-			if !e.cfg.ShowClose {
-				lbl := material.Body2(th.Mat, e.cfg.Title)
-				lbl.TextSize = unit.Sp(13)
-				lbl.Font.Weight = font.SemiBold
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextPrimary
-				return lbl.Layout(gtx)
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, e.cfg.Title)
-					lbl.TextSize = unit.Sp(13)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					for e.btnClose.Clicked(gtx) {
-						if e.cb.OnClose != nil {
-							e.cb.OnClose()
-						}
-					}
-					return e.btnClose.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(unit.Dp(22))
-						rect := image.Rect(0, 0, sz, sz)
-						col := th.Pal.StatusCritical
-						if e.btnClose.Hovered() {
-							col.A = 0xDD
-						}
-						paint.FillShape(gtx.Ops, col, clip.UniformRRect(rect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
-						cgtx := gtx
-						cgtx.Constraints = layout.Exact(rect.Max)
-						layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-							xLbl := material.Body2(th.Mat, "x")
-							xLbl.TextSize = unit.Sp(12)
-							xLbl.Font.Weight = font.Bold
-							xLbl.Color = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-							return xLbl.Layout(gtx)
-						})
-						return layout.Dimensions{Size: rect.Max}
-					})
-				}),
-			)
-		})
-	})
+	var rightExtra layout.Widget
+	if e.cfg.ShowClose {
+		rightExtra = func(gtx layout.Context) layout.Dimensions {
+			return components.ToolButton(gtx, th, &e.btnClose, "x", false, func() {
+				if e.cb.OnClose != nil {
+					e.cb.OnClose()
+				}
+			})
+		}
+	}
+	return components.DockHeader(gtx, th, e.cfg.Title, rightExtra)
 }
 
 func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -456,7 +410,9 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 							e.mutateStation(e.activeStation, "Paste Cross-Section", func(s *Section) {
 								s.Width = cp.Width
 								s.Height = cp.Height
+								s.OffsetY = cp.OffsetY
 								s.CenterZ = cp.CenterZ
+								s.RotateDeg = cp.RotateDeg
 								s.Shape = cp.Shape
 								s.ExpTop = cp.ExpTop
 								s.ExpBot = cp.ExpBot
@@ -474,6 +430,9 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if e.autoApply {
+						return layout.Dimensions{}
+					}
 					return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.CompactActionButton(gtx, th, &e.btnApply, "Apply", false, th.Pal.AccentPrimary, func() {
 							e.applyPending()
@@ -514,7 +473,7 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				boxW := gtx.Dp(unit.Dp(92))
+				boxW := gtx.Dp(unit.Dp(82))
 				boxH := gtx.Dp(unit.Dp(30))
 				return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxW, boxH)
@@ -545,13 +504,13 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return compactCheckbox(gtx, th, &e.btnXMirror, "X MIRROR", e.xMirror, func() {
+					return compactCheckbox(gtx, th, &e.btnXMirror, "SYM Y", e.xMirror, func() {
 						e.xMirror = !e.xMirror
 					})
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return compactCheckbox(gtx, th, &e.btnYMirror, "Y MIRROR", e.yMirror, func() {
+				return compactCheckbox(gtx, th, &e.btnYMirror, "SYM Z", e.yMirror, func() {
 					e.yMirror = !e.yMirror
 				})
 			}),
@@ -582,7 +541,7 @@ func (e *Editor) layoutTopologyActions(gtx layout.Context, th *theme.Theme, sIdx
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return components.CompactActionButton(gtx, th, &e.btnSplit, "Split Section", false, color.NRGBA{}, func() {
+								return components.CompactActionButton(gtx, th, &e.btnSplit, "Insert Station", false, color.NRGBA{}, func() {
 									e.pendingSec = nil
 									if e.cb.OnSplitStation != nil {
 										e.cb.OnSplitStation(sIdx)
@@ -596,34 +555,15 @@ func (e *Editor) layoutTopologyActions(gtx layout.Context, th *theme.Theme, sIdx
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, &e.btnExtrude, "Extrude End", false, color.NRGBA{}, func() {
-								e.pendingSec = nil
-								if e.cb.OnExtrudeStation != nil {
-									e.cb.OnExtrudeStation(sIdx)
-								} else {
-									e.extrudeStationLocally(sIdx)
-								}
-							})
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return components.CompactActionButton(gtx, th, &e.btnAddLoop, "Add Loop", false, color.NRGBA{}, func() {
-								e.pendingSec = nil
-								if e.cb.OnAddStation != nil {
-									e.cb.OnAddStation(sIdx)
-								} else {
-									e.splitStationLocally(sIdx)
-								}
-							})
-						})
-					}),
-				)
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return components.CompactActionButton(gtx, th, &e.btnExtrude, "Extrude End", false, color.NRGBA{}, func() {
+					e.pendingSec = nil
+					if e.cb.OnExtrudeStation != nil {
+						e.cb.OnExtrudeStation(sIdx)
+					} else {
+						e.extrudeStationLocally(sIdx)
+					}
+				})
 			}),
 		)
 	})

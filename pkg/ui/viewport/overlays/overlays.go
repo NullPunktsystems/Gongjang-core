@@ -121,11 +121,13 @@ func (h *OverlayHUD) Layout(gtx layout.Context, th *theme.Theme, st OverlayState
 	if st.SectionCut.Active {
 		h.drawSectionCutHUD(gtx, th, st.Camera, st.SectionCut, physW, physH)
 	}
-	if st.Ruler.Active {
-		h.drawRulerHUD(gtx, th, st.Camera, st.Ruler, physW, physH)
-	}
+	bottomLeftY := physH - gtx.Dp(unit.Dp(34))
 	if st.Gizmo.Active {
-		h.drawGizmoReadout(gtx, th, st.Gizmo, physW, physH)
+		h.drawGizmoReadout(gtx, th, st.Gizmo, bottomLeftY)
+		bottomLeftY -= gtx.Dp(unit.Dp(30))
+	}
+	if st.Ruler.Active {
+		h.drawRulerHUD(gtx, th, st.Camera, st.Ruler, physW, physH, bottomLeftY)
 	}
 	if st.Stats.Show {
 		h.drawFrameStats(gtx, th, st.Stats, physW, physH)
@@ -145,8 +147,8 @@ func (h *OverlayHUD) drawOriginTriad3D(gtx layout.Context, th *theme.Theme, cam 
 		col   color.NRGBA
 		label string
 	}{
-		{math3d.Vec3{X: 1.5}, th.Pal.StatusCritical, "X"},
-		{math3d.Vec3{Y: 1.5}, th.Pal.StatusCaution, "Y"},
+		{math3d.Vec3{X: 1.5}, th.Pal.AxisX, "X"},
+		{math3d.Vec3{Y: 1.5}, th.Pal.AxisY, "Y"},
 		{math3d.Vec3{Z: 1.5}, th.Pal.AxisZ, "Z"},
 	}
 	for _, ax := range axes {
@@ -168,9 +170,9 @@ func (h *OverlayHUD) drawOriginTriad3D(gtx layout.Context, th *theme.Theme, cam 
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Rect{Min: image.Pt(ox-2, oy-2), Max: image.Pt(ox+2, oy+2)}.Op())
 }
 
-func (h *OverlayHUD) drawRulerHUD(gtx layout.Context, th *theme.Theme, cam camera.State, r RulerState, physW, physH int) {
+func (h *OverlayHUD) drawRulerHUD(gtx layout.Context, th *theme.Theme, cam camera.State, r RulerState, physW, physH, promptY int) {
 	if !r.HasA || !r.HasB {
-		drawMachinedPlate(gtx, th, gtx.Dp(unit.Dp(10)), physH-gtx.Dp(unit.Dp(36)), "RULER: Click two points to measure")
+		drawMachinedPlate(gtx, th, gtx.Dp(unit.Dp(10)), promptY, "RULER: Click two points to measure")
 		return
 	}
 	pa, okA := ProjectWorldToScreen(cam, r.PointA, physW, physH)
@@ -253,7 +255,7 @@ func (h *OverlayHUD) drawSectionCutHUD(gtx layout.Context, th *theme.Theme, cam 
 	components.HRow(bgtx, barH, unit.Dp(8), children...)
 }
 
-func (h *OverlayHUD) drawGizmoReadout(gtx layout.Context, th *theme.Theme, gz GizmoReadout, physW, physH int) {
+func (h *OverlayHUD) drawGizmoReadout(gtx layout.Context, th *theme.Theme, gz GizmoReadout, plateY int) {
 	mode := strings.ToUpper(strings.TrimSpace(gz.Mode))
 	if mode == "" {
 		mode = "TRANSLATE"
@@ -266,7 +268,7 @@ func (h *OverlayHUD) drawGizmoReadout(gtx layout.Context, th *theme.Theme, gz Gi
 	if gz.SnapLabel != "" {
 		txt += " · SNAP " + gz.SnapLabel
 	}
-	drawMachinedPlate(gtx, th, gtx.Dp(unit.Dp(10)), physH-gtx.Dp(unit.Dp(34)), txt)
+	drawMachinedPlate(gtx, th, gtx.Dp(unit.Dp(10)), plateY, txt)
 }
 
 func (h *OverlayHUD) drawFrameStats(gtx layout.Context, th *theme.Theme, st FrameStats, physW, physH int) {

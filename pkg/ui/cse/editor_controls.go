@@ -42,40 +42,24 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 				break
 			}
 			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && ke.Modifiers == 0 {
+				vertCount := len(pts)
 				e.mutateStation(sIdx, "Merge Vertices", func(s *Section) {
-					*s = MergeVertices(*s, sel)
+					*s = mergeVerticesMirrored(*s, sel, e.xMirror, e.yMirror, vertCount)
 				})
 			}
 		}
-	}
-
-	matLabels := make([]string, len(e.cfg.MaterialTags))
-	matIdx := 0
-	for i := 0; i < len(e.cfg.MaterialTags); i++ {
-		matLabels[i] = e.cfg.MaterialTags[i].Label
-		if e.cfg.MaterialTags[i].ID == sec.PanelMaterial {
-			matIdx = i
-		}
-	}
-	if len(e.matClicks) != len(e.cfg.MaterialTags) {
-		e.matClicks = make([]widget.Clickable, len(e.cfg.MaterialTags))
-	}
-
-	blendFactor := float64(e.slBlend.Value)
-	if blendFactor <= 0 {
-		blendFactor = 0.5
-		e.slBlend.Value = 0.5
 	}
 
 	minVerts := 4
 	if sec.OpenLoop {
 		minVerts = 3
 	}
-	canDelete := len(sel) >= 1 && len(pts)-len(sel) >= minVerts
+	delSel := expandSelectionWithMirrors(pts, sel, sec.OffsetY, e.xMirror, e.yMirror)
+	canDelete := len(delSel) >= 1 && len(pts)-len(delSel) >= minVerts
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.FlyoutCategoryHeader(gtx, th, nil, "Vertex Tools & Panel Material", true, nil)
+			return components.FlyoutCategoryHeader(gtx, th, nil, "Vertex Tools", true, nil)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -90,8 +74,9 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 											if len(sel) < 3 {
 												return
 											}
+											vertCount := len(pts)
 											e.mutateStation(sIdx, "Straighten Vertices", func(s *Section) {
-												*s = StraightenVertices(*s, sel)
+												*s = straightenVerticesMirrored(*s, sel, e.xMirror, e.yMirror, vertCount)
 											})
 										})
 									})
@@ -103,8 +88,9 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 											if len(sel) < 2 {
 												return
 											}
+											vertCount := len(pts)
 											e.mutateStation(sIdx, "Merge Vertices", func(s *Section) {
-												*s = MergeVertices(*s, sel)
+												*s = mergeVerticesMirrored(*s, sel, e.xMirror, e.yMirror, vertCount)
 											})
 										})
 									})
@@ -130,7 +116,7 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 								return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Min.X = gtx.Constraints.Max.X
 									return components.CompactActionButton(gtx, th, &e.btnClearSel, "Clear", false, color.NRGBA{}, func() {
-										clear(e.selectedVerts)
+										e.ClearSelection()
 									})
 								})
 							}),
@@ -146,98 +132,15 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 		pt := pts[vIdx]
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, fmt.Sprintf("V%d (%d sel)  Y:%+.2f  Z:%+.2f", vIdx, len(sel), pt[0], pt[1]))
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Typeface = font.Typeface("monospace")
-						lbl.Color = th.Pal.TextPrimary
-						lbl.MaxLines = 1
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &e.btnNudgeYM, "-Y", false, color.NRGBA{}, func() {
-							e.mutateStation(sIdx, "Nudge Vertices", func(s *Section) { *s = NudgeVertices(*s, sel, -0.02, 0) })
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &e.btnNudgeYP, "+Y", false, color.NRGBA{}, func() {
-							e.mutateStation(sIdx, "Nudge Vertices", func(s *Section) { *s = NudgeVertices(*s, sel, +0.02, 0) })
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &e.btnNudgeZM, "-Z", false, color.NRGBA{}, func() {
-							e.mutateStation(sIdx, "Nudge Vertices", func(s *Section) { *s = NudgeVertices(*s, sel, 0, -0.02) })
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactActionButton(gtx, th, &e.btnNudgeZP, "+Z", false, color.NRGBA{}, func() {
-							e.mutateStation(sIdx, "Nudge Vertices", func(s *Section) { *s = NudgeVertices(*s, sel, 0, +0.02) })
-						})
-					}),
-				)
+				lbl := material.Body2(th.Mat, fmt.Sprintf("V%d (%d sel)  Y:%+.2f  Z:%+.2f", vIdx, len(sel), pt[0], pt[1]))
+				lbl.TextSize = unit.Sp(12)
+				lbl.Font.Typeface = font.Typeface("monospace")
+				lbl.Color = th.Pal.TextPrimary
+				lbl.MaxLines = 1
+				return lbl.Layout(gtx)
 			})
 		}))
 	}
-
-	children = append(children,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControlFull(gtx, th, []string{"Circle", "Square", "Chine", "Super", "Clip"}, e.blendTargetIdx, e.blendClicks[:], func(idx int) {
-					e.blendTargetIdx = idx
-				})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						d, _ := components.FlyoutSliderRow(gtx, th, "Blend", fmt.Sprintf("%.0f%%", blendFactor*100), &e.slBlend)
-						return d
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactActionButton(gtx, th, &e.btnApplyBlend, "Blend", false, color.NRGBA{}, func() {
-								var clipPtr *Section
-								if e.hasCopied {
-									clipPtr = &e.copiedSec
-								}
-								alpha := float64(e.slBlend.Value)
-								e.mutateStation(sIdx, "Blend Cross-Section", func(s *Section) {
-									target := PresetSection(*s, PresetKind(e.blendTargetIdx), clipPtr)
-									*s = BlendSection(*s, target, alpha)
-								})
-							})
-						})
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, "Panel")
-							lbl.TextSize = unit.Sp(12)
-							lbl.Color = th.Pal.TextSecondary
-							return lbl.Layout(gtx)
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.SegmentedControlFull(gtx, th, matLabels, matIdx, e.matClicks, func(idx int) {
-							if idx >= 0 && idx < len(e.cfg.MaterialTags) {
-								chosen := e.cfg.MaterialTags[idx].ID
-								e.mutateStation(sIdx, "Panel Material", func(s *Section) {
-									s.PanelMaterial = chosen
-								})
-							}
-						})
-					}),
-				)
-			})
-		}),
-	)
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -247,8 +150,10 @@ func (e *Editor) layoutShapeSelector(gtx layout.Context, th *theme.Theme, sIdx i
 	switch sec.Shape {
 	case "chine":
 		activeShape = 1
-	case "superellipse", "square":
+	case "superellipse":
 		activeShape = 2
+	case "square":
+		activeShape = 3
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -256,18 +161,27 @@ func (e *Editor) layoutShapeSelector(gtx layout.Context, th *theme.Theme, sIdx i
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControlFull(gtx, th, []string{"Ellipse", "Chine", "Super"}, activeShape, e.shapeClicks[:], func(idx int) {
-					shapes := []string{"ellipse", "chine", "superellipse"}
+				return components.SegmentedControlFull(gtx, th, []string{"Ellipse", "Chine", "Super", "Square"}, activeShape, e.shapeClicks[:], func(idx int) {
+					shapes := []string{"ellipse", "chine", "superellipse", "square"}
 					chosen := shapes[idx]
 					e.mutateStation(sIdx, "Station Shape", func(s *Section) {
 						prevN := len(s.ContourYZ)
 						s.Shape = chosen
-						if chosen == "ellipse" {
+						switch chosen {
+						case "ellipse":
 							s.ExpTop = 2.0
 							s.ExpBot = 2.0
-						} else if chosen == "chine" && s.ExpTop < 1.2 {
-							s.ExpTop = 2.2
-							s.ExpBot = 1.6
+						case "chine":
+							if s.ExpTop < 1.2 {
+								s.ExpTop = 2.2
+								s.ExpBot = 1.6
+							}
+						case "superellipse":
+							s.ExpTop = 3.0
+							s.ExpBot = 2.6
+						case "square":
+							s.ExpTop = 4.5
+							s.ExpBot = 4.5
 						}
 						resampleContourPreservingCount(s, prevN, e.vertexCount())
 					})
@@ -309,12 +223,6 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 	staHi := math.Max(80.0, sec.StationX+10.0)
 	offYHi := math.Max(15.0, math.Abs(sec.OffsetY)*1.5)
 	offZHi := math.Max(10.0, math.Abs(sec.CenterZ)*1.5)
-
-	components.SetSliderNorm(&e.slRotateDeg, sec.RotateDeg, -180.0, 180.0)
-	components.SetSliderNorm(&e.slExpTop, expTop, 0.4, 8.0)
-	components.SetSliderNorm(&e.slExpBot, expBot, 0.4, 8.0)
-	components.SetSliderNorm(&e.slArcStart, arcStart, 0.0, 360.0)
-	components.SetSliderNorm(&e.slArcEnd, arcEnd, 15.0, 540.0)
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -374,17 +282,17 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Rotate (deg)", fmt.Sprintf("%.0f deg", sec.RotateDeg), &e.slRotateDeg)
-			if ch {
-				v := components.SliderValue(&e.slRotateDeg, -180.0, 180.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Rotate (deg)", fmt.Sprintf("%.0f deg", sec.RotateDeg), &e.slRotateDeg, sec.RotateDeg, -180.0, 180.0)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slRotateDeg, sIdx, sec, "Rotate", func(s *Section) { s.RotateDeg = v })
 			}
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Upper Chine / Exp", fmt.Sprintf("%.2f", expTop), &e.slExpTop)
-			if ch {
-				v := components.SliderValue(&e.slExpTop, 0.4, 8.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Upper Chine / Exp", fmt.Sprintf("%.2f", expTop), &e.slExpTop, expTop, 0.4, 8.0)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slExpTop, sIdx, sec, "Upper Exponent", func(s *Section) {
 					prevN := len(s.ContourYZ)
 					if s.Shape == "" || s.Shape == "ellipse" {
@@ -397,9 +305,9 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 			return d
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			d, ch := components.FlyoutSliderRow(gtx, th, "Lower Chine / Exp", fmt.Sprintf("%.2f", expBot), &e.slExpBot)
-			if ch {
-				v := components.SliderValue(&e.slExpBot, 0.4, 8.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Lower Chine / Exp", fmt.Sprintf("%.2f", expBot), &e.slExpBot, expBot, 0.4, 8.0)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
 				e.handleSliderChange(&e.slExpBot, sIdx, sec, "Lower Exponent", func(s *Section) {
 					prevN := len(s.ContourYZ)
 					if s.Shape == "" || s.Shape == "ellipse" {
@@ -416,9 +324,9 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 	if sec.OpenLoop {
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, ch := components.FlyoutSliderRow(gtx, th, "Arc Start (deg)", fmt.Sprintf("%.0f deg", arcStart), &e.slArcStart)
-				if ch {
-					v := components.SliderValue(&e.slArcStart, 0.0, 360.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Arc Start (deg)", fmt.Sprintf("%.0f deg", arcStart), &e.slArcStart, arcStart, 0.0, 360.0)
+				if ev.Changed || ev.DragEnd {
+					v := ev.Value
 					e.handleSliderChange(&e.slArcStart, sIdx, sec, "Open Arc Start", func(s *Section) {
 						prevN := len(s.ContourYZ)
 						s.OpenArcStartDeg = v
@@ -431,9 +339,9 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 				return d
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d, ch := components.FlyoutSliderRow(gtx, th, "Arc End (deg)", fmt.Sprintf("%.0f deg", arcEnd), &e.slArcEnd)
-				if ch {
-					v := components.SliderValue(&e.slArcEnd, 15.0, 540.0)
+				d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Arc End (deg)", fmt.Sprintf("%.0f deg", arcEnd), &e.slArcEnd, arcEnd, 15.0, 540.0)
+				if ev.Changed || ev.DragEnd {
+					v := ev.Value
 					e.handleSliderChange(&e.slArcEnd, sIdx, sec, "Open Arc End", func(s *Section) {
 						prevN := len(s.ContourYZ)
 						if v <= s.OpenArcStartDeg+15.0 {
@@ -493,12 +401,14 @@ func (e *Editor) previewStation(sIdx int, updated Section) {
 }
 
 func (e *Editor) commitStation(sIdx int, updated Section, desc string) {
+	committedIdx := sIdx
 	if sIdx >= 0 && sIdx < len(e.sections) {
 		e.sections[sIdx] = updated.Clone()
 		e.activeStation = SortSections(e.sections, sIdx)
+		committedIdx = e.activeStation
 	}
 	if e.cb.OnCommit != nil {
-		e.cb.OnCommit(sIdx, updated.Clone(), desc)
+		e.cb.OnCommit(committedIdx, updated.Clone(), desc)
 	}
 }
 

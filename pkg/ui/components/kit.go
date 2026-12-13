@@ -132,7 +132,7 @@ func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.D
 	bgtx.Constraints.Min = image.Point{}
 	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
-		lbl.TextSize = unit.Sp(11)
+		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.SemiBold
 		lbl.MaxLines = 1
 		lbl.Color = fg
@@ -375,8 +375,9 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 					return CenteredLabel(gtx, segH, layout.Center, lbl)
 				})
 				innerCall := innerMacro.Stop()
-				w := max(innerDims.Size.X, segW)
-				thumbRect := image.Rect(0, 0, w, innerDims.Size.Y)
+				h := innerDims.Size.Y
+				thumbRect := image.Rect(0, 0, segW, h)
+				cl := clip.Rect(thumbRect).Push(gtx.Ops)
 				if isActive {
 					paint.FillShape(gtx.Ops, thumbBg, clip.UniformRRect(thumbRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
 					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, max(0, thumbRect.Max.Y-2)), Max: thumbRect.Max}.Op())
@@ -384,10 +385,11 @@ func SegmentedControlFull(gtx layout.Context, th *theme.Theme, labels []string, 
 					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(thumbRect).Op())
 				}
 				if idx > 0 {
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerDims.Size.Y)}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, h)}.Op())
 				}
 				innerCall.Add(gtx.Ops)
-				return layout.Dimensions{Size: image.Pt(w, innerDims.Size.Y)}
+				cl.Pop()
+				return layout.Dimensions{Size: image.Pt(segW, h)}
 			})
 			off.Pop()
 			curX += segW

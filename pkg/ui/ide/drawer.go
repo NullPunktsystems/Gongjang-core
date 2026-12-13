@@ -371,19 +371,21 @@ func (d *BottomDrawer) layoutHeader(
 					innerCall := innerMacro.Stop()
 
 					tabW := innerDims.Size.X
+					fillW := max(0, tabW-1)
+					fillRect := clip.Rect{Min: image.Pt(0, 1), Max: image.Pt(fillW, max(1, barH-1))}
 					if isActive {
-						paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect{Max: image.Pt(tabW, barH)}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgSelection, fillRect.Op())
 						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-							Min: image.Pt(0, max(0, barH-2)),
-							Max: image.Pt(tabW, barH),
+							Min: image.Pt(0, max(1, barH-2)),
+							Max: image.Pt(fillW, max(1, barH-1)),
 						}.Op())
 					} else if hovered {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(tabW, barH)}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, fillRect.Op())
 					}
 					if tabW > 0 {
 						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-							Min: image.Pt(tabW-1, 0),
-							Max: image.Pt(tabW, barH),
+							Min: image.Pt(tabW-1, 1),
+							Max: image.Pt(tabW, max(1, barH-1)),
 						}.Op())
 					}
 					innerCall.Add(gtx.Ops)
@@ -418,9 +420,9 @@ func (d *BottomDrawer) layoutHeader(
 				innerCall := innerMacro.Stop()
 				bw := innerDims.Size.X
 				if d.toggleClk.Hovered() {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(bw, barH)}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Min: image.Pt(1, 1), Max: image.Pt(max(1, bw), max(1, barH-1))}.Op())
 				}
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, barH)}.Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, 1), Max: image.Pt(1, max(1, barH-1))}.Op())
 				innerCall.Add(gtx.Ops)
 				return layout.Dimensions{Size: image.Pt(bw, barH)}
 			})

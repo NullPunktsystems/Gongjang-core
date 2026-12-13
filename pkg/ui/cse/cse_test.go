@@ -6,7 +6,9 @@ import (
 	"sync"
 	"testing"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -383,6 +385,7 @@ func TestDeleteSelectedVerticesEnforcesMinimumAndCommitsUndo(t *testing.T) {
 			committedSecs = append(committedSecs, sec.Clone())
 		},
 	})
+	ed.xMirror = false
 
 	// 6-vertex closed hexagon loop.
 	hex := Section{
@@ -451,5 +454,224 @@ func TestDeleteSelectedVerticesEnforcesMinimumAndCommitsUndo(t *testing.T) {
 	}
 	if len(ed.Sections()[0].ContourYZ) != 3 {
 		t.Fatalf("open arc dropped below 3 vertices: got %d", len(ed.Sections()[0].ContourYZ))
+	}
+}
+
+func TestDeleteSelectedVerticesMirrored(t *testing.T) {
+	ed := NewEditor(Config{VertexCount: 8}, Callbacks{})
+	ed.xMirror = true
+	ed.yMirror = false
+
+	oct := Section{
+		StationX: 1.0,
+		Width:    2.0,
+		Height:   2.0,
+		Shape:    "ellipse",
+		ContourYZ: [][2]float64{
+			{1, 0}, {0.7, 0.7}, {0, 1}, {-0.7, 0.7},
+			{-1, 0}, {-0.7, -0.7}, {0, -1}, {0.7, -0.7},
+		},
+	}
+	ed.SetSections([]Section{oct}, 0)
+	ed.SetSelectedVertices([]int{1}) // (0.7, 0.7), X-mirror is idx 3 (-0.7, 0.7)
+	if !ed.HasSelectedVertices() {
+		t.Fatalf("expected HasSelectedVertices() == true")
+	}
+	if !ed.DeleteSelectedVertices() {
+		t.Fatalf("expected mirrored delete of 1 vertex (+ its X-mirror) on 8-vert loop to succeed")
+	}
+	got := ed.Sections()[0].ContourYZ
+	if len(got) != 6 {
+		t.Fatalf("got %d vertices after mirrored deletion, want 6", len(got))
+	}
+	for _, pt := range got {
+		if math.Abs(pt[0]-0.7) < 1e-6 && math.Abs(pt[1]-0.7) < 1e-6 {
+			t.Fatalf("selected vertex (0.7, 0.7) was not deleted")
+		}
+		if math.Abs(pt[0]+0.7) < 1e-6 && math.Abs(pt[1]-0.7) < 1e-6 {
+			t.Fatalf("X-mirror partner (-0.7, 0.7) was not deleted symmetrically")
+		}
+	}
+}
+
+func TestCaptureMirrorPartnersGuardsAndOffsetY(t *testing.T) {
+	// Asymmetric contour with tight adjacent vertices near centerline:
+	// dragging an asymmetric vertex must never pair with an adjacent, same-side, or centerline vertex.
+	asym := [][2]float64{
+		{0.0, 1.0},    // 0: centerline
+		{0.08, 0.99},  // 1: right side, very close to centerline
+		{0.50, 0.70},  // 2: right side, no left-side mirror
+		{0.90, 0.0},   // 3: right side, Z=0
+		{0.40, -0.60}, // 4: right-bottom
+		{0.0, -1.0},   // 5: centerline
+		{-0.85, -0.1}, // 6: left side, far from vertex 2's mirror (-0.50, 0.70)
+	}
+	mp1 := captureMirrorPartners(asym, 1, 0)
+	if mp1.XIdx >= 0 {
+		t.Fatalf("vertex 1 near centerline falsely paired with XIdx=%d (%v)", mp1.XIdx, asym[mp1.XIdx])
+	}
+	mp2 := captureMirrorPartners(asym, 2, 0)
+	if mp2.XIdx >= 0 {
+		t.Fatalf("asymmetric vertex 2 falsely paired with XIdx=%d (%v)", mp2.XIdx, asym[mp2.XIdx])
+	}
+	if mp2.XIdx >= 0 && mp2.XIdx == mp2.YIdx {
+		t.Fatalf("XIdx and YIdx must never be equal: %+v", mp2)
+	}
+
+	// OffsetY != 0: mirror must match opposite side across Y=OffsetY, not Y=0.
+	const offY = 2.0
+	offsetSec := Section{Width: 1.6, Height: 1.2, OffsetY: offY, Shape: "ellipse"}
+	pts := ContourPoints(offsetSec, 16)
+	mpOff := captureMirrorPartners(pts, 2, offY)
+	if mpOff.XIdx < 0 {
+		t.Fatalf("expected X-mirror across OffsetY=%.2f, got %+v", offY, mpOff)
+	}
+	if (pts[mpOff.XIdx][0]-offY)*(pts[2][0]-offY) >= 0 {
+		t.Fatalf("X-mirror partner %d not on opposite side of OffsetY=%.2f: orig=%.3f partner=%.3f",
+			mpOff.XIdx, offY, pts[2][0], pts[mpOff.XIdx][0])
+	}
+	if mpOff.XIdx == mpOff.YIdx {
+		t.Fatalf("XIdx == YIdx (%d) on offset section", mpOff.XIdx)
+	}
+}
+
+func TestStraightenAndMergeMirrored(t *testing.T) {
+	sec := Section{Width: 2.0, Height: 2.0, Shape: "ellipse"}
+	pts := ContourPoints(sec, 16)
+
+	// Straighten right-upper vertices 1,2,3 with xMirror=true -> left-upper mirrors 7,6,5 must mirror symmetrically.
+	straight := straightenVerticesMirrored(sec, []int{1, 2, 3}, true, false, 16)
+	mp2 := CaptureMirrorPartners(pts, 2)
+	if mp2.XIdx < 0 {
+		t.Fatalf("expected X-mirror for vertex 2")
+	}
+	if math.Abs(straight.ContourYZ[mp2.XIdx][0]+straight.ContourYZ[2][0]) > 1e-6 ||
+		math.Abs(straight.ContourYZ[mp2.XIdx][1]-straight.ContourYZ[2][1]) > 1e-6 {
+		t.Fatalf("mirrored straighten mismatch: vert 2=%v, partner %d=%v",
+			straight.ContourYZ[2], mp2.XIdx, straight.ContourYZ[mp2.XIdx])
+	}
+
+	// Merge right-upper vertices 1,2 with xMirror=true -> left-upper mirrors must collapse to mirrored anchor.
+	merged := mergeVerticesMirrored(sec, []int{1, 2}, true, false, 16)
+	mp1 := CaptureMirrorPartners(pts, 1)
+	if math.Abs(merged.ContourYZ[mp1.XIdx][0]+merged.ContourYZ[1][0]) > 1e-6 ||
+		math.Abs(merged.ContourYZ[mp2.XIdx][0]+merged.ContourYZ[1][0]) > 1e-6 ||
+		math.Abs(merged.ContourYZ[mp2.XIdx][1]-merged.ContourYZ[1][1]) > 1e-6 {
+		t.Fatalf("mirrored merge mismatch: anchor=%v, partners=%v, %v",
+			merged.ContourYZ[1], merged.ContourYZ[mp1.XIdx], merged.ContourYZ[mp2.XIdx])
+	}
+}
+
+func TestCSEPointerCancelClearSelectionContourTransformPasteAndCommitIndex(t *testing.T) {
+	// 1. ContourPoints applies applyTransformYZ when ContourYZ is already present.
+	rawSec := Section{
+		Width:     2.0,
+		Height:    1.0,
+		OffsetY:   1.5,
+		RotateDeg: 90.0,
+		ContourYZ: [][2]float64{{1, 0}, {0, 0.5}, {-1, 0}, {0, -0.5}},
+	}
+	xfPts := ContourPoints(rawSec, 4)
+	// (1,0) rotated +90 deg -> (0,1), then +OffsetY 1.5 -> (1.5, 1.0).
+	if math.Abs(xfPts[0][0]-1.5) > 1e-6 || math.Abs(xfPts[0][1]-1.0) > 1e-6 {
+		t.Fatalf("ContourPoints did not apply applyTransformYZ: got %v, want (1.5, 1.0)", xfPts[0])
+	}
+
+	// 2. ClearSelection resets activeVert = -1.
+	ed := NewEditor(Config{}, Callbacks{})
+	ed.SetSections([]Section{{StationX: 1.0, Width: 2.0, Height: 2.0, Shape: "ellipse"}}, 0)
+	ed.SetSelectedVertices([]int{2})
+	ed.activeVert = 2
+	ed.ClearSelection()
+	if ed.activeVert != -1 || ed.HasSelectedVertices() {
+		t.Fatalf("ClearSelection did not reset activeVert=%d or selection=%v", ed.activeVert, ed.SelectedVertices())
+	}
+
+	// 3. commitStation passes post-sort index to OnCommit.
+	var committedIdx int = -1
+	edSort := NewEditor(Config{}, Callbacks{
+		OnCommit: func(idx int, _ Section, _ string) {
+			committedIdx = idx
+		},
+	})
+	edSort.SetSections([]Section{
+		{StationX: 1.0, Width: 1.0, Height: 1.0},
+		{StationX: 3.0, Width: 1.0, Height: 1.0},
+		{StationX: 5.0, Width: 1.0, Height: 1.0},
+	}, 0)
+	moved := edSort.Sections()[0]
+	moved.StationX = 6.0
+	edSort.commitStation(0, moved, "Station X")
+	if committedIdx != 2 || edSort.ActiveStation() != 2 {
+		t.Fatalf("commitStation passed pre-sort idx=%d (active=%d), want 2", committedIdx, edSort.ActiveStation())
+	}
+
+	// 4. Paste preserves OffsetY and RotateDeg.
+	edPaste := NewEditor(Config{}, Callbacks{})
+	edPaste.SetSections([]Section{
+		{StationX: 0.0, Width: 2.0, Height: 1.0, OffsetY: 0.75, RotateDeg: 22.5, Shape: "chine"},
+		{StationX: 2.0, Width: 1.0, Height: 1.0, OffsetY: 0.0, RotateDeg: 0.0, Shape: "ellipse"},
+	}, 0)
+	edPaste.copiedSec = edPaste.currentSection(0).Clone()
+	edPaste.hasCopied = true
+	edPaste.SetActiveStation(1)
+	cp := edPaste.copiedSec.Clone()
+	edPaste.mutateStation(edPaste.activeStation, "Paste Cross-Section", func(s *Section) {
+		s.Width = cp.Width
+		s.Height = cp.Height
+		s.OffsetY = cp.OffsetY
+		s.CenterZ = cp.CenterZ
+		s.RotateDeg = cp.RotateDeg
+		s.Shape = cp.Shape
+	})
+	pasted := edPaste.Sections()[1]
+	if math.Abs(pasted.OffsetY-0.75) > 1e-6 || math.Abs(pasted.RotateDeg-22.5) > 1e-6 {
+		t.Fatalf("Paste lost OffsetY/RotateDeg: got OffsetY=%.3f RotateDeg=%.3f", pasted.OffsetY, pasted.RotateDeg)
+	}
+
+	// 5. pointer.Cancel restores dragOrigSec in e.sections.
+	var cancelCalled bool
+	edCancel := NewEditor(Config{VertexCount: 8}, Callbacks{
+		OnCancelPreview: func() { cancelCalled = true },
+	})
+	orig := Section{StationX: 1.0, Width: 2.0, Height: 2.0, Shape: "ellipse"}
+	edCancel.SetSections([]Section{orig}, 0)
+
+	th := theme.New()
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      router.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(300, 286)),
+	}
+	// First layout registers canvasTag hit area.
+	edCancel.layoutInteractiveCanvas(gtx, th, 0, edCancel.currentSection(0))
+	router.Frame(&ops)
+
+	// Simulate an in-progress drag that mutated e.sections[0], then deliver pointer.Cancel.
+	edCancel.dragVert = 0
+	edCancel.dragStaIdx = 0
+	edCancel.dragOrigSec = orig.Clone()
+	edCancel.dragCurSec = ApplyVertexDrag(orig, 0, 1.8, 0.5, false, false, nil)
+	edCancel.dragDirty = true
+	edCancel.previewStation(0, edCancel.dragCurSec)
+	if len(edCancel.sections[0].ContourYZ) == 0 {
+		t.Fatalf("expected previewStation to mutate e.sections[0]")
+	}
+
+	router.Queue(pointer.Event{
+		Kind:     pointer.Cancel,
+		Source:   pointer.Mouse,
+		Position: f32.Pt(150, 140),
+	})
+	ops.Reset()
+	edCancel.layoutInteractiveCanvas(gtx, th, 0, edCancel.currentSection(0))
+	if !cancelCalled {
+		t.Fatalf("expected OnCancelPreview to be called on pointer.Cancel")
+	}
+	if len(edCancel.sections[0].ContourYZ) != 0 || math.Abs(edCancel.sections[0].Width-2.0) > 1e-6 {
+		t.Fatalf("pointer.Cancel did not restore dragOrigSec: got %+v", edCancel.sections[0])
 	}
 }

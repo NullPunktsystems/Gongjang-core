@@ -137,7 +137,10 @@ func EvaluatePoint(s Section, theta float64) (float64, float64) {
 func ContourPoints(s Section, vertexCount int) [][2]float64 {
 	if len(s.ContourYZ) >= 3 {
 		out := make([][2]float64, len(s.ContourYZ))
-		copy(out, s.ContourYZ)
+		for i, pt := range s.ContourYZ {
+			y, z := applyTransformYZ(s, pt[0], pt[1])
+			out[i] = [2]float64{y, z}
+		}
 		return out
 	}
 	if vertexCount < 3 {
@@ -165,37 +168,58 @@ func ContourPoints(s Section, vertexCount int) [][2]float64 {
 }
 
 // MirrorPartners records the geometrically matched symmetry partners of a
-// contour vertex across the vertical (Y=0) and horizontal (Z=0) axes.
+// contour vertex across the vertical (Y=AxisY) and horizontal (Z=0) axes.
 type MirrorPartners struct {
 	XIdx      int
 	YIdx      int
 	XYIdx     int
 	IsCenterY bool
 	IsCenterZ bool
+	AxisY     float64
 }
 
-// CaptureMirrorPartners locates symmetry partners for vertex idx in pts.
+// CaptureMirrorPartners locates symmetry partners for vertex idx in pts around Y=0.
 func CaptureMirrorPartners(pts [][2]float64, idx int) MirrorPartners {
-	p := MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1}
-	if idx < 0 || idx >= len(pts) {
+	return captureMirrorPartners(pts, idx, 0)
+}
+
+func captureMirrorPartners(pts [][2]float64, idx int, offsetY float64) MirrorPartners {
+	p := MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1, AxisY: offsetY}
+	n := len(pts)
+	if idx < 0 || idx >= n {
 		return p
 	}
 	maxHalf := 0.08
 	for _, pt := range pts {
-		maxHalf = math.Max(maxHalf, math.Max(math.Abs(pt[0]), math.Abs(pt[1])))
+		maxHalf = math.Max(maxHalf, math.Max(math.Abs(pt[0]-offsetY), math.Abs(pt[1])))
 	}
-	tol := math.Max(0.15, 0.25*maxHalf)
+	localEdge := localEdgeLength(pts, idx)
+	if localEdge <= 1e-6 {
+		localEdge = 0.1 * maxHalf
+	}
+	tol := math.Max(1e-3, math.Min(0.35*localEdge, 0.08*maxHalf))
+
+	const centerTol = 1e-3
 	origY, origZ := pts[idx][0], pts[idx][1]
-	p.IsCenterY = math.Abs(origY) <= 1e-3
-	p.IsCenterZ = math.Abs(origZ) <= 1e-3
+	relY := origY - offsetY
+	p.IsCenterY = math.Abs(relY) <= centerTol
+	p.IsCenterZ = math.Abs(origZ) <= centerTol
 	if !p.IsCenterY {
-		p.XIdx = findMirrorIdxTol(pts, idx, -origY, origZ, tol)
+		p.XIdx = findMirrorIdxFiltered(pts, idx, -1, 2*offsetY-origY, origZ, tol, func(pt [2]float64) bool {
+			dY := pt[0] - offsetY
+			return math.Abs(dY) > centerTol && dY*relY < 0
+		})
 	}
 	if !p.IsCenterZ {
-		p.YIdx = findMirrorIdxTol(pts, idx, origY, -origZ, tol)
+		p.YIdx = findMirrorIdxFiltered(pts, idx, p.XIdx, origY, -origZ, tol, func(pt [2]float64) bool {
+			return math.Abs(pt[1]) > centerTol && pt[1]*origZ < 0
+		})
 	}
 	if !p.IsCenterY && !p.IsCenterZ {
-		xy := findMirrorIdxTol(pts, idx, -origY, -origZ, tol)
+		xy := findMirrorIdxFiltered(pts, idx, -1, 2*offsetY-origY, -origZ, tol, func(pt [2]float64) bool {
+			dY := pt[0] - offsetY
+			return math.Abs(dY) > centerTol && math.Abs(pt[1]) > centerTol && dY*relY < 0 && pt[1]*origZ < 0
+		})
 		if xy >= 0 && xy != p.XIdx && xy != p.YIdx {
 			p.XYIdx = xy
 		}
@@ -203,12 +227,58 @@ func CaptureMirrorPartners(pts [][2]float64, idx int) MirrorPartners {
 	return p
 }
 
+func localEdgeLength(pts [][2]float64, idx int) float64 {
+	n := len(pts)
+	if n < 2 || idx < 0 || idx >= n {
+		return 0
+	}
+	prev := (idx - 1 + n) % n
+	next := (idx + 1) % n
+	dPrev := math.Hypot(pts[idx][0]-pts[prev][0], pts[idx][1]-pts[prev][1])
+	dNext := math.Hypot(pts[idx][0]-pts[next][0], pts[idx][1]-pts[next][1])
+	if dPrev > 1e-6 && dNext > 1e-6 {
+		return math.Min(dPrev, dNext)
+	}
+	return math.Max(dPrev, dNext)
+}
+
+func expandSelectionWithMirrors(pts [][2]float64, selected []int, offsetY float64, xMirror, yMirror bool) []int {
+	if len(selected) == 0 || (!xMirror && !yMirror) {
+		return filterSortedIndices(selected, len(pts))
+	}
+	expanded := make([]int, 0, len(selected)*2)
+	for _, idx := range selected {
+		if idx < 0 || idx >= len(pts) {
+			continue
+		}
+		expanded = append(expanded, idx)
+		mp := captureMirrorPartners(pts, idx, offsetY)
+		if xMirror && mp.XIdx >= 0 {
+			expanded = append(expanded, mp.XIdx)
+		}
+		if yMirror && mp.YIdx >= 0 {
+			expanded = append(expanded, mp.YIdx)
+		}
+		if xMirror && yMirror && mp.XYIdx >= 0 {
+			expanded = append(expanded, mp.XYIdx)
+		}
+	}
+	return filterSortedIndices(expanded, len(pts))
+}
+
 // bakeContourTransform materializes ContourYZ from parametric shape when absent,
-// and zeroes RotateDeg and OffsetY because ContourPoints already bakes them via
-// EvaluatePoint so downstream 3D lofting does not double-apply them.
+// and bakes/zeroes RotateDeg and OffsetY so downstream 3D lofting does not
+// double-apply them.
 func bakeContourTransform(out *Section, src Section, vertCount int) {
+	if vertCount < 3 {
+		vertCount = DefaultVertexCount
+	}
 	if len(out.ContourYZ) < 3 {
 		out.ContourYZ = ContourPoints(src, vertCount)
+		out.RotateDeg = 0
+		out.OffsetY = 0
+	} else if out.RotateDeg != 0 || out.OffsetY != 0 {
+		out.ContourYZ = ContourPoints(*out, len(out.ContourYZ))
 		out.RotateDeg = 0
 		out.OffsetY = 0
 	}
@@ -218,8 +288,17 @@ func bakeContourTransform(out *Section, src Section, vertCount int) {
 // geometrically matched X/Y mirrored counterparts when enabled), and updates
 // Width/Height bounds.
 func ApplyVertexDrag(sec Section, idx int, yM, zM float64, xMirror, yMirror bool, partners *MirrorPartners) Section {
+	vertCount := len(sec.ContourYZ)
+	if vertCount < 3 {
+		vertCount = DefaultVertexCount
+	}
+	return applyVertexDragWithCount(sec, idx, yM, zM, xMirror, yMirror, partners, vertCount)
+}
+
+func applyVertexDragWithCount(sec Section, idx int, yM, zM float64, xMirror, yMirror bool, partners *MirrorPartners, vertCount int) Section {
 	out := sec.Clone()
-	bakeContourTransform(&out, sec, DefaultVertexCount)
+	axisY := sec.OffsetY
+	bakeContourTransform(&out, sec, vertCount)
 	n := len(out.ContourYZ)
 	if idx < 0 || idx >= n {
 		return out
@@ -229,28 +308,29 @@ func ApplyVertexDrag(sec Section, idx int, yM, zM float64, xMirror, yMirror bool
 	if partners != nil {
 		mp = *partners
 	} else {
-		mp = CaptureMirrorPartners(out.ContourYZ, idx)
+		mp = captureMirrorPartners(out.ContourYZ, idx, axisY)
 	}
 
 	yM = clampF64(yM, -16.0, 16.0)
 	zM = clampF64(zM, -12.0, 12.0)
 
 	if xMirror && mp.IsCenterY {
-		yM = 0
+		yM = mp.AxisY
 	}
 	if yMirror && mp.IsCenterZ {
 		zM = 0
 	}
 
+	mirrorY := clampF64(2*mp.AxisY-yM, -16.0, 16.0)
 	out.ContourYZ[idx] = [2]float64{yM, zM}
 	if xMirror && mp.XIdx >= 0 && mp.XIdx < n && mp.XIdx != idx {
-		out.ContourYZ[mp.XIdx] = [2]float64{-yM, zM}
+		out.ContourYZ[mp.XIdx] = [2]float64{mirrorY, zM}
 	}
 	if yMirror && mp.YIdx >= 0 && mp.YIdx < n && mp.YIdx != idx {
 		out.ContourYZ[mp.YIdx] = [2]float64{yM, -zM}
 	}
 	if xMirror && yMirror && mp.XYIdx >= 0 && mp.XYIdx < n && mp.XYIdx != idx && mp.XYIdx != mp.XIdx && mp.XYIdx != mp.YIdx {
-		out.ContourYZ[mp.XYIdx] = [2]float64{-yM, -zM}
+		out.ContourYZ[mp.XYIdx] = [2]float64{mirrorY, -zM}
 	}
 
 	recomputeSectionBounds(&out)
@@ -308,14 +388,14 @@ func ApplyMultiVertexDrag(
 				return mp
 			}
 		}
-		return CaptureMirrorPartners(basePts, idx)
+		return captureMirrorPartners(basePts, idx, sec.OffsetY)
 	}
 
 	anchorMP := lookupPartner(anchorIdx)
 	targetY = clampF64(targetY, -16.0, 16.0)
 	targetZ = clampF64(targetZ, -12.0, 12.0)
 	if xMirror && anchorMP.IsCenterY {
-		targetY = 0
+		targetY = anchorMP.AxisY
 	}
 	if yMirror && anchorMP.IsCenterZ {
 		targetZ = 0
@@ -329,22 +409,23 @@ func ApplyMultiVertexDrag(
 		ny := clampF64(basePts[idx][0]+dy, -16.0, 16.0)
 		nz := clampF64(basePts[idx][1]+dz, -12.0, 12.0)
 		if xMirror && mp.IsCenterY {
-			ny = 0
+			ny = mp.AxisY
 		}
 		if yMirror && mp.IsCenterZ {
 			nz = 0
 		}
 		out.ContourYZ[idx] = [2]float64{ny, nz}
 
+		mirrorY := clampF64(2*mp.AxisY-ny, -16.0, 16.0)
 		if xMirror && mp.XIdx >= 0 && mp.XIdx < n && mp.XIdx != idx && !selSet[mp.XIdx] {
-			out.ContourYZ[mp.XIdx] = [2]float64{-ny, nz}
+			out.ContourYZ[mp.XIdx] = [2]float64{mirrorY, nz}
 		}
 		if yMirror && mp.YIdx >= 0 && mp.YIdx < n && mp.YIdx != idx && !selSet[mp.YIdx] {
 			out.ContourYZ[mp.YIdx] = [2]float64{ny, -nz}
 		}
 		if xMirror && yMirror && mp.XYIdx >= 0 && mp.XYIdx < n &&
 			mp.XYIdx != idx && mp.XYIdx != mp.XIdx && mp.XYIdx != mp.YIdx && !selSet[mp.XYIdx] {
-			out.ContourYZ[mp.XYIdx] = [2]float64{-ny, -nz}
+			out.ContourYZ[mp.XYIdx] = [2]float64{mirrorY, -nz}
 		}
 	}
 
@@ -355,23 +436,58 @@ func ApplyMultiVertexDrag(
 // StraightenVertices linearly interpolates the selected contour vertices
 // between the first and last selected indices.
 func StraightenVertices(sec Section, selected []int) Section {
+	vertCount := len(sec.ContourYZ)
+	if vertCount < 3 {
+		vertCount = DefaultVertexCount
+	}
+	return straightenVerticesMirrored(sec, selected, false, false, vertCount)
+}
+
+func straightenVerticesMirrored(sec Section, selected []int, xMirror, yMirror bool, vertCount int) Section {
 	out := sec.Clone()
 	if len(selected) < 3 {
 		return out
 	}
-	bakeContourTransform(&out, sec, DefaultVertexCount)
+	axisY := sec.OffsetY
+	bakeContourTransform(&out, sec, vertCount)
 	n := len(out.ContourYZ)
 	valid := filterSortedIndices(selected, n)
 	if len(valid) < 3 {
 		return out
 	}
-	first := out.ContourYZ[valid[0]]
-	last := out.ContourYZ[valid[len(valid)-1]]
+	origPts := make([][2]float64, n)
+	copy(origPts, out.ContourYZ)
+	selSet := make(map[int]bool, len(valid))
+	for _, idx := range valid {
+		selSet[idx] = true
+	}
+
+	first := origPts[valid[0]]
+	last := origPts[valid[len(valid)-1]]
 	denom := float64(len(valid) - 1)
 	for i, idx := range valid {
 		t := float64(i) / denom
-		out.ContourYZ[idx][0] = first[0] + t*(last[0]-first[0])
-		out.ContourYZ[idx][1] = first[1] + t*(last[1]-first[1])
+		ny := first[0] + t*(last[0]-first[0])
+		nz := first[1] + t*(last[1]-first[1])
+		mp := captureMirrorPartners(origPts, idx, axisY)
+		if xMirror && mp.IsCenterY {
+			ny = mp.AxisY
+		}
+		if yMirror && mp.IsCenterZ {
+			nz = 0
+		}
+		out.ContourYZ[idx] = [2]float64{ny, nz}
+		mirrorY := 2*mp.AxisY - ny
+		if xMirror && mp.XIdx >= 0 && mp.XIdx < n && mp.XIdx != idx && !selSet[mp.XIdx] {
+			out.ContourYZ[mp.XIdx] = [2]float64{mirrorY, nz}
+		}
+		if yMirror && mp.YIdx >= 0 && mp.YIdx < n && mp.YIdx != idx && !selSet[mp.YIdx] {
+			out.ContourYZ[mp.YIdx] = [2]float64{ny, -nz}
+		}
+		if xMirror && yMirror && mp.XYIdx >= 0 && mp.XYIdx < n &&
+			mp.XYIdx != idx && mp.XYIdx != mp.XIdx && mp.XYIdx != mp.YIdx && !selSet[mp.XYIdx] {
+			out.ContourYZ[mp.XYIdx] = [2]float64{mirrorY, -nz}
+		}
 	}
 	recomputeSectionBounds(&out)
 	return out
@@ -380,19 +496,50 @@ func StraightenVertices(sec Section, selected []int) Section {
 // MergeVertices collapses all selected contour vertices onto the first selected
 // anchor vertex.
 func MergeVertices(sec Section, selected []int) Section {
+	vertCount := len(sec.ContourYZ)
+	if vertCount < 3 {
+		vertCount = DefaultVertexCount
+	}
+	return mergeVerticesMirrored(sec, selected, false, false, vertCount)
+}
+
+func mergeVerticesMirrored(sec Section, selected []int, xMirror, yMirror bool, vertCount int) Section {
 	out := sec.Clone()
 	if len(selected) < 2 {
 		return out
 	}
-	bakeContourTransform(&out, sec, DefaultVertexCount)
+	axisY := sec.OffsetY
+	bakeContourTransform(&out, sec, vertCount)
 	n := len(out.ContourYZ)
 	valid := filterSortedIndices(selected, n)
 	if len(valid) < 2 {
 		return out
 	}
-	anchor := out.ContourYZ[valid[0]]
-	for _, idx := range valid[1:] {
+	origPts := make([][2]float64, n)
+	copy(origPts, out.ContourYZ)
+	selSet := make(map[int]bool, len(valid))
+	for _, idx := range valid {
+		selSet[idx] = true
+	}
+
+	anchor := origPts[valid[0]]
+	for _, idx := range valid {
 		out.ContourYZ[idx] = anchor
+		if !xMirror && !yMirror {
+			continue
+		}
+		mp := captureMirrorPartners(origPts, idx, axisY)
+		mirrorY := 2*mp.AxisY - anchor[0]
+		if xMirror && mp.XIdx >= 0 && mp.XIdx < n && mp.XIdx != idx && !selSet[mp.XIdx] {
+			out.ContourYZ[mp.XIdx] = [2]float64{mirrorY, anchor[1]}
+		}
+		if yMirror && mp.YIdx >= 0 && mp.YIdx < n && mp.YIdx != idx && !selSet[mp.YIdx] {
+			out.ContourYZ[mp.YIdx] = [2]float64{anchor[0], -anchor[1]}
+		}
+		if xMirror && yMirror && mp.XYIdx >= 0 && mp.XYIdx < n &&
+			mp.XYIdx != idx && mp.XYIdx != mp.XIdx && mp.XYIdx != mp.YIdx && !selSet[mp.XYIdx] {
+			out.ContourYZ[mp.XYIdx] = [2]float64{mirrorY, -anchor[1]}
+		}
 	}
 	recomputeSectionBounds(&out)
 	return out
@@ -443,7 +590,11 @@ func NudgeVertices(sec Section, selected []int, dy, dz float64) Section {
 	if len(selected) == 0 {
 		return out
 	}
-	bakeContourTransform(&out, sec, DefaultVertexCount)
+	vertCount := len(out.ContourYZ)
+	if vertCount < 3 {
+		vertCount = DefaultVertexCount
+	}
+	bakeContourTransform(&out, sec, vertCount)
 	n := len(out.ContourYZ)
 	for _, idx := range selected {
 		if idx >= 0 && idx < n {
@@ -483,6 +634,14 @@ func PresetSection(base Section, kind PresetKind, clipboard *Section) Section {
 
 // BlendSection blends sec's contour vertices toward target by alpha in [0, 1].
 func BlendSection(sec, target Section, alpha float64) Section {
+	vertCount := len(sec.ContourYZ)
+	if vertCount < 3 {
+		vertCount = DefaultVertexCount
+	}
+	return blendSectionWithCount(sec, target, alpha, vertCount)
+}
+
+func blendSectionWithCount(sec, target Section, alpha float64, vertCount int) Section {
 	out := sec.Clone()
 	if alpha <= 0 {
 		return out
@@ -490,16 +649,7 @@ func BlendSection(sec, target Section, alpha float64) Section {
 	if alpha > 1 {
 		alpha = 1
 	}
-	if len(out.ContourYZ) < 3 {
-		bakeContourTransform(&out, sec, DefaultVertexCount)
-	} else if out.RotateDeg != 0 || out.OffsetY != 0 {
-		for i, pt := range out.ContourYZ {
-			y, z := applyTransformYZ(out, pt[0], pt[1])
-			out.ContourYZ[i] = [2]float64{y, z}
-		}
-		out.RotateDeg = 0
-		out.OffsetY = 0
-	}
+	bakeContourTransform(&out, sec, vertCount)
 	n := len(out.ContourYZ)
 	if n < 3 {
 		return out
@@ -566,11 +716,14 @@ func recomputeSectionBounds(s *Section) {
 	s.Height = clampF64(maxZ-minZ, 0.05, 24.0)
 }
 
-func findMirrorIdxTol(pts [][2]float64, skipIdx int, targetY, targetZ, tol float64) int {
+func findMirrorIdxFiltered(pts [][2]float64, skipIdx, excludeIdx int, targetY, targetZ, tol float64, accept func([2]float64) bool) int {
 	best := -1
 	bestD := tol
 	for i, pt := range pts {
-		if i == skipIdx {
+		if i == skipIdx || i == excludeIdx {
+			continue
+		}
+		if accept != nil && !accept(pt) {
 			continue
 		}
 		d := math.Hypot(pt[0]-targetY, pt[1]-targetZ)

@@ -459,7 +459,7 @@ func (v *ViewCube) drawInteractiveCube(
 		hp.Close()
 		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: hp.End(), Width: 1.5}.Op())
 
-		drawTextAt(gtx, th, hoveredFace.Name, int(math.Round(float64(hoveredFace.Center.X)))-14, int(math.Round(float64(hoveredFace.Center.Y)))-7, th.Pal.TextPrimary, true)
+		drawTextCenteredAt(gtx, th, hoveredFace.Name, int(math.Round(float64(hoveredFace.Center.X))), int(math.Round(float64(hoveredFace.Center.Y))), 2, 2, boxW, boxH, th.Pal.TextPrimary, true)
 	}
 
 	// Rotating XYZ orientation triad on right half of the ViewCube canvas.
@@ -476,20 +476,26 @@ func DrawTriad(gtx layout.Context, th *theme.Theme, cam camera.State, cx, cy, sc
 		col   color.NRGBA
 		label string
 	}{
-		{math3d.Vec3{X: 1}, th.Pal.StatusCritical, "X"},
-		{math3d.Vec3{Y: 1}, th.Pal.StatusCaution, "Y"},
+		{math3d.Vec3{X: 1}, th.Pal.AxisX, "X"},
+		{math3d.Vec3{Y: 1}, th.Pal.AxisY, "Y"},
 		{math3d.Vec3{Z: 1}, th.Pal.AxisZ, "Z"},
 	}
+	labelPad := float32(gtx.Dp(unit.Dp(7)))
 	for _, ax := range axes {
-		tip := f32.Pt(cx+float32(ax.dir.Dot(right))*scale, cy-float32(ax.dir.Dot(up))*scale)
+		dx := float32(ax.dir.Dot(right)) * scale
+		dy := -float32(ax.dir.Dot(up)) * scale
+		tip := f32.Pt(cx+dx, cy+dy)
 		var ap clip.Path
 		ap.Begin(gtx.Ops)
 		ap.MoveTo(origin)
 		ap.LineTo(tip)
 		paint.FillShape(gtx.Ops, ax.col, clip.Stroke{Path: ap.End(), Width: 2.0}.Op())
-		lx := clampInt(int(tip.X)-4, 2, max(2, maxW-14))
-		ly := clampInt(int(tip.Y)-8, 2, max(2, maxH-16))
-		drawTextAt(gtx, th, ax.label, lx, ly, ax.col, true)
+		lxPos, lyPos := tip.X, tip.Y
+		if segLen := float32(math.Hypot(float64(dx), float64(dy))); segLen > 1 {
+			lxPos += dx / segLen * labelPad
+			lyPos += dy / segLen * labelPad
+		}
+		drawTextCenteredAt(gtx, th, ax.label, int(math.Round(float64(lxPos))), int(math.Round(float64(lyPos))), 2, 2, maxW, maxH, ax.col, true)
 	}
 }
 
@@ -560,6 +566,27 @@ func drawTextAt(gtx layout.Context, th *theme.Theme, txt string, x, y int, col c
 		lbl.Font.Weight = font.SemiBold
 	}
 	lbl.Layout(tgtx)
+}
+
+func drawTextCenteredAt(gtx layout.Context, th *theme.Theme, txt string, cx, cy, padX, padY, maxW, maxH int, col color.NRGBA, bold bool) {
+	macro := op.Record(gtx.Ops)
+	tgtx := gtx
+	tgtx.Constraints.Min = image.Point{}
+	lbl := material.Body2(th.Mat, txt)
+	lbl.TextSize = overlayMinTextSp
+	lbl.Color = col
+	lbl.MaxLines = 1
+	if bold {
+		lbl.Font.Weight = font.SemiBold
+	}
+	dims := lbl.Layout(tgtx)
+	call := macro.Stop()
+
+	x := clampInt(cx-dims.Size.X/2, padX, max(padX, maxW-dims.Size.X-padX))
+	y := clampInt(cy-dims.Size.Y/2, padY, max(padY, maxH-dims.Size.Y-padY))
+	st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	st.Pop()
 }
 
 func clampInt(v, lo, hi int) int {

@@ -35,7 +35,7 @@ func CompactActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 		igtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(11.5)
+			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
 			if active || accentCol.A > 0 {
 				lbl.Font.Weight = font.SemiBold

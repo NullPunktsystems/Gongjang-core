@@ -184,7 +184,7 @@ func (h *Hub) LayoutLockModal(gtx layout.Context, th *theme.Theme) layout.Dimens
 							layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, "Re-seals with fresh 32-byte salt and 12-byte nonce (AES-256-GCM, PBKDF2-SHA512 600k).")
-								lbl.TextSize = unit.Sp(11.5)
+								lbl.TextSize = unit.Sp(12)
 								lbl.Color = th.Pal.TextSecondary
 								return lbl.Layout(gtx)
 							}),

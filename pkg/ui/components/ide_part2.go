@@ -154,7 +154,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 		bgtx := gtx
 		bgtx.Constraints = layout.Exact(rect.Max)
 		lbl := material.Body2(th.Mat, glyph)
-		lbl.TextSize = unit.Sp(11.5)
+		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.Bold
 		lbl.MaxLines = 1
 		lbl.Color = th.Pal.TextPrimary
@@ -438,7 +438,7 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 			layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if cell.IsBadge {
 					lbl := material.Body2(th.Mat, cell.Text)
-					lbl.TextSize = unit.Sp(11.5)
+					lbl.TextSize = unit.Sp(12)
 					lbl.Font.Weight = font.SemiBold
 					lbl.MaxLines = 1
 					switch cell.Tone {
@@ -454,7 +454,7 @@ func DenseGridTable(gtx layout.Context, th *theme.Theme, headers []string, weigh
 					return CenteredLabel(gtx, rowH, layout.W, lbl)
 				}
 				lbl := material.Body2(th.Mat, cell.Text)
-				lbl.TextSize = unit.Sp(11.5)
+				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
 				return CenteredLabel(gtx, rowH, layout.W, lbl)
@@ -503,6 +503,10 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 	call := macro.Stop()
 
 	w := dims.Size.X
+	if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
+		w = gtx.Constraints.Max.X
+	}
+	cl := clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	// Subtle 1px right divider
 	if w > 0 {
@@ -511,6 +515,7 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 			Max: image.Pt(w, h-4),
 		}.Op())
 	}
+	cl.Pop()
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
@@ -716,7 +721,7 @@ func HUDActionButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 		igtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(11), Right: unit.Dp(11)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(11.5)
+			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
 			if active {
 				lbl.Font.Weight = font.SemiBold

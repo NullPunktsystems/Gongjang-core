@@ -174,7 +174,7 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 		innerGtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(11.5)
+			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
 			if active {
 				lbl.Font.Weight = font.SemiBold
@@ -185,6 +185,9 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 		call := macro.Stop()
 
 		w := max(dims.Size.X, gtx.Constraints.Min.X)
+		if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
+			w = gtx.Constraints.Max.X
+		}
 		rect := image.Rect(0, 0, w, h)
 		if active {
 			rr := clip.UniformRRect(rect, r)
@@ -195,7 +198,12 @@ func ToolButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, labe
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		}
+		cl := clip.Rect(rect).Push(gtx.Ops)
+		offX := max(0, (w-dims.Size.X)/2)
+		st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
+		st.Pop()
+		cl.Pop()
 		return layout.Dimensions{Size: rect.Max}
 	}
 
@@ -234,7 +242,7 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 		innerGtx.Constraints.Max.Y = h
 		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(11.5)
+			lbl.TextSize = unit.Sp(12)
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextPrimary
 			return CenteredLabel(gtx, h, layout.Center, lbl)
@@ -242,13 +250,21 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 		call := macro.Stop()
 
 		w := max(dims.Size.X, gtx.Constraints.Min.X)
+		if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
+			w = gtx.Constraints.Max.X
+		}
 		rect := image.Rect(0, 0, w, h)
 		if open {
 			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
 		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
+		cl := clip.Rect(rect).Push(gtx.Ops)
+		offX := max(0, (w-dims.Size.X)/2)
+		st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
+		st.Pop()
+		cl.Pop()
 		return layout.Dimensions{Size: rect.Max}
 	}
 
@@ -408,7 +424,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 		sgtx.Constraints.Min = image.Pt(0, 0)
 		sgtx.Constraints.Max = image.Pt(totalW, h)
 		lbl := material.Body2(th.Mat, title)
-		lbl.TextSize = unit.Sp(11.5)
+		lbl.TextSize = unit.Sp(12)
 		lbl.MaxLines = 1
 		if i == activeIdx {
 			lbl.Font.Weight = font.SemiBold
@@ -474,7 +490,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 				tgtx.Constraints.Max.Y = h
 				dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, txt)
-					lbl.TextSize = unit.Sp(11.5)
+					lbl.TextSize = unit.Sp(12)
 					lbl.MaxLines = 1
 					if isActive {
 						lbl.Font.Weight = font.SemiBold
@@ -711,7 +727,7 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, label)
-						lbl.TextSize = unit.Sp(11.5)
+						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						if selected {
 							lbl.Font.Weight = font.SemiBold

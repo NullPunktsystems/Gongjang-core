@@ -138,13 +138,13 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				if deselected {
 					e.resetDragState()
 				} else {
-					e.dragPartners = CaptureMirrorPartners(contourPts, hit)
+					e.dragPartners = captureMirrorPartners(contourPts, hit, sec.OffsetY)
 					e.dragStartPts = make([][2]float64, len(contourPts))
 					copy(e.dragStartPts, contourPts)
 					e.dragMultiPartners = make(map[int]MirrorPartners, len(e.selectedVerts))
 					for idx := range e.selectedVerts {
 						if idx >= 0 && idx < len(contourPts) {
-							e.dragMultiPartners[idx] = CaptureMirrorPartners(contourPts, idx)
+							e.dragMultiPartners[idx] = captureMirrorPartners(contourPts, idx, sec.OffsetY)
 						}
 					}
 					e.dragPxPerM = pxPerM
@@ -188,7 +188,11 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 						e.dragMultiPartners,
 					)
 				} else {
-					updated = ApplyVertexDrag(
+					vertCount := len(e.dragStartPts)
+					if vertCount < 3 {
+						vertCount = e.vertexCount()
+					}
+					updated = applyVertexDragWithCount(
 						e.dragOrigSec,
 						e.dragVert,
 						yM,
@@ -196,6 +200,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 						e.xMirror && !altHeld,
 						e.yMirror && !altHeld,
 						&e.dragPartners,
+						vertCount,
 					)
 				}
 				sec = updated
@@ -241,11 +246,17 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				dragMoved = false
 				if !e.autoApply {
 					e.pendingSec = e.dragOrigPending
-				} else if e.cb.OnCancelPreview != nil {
-					e.cb.OnCancelPreview()
-				} else if e.cb.OnPreview != nil {
-					e.cb.OnPreview(e.dragStaIdx, e.dragOrigSec.Clone())
+				} else {
+					if e.dragStaIdx >= 0 && e.dragStaIdx < len(e.sections) {
+						e.sections[e.dragStaIdx] = e.dragOrigSec.Clone()
+					}
+					if e.cb.OnCancelPreview != nil {
+						e.cb.OnCancelPreview()
+					} else if e.cb.OnPreview != nil {
+						e.cb.OnPreview(e.dragStaIdx, e.dragOrigSec.Clone())
+					}
 				}
+				sec = e.dragOrigSec.Clone()
 			}
 			e.resetDragState()
 		}
