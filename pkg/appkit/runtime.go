@@ -4,7 +4,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/discordrpc"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 )
 
@@ -33,29 +32,11 @@ type TabChrome struct {
 }
 
 type runtimeConfig struct {
-	disableDiscordRPC bool
-	discordOpts       []discordrpc.Option
-	workspaceMode     string
+	workspaceMode string
 }
 
 // RuntimeOption configures a Runtime created by NewRuntime.
 type RuntimeOption func(*runtimeConfig)
-
-// WithDisableDiscordRPC disables automatic Discord Rich Presence startup even
-// when the manifest declares a Discord section.
-func WithDisableDiscordRPC(disable bool) RuntimeOption {
-	return func(c *runtimeConfig) {
-		c.disableDiscordRPC = disable
-	}
-}
-
-// WithDiscordOptions appends extra discordrpc.Option values (for example
-// WithSocketPath or WithPresenceDir in tests) to the auto-wired manager.
-func WithDiscordOptions(opts ...discordrpc.Option) RuntimeOption {
-	return func(c *runtimeConfig) {
-		c.discordOpts = append(c.discordOpts, opts...)
-	}
-}
 
 // WithWorkspaceMode overrides the initial workspace mode ("standard" or "expert").
 func WithWorkspaceMode(mode string) RuntimeOption {
@@ -66,7 +47,7 @@ func WithWorkspaceMode(mode string) RuntimeOption {
 
 // Runtime owns the data-driven application state shared by every Nullpunkt app:
 // manifest, command bus, keymap, workspace mode, active tab, export selection,
-// resizable dock dimensions, and optional Discord Rich Presence manager.
+// and resizable dock dimensions.
 type Runtime struct {
 	Manifest         *schema.AppManifest
 	Commands         *CommandBus
@@ -81,14 +62,13 @@ type Runtime struct {
 	SplitRatio float32
 
 	mu                sync.RWMutex
-	discord           *discordrpc.Manager
 	explorerOverride  *bool
 	inspectorOverride *bool
 	drawerOverride    *bool
 }
 
 // NewRuntime constructs a Runtime from manifest, binding manifest shortcuts into
-// Keymap and auto-wiring Discord Rich Presence when configured.
+// Keymap.
 func NewRuntime(manifest *schema.AppManifest, opts ...RuntimeOption) *Runtime {
 	if manifest == nil {
 		manifest = &schema.AppManifest{
@@ -143,19 +123,6 @@ func NewRuntime(manifest *schema.AppManifest, opts ...RuntimeOption) *Runtime {
 		InspectorW:       defaultInspectorWidthDp,
 		DrawerH:          defaultDrawerHeightDp,
 		SplitRatio:       defaultSplitRatio,
-	}
-
-	if !cfg.disableDiscordRPC && manifest.Discord != nil && strings.TrimSpace(manifest.Discord.AppID) != "" {
-		dOpts := make([]discordrpc.Option, 0, len(cfg.discordOpts)+2)
-		dOpts = append(dOpts, discordrpc.WithEnabled(manifest.Discord.EnabledByDefault))
-		if strings.TrimSpace(manifest.Discord.AppName) != "" {
-			dOpts = append(dOpts, discordrpc.WithSuiteCoordination(discordrpc.SuiteConfig{
-				AppName:       manifest.Discord.AppName,
-				SuiteClientID: manifest.Discord.SuiteClientID,
-			}))
-		}
-		dOpts = append(dOpts, cfg.discordOpts...)
-		r.discord = discordrpc.NewManager(manifest.Discord.AppID, dOpts...)
 	}
 
 	return r
@@ -341,47 +308,7 @@ func (r *Runtime) BuildPaletteItems(dynamicItems ...schema.CommandDef) []schema.
 	return out
 }
 
-// UpdatePresence queues a non-blocking Discord Rich Presence update when the
-// Discord manager is active.
-func (r *Runtime) UpdatePresence(details, state, project string) {
-	if r == nil || r.discord == nil {
-		return
-	}
-	r.discord.SetActivity(discordrpc.Activity{
-		Details: details,
-		State:   state,
-		Project: project,
-	})
-}
-
-// SetDiscordEnabled enables or disables the auto-wired Discord Rich Presence manager.
-func (r *Runtime) SetDiscordEnabled(enabled bool) {
-	if r == nil || r.discord == nil {
-		return
-	}
-	r.discord.SetEnabled(enabled)
-}
-
-// DiscordEnabled reports whether Discord Rich Presence is currently enabled.
-func (r *Runtime) DiscordEnabled() bool {
-	if r == nil || r.discord == nil {
-		return false
-	}
-	return r.discord.Enabled()
-}
-
-// DiscordStatus returns a thread-safe snapshot of the Discord manager state.
-func (r *Runtime) DiscordStatus() discordrpc.Status {
-	if r == nil || r.discord == nil {
-		return discordrpc.Status{}
-	}
-	return r.discord.Status()
-}
-
-// Close stops background runtime services (such as the Discord IPC goroutine).
+// Close releases any runtime resources.
 func (r *Runtime) Close() error {
-	if r == nil || r.discord == nil {
-		return nil
-	}
-	return r.discord.Close()
+	return nil
 }

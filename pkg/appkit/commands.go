@@ -1,7 +1,6 @@
 // Package appkit provides pure-Go (CGO_ENABLED=0, zero Gio imports)
 // data-driven application runtime primitives shared across Nullpunkt desktop
-// and headless applications: CommandBus, Keymap, context-aware workspace chrome,
-// and automatic Discord Rich Presence wiring.
+// and headless applications: CommandBus, Keymap, and context-aware workspace chrome.
 package appkit
 
 import (

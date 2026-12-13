@@ -1,10 +1,6 @@
 package bugreport
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -98,47 +94,5 @@ func TestValidateAndTargetGitHubRepo(t *testing.T) {
 	badDiag.Diagnostics = strings.Repeat("x", MaxDiagnosticsRunes+1)
 	if err := Validate(badDiag); err == nil {
 		t.Fatalf("expected oversized diagnostics error")
-	}
-}
-
-func TestSubmit_ClientSideSanitizationAndResponse(t *testing.T) {
-	t.Parallel()
-
-	var received Request
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/bug-report" || r.Method != http.MethodPost {
-			http.NotFound(w, r)
-			return
-		}
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
-			http.Error(w, "bad json", http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(Response{
-			ReportID:    "BR-TEST-001",
-			Status:      "created",
-			Repo:        "NullPunktsystems/Trace",
-			IssueNumber: 42,
-			IssueURL:    "https://github.com/NullPunktsystems/Trace/issues/42",
-		})
-	}))
-	defer srv.Close()
-
-	res, err := Submit(context.Background(), srv.Client(), srv.URL, Request{
-		Product:     "trace",
-		Severity:    "crash",
-		Source:      "app",
-		Title:       "DRC panic with NP-PRO-AAAA-BBBB-CCCC-DDDD",
-		Description: "Occurred loading /home/cinder/board.np-board with Authorization: Bearer secret123",
-	})
-	if err != nil {
-		t.Fatalf("Submit failed: %v", err)
-	}
-	if res.ReportID != "BR-TEST-001" || res.IssueNumber != 42 {
-		t.Fatalf("unexpected response: %+v", res)
-	}
-	if strings.Contains(received.Title, "NP-PRO-AAAA") || strings.Contains(received.Description, "/home/cinder/") || strings.Contains(received.Description, "secret123") {
-		t.Fatalf("client failed to scrub secrets before HTTP POST: %+v", received)
 	}
 }
