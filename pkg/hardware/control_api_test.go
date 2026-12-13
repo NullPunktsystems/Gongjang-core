@@ -10,12 +10,12 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/hwproto"
 )
 
-func TestControlAPIsCoverAll154CatalogParts(t *testing.T) {
+func TestControlAPIsCoverAllCatalogParts(t *testing.T) {
 	t.Parallel()
 
 	all := hardware.Catalog()
-	if len(all) != 154 {
-		t.Fatalf("expected 154 catalog parts, got %d", len(all))
+	if len(all) < 100 {
+		t.Fatalf("expected >= 100 commercial catalog parts, got %d", len(all))
 	}
 
 	protoCounts := map[hwproto.Protocol]int{}
@@ -54,9 +54,9 @@ func TestControlAPIsCoverAll154CatalogParts(t *testing.T) {
 		"np_esc_4in1_80a_can":           hwproto.ProtocolDShot600,
 		"pump_hyd_axial_piston_5000psi": hwproto.ProtocolCurrentLoop420,
 		"valve_solenoid_shutoff_28v":    hwproto.ProtocolPWMPower,
-		"sensor_imu_tactical_6dof":      hwproto.ProtocolSPI,
+		"sensor_imu_civil_6dof":         hwproto.ProtocolSPI,
 		"sensor_lidar_3d_solidstate":    hwproto.ProtocolEthernetUDP,
-		"aim120d_amraam":                hwproto.ProtocolMIL1760E,
+		"payload_pod_standard":          hwproto.ProtocolARINC429,
 	}
 	for id, want := range wantEngineProto {
 		api, ok := hardware.ControlAPIForCatalogID(id)

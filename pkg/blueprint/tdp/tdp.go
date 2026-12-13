@@ -1,5 +1,5 @@
 // Package tdp bundles a complete, deterministic, SHA-256-verified
-// MIL-DTL-31000B Level-3 Technical Data Package (.zip) archive.
+// ASME Y14.5 / ISO 128 Engineering Technical Data Package (.zip) archive.
 package tdp
 
 import (
@@ -38,7 +38,7 @@ func validatePayloadPath(p string) error {
 
 const SchemaTDP = "aperture.tdp.v1"
 
-// FileEntry is a single deterministic payload inside the MIL-DTL-31000B TDP archive.
+// FileEntry is a single deterministic payload inside the Engineering TDP archive.
 type FileEntry struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
@@ -67,7 +67,7 @@ type BundleResult struct {
 }
 
 // BuildDeterministicZIP packages all files into a bit-for-bit reproducible
-// MIL-DTL-31000B ZIP archive with sorted entries, fixed UTC epoch timestamps,
+// Engineering TDP ZIP archive with sorted entries, fixed UTC epoch timestamps,
 // 00_MANIFEST/SHA256SUMS.txt, 00_MANIFEST/TDP_MANIFEST.json, and optional Ed25519 signature.
 func BuildDeterministicZIP(
 	aircraftID, revID, provHash string,
@@ -97,7 +97,7 @@ func BuildDeterministicZIP(
 
 	manifest := Manifest{
 		Schema:         SchemaTDP,
-		Standard:       "MIL-DTL-31000B",
+		Standard:       "ASME Y14.5 / ISO 128 Engineering TDP",
 		AircraftID:     aircraftID,
 		RevisionID:     revID,
 		ProvenanceHash: provHash,
@@ -161,7 +161,7 @@ func BuildDeterministicZIP(
 }
 
 // AppendToDeterministicZIP merges extra payload files into an existing deterministic
-// MIL-DTL-31000B archive and re-signs the manifest and SHA-256 sums deterministically.
+// Engineering TDP archive and re-signs the manifest and SHA-256 sums deterministically.
 func AppendToDeterministicZIP(
 	existing *BundleResult,
 	extra map[string][]byte,

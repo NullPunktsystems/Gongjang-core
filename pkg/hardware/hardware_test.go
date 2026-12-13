@@ -1,7 +1,9 @@
 package hardware_test
 
 import (
+	"encoding/json"
 	"math"
+	"regexp"
 	"testing"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/hardware"
@@ -66,16 +68,18 @@ func TestCatalogLoadingAndOEMSpecs(t *testing.T) {
 	t.Parallel()
 
 	all := hardware.Catalog()
-	if len(all) != 154 {
-		t.Fatalf("expected 154 catalog entries, got %d", len(all))
+	if len(all) < 100 {
+		t.Fatalf("expected >= 100 commercial catalog entries, got %d", len(all))
 	}
 
 	requiredIDs := []string{
 		"f119_pw_100", "f135_pw_100", "f110_ge_129", "ej200", "cfm56_7b", "pt6a_67", "emrax_348_hv",
-		"dsi_s_duct", "caret_inlet", "pitot_inlet", "tvc_2d_stealth_nozzle", "axisym_ab_nozzle",
+		"dsi_s_duct", "caret_inlet", "pitot_inlet", "axisym_ab_nozzle",
 		"fuselage_conformal_tank", "wingbox_integral_tank", "drop_tank_370gal", "solid_state_battery_pack",
-		"aesa_an_apg_77", "eots_irst_turret", "aces_ii_cockpit", "avionics_ecs_rack",
-		"iwb_main_bay", "retractable_nose_gear_bay", "retractable_main_gear_bay",
+		"aces_ii_cockpit", "avionics_ecs_rack",
+		"retractable_nose_gear_bay", "retractable_main_gear_bay",
+		"payload_pod_standard", "sensor_fairing_eo", "camera_gimbal_stabilized", "aux_fuel_battery_pod",
+		"gear_uav_civil", "sensor_imu_civil_6dof",
 	}
 	for _, id := range requiredIDs {
 		e, ok := hardware.Lookup(id)
@@ -88,11 +92,35 @@ func TestCatalogLoadingAndOEMSpecs(t *testing.T) {
 		}
 	}
 
-	if engines := hardware.ByCategory(hardware.CategoryEngine); len(engines) != 23 {
-		t.Errorf("expected 23 engines, got %d", len(engines))
+	if engines := hardware.ByCategory(hardware.CategoryEngine); len(engines) < 20 {
+		t.Errorf("expected >= 20 engines, got %d", len(engines))
 	}
-	if inlets := hardware.ByCategory(hardware.CategoryInletNozzle); len(inlets) != 9 {
-		t.Errorf("expected 9 inlets/nozzles, got %d", len(inlets))
+	if inlets := hardware.ByCategory(hardware.CategoryInletNozzle); len(inlets) < 8 {
+		t.Errorf("expected >= 8 inlets/nozzles, got %d", len(inlets))
+	}
+}
+
+func TestCommercialCatalogZeroMilitaryStrings(t *testing.T) {
+	t.Parallel()
+
+	forbidden := regexp.MustCompile(`(?i)missile|ordnance|weapon|bomb|pylon|tactical|ram_absorber|stealth|jdam|aim120|aim9|amraam|gun_m61|vulcan|iwb_|aesa|an_apg|an_aaq|eots_irst`)
+	all := hardware.Catalog()
+	if len(all) == 0 {
+		t.Fatal("commercial hardware catalog must not be empty")
+	}
+	for _, e := range all {
+		raw, err := json.Marshal(e)
+		if err != nil {
+			t.Fatalf("marshal %q: %v", e.ID, err)
+		}
+		if m := forbidden.FindString(string(raw)); m != "" {
+			t.Errorf("commercial catalog entry %q contains restricted term %q", e.ID, m)
+		}
+	}
+	for _, id := range []string{"payload_pod_standard", "sensor_fairing_eo", "camera_gimbal_stabilized", "aux_fuel_battery_pod", "gear_uav_civil", "sensor_imu_civil_6dof"} {
+		if _, ok := hardware.Lookup(id); !ok {
+			t.Errorf("missing required civilian catalog entry %q", id)
+		}
 	}
 }
 

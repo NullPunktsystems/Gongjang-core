@@ -455,13 +455,13 @@ func avionicsControlAPI(base hwproto.HardwareControlAPI, e CatalogEntry, id, st 
 		}
 		return base
 
-	case id == "sensor_imu_tactical_6dof":
+	case id == "sensor_imu_civil_6dof" || id == "sensor_imu_tactical_6dof":
 		base.PrimaryProtocol = hwproto.ProtocolSPI
 		base.BackupProtocol = hwproto.ProtocolDroneCAN
 		base.BusRateKbps = 20000
 		base.VoltageNominalV = 3.3
 		base.FailSafeMode = "vote_redundant_imu"
-		base.ControllerRef = "Tactical 6-DOF MEMS IMU (20 MHz SPI Burst Reg 0x1F + DroneCAN DTID 1100)"
+		base.ControllerRef = "Industrial 6-DOF MEMS IMU (20 MHz SPI Burst Reg 0x1F + DroneCAN DTID 1100)"
 		base.Channels = []hwproto.ControlChannel{
 			{Name: "accel_gyro_burst", Direction: hwproto.DirTelemetry, Protocol: hwproto.ProtocolSPI, Address: "SPI0_CS0 REG 0x1F (12B)", Units: "rad/s,m/s2", MinValue: -2000, MaxValue: 2000, RateHz: 1000},
 		}

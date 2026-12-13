@@ -191,7 +191,7 @@ func ExportPDF(docs []*vector.SheetDocument) ([]byte, error) {
 }
 
 // ExportTDP generates all part-plan sheets, SVGs, 1:1 DXFs, multi-page PDF, and
-// part catalogs, and bundles them into a deterministic MIL-DTL-31000B TDP ZIP.
+// part catalogs, and bundles them into a deterministic Engineering TDP ZIP.
 func ExportTDP(assemblyID string, parts []FabricationPart, meta TitleBlockMeta) (*tdp.BundleResult, error) {
 	docs, err := Generate(parts, meta)
 	if err != nil {

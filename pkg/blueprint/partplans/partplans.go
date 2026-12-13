@@ -1,7 +1,7 @@
 // Package partplans generates multi-sheet ASME Y14.5 / ISO 128 fabrication
 // part-plan & cutting-sheet drawings from domain-agnostic FabricationPart
 // specifications, with validated SVG, 1:1 CNC DXF, multi-page vector PDF, and
-// deterministic MIL-DTL-31000B TDP ZIP exporters.
+// deterministic ASME Y14.5 / ISO 128 Engineering TDP ZIP exporters.
 package partplans
 
 import (

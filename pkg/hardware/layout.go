@@ -672,7 +672,18 @@ func DefaultLayoutForEnvelope(env *Envelope) *HardwareLayout {
 	isFighter := !isAirliner && !isUAV && !isGA && (is5thGen || strings.Contains(idLower, "fighter") || strings.Contains(idLower, "f16") || strings.Contains(idLower, "f-16"))
 
 	margin := math.Max(0.03, math.Min(0.08, fLen*0.004))
+	civilFallback := map[string]string{
+		"aesa_an_apg_77":        "sensor_fairing_eo",
+		"eots_irst_turret":      "camera_gimbal_stabilized",
+		"iwb_main_bay":          "payload_pod_standard",
+		"tvc_2d_stealth_nozzle": "axisym_ab_nozzle",
+	}
 	addFitted := func(catID, instID string, fStart, fEnd, yOff float64, sym bool, zFrac, scale float64) *HardwareItem {
+		if _, ok := Lookup(catID); !ok {
+			if fb, has := civilFallback[catID]; has {
+				catID = fb
+			}
+		}
 		it, ok := FitItemInBody(f, catID, instID, x0+fStart*fLen, x0+fEnd*fLen, yOff, sym, zFrac, scale, margin)
 		if !ok {
 			return nil

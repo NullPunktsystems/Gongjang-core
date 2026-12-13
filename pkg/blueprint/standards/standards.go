@@ -1,5 +1,5 @@
 // Package standards defines ASME Y14.5-2018, ASME Y14.100, ISO 1101, ISO 128,
-// and MIL-DTL-31000B aerospace drafting standards, sheet formats, line-weight
+// and ISO 128 engineering drafting standards, sheet formats, line-weight
 // taxonomy, GD&T feature control frames, materials, and hardware catalogs.
 package standards
 

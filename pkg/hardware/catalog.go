@@ -6,14 +6,10 @@
 package hardware
 
 import (
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
 )
-
-//go:embed defaults/hardware_catalog.json
-var catalogJSON []byte
 
 // Category classifies vehicle and industrial hardware subsystems.
 type Category string
