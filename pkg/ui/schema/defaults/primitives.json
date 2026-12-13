@@ -19,7 +19,7 @@
       { "id": "mech_flap", "label": "Trailing-Edge Flap", "command_id": "actuate_flap", "role": "kinematics", "meta": "0..40°" },
       { "id": "mech_slat", "label": "Leading-Edge Slat", "command_id": "actuate_slat", "role": "kinematics", "meta": "High-Lift" },
       { "id": "mech_speedbrake", "label": "Speedbrake", "command_id": "actuate_speedbrake", "role": "kinematics", "meta": "Drag" },
-      { "id": "mech_bay", "label": "Weapons Bay Doors", "command_id": "actuate_bay", "role": "kinematics", "meta": "0..95°" },
+      { "id": "mech_bay", "label": "Payload Bay Doors", "command_id": "actuate_bay", "role": "kinematics", "meta": "0..95°" },
       { "id": "mech_gear", "label": "Tricycle Landing Gear", "command_id": "actuate_gear", "role": "kinematics", "meta": "0..100%" },
       { "id": "mech_canopy", "label": "Bubble Canopy", "command_id": "actuate_canopy", "role": "kinematics", "meta": "0..48°" },
       { "id": "mech_tvc", "label": "2D TVC Nozzle", "command_id": "actuate_tvc", "role": "kinematics", "meta": "±20°" }
@@ -28,8 +28,8 @@
   {
     "category": "Payloads",
     "items": [
-      { "id": "pay_aesa", "label": "AESA Radar Array", "command_id": "view_stealth", "role": "payload", "meta": "X-Band" },
-      { "id": "pay_iwb", "label": "Internal Weapons Bay", "command_id": "actuate_bay", "role": "payload", "meta": "LO Bay" }
+      { "id": "pay_sensor", "label": "Optical Sensor Fairing", "command_id": "add_payload_pod", "role": "payload", "meta": "EO/IR" },
+      { "id": "pay_iwb", "label": "Internal Payload Bay", "command_id": "actuate_bay", "role": "payload", "meta": "Payload Bay" }
     ]
   }
 ]
