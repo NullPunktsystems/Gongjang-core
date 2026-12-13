@@ -173,7 +173,14 @@ func appendPrimaryVerts(
 		}
 		isCanopyGlass := usePBR && !dimNonFocused && isCanopyComponent(compName)
 		isCockpitInterior := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagCockpitInterior) != 0
+		isHingeGroove := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagHingeGroove) != 0
 		isControlSurf := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagControlSurface) != 0
+		subCode := (panelID & scene.PanelSubSurfaceMask) >> scene.PanelSubSurfaceShift
+		subSel := isControlSurf && (panelID&scene.PanelFlagSubSelected) != 0
+		if subSel && !dimNonFocused && !isFailing {
+			// Signal Orange (#E86F3A) rim for the actively selected sub-surface.
+			rimR, rimG, rimB, rimStr = 232.0/255.0, 111.0/255.0, 58.0/255.0, 0.85
+		}
 		coarseTri := usePBR && !cadMode && !isCanopyGlass && liv != nil && len(liv.Decals) > 0 && isCoarseTriangle(p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z)
 
 		verts := [3]struct {
@@ -216,6 +223,11 @@ func appendPrimaryVerts(
 					cr, cg, cb = 52.0/255.0, 58.0/255.0, 68.0/255.0
 					vMet, vRough = 0.08, 0.80
 					vSp = 4.0
+				} else if isHingeGroove && cadMode {
+					// Recessed hinge cutouts and slots form crisp dark lines in CAD mode (#262B33).
+					cr, cg, cb = 38.0/255.0, 43.0/255.0, 51.0/255.0
+					vMet, vRough = 0.0, 0.78
+					vSp = roleClass
 				} else if cadMode {
 					cr, cg, cb = cadSolidPartColor(compID, compName)
 					vMet, vRough = 0.0, 0.50
@@ -231,8 +243,31 @@ func appendPrimaryVerts(
 					)
 					vSp = roleClass
 				}
-				if isControlSurf {
+				if isControlSurf && !isHingeGroove {
 					vScl = 1.0
+					if cadMode {
+						if tr, tg, tb, ok := subSurfaceCADTone(subCode); ok {
+							cr = cr*0.40 + tr*0.60
+							cg = cg*0.40 + tg*0.60
+							cb = cb*0.40 + tb*0.60
+						} else {
+							cr *= 0.78
+							cg *= 0.80
+							cb *= 0.84
+						}
+					} else if tr, tg, tb, ok := subSurfaceCADTone(subCode); ok {
+						// Studio PBR: subtle 12% material tint so liveries stay authentic.
+						cr = cr*0.88 + tr*0.12
+						cg = cg*0.88 + tg*0.12
+						cb = cb*0.88 + tb*0.12
+					}
+					if subSel {
+						// Signal Orange (#E86F3A) 62% highlight for edited sub-surface.
+						const selR, selG, selB = float32(232.0 / 255.0), float32(111.0 / 255.0), float32(58.0 / 255.0)
+						cr = cr*0.38 + selR*0.62
+						cg = cg*0.38 + selG*0.62
+						cb = cb*0.38 + selB*0.62
+					}
 				}
 			}
 			if isSelected && !dimNonFocused {
@@ -264,6 +299,23 @@ func appendPrimaryVerts(
 		}
 	}
 	return dstOpaque, dstTranslucent
+}
+
+// subSurfaceCADTone returns the domain-agnostic industrial CAD tint for a
+// PanelSubSurfaceMask variant code (1..4). Code 0 uses darkened parent contrast.
+func subSurfaceCADTone(subCode uint32) (r, g, b float32, ok bool) {
+	switch subCode {
+	case 1:
+		return 214.0 / 255.0, 152.0 / 255.0, 68.0 / 255.0, true // warm amber-ochre (#D69844)
+	case 2:
+		return 62.0 / 255.0, 155.0 / 255.0, 176.0 / 255.0, true // steel-teal (#3E9BB0)
+	case 3:
+		return 200.0 / 255.0, 109.0 / 255.0, 74.0 / 255.0, true // muted terracotta (#C86D4A)
+	case 4:
+		return 138.0 / 255.0, 162.0 / 255.0, 184.0 / 255.0, true // cool pewter-slate (#8AA2B8)
+	default:
+		return 0, 0, 0, false
+	}
 }
 
 func isLiveryControlSurfaceRole(role string) bool {

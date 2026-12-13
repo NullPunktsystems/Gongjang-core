@@ -415,25 +415,24 @@ vec3 evalGGXDirect(vec3 N, vec3 V, vec3 L, float ndotv, float roughness, vec3 F0
     return min(spec, vec3(4.0)) * ndotl;
 }
 
-// Crisp Flyout-style warm amber-gold Fresnel + sharp-edge silhouette rim (#FACC15 / #F59E0B).
-// Keeps flat wing/fuselage interiors clean while lighting up curved grazing silhouettes,
-// leading edges, trailing edges, wingtips, and stealth chines with a crisp gold outline.
+// Tight edge-only warm amber-gold Fresnel + sharp-edge silhouette rim (#FACC15 / #F59E0B).
+// Keeps flat interiors clean while highlighting curved grazing silhouettes and sharp creases
+// with total intensity strictly clamped <= 0.25.
 vec3 applySelectionRim(vec3 srgbCol, vec3 N, float ndotv, vec4 rim, float intensityScale) {
     if (rim.a <= 0.001) {
         return srgbCol;
     }
-    float g = 1.0 - ndotv;
-    float fresnelRim = smoothstep(0.60, 0.92, g) * 0.85 + pow(g, 4.2) * 0.40;
-    float edgeCrease = smoothstep(0.14, 0.52, length(fwidth(N)));
-    float rimMask    = clamp(max(fresnelRim, edgeCrease * 0.92), 0.0, 1.0) * intensityScale;
+    float g = clamp(1.0 - ndotv, 0.0, 1.0);
+    float fresnelRim = pow(g, 9.0) * smoothstep(0.82, 0.99, g) * 0.24;
+    float edgeCrease = smoothstep(0.28, 0.65, length(fwidth(N))) * 0.25;
+    float rimMask    = clamp(max(fresnelRim, edgeCrease) * intensityScale, 0.0, 0.25);
     vec3 amber = vec3(0.961, 0.620, 0.043); // #F59E0B
     vec3 gold  = vec3(0.980, 0.800, 0.082); // #FACC15
-    vec3 rimCol = mix(amber, gold, clamp(smoothstep(0.65, 0.95, g) + edgeCrease * 0.6, 0.0, 1.0));
+    vec3 rimCol = mix(amber, gold, clamp(smoothstep(0.82, 0.99, g) + edgeCrease * 2.0, 0.0, 1.0));
     if (rim.g < 0.50 || rim.b > 0.45) {
         rimCol = rim.rgb;
     }
-    vec3 outCol = mix(srgbCol, rimCol, clamp(rimMask * 0.88, 0.0, 0.94)) + rimCol * (rimMask * 0.22);
-    return clamp(outCol, 0.0, 1.0);
+    return clamp(mix(srgbCol, rimCol, rimMask), 0.0, 1.0);
 }
 
 // SolidWorks / CATIA razor-thin dark grazing silhouette contour for curved airframe skins
@@ -529,11 +528,13 @@ void main() {
         float lit   = (0.54 + 0.46 * shade) * (0.90 + 0.10 * contactAO);
         vec3 col    = raw * lit + vec3(0.14) * spec;
         if (vRim.a > 0.001) {
-            // Thin crisp selection rim so scientific colormap data remains pure
-            float g = 1.0 - ndotv;
-            float thinRim = smoothstep(0.58, 0.92, g);
+            // Thin edge-only selection rim so scientific colormap data remains pure
+            float g = clamp(1.0 - ndotv, 0.0, 1.0);
+            float fresnelRim = pow(g, 9.0) * smoothstep(0.82, 0.99, g) * 0.24;
+            float edgeCrease = smoothstep(0.28, 0.65, length(fwidth(N))) * 0.25;
+            float rimMask    = clamp(max(fresnelRim, edgeCrease), 0.0, 0.25);
             vec3 gold = vec3(0.980, 0.800, 0.082);
-            col = mix(col, gold, thinRim * 0.75);
+            col = mix(col, gold, rimMask);
         }
         outColor = vec4(clamp(col, 0.0, 1.0), vColor.a);
         return;

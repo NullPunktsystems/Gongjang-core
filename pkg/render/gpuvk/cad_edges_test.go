@@ -125,3 +125,76 @@ func TestCADSolidPartColorsDistinctByRole(t *testing.T) {
 		seen[key] = role
 	}
 }
+
+func TestSubSurfaceCADTintsSelectionAndHingeGroove(t *testing.T) {
+	// Build 7 triangles on the same component with distinct sub-surface flags:
+	// 0: plain parent panel
+	// 1..4: PanelFlagControlSurface with subCode 1..4
+	// 5: PanelFlagControlSurface + subCode 2 + PanelFlagSubSelected
+	// 6: PanelFlagHingeGroove
+	panelIDs := []uint32{
+		1,
+		2 | scene.PanelFlagControlSurface | (1 << scene.PanelSubSurfaceShift),
+		3 | scene.PanelFlagControlSurface | (2 << scene.PanelSubSurfaceShift),
+		4 | scene.PanelFlagControlSurface | (3 << scene.PanelSubSurfaceShift),
+		5 | scene.PanelFlagControlSurface | (4 << scene.PanelSubSurfaceShift),
+		6 | scene.PanelFlagControlSurface | (2 << scene.PanelSubSurfaceShift) | scene.PanelFlagSubSelected,
+		7 | scene.PanelFlagHingeGroove,
+	}
+	positions := make([]float32, 0, len(panelIDs)*9)
+	indices := make([]uint32, 0, len(panelIDs)*3)
+	compIDs := make([]uint32, len(panelIDs))
+	for i := range panelIDs {
+		x := float32(i) * 2.0
+		positions = append(positions, x, 0, 0, x+1, 0, 0, x+0.5, 1, 0)
+		base := uint32(i * 3)
+		indices = append(indices, base, base+1, base+2)
+		compIDs[i] = 10
+	}
+	mb := &scene.MeshBuffer{
+		Positions:   positions,
+		Indices:     indices,
+		ComponentID: compIDs,
+		PanelID:     panelIDs,
+	}
+	mb.ComputeBBox()
+	mb.ComputeSmoothNormals(42.0)
+
+	sc := &scene.Scene{
+		Primary:   mb,
+		CompNames: map[uint32]string{10: "assembly_a"},
+	}
+
+	geom := buildSceneGeometryWithMode(sc, swrast.Options{Shading: swrast.ShadingMatte}, ShadingCADWithEdges)
+	if len(geom.opaqueVerts) != len(panelIDs)*3 {
+		t.Fatalf("expected %d opaque verts, got %d", len(panelIDs)*3, len(geom.opaqueVerts))
+	}
+
+	// Sub-codes 1..4 must produce 4 distinct vertex colors in CAD mode.
+	seen := make(map[[3]int]int, 4)
+	for code := 1; code <= 4; code++ {
+		v := geom.opaqueVerts[code*3]
+		key := [3]int{int(v.r * 1000), int(v.g * 1000), int(v.b * 1000)}
+		if prev, dup := seen[key]; dup {
+			t.Fatalf("subCode %d collided with subCode %d: RGB=(%.3f,%.3f,%.3f)", code, prev, v.r, v.g, v.b)
+		}
+		seen[key] = code
+	}
+
+	// PanelFlagSubSelected (tri 5) must shift strongly toward Signal Orange (#E86F3A) and apply orange rim.
+	vBaseSub2 := geom.opaqueVerts[2*3]
+	vSel := geom.opaqueVerts[5*3]
+	if !(vSel.r > vBaseSub2.r+0.20 && vSel.r > vSel.g && vSel.g > vSel.b) {
+		t.Fatalf("PanelFlagSubSelected expected Signal Orange shift over subCode 2, base=(%.3f,%.3f,%.3f) sel=(%.3f,%.3f,%.3f)",
+			vBaseSub2.r, vBaseSub2.g, vBaseSub2.b, vSel.r, vSel.g, vSel.b)
+	}
+	if vSel.rStr <= 0.5 || vSel.rr < 0.85 || vSel.rg > 0.50 {
+		t.Fatalf("PanelFlagSubSelected expected Signal Orange rim, got rim=(%.3f,%.3f,%.3f,%.3f)", vSel.rr, vSel.rg, vSel.rb, vSel.rStr)
+	}
+
+	// PanelFlagHingeGroove (tri 6) must produce dark charcoal groove contrast (#262B33).
+	vGroove := geom.opaqueVerts[6*3]
+	if vGroove.r > 0.22 || vGroove.g > 0.24 || vGroove.b > 0.26 {
+		t.Fatalf("PanelFlagHingeGroove expected dark charcoal, got RGB=(%.3f,%.3f,%.3f)", vGroove.r, vGroove.g, vGroove.b)
+	}
+}

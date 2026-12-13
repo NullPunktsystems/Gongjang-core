@@ -44,6 +44,12 @@ const defaultSmoothCreaseAngleDeg = 42.0
 // High-bit panel flags stored in MeshBuffer.PanelID (bits 0..15 remain the
 // 16-bit pick panel index masked by pick.EncodePickID).
 const (
+	// Sub-surface CAD shade variant (bits 24..26, 0..7) and highlight flag (bit 27)
+	// for articulated sub-assemblies tagged with PanelFlagControlSurface.
+	PanelSubSurfaceShift uint32 = 24
+	PanelSubSurfaceMask  uint32 = 0x7 << PanelSubSurfaceShift
+	PanelFlagSubSelected uint32 = 1 << 27
+
 	PanelFlagCockpitInterior uint32 = 1 << 29
 	PanelFlagControlSurface  uint32 = 1 << 30
 	PanelFlagHingeGroove     uint32 = 1 << 31

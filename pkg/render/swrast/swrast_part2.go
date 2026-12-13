@@ -249,10 +249,33 @@ func projectMesh(
 				rimR, rimG, rimB, rimStrength = 195, 212, 232, 0.85
 				alpha = 0.24
 				wire = false
+			} else if opts.Shading == ShadingMatte {
+				if (panelID & scene.PanelFlagHingeGroove) != 0 {
+					rBase, gBase, bBase = 38, 43, 51 // #262B33 recessed groove
+				} else if (panelID & scene.PanelFlagControlSurface) != 0 {
+					subCode := (panelID & scene.PanelSubSurfaceMask) >> scene.PanelSubSurfaceShift
+					switch subCode {
+					case 1:
+						rBase, gBase, bBase = rBase*0.40+214*0.60, gBase*0.40+152*0.60, bBase*0.40+68*0.60
+					case 2:
+						rBase, gBase, bBase = rBase*0.40+62*0.60, gBase*0.40+155*0.60, bBase*0.40+176*0.60
+					case 3:
+						rBase, gBase, bBase = rBase*0.40+200*0.60, gBase*0.40+109*0.60, bBase*0.40+74*0.60
+					case 4:
+						rBase, gBase, bBase = rBase*0.40+138*0.60, gBase*0.40+162*0.60, bBase*0.40+184*0.60
+					default:
+						rBase, gBase, bBase = rBase*0.78, gBase*0.80, bBase*0.84
+					}
+					if (panelID & scene.PanelFlagSubSelected) != 0 {
+						rBase = rBase*0.38 + 232*0.62
+						gBase = gBase*0.38 + 111*0.62
+						bBase = bBase*0.38 + 58*0.62
+						rimR, rimG, rimB, rimStrength = 232, 111, 58, 0.85
+					}
+				}
 			}
-			if isSelected {
-				// Crisp Flyout-style warm amber-gold Fresnel silhouette rim (#FACC15 / #F59E0B)
-				// while keeping interior material detail cleanly visible.
+			if isSelected && rimStrength <= 0 {
+				// Tight warm amber-gold silhouette rim (#FACC15 / #F59E0B)
 				rimR, rimG, rimB, rimStrength = 250, 204, 21, 1.05
 			}
 			if isFailing {
