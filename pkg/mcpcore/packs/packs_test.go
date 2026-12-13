@@ -84,13 +84,13 @@ func TestMaterialsAndLiDARPacks(t *testing.T) {
 		t.Fatalf("RegisterLiDAR: %v", err)
 	}
 
-	matList, isErr := callToolJSON(t, srv, "materials_list", map[string]any{"category": "military_lo"})
+	matList, isErr := callToolJSON(t, srv, "materials_list", map[string]any{"category": "structural_metal"})
 	if isErr || matList["count"].(float64) < 1 {
 		t.Fatalf("materials_list failed: isErr=%v payload=%v", isErr, matList)
 	}
 
-	matOne, isErr := callToolJSON(t, srv, "materials_lookup", map[string]any{"id": "have_glass_v"})
-	if isErr || matOne["id"] != "have_glass_v" {
+	matOne, isErr := callToolJSON(t, srv, "materials_lookup", map[string]any{"id": "cfrp_im7_8552"})
+	if isErr || matOne["id"] != "cfrp_im7_8552" {
 		t.Fatalf("materials_lookup failed: isErr=%v payload=%v", isErr, matOne)
 	}
 
