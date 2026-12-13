@@ -266,7 +266,7 @@ func (m *LicenseModal) layoutHeader(gtx layout.Context, th *theme.Theme) layout.
 					})
 					innerCall := innerMacro.Stop()
 					if m.closeClk.Hovered() {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: innerDims.Size}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(innerDims.Size.X, max(0, innerDims.Size.Y-1))}.Op())
 					}
 					innerCall.Add(gtx.Ops)
 					return innerDims
