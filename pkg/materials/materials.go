@@ -39,59 +39,11 @@ type MaterialSpec struct {
 }
 
 var catalogList = []MaterialSpec{
-	// --- Military LO / Stealth ---
-	{
-		ID:               "have_glass_v",
-		Name:             "Have Glass V Dark Metallic RAM",
-		Category:         "military_lo",
-		AMSSpec:          "MIL-PRF-85285 / HAVE-GLASS-V",
-		AMS595ColorCode:  "FS 36170",
-		DensityKgM3:      1850.0,
-		YoungsModulusGPa: 6.5,
-		YieldMPa:         85.0,
-		MaxTempK:         520.0,
-		RAMClass:         "BROADBAND_LO",
-		Albedo:           color.RGBA{R: 72, G: 77, B: 84, A: 255},
-		Metallic:         0.52,
-		Roughness:        0.44,
-		Pattern:          PatternPanelLines,
-	},
-	{
-		ID:               "raptor_metallic_ram",
-		Name:             "Raptor Silver-Gray Anti-Glint Metallic RAM",
-		Category:         "military_lo",
-		AMSSpec:          "MIL-PRF-85285 / LO-MET-22",
-		AMS595ColorCode:  "FS 36251",
-		DensityKgM3:      1780.0,
-		YoungsModulusGPa: 7.2,
-		YieldMPa:         90.0,
-		MaxTempK:         540.0,
-		RAMClass:         "METALLIC_LO",
-		Albedo:           color.RGBA{R: 126, G: 134, B: 144, A: 255},
-		Metallic:         0.68,
-		Roughness:        0.34,
-		Pattern:          PatternMetallicSheen,
-	},
-	{
-		ID:               "b21_pale_stealth",
-		Name:             "B-21 Pale-Gray Low-Observable RAM",
-		Category:         "military_lo",
-		AMSSpec:          "MIL-PRF-85285 / LO-PALE-21",
-		AMS595ColorCode:  "FS 36495",
-		DensityKgM3:      1720.0,
-		YoungsModulusGPa: 6.0,
-		YieldMPa:         80.0,
-		MaxTempK:         510.0,
-		RAMClass:         "BROADBAND_LO",
-		Albedo:           color.RGBA{R: 184, G: 190, B: 196, A: 255},
-		Metallic:         0.24,
-		Roughness:        0.58,
-		Pattern:          PatternPanelLines,
-	},
+	// --- Thermal Exhaust / Transparent ITO / Dielectric Radome ---
 	{
 		ID:               "ti_6al_4v_raw",
 		Name:             "Heat-Tinted Ti-6Al-4V Aft Deck",
-		Category:         "military_lo",
+		Category:         "structural_metal",
 		AMSSpec:          "AMS 4911",
 		AMS595ColorCode:  "RAW-TI-HT",
 		DensityKgM3:      4430.0,
@@ -106,8 +58,8 @@ var catalogList = []MaterialSpec{
 	},
 	{
 		ID:               "ito_gold_canopy",
-		Name:             "Radar-Reflective Gold / ITO Canopy Tint",
-		Category:         "military_lo",
+		Name:             "Gold / ITO Anti-Glare Canopy Tint",
+		Category:         "dielectric",
 		AMSSpec:          "MIL-PRF-25690 / ITO-AU",
 		AMS595ColorCode:  "ITO-GOLD",
 		DensityKgM3:      1200.0,
@@ -123,7 +75,7 @@ var catalogList = []MaterialSpec{
 	{
 		ID:               "quartz_radome",
 		Name:             "Matte Dielectric Quartz Nose Radome",
-		Category:         "military_lo",
+		Category:         "dielectric",
 		AMSSpec:          "AMS-C-9084 / QUARTZ-CE",
 		AMS595ColorCode:  "FS 36118",
 		DensityKgM3:      1680.0,
@@ -255,6 +207,12 @@ var catalogList = []MaterialSpec{
 var catalogByID map[string]MaterialSpec
 
 func init() {
+	if len(researchSurfaceMaterials) > 0 {
+		combined := make([]MaterialSpec, 0, len(researchSurfaceMaterials)+len(catalogList))
+		combined = append(combined, researchSurfaceMaterials...)
+		combined = append(combined, catalogList...)
+		catalogList = combined
+	}
 	catalogByID = make(map[string]MaterialSpec, len(catalogList))
 	for _, m := range catalogList {
 		catalogByID[m.ID] = m
@@ -298,7 +256,10 @@ func DefaultForComponent(role, classification string) MaterialSpec {
 	}
 
 	if isStealth {
-		return catalogByID["have_glass_v"]
+		if m, ok := catalogByID["have_glass_v"]; ok {
+			return m
+		}
+		return catalogByID["cfrp_im7_8552"]
 	}
 	if isTest {
 		if strings.Contains(r, "wing") || strings.Contains(r, "vstab") || strings.Contains(r, "vtail") || strings.Contains(r, "tail") {

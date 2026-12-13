@@ -1,18 +1,14 @@
 package materials
 
 import (
-	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"sort"
 )
 
-//go:embed data/*.json
-var engineeringDataFS embed.FS
-
-// loadEmbeddedEngineeringMaterials decodes every data/*.json file (sorted by
-// file name) into a flat material list.
+// loadEmbeddedEngineeringMaterials decodes every embedded data/*.json file
+// (sorted by file name) into a flat material list.
 func loadEmbeddedEngineeringMaterials() ([]EngineeringMaterial, error) {
 	names, err := fs.Glob(engineeringDataFS, "data/*.json")
 	if err != nil {

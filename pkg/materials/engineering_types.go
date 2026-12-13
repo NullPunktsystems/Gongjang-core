@@ -30,7 +30,7 @@ const (
 
 // AllCategories lists all built-in material categories in deterministic display order.
 func AllCategories() []Category {
-	return []Category{
+	cats := []Category{
 		CategoryAluminum,
 		CategoryTitanium,
 		CategorySuperalloy,
@@ -38,12 +38,16 @@ func AllCategories() []Category {
 		CategoryComposite,
 		CategoryCore,
 		CategoryCeramicTPS,
-		CategoryRAMStealth,
+	}
+	if includeResearchMaterials {
+		cats = append(cats, CategoryRAMStealth)
+	}
+	return append(cats,
 		CategoryPolymerElastomer,
 		CategoryCopperRefractory,
 		CategoryFastenerBearing,
 		CategoryCustom,
-	}
+	)
 }
 
 // ParseCategory normalizes a user or file category string into a known Category.

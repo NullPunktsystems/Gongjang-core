@@ -4,9 +4,6 @@ import "testing"
 
 func TestCatalogCompletenessAndLookup(t *testing.T) {
 	required := []string{
-		"have_glass_v",
-		"raptor_metallic_ram",
-		"b21_pale_stealth",
 		"ti_6al_4v_raw",
 		"ito_gold_canopy",
 		"quartz_radome",
@@ -17,6 +14,9 @@ func TestCatalogCompletenessAndLookup(t *testing.T) {
 		"flight_test_orange",
 		"tactical_ghost_gray",
 		"cad_primer_gray",
+	}
+	if includeResearchMaterials {
+		required = append(required, "have_glass_v", "raptor_metallic_ram", "b21_pale_stealth")
 	}
 
 	cat := Catalog()
@@ -66,11 +66,15 @@ func TestCatalogCompletenessAndLookup(t *testing.T) {
 }
 
 func TestDefaultForComponent(t *testing.T) {
+	wantStealthID := "cfrp_im7_8552"
+	if includeResearchMaterials {
+		wantStealthID = "have_glass_v"
+	}
 	cases := []struct {
 		role, class string
 		wantID      string
 	}{
-		{"fuselage", "stealth_fighter", "have_glass_v"},
+		{"fuselage", "stealth_fighter", wantStealthID},
 		{"canopy", "fighter", "ito_gold_canopy"},
 		{"radome", "fighter", "quartz_radome"},
 		{"aft_deck", "stealth", "ti_6al_4v_raw"},
