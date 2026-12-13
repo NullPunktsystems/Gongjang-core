@@ -973,6 +973,12 @@ def main() -> int:
         try:
             archived = archive_vv_run(repo, mode, status, log.buf.getvalue(), gitleaks_bin, docs_dir)
             print(f"ARCHIVED (sanitized + gitleaks clean): {archived}" if archived else "ARCHIVE: skipped (sibling Docs repo not present; set NP_DOCS_DIR to enable)", flush=True)
+            if mode == "pre-push" and status == "pass" and docs_dir and os.environ.get("NP_SKIP_ARCHIVE_SYNC", "") != "1":
+                sync_py = docs_dir / "scripts" / "sync_swarm_board.py"
+                if sync_py.is_file():
+                    res = subprocess.run([sys.executable, str(sync_py), "--auto-brain", "--push"], cwd=str(docs_dir))
+                    if res.returncode != 0:
+                        raise RuntimeError(f"Docs auto-archive sync failed (exit={res.returncode})")
         except Exception as arch_exc:
             print(f"FAIL: archiving V&V log failed: {arch_exc}", file=sys.stderr, flush=True)
             if status == "pass":
