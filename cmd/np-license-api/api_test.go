@@ -75,7 +75,7 @@ func newTestHarness(t *testing.T) *testHarness {
 	}
 	clock := newTestClock(time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC))
 	mp := &mockPaddleClient{}
-	secret := "pdl_ntfset_test_secret_2026"
+	secret := "pdl_ntfset_test_secret_2026" // gitleaks:allow synthetic test webhook secret
 
 	srv, err := NewServer(Config{
 		DatabaseDSN:             filepath.Join(t.TempDir(), "np-license-wal.db"),
@@ -442,13 +442,13 @@ func TestLoyaltyMilestonesMonth18AndMonth36(t *testing.T) {
 	}))
 	defer paddleSrv.Close()
 
-	hc := NewHTTPPaddleClient(paddleSrv.URL, "pdl_live_apikey_test")
+	hc := NewHTTPPaddleClient(paddleSrv.URL, "pdl_live_apikey_test") // gitleaks:allow synthetic test key
 	if err := hc.UpdateSubscriptionPrice(context.Background(), SubscriptionPriceUpdate{
 		SubscriptionID: "sub_wire_1", PriceID: "pri_test_15eur_mo", Quantity: 1, EffectiveFrom: "next_billing_period", MilestoneMonth: 18,
 	}); err != nil {
 		t.Fatalf("HTTPPaddleClient.UpdateSubscriptionPrice: %v", err)
 	}
-	if gotMethod != http.MethodPatch || gotPath != "/subscriptions/sub_wire_1" || gotAuth != "Bearer pdl_live_apikey_test" || gotEff != "next_billing_period" || gotPrice != "pri_test_15eur_mo" {
+	if gotMethod != http.MethodPatch || gotPath != "/subscriptions/sub_wire_1" || gotAuth != "Bearer pdl_live_apikey_test" || gotEff != "next_billing_period" || gotPrice != "pri_test_15eur_mo" { // gitleaks:allow synthetic test key
 		t.Fatalf("unexpected Paddle HTTP PATCH wire request: %s %s %s %s %s", gotMethod, gotPath, gotAuth, gotEff, gotPrice)
 	}
 }

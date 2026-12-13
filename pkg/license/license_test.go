@@ -788,9 +788,9 @@ func TestRefreshFromAPIMockServerAndAtomicWrite(t *testing.T) {
 		t.Fatalf("Sign escalatedNPLIC: %v", err)
 	}
 
-	const validToken = "NP-PRO-7F3A-9C2E-4D1B-8A6F-5E0C-3B9D"
+	const validToken = "NP-PRO-7F3A-9C2E-4D1B-8A6F-5E0C-3B9D" // gitleaks:allow synthetic test token
 	const escalatedToken = "NP-PRO-BAD0-SCOPE-0000-0000-0000-0001"
-	const revokedToken = "NP-PRO-DEAD-BEEF-0000-0000-0000-0002"
+	const revokedToken = "NP-PRO-DEAD-BEEF-0000-0000-0000-0002" // gitleaks:allow synthetic test token
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/license/refresh" {
