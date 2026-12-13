@@ -84,203 +84,9 @@ func (l LiverySpec) Clone() LiverySpec {
 	return out
 }
 
-// Presets returns all 6 built-in aerospace livery presets in deterministic order.
+// Presets returns built-in aerospace livery presets in deterministic order.
 func Presets() []LiverySpec {
-	return []LiverySpec{
-		{
-			ID:                "have_glass_v",
-			Name:              "Have Glass V Stealth Fighter",
-			BaseScheme:        "FS 36170 Low-Observable Metallic RAM",
-			AccentColor:       color.RGBA{R: 110, G: 118, B: 128, A: 255},
-			TailNumber:        "AF 26-001",
-			AirlineOrSquadron: "422 TES",
-			ComponentMaterials: map[string]string{
-				"fuselage":  "have_glass_v",
-				"main_wing": "have_glass_v",
-				"lerx":      "have_glass_v",
-				"hstab":     "have_glass_v",
-				"vstab":     "have_glass_v",
-				"vtail":     "have_glass_v",
-				"canopy":    "ito_gold_canopy",
-				"radome":    "quartz_radome",
-				"aft_deck":  "ti_6al_4v_raw",
-			},
-			Decals: []DecalSpec{
-				{
-					ID:        "insignia_fuselage",
-					Kind:      DecalStarAndBarsLowVis,
-					Surface:   SurfaceFuselageSide,
-					AnchorCAD: math3d.Vec3{X: 7.4, Y: 0.0, Z: 0.12},
-					SizeM:     [2]float64{1.9, 0.95},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 124, G: 132, B: 142, A: 255},
-					Opacity:   0.85,
-				},
-				{
-					ID:        "insignia_wing",
-					Kind:      DecalStarAndBarsLowVis,
-					Surface:   SurfaceWingUpper,
-					AnchorCAD: math3d.Vec3{X: 8.6, Y: 2.8, Z: 0.0},
-					SizeM:     [2]float64{1.8, 0.95},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 124, G: 132, B: 142, A: 255},
-					Opacity:   0.85,
-				},
-				{
-					ID:        "intake_danger",
-					Kind:      DecalDangerIntake,
-					Surface:   SurfaceFuselageSide,
-					AnchorCAD: math3d.Vec3{X: 5.0, Y: 0.0, Z: 0.05},
-					SizeM:     [2]float64{0.95, 0.45},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 148, G: 152, B: 158, A: 255},
-					Opacity:   0.80,
-				},
-				{
-					ID:        "tail_serial",
-					Kind:      DecalTailSerial,
-					Surface:   SurfaceTailFin,
-					AnchorCAD: math3d.Vec3{X: 12.8, Y: 0.0, Z: 1.45},
-					SizeM:     [2]float64{1.7, 0.55},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 136, G: 144, B: 154, A: 255},
-					Opacity:   0.88,
-					Text:      "AF 26-001",
-				},
-			},
-		},
-		{
-			ID:                "compass_ghost",
-			Name:              "Air Superiority Compass Ghost",
-			BaseScheme:        "FS 36375 / FS 36118 Two-Tone Air Superiority",
-			AccentColor:       color.RGBA{R: 88, G: 102, B: 118, A: 255},
-			TailNumber:        "AF 26-104",
-			AirlineOrSquadron: "1ST FW",
-			ComponentMaterials: map[string]string{
-				"fuselage":  "tactical_ghost_gray",
-				"main_wing": "tactical_ghost_gray",
-				"lerx":      "tactical_ghost_gray",
-				"hstab":     "tactical_ghost_gray",
-				"vstab":     "tactical_ghost_gray",
-				"vtail":     "tactical_ghost_gray",
-				"canopy":    "ito_gold_canopy",
-				"radome":    "quartz_radome",
-				"aft_deck":  "ti_6al_4v_raw",
-			},
-			Decals: []DecalSpec{
-				{
-					ID:        "insignia_fuselage",
-					Kind:      DecalStarAndBarsHiVis,
-					Surface:   SurfaceFuselageSide,
-					AnchorCAD: math3d.Vec3{X: 7.4, Y: 0.0, Z: 0.12},
-					SizeM:     [2]float64{1.9, 0.95},
-					MirrorLR:  true,
-					Opacity:   0.95,
-				},
-				{
-					ID:        "insignia_wing",
-					Kind:      DecalStarAndBarsHiVis,
-					Surface:   SurfaceWingUpper,
-					AnchorCAD: math3d.Vec3{X: 8.6, Y: 2.8, Z: 0.0},
-					SizeM:     [2]float64{1.8, 0.95},
-					MirrorLR:  true,
-					Opacity:   0.95,
-				},
-				{
-					ID:        "intake_danger",
-					Kind:      DecalDangerIntake,
-					Surface:   SurfaceFuselageSide,
-					AnchorCAD: math3d.Vec3{X: 4.9, Y: 0.0, Z: 0.05},
-					SizeM:     [2]float64{0.95, 0.45},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 215, G: 42, B: 38, A: 255},
-					Opacity:   0.95,
-				},
-				{
-					ID:        "tail_flash",
-					Kind:      DecalTailChevron,
-					Surface:   SurfaceTailFin,
-					AnchorCAD: math3d.Vec3{X: 12.6, Y: 0.0, Z: 2.1},
-					SizeM:     [2]float64{1.8, 0.65},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 224, G: 178, B: 32, A: 255},
-					Opacity:   0.92,
-				},
-				{
-					ID:        "tail_serial",
-					Kind:      DecalTailSerial,
-					Surface:   SurfaceTailFin,
-					AnchorCAD: math3d.Vec3{X: 12.6, Y: 0.0, Z: 1.35},
-					SizeM:     [2]float64{1.7, 0.55},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 32, G: 38, B: 46, A: 255},
-					Opacity:   0.92,
-					Text:      "AF 26-104",
-				},
-			},
-		},
-		{
-			ID:                "raptor_metallic",
-			Name:              "Raptor Metallic LO",
-			BaseScheme:        "FS 36251 Anti-Glint Silver-Gray Metallic RAM",
-			AccentColor:       color.RGBA{R: 158, G: 168, B: 180, A: 255},
-			TailNumber:        "AF 26-022",
-			AirlineOrSquadron: "94 FS",
-			ComponentMaterials: map[string]string{
-				"fuselage":  "raptor_metallic_ram",
-				"main_wing": "raptor_metallic_ram",
-				"lerx":      "raptor_metallic_ram",
-				"hstab":     "raptor_metallic_ram",
-				"vstab":     "raptor_metallic_ram",
-				"vtail":     "raptor_metallic_ram",
-				"canopy":    "ito_gold_canopy",
-				"radome":    "quartz_radome",
-				"aft_deck":  "ti_6al_4v_raw",
-			},
-			Decals: []DecalSpec{
-				{
-					ID:        "roundel_wing",
-					Kind:      DecalRoundelTactical,
-					Surface:   SurfaceWingUpper,
-					AnchorCAD: math3d.Vec3{X: 9.2, Y: 3.1, Z: 0.0},
-					SizeM:     [2]float64{1.6, 1.6},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 92, G: 100, B: 112, A: 255},
-					Opacity:   0.82,
-				},
-				{
-					ID:        "insignia_fuselage",
-					Kind:      DecalStarAndBarsLowVis,
-					Surface:   SurfaceFuselageSide,
-					AnchorCAD: math3d.Vec3{X: 8.2, Y: 0.0, Z: 0.14},
-					SizeM:     [2]float64{2.0, 1.0},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 94, G: 102, B: 114, A: 255},
-					Opacity:   0.82,
-				},
-				{
-					ID:        "tail_chevron",
-					Kind:      DecalTailChevron,
-					Surface:   SurfaceTailFin,
-					AnchorCAD: math3d.Vec3{X: 14.5, Y: 0.0, Z: 1.8},
-					SizeM:     [2]float64{1.7, 0.7},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 84, G: 92, B: 104, A: 255},
-					Opacity:   0.80,
-				},
-				{
-					ID:        "tail_serial",
-					Kind:      DecalTailSerial,
-					Surface:   SurfaceTailFin,
-					AnchorCAD: math3d.Vec3{X: 14.2, Y: 0.0, Z: 1.1},
-					SizeM:     [2]float64{1.7, 0.55},
-					MirrorLR:  true,
-					Tint:      color.RGBA{R: 78, G: 86, B: 98, A: 255},
-					Opacity:   0.86,
-					Text:      "AF 26-022",
-				},
-			},
-		},
+	civil := []LiverySpec{
 		{
 			ID:                "nasa_flight_test",
 			Name:              "NASA / Flight-Test High-Vis",
@@ -449,6 +255,7 @@ func Presets() []LiverySpec {
 			},
 		},
 	}
+	return append(researchPresets(), civil...)
 }
 
 // PresetByID looks up a built-in livery preset by ID.
@@ -462,10 +269,18 @@ func PresetByID(id string) (LiverySpec, bool) {
 	return LiverySpec{}, false
 }
 
-// DefaultLivery returns the default industrial machined titanium/graphite finish preset.
+// DefaultLivery returns the default aerospace finish preset.
 func DefaultLivery() LiverySpec {
-	p, _ := PresetByID("compass_ghost")
-	return p
+	if p, ok := PresetByID("compass_ghost"); ok {
+		return p
+	}
+	if p, ok := PresetByID("factory_primer"); ok {
+		return p
+	}
+	if all := Presets(); len(all) > 0 {
+		return all[0]
+	}
+	return LiverySpec{}
 }
 
 // NormalizeComponentRole maps arbitrary CAD component names (e.g. "chined_fuselage",
