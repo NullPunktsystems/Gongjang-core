@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 LICENSE_PATH_PATTERNS = [
@@ -622,8 +623,31 @@ def archive_vv_run(repo: str, mode: str, status: str, log_text: str, gitleaks_bi
     return out_file
 
 
-def gate5_fuzz_burst(root: Path, log: TeeLogger) -> None:
+class StepTimer:
+    def __init__(self) -> None:
+        self.t_total = time.perf_counter()
+        self.steps: list[tuple[str, int]] = []
+
+    def record(self, label: str, t0: float) -> int:
+        ms = int(round((time.perf_counter() - t0) * 1000.0))
+        self.steps.append((label, ms))
+        return ms
+
+    def total_ms(self) -> int:
+        return int(round((time.perf_counter() - self.t_total) * 1000.0))
+
+    def emit_summary(self, log: TeeLogger) -> None:
+        if not self.steps:
+            return
+        log.info("=== Step Timing Summary ===")
+        for label, ms in self.steps:
+            log.info(f"  {label:<42} {ms:>8} ms")
+        log.info(f"  {'TOTAL':<42} {self.total_ms():>8} ms")
+
+
+def gate5_fuzz_burst(root: Path, log: TeeLogger, timer: StepTimer | None = None) -> None:
     """Run a 2s native Go fuzz burst on every Fuzz* target in the repo."""
+    t_all = time.perf_counter()
     _, flist = git_out(["ls-files", "*_test.go"], root)
     fuzz_re = re.compile(r"^func\s+(Fuzz[A-Za-z0-9_]+)\s*\(\s*[A-Za-z0-9_]+\s+\*testing\.F\s*\)", re.M)
     targets: list[tuple[str, str]] = []
@@ -638,15 +662,20 @@ def gate5_fuzz_burst(root: Path, log: TeeLogger) -> None:
         for m in fuzz_re.finditer(text):
             targets.append((pkg_dir, m.group(1)))
     if not targets:
-        log.info("[Gate 5/5] Fuzz burst: PASS (0 Fuzz* targets discovered)")
+        ms = timer.record("Gate 5: Fuzz burst (0 targets)", t_all) if timer else int(round((time.perf_counter() - t_all) * 1000.0))
+        log.info(f"[Gate 5/5] Fuzz burst: PASS (0 Fuzz* targets discovered) [{ms} ms]")
         return
     log.info(f"[Gate 5/5] Fuzz burst: running {len(targets)} target(s) at -fuzztime=2s...")
     for pkg_dir, fn in targets:
+        t_one = time.perf_counter()
         run_go(root, ["test", "-run=^$", f"-fuzz=^{fn}$", "-fuzztime=2s", pkg_dir], log)
-    log.info(f"[Gate 5/5] Fuzz burst: PASS ({len(targets)} target(s) clean)")
+        ms_one = timer.record(f"Gate 5: Fuzz {fn}", t_one) if timer else int(round((time.perf_counter() - t_one) * 1000.0))
+        log.info(f"[Gate 5/5] Fuzz {fn}: PASS [{ms_one} ms]")
+    ms_all = int(round((time.perf_counter() - t_all) * 1000.0))
+    log.info(f"[Gate 5/5] Fuzz burst: PASS ({len(targets)} target(s) clean) [{ms_all} ms]")
 
 
-def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger) -> None:
+def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger, timer: StepTimer | None = None) -> None:
     """Build ALL shipped binaries (CLIs, MCPs, servers, AND Desktop GUIs) with -trimpath + BuildTimestamp and audit ELF bytes."""
     targets = profile.get("hygiene_pkgs") or ([profile["cli_pkg"]] if profile.get("cli_pkg") else [])
     if not targets:
@@ -677,6 +706,7 @@ def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger) -
         pkg_dir = root / target_pkg.lstrip("./")
         if not pkg_dir.is_dir():
             continue
+        t_bin = time.perf_counter()
         fd, tmp_bin = tempfile.mkstemp(prefix=f"np-vv-hygiene-{repo}-")
         os.close(fd)
         try:
@@ -689,7 +719,8 @@ def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger) -
                 leaked.append("NP-PRO-<hex-token>")
             if leaked:
                 raise RuntimeError(f"compiled binary {target_pkg} contains forbidden string(s): {', '.join(leaked)}")
-            log.info(f"[Gate 5/5] Binary hygiene ({target_pkg}): PASS (size={len(raw):,}B, RFC3339 stamp={build_ts}, 0 leaks)")
+            ms_bin = timer.record(f"Gate 5: ELF hygiene ({target_pkg})", t_bin) if timer else int(round((time.perf_counter() - t_bin) * 1000.0))
+            log.info(f"[Gate 5/5] Binary hygiene ({target_pkg}): PASS (size={len(raw):,}B, RFC3339 stamp={build_ts}, 0 leaks) [{ms_bin} ms]")
         finally:
             if os.path.exists(tmp_bin):
                 try:
@@ -724,34 +755,56 @@ def main() -> int:
 
     log.info(f"=== Nullpunkt Unified V&V Gate: {repo} (mode={mode}) ===")
 
+    timer = StepTimer()
     status = "pass"
     tmp_cli = None
     try:
+        t0 = time.perf_counter()
         if not gate0_license_guard(root, repo, mode, args.allow_license_edit, args.license_reason, gitleaks_bin, docs_dir, log):
+            timer.record("Gate 0: License & gate-integrity guard", t0)
             status = "fail"
             return 1
+        log.info(f"[Gate 0/5] Elapsed: {timer.record('Gate 0: License & gate-integrity guard', t0)} ms")
+
+        t0 = time.perf_counter()
         gate1_lineguard(root, log)
+        log.info(f"[Gate 1/5] Elapsed: {timer.record('Gate 1: Lineguard', t0)} ms")
+
+        t0 = time.perf_counter()
         gate2_secrets(root, mode, gitleaks_bin, log)
+        log.info(f"[Gate 2/5] Elapsed: {timer.record('Gate 2: Secret scanner', t0)} ms")
+
+        t0 = time.perf_counter()
         gate3_ui_slop(root, profile, node_bin, log)
+        log.info(f"[Gate 3/5] Elapsed: {timer.record('Gate 3: UI slop (detect.js)', t0)} ms")
 
         log.info(f"[Gate 4/5] Go vet & tests (mode={mode})...")
+        t0 = time.perf_counter()
         run_go(root, ["vet", "./..."], log)
+        log.info(f"[Gate 4/5] go vet ./...: PASS [{timer.record('Gate 4: go vet ./...', t0)} ms]")
+
+        t0 = time.perf_counter()
         if mode == "pre-commit":
             run_go(root, ["test", *profile["fast_pkgs"]], log)
+            ms_t = timer.record("Gate 4: go test (fast pkgs)", t0)
         else:
             run_go(root, ["test", "-race", "./..."], log)
-        log.info("[Gate 4/5] Go vet & tests: PASS")
+            ms_t = timer.record("Gate 4: go test -race ./...", t0)
+        log.info(f"[Gate 4/5] Go vet & tests: PASS [{ms_t} ms]")
 
         log.info(f"[Gate 5/5] External ground-truth oracles (mode={mode})...")
         ext_script = root / "scripts" / "vv-external.py"
         if not ext_script.is_file():
             raise RuntimeError(f"missing external oracle script {ext_script}")
         if profile["cli_pkg"]:
+            t0 = time.perf_counter()
             fd, tmp_cli = tempfile.mkstemp(prefix=f"np-vv-{repo}-cli-")
             os.close(fd)
             build_ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             ldflags = f"-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp={build_ts}"
             run_go(root, ["build", "-trimpath", "-ldflags", ldflags, "-o", tmp_cli, profile["cli_pkg"]], log, env_extra={"NULLPUNKT_LINEGUARD_ACTIVE": "1"})
+            log.info(f"[Gate 5/5] Build CLI ({profile['cli_pkg']}): PASS [{timer.record('Gate 5: Build CLI', t0)} ms]")
+        t0 = time.perf_counter()
         ext_args = profile["ext_args"](mode, tmp_cli, str(root))
         ext_cmd = [sys.executable, str(ext_script), *ext_args]
         if not (shutil.which("go") and shutil.which("gcc")) and shutil.which("nix"):
@@ -762,17 +815,20 @@ def main() -> int:
         if p_ext.stderr:
             log.raw(p_ext.stderr)
         if p_ext.returncode != 0:
+            timer.record("Gate 5: External oracles (FAILED)", t0)
             raise RuntimeError(f"vv-external.py failed (rc={p_ext.returncode})")
+        log.info(f"[Gate 5/5] External oracles: PASS [{timer.record('Gate 5: External oracles', t0)} ms]")
         if mode in ("pre-push", "full"):
-            gate5_fuzz_burst(root, log)
-            gate5_binary_hygiene(root, repo, profile, log)
-        log.info(f"=== PASS: All 6 gates succeeded for {repo} (mode={mode}) ===")
+            gate5_fuzz_burst(root, log, timer)
+            gate5_binary_hygiene(root, repo, profile, log, timer)
+        log.info(f"=== PASS: All 6 gates succeeded for {repo} (mode={mode}, total={timer.total_ms()} ms) ===")
         return 0
     except Exception as exc:
         status = "fail"
         log.err(f"FAIL: {exc}")
         return 1
     finally:
+        timer.emit_summary(log)
         if tmp_cli and os.path.exists(tmp_cli):
             try:
                 os.unlink(tmp_cli)
