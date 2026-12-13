@@ -92,11 +92,6 @@ type Config struct {
 	RefreshBurst            int
 	RecoverRatePerSec       float64
 	RecoverBurst            int
-	BugReportRatePerSec     float64
-	BugReportBurst          int
-	GitHubIssuesToken       string
-	GitHubAPIBaseURL        string
-	GitHubHTTPClient        *http.Client
 	Now                     func() time.Time
 	Logger                  *slog.Logger
 }
@@ -108,7 +103,6 @@ type Server struct {
 	paddle           PaddleClient
 	refreshLimiter   *IPRateLimiter
 	recoverLimiter   *IPRateLimiter
-	bugReportLimiter *IPRateLimiter
 	allowedOrigins   map[string]struct{}
 	allowLocalhost bool
 	mux            *http.ServeMux
@@ -150,15 +144,6 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.RecoverBurst < 1 {
 		cfg.RecoverBurst = 3
 	}
-	if cfg.BugReportRatePerSec <= 0 {
-		cfg.BugReportRatePerSec = 3.0 / 600.0 // 3 requests per 10 minutes
-	}
-	if cfg.BugReportBurst < 1 {
-		cfg.BugReportBurst = 3
-	}
-	if strings.TrimSpace(cfg.GitHubAPIBaseURL) == "" {
-		cfg.GitHubAPIBaseURL = "https://api.github.com"
-	}
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
@@ -194,7 +179,6 @@ func NewServer(cfg Config) (*Server, error) {
 		paddle:           pc,
 		refreshLimiter:   NewIPRateLimiter(cfg.RefreshRatePerSec, cfg.RefreshBurst, cfg.Now),
 		recoverLimiter:   NewIPRateLimiter(cfg.RecoverRatePerSec, cfg.RecoverBurst, cfg.Now),
-		bugReportLimiter: NewIPRateLimiter(cfg.BugReportRatePerSec, cfg.BugReportBurst, cfg.Now),
 		allowedOrigins:   origins,
 		allowLocalhost: cfg.AllowLocalhostDev || len(cfg.CORSAllowedOrigins) == 0,
 		mux:            http.NewServeMux(),
@@ -290,8 +274,6 @@ func main() {
 		corsList     = flag.String("cors-origins", envOrDefault("NP_CORS_ORIGINS", "https://nullpunkt.xenoo.dev"), "Comma-separated allowed CORS origins")
 		allowLocal   = flag.Bool("allow-localhost-cors", os.Getenv("NP_ALLOW_LOCALHOST_CORS") != "false", "Allow localhost/127.0.0.1 dev CORS origins")
 		trustProxy   = flag.Bool("trust-proxy", os.Getenv("NP_TRUST_PROXY") == "true", "Trust X-Real-IP / X-Forwarded-For from reverse proxy")
-		ghToken      = flag.String("github-issues-token", os.Getenv("GITHUB_ISSUES_TOKEN"), "Optional GitHub fine-grained token for bug report issue creation")
-		ghBaseURL    = flag.String("github-api-base-url", envOrDefault("GITHUB_API_BASE_URL", "https://api.github.com"), "GitHub REST API base URL")
 	)
 	flag.Parse()
 
@@ -315,8 +297,6 @@ func main() {
 		CORSAllowedOrigins:      strings.Split(*corsList, ","),
 		AllowLocalhostDev:       *allowLocal,
 		TrustProxy:              *trustProxy,
-		GitHubIssuesToken:       *ghToken,
-		GitHubAPIBaseURL:        *ghBaseURL,
 		Logger:                  logger,
 	})
 	if err != nil {
@@ -336,7 +316,6 @@ func main() {
 				_, _ = srv.store.PurgeExpiredClaims(context.Background(), srv.now())
 				srv.refreshLimiter.Sweep()
 				srv.recoverLimiter.Sweep()
-				srv.bugReportLimiter.Sweep()
 			case <-stopPurge:
 				return
 			}
