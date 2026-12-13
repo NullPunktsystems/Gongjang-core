@@ -533,6 +533,16 @@ int vk_eng_create_pipelines(VkEngine *eng, const VkShaderBlobs *sh) {
         ds.depthWriteEnable = VK_FALSE;
         ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
+        VkDynamicState lineDynStates[3] = {
+            VK_DYNAMIC_STATE_VIEWPORT,
+            VK_DYNAMIC_STATE_SCISSOR,
+            VK_DYNAMIC_STATE_LINE_WIDTH,
+        };
+        VkPipelineDynamicStateCreateInfo lineDynInfo = {0};
+        lineDynInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        lineDynInfo.dynamicStateCount = 3;
+        lineDynInfo.pDynamicStates = lineDynStates;
+
         VkGraphicsPipelineCreateInfo gpci = {0};
         gpci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
         gpci.stageCount = 2;
@@ -544,7 +554,7 @@ int vk_eng_create_pipelines(VkEngine *eng, const VkShaderBlobs *sh) {
         gpci.pMultisampleState = &msaaInfo;
         gpci.pDepthStencilState = &ds;
         gpci.pColorBlendState = &cbAlpha;
-        gpci.pDynamicState = &dynInfo;
+        gpci.pDynamicState = &lineDynInfo;
         gpci.layout = eng->lineLayout;
         gpci.renderPass = eng->mainRenderPass;
 

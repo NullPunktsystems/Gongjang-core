@@ -98,6 +98,7 @@ type builtSceneGeometry struct {
 	translucentVerts []gpuVertex
 	gridLines        []lineVertex
 	overlayLines     []lineVertex
+	selLineStart     int
 	gridCenter       [3]float32
 	wireColor        [4]float32
 	decalUBO         gpuDecalUBO
@@ -355,6 +356,16 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 		}
 	}
 
+	for _, loop := range s.StationLoops {
+		if len(loop) >= 2 {
+			out.overlayLines = appendStationLoopLines(out.overlayLines, loop)
+		}
+	}
+	if len(s.ActiveLoop) >= 2 {
+		out.overlayLines = appendActiveLoopLines(out.overlayLines, s.ActiveLoop)
+	}
+
+	out.selLineStart = len(out.overlayLines)
 	if s.SelectedCompsFingerprint() != 0 {
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
 			out.overlayLines = appendSelectedCreaseLines(out.overlayLines, s.Primary, s)
@@ -369,15 +380,6 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 				out.overlayLines = appendSelectedCreaseLines(out.overlayLines, mp.Mesh, s)
 			}
 		}
-	}
-
-	for _, loop := range s.StationLoops {
-		if len(loop) >= 2 {
-			out.overlayLines = appendStationLoopLines(out.overlayLines, loop)
-		}
-	}
-	if len(s.ActiveLoop) >= 2 {
-		out.overlayLines = appendActiveLoopLines(out.overlayLines, s.ActiveLoop)
 	}
 
 	return out

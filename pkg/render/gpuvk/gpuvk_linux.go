@@ -113,6 +113,7 @@ type Renderer struct {
 	viewportShading ViewportShadingMode
 	gridCenter      [3]float32
 	wireColor       [4]float32
+	selLineStart    int
 
 	ptBVHValid    bool
 	ptBVHKey      ptBVHCacheKey
@@ -333,6 +334,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		}
 		r.gridCenter = geom.gridCenter
 		r.wireColor = geom.wireColor
+		r.selLineStart = geom.selLineStart
 		r.meshKey = key
 		r.meshCacheValid = true
 	}
@@ -408,6 +410,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	if opts.Shading == swrast.ShadingXRay || isFocusActive(s) {
 		params.skipTranslucentPick = 1
 	}
+	params.selLineStart = C.uint32_t(r.selLineStart)
 
 	var pinner runtime.Pinner
 	pinner.Pin(&out.Pix[0])
@@ -792,6 +795,7 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 	if opts.Shading == swrast.ShadingXRay || isFocusActive(s) {
 		params.skipTranslucentPick = 1
 	}
+	params.selLineStart = C.uint32_t(r.selLineStart)
 	r.lastParams = params
 	r.lastFrameValid = true
 }

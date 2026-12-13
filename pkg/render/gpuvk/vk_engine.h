@@ -104,8 +104,9 @@ typedef struct VkFrameParams {
     int   colormapID;
     int   hasWire;
     int   meshModeOverride; // 0=Studio PBR, 1=solid HLR occluder fill, 2=CAD solid + edges, 3=CAD solid
-    int   skipTranslucentPick;
-    int   darkTheme;
+    int      skipTranslucentPick;
+    int      darkTheme;
+    uint32_t selLineStart;
 } VkFrameParams;
 
 // Lifecycle

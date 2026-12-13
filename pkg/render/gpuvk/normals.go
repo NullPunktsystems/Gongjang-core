@@ -6,7 +6,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
-const defaultCreaseAngleDeg = 42.0
+const defaultCreaseAngleDeg = 28.0
 
 // computeAutoSplitSmoothNormals computes area-weighted per-triangle corner
 // normals for m using a dihedral crease split threshold (degrees). Vertices
@@ -42,7 +42,7 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 		qz   int32
 	}
 	quantCoord := func(v float32) int32 {
-		fv := float64(v) * 2000.0
+		fv := float64(v) * 10000.0
 		if math.IsNaN(fv) || math.IsInf(fv, 0) {
 			return 0
 		}

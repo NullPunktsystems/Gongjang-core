@@ -39,7 +39,7 @@ type MeshBuffer struct {
 	BBox          math3d.BBox3
 }
 
-const defaultSmoothCreaseAngleDeg = 42.0
+const defaultSmoothCreaseAngleDeg = 28.0
 
 // High-bit panel flags stored in MeshBuffer.PanelID (bits 0..15 remain the
 // 16-bit pick panel index masked by pick.EncodePickID).
@@ -333,7 +333,8 @@ func (m *MeshBuffer) ComputeSmoothNormals(creaseAngleDeg float64) {
 					continue
 				}
 				nU := triUnitN[nt]
-				if tDegen || uN[0]*nU[0]+uN[1]*nU[1]+uN[2]*nU[2] >= cosCrease {
+				dot := uN[0]*nU[0] + uN[1]*nU[1] + uN[2]*nU[2]
+				if (tDegen && dot >= 0) || (!tDegen && dot >= cosCrease) {
 					wN := triWeightedN[nt]
 					accX += wN[0]
 					accY += wN[1]

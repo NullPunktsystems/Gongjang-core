@@ -415,33 +415,30 @@ vec3 evalGGXDirect(vec3 N, vec3 V, vec3 L, float ndotv, float roughness, vec3 F0
     return min(spec, vec3(4.0)) * ndotl;
 }
 
-// Selection surface rim: zero yellow/amber Fresnel washout so selected geometry
-// retains 100% true surface color at all viewing angles (crisp selection outline
-// / edges carry the selection cue). Non-selection custom rims (e.g. failing crimson
-// warning or Signal Orange sub-surface edit highlight) remain active.
+// Selection & warning surface rim: tight grazing silhouette contour and sharp
+// crease highlight in theme accent orange (or crimson warning) with zero interior
+// surface color washout.
 vec3 applySelectionRim(vec3 srgbCol, vec3 N, float ndotv, vec4 rim, float intensityScale) {
     if (rim.a <= 0.001) {
         return srgbCol;
     }
-    bool isCustomNonSelectionRim = (rim.g < 0.50 || rim.b > 0.45);
-    if (!isCustomNonSelectionRim) {
-        return srgbCol;
-    }
     float g = clamp(1.0 - ndotv, 0.0, 1.0);
-    float fresnelRim = pow(g, 9.0) * smoothstep(0.82, 0.99, g) * 0.24;
-    float edgeCrease = smoothstep(0.28, 0.65, length(fwidth(N))) * 0.25;
-    float rimMask    = clamp(max(fresnelRim, edgeCrease) * intensityScale, 0.0, 0.25);
+    float fresnelRim = pow(g, 4.5) * smoothstep(0.58, 0.97, g) * 0.85;
+    float edgeCrease = smoothstep(0.24, 0.58, length(fwidth(N))) * 0.55;
+    float rimMask    = clamp(max(fresnelRim, edgeCrease) * rim.a * intensityScale, 0.0, 0.88);
     return clamp(mix(srgbCol, rim.rgb, rimMask), 0.0, 1.0);
 }
 
 // SolidWorks / CATIA razor-thin dark grazing silhouette contour for curved airframe skins
-// in ShadingPBRWithEdges mode (fwidth-scaled so smooth curved fuselages & nacelles get crisp ink rims).
+// in ShadingCADWithEdges mode. Gated on fwidth(ndotv) so only genuine curved silhouette
+// edges receive ink and flat/concave interior patches never flood-fill black.
 vec3 applyCADSilhouetteContour(vec3 srgbCol, vec3 Ngeom, float ndotv, bool isDark) {
-    float fwN = max(fwidth(ndotv), 0.012);
-    float sil = 1.0 - smoothstep(0.055, 0.055 + clamp(fwN * 1.45, 0.038, 0.155), ndotv);
-    float crease = smoothstep(0.45, 0.80, length(fwidth(Ngeom))) * 0.50;
-    float inkMask = clamp(max(sil, crease), 0.0, 0.92);
-    vec3 inkCol = isDark ? vec3(0.043, 0.055, 0.075) : vec3(0.067, 0.082, 0.110);
+    float rawFwN  = fwidth(ndotv);
+    float silGate = smoothstep(0.004, 0.020, rawFwN);
+    float fwN     = max(rawFwN, 0.012);
+    float sil     = (1.0 - smoothstep(0.035, 0.035 + clamp(fwN * 1.35, 0.028, 0.125), ndotv)) * silGate;
+    float inkMask = clamp(sil, 0.0, 0.88);
+    vec3 inkCol   = isDark ? vec3(0.043, 0.055, 0.075) : vec3(0.067, 0.082, 0.110);
     return mix(srgbCol, inkCol, inkMask);
 }
 
@@ -486,6 +483,13 @@ void main() {
         N = -N;
         Ngeom = -Ngeom;
     }
+    // Guard against mismatched vertex-normal vs triangle-winding polarity on
+    // pinched or thin-walled shells without snapping front-facing inner walls
+    // into dark backface shading.
+    if (dot(N, V) < -0.15) {
+        N = -N;
+        Ngeom = -Ngeom;
+    }
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
     bool isInteriorWall = isBackface && (vColor.a >= 0.95);
 
@@ -514,7 +518,7 @@ void main() {
     float curvCavity   = 1.0 - clamp(length(fwidth(N)) * 0.22, 0.0, 0.16);
     float cavityAO     = (0.78 + 0.22 * hemi) * contactAO * curvCavity;
     if (isInteriorWall) {
-        cavityAO *= 0.62;
+        cavityAO *= 0.82;
     }
     vec3 groundBounceCol = isDark ? vec3(0.16, 0.18, 0.22) : vec3(0.22, 0.21, 0.20);
     vec3 groundBounce    = groundBounceCol * max(0.0, -N.z) * (0.45 + 0.55 * groundProx);
@@ -548,7 +552,7 @@ void main() {
         float dHead = ndotv;
         float dKey  = max(0.0, dot(N, lKey));
         float dFill = max(0.0, dot(N, lFill));
-        float shade = 0.28 + 0.32 * dHead + 0.36 * dKey + 0.16 * dFill;
+        float shade = 0.28 + 0.08 * hemi + 0.28 * dHead + 0.34 * dKey + 0.16 * dFill;
 
         vec3 hCadRaw = lKey + V;
         float hCadLen = length(hCadRaw);
@@ -579,7 +583,7 @@ void main() {
         }
         float specCad = pow(ndothCad, 28.0) * 0.22;
         if (isInteriorWall) {
-            shade   *= 0.86;
+            shade   *= 0.90;
             specCad *= 0.35;
         }
         vec3 srgbCol = clamp(baseSrgb * shade + vec3(specCad), 0.0, 1.0);
@@ -674,10 +678,10 @@ void main() {
         // Clean grazing Fresnel highlight along metallic contours (zero on non-metals)
         float metalSheen = metalFactor * smooth1 * pow(1.0 - ndotvS, 3.0) * 0.16;
         if (isInteriorWall) {
-            // Concave interior walls of hollow tubes/ducts: muted wrap diffuse, matte cavity, no studio ceiling mirror.
-            diffuse = baseLinear * max(kd, 0.28) * (ambCol + keyCol * diff0W * 0.42 + fillCol * diff1W * 0.28 + rimLCol * diff2W * 0.20);
-            directSpec *= 0.12;
-            iblSpec *= 0.10;
+            // Concave interior walls of hollow tubes/ducts: readable wrap diffuse + hemisphere fill, matte cavity.
+            diffuse = baseLinear * max(kd, 0.36) * (ambCol * 1.15 + keyCol * diff0W * 0.48 + fillCol * diff1W * 0.34 + rimLCol * diff2W * 0.24);
+            directSpec *= 0.14;
+            iblSpec *= 0.14;
             metalSheen *= 0.10;
         }
         vec3 linearCol = (diffuse + directSpec + iblSpec) * cavityAO + baseLinear * metalSheen;
@@ -722,7 +726,7 @@ void main() {
         vec3 glassLin  = glassTint * (0.16 + 0.24 * diff0 + 0.10 * hemi) + reflTerm;
 
         vec3 srgbCol = linearToSrgb(acesToneMap(glassLin * 1.18));
-        if (vRim.a > 0.001 && vRim.r > 0.92 && vRim.g > 0.72 && vRim.b < 0.20) {
+        if (vRim.a > 0.90 && vRim.r > 0.85 && vRim.b < 0.20) {
             srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
         }
         // Clear center opacity (~0.28-0.38) so ACES II ejection seat & cockpit instruments stay vividly visible,
@@ -754,8 +758,8 @@ void main() {
     vec3 keyCol  = isDark ? vec3(1.20, 1.16, 1.10) : vec3(1.24, 1.19, 1.11);
     vec3 fillCol = isDark ? vec3(0.32, 0.37, 0.46) : vec3(0.36, 0.44, 0.56);
     vec3 rimLCol = isDark ? vec3(0.36, 0.44, 0.58) : vec3(0.26, 0.34, 0.44);
-    vec3 ambCol  = isDark ? mix(vec3(0.055, 0.062, 0.078), vec3(0.16, 0.19, 0.24), hemi)
-                          : mix(vec3(0.14, 0.15, 0.17), vec3(0.25, 0.31, 0.40), hemi);
+    vec3 ambCol  = isDark ? mix(vec3(0.11, 0.125, 0.15), vec3(0.19, 0.22, 0.27), hemi)
+                          : mix(vec3(0.15, 0.16, 0.18), vec3(0.25, 0.31, 0.40), hemi);
 
     vec3 hwDiff = baseLin * (1.0 - 0.80 * hwMetal) * (ambCol + groundBounce + keyCol * diff0 * 0.84 + fillCol * diff1 * 0.36 + rimLCol * diff2 * 0.28);
     vec3 hwSpec = evalGGXDirect(N, V, L0, ndotv, hwRough, F0_hw) * keyCol * 0.86
@@ -766,15 +770,15 @@ void main() {
         float iDiff0 = max(0.0, (dot(N, L0) + iWrap) / (1.0 + iWrap));
         float iDiff1 = max(0.0, (dot(N, L1) + iWrap) / (1.0 + iWrap));
         float iDiff2 = max(0.0, (dot(N, L2) + iWrap) / (1.0 + iWrap));
-        hwDiff = baseLin * max(1.0 - 0.80 * hwMetal, 0.30) * (ambCol + keyCol * iDiff0 * 0.42 + fillCol * iDiff1 * 0.26 + rimLCol * iDiff2 * 0.18);
-        hwSpec *= 0.12;
-        hwIBL  *= 0.10;
+        hwDiff = baseLin * max(1.0 - 0.80 * hwMetal, 0.36) * (ambCol * 1.15 + keyCol * iDiff0 * 0.48 + fillCol * iDiff1 * 0.32 + rimLCol * iDiff2 * 0.22);
+        hwSpec *= 0.14;
+        hwIBL  *= 0.14;
     }
     vec3 hwLin  = (hwDiff + hwSpec + hwIBL) * cavityAO;
 
     // X-Ray ghost shell / non-selection subtle rim
-    bool isSelAmber = (vRim.a > 0.90 && vRim.r > 0.92 && vRim.g > 0.72 && vRim.b < 0.20);
-    if (!isSelAmber && vRim.a > 0.001) {
+    bool isSelAccent = (vRim.a > 0.90 && vRim.r > 0.85 && vRim.b < 0.20);
+    if (!isSelAccent && vRim.a > 0.001) {
         hwLin += srgbToLinear(vRim.rgb) * vRim.a * pow(1.0 - ndotv, 2.8) * 0.65;
     }
 
@@ -783,7 +787,7 @@ void main() {
     if (cadEdgesMode && vColor.a > 0.95) {
         srgbCol = applyCADSilhouetteContour(srgbCol, Ngeom, ndotv, isDark);
     }
-    if (isSelAmber) {
+    if (isSelAccent) {
         srgbCol = applySelectionRim(srgbCol, N, ndotv, vRim, 1.0);
     }
 

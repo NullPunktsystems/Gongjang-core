@@ -233,7 +233,7 @@ func TestMultiPartSelectionHighlightsPrimaryAndHardwareSimultaneously(t *testing
 	unhighlighted := make(map[uint32]bool)
 	for _, v := range geom.opaqueVerts {
 		compID := v.pickID >> 16
-		if v.rStr > 1.0 && v.rr > 0.9 && v.rg > 0.7 && v.rb < 0.2 {
+		if v.rStr > 1.0 && v.rr > 0.9 && v.rg > 0.4 && v.rg < 0.55 && v.rb < 0.15 {
 			highlighted[compID] = true
 		} else {
 			unhighlighted[compID] = true
@@ -241,14 +241,14 @@ func TestMultiPartSelectionHighlightsPrimaryAndHardwareSimultaneously(t *testing
 	}
 	for _, wantSel := range []uint32{1, 3, 1001} {
 		if !highlighted[wantSel] {
-			t.Fatalf("expected compID %d to have amber-gold selection highlight", wantSel)
+			t.Fatalf("expected compID %d to have theme-accent orange (#F97316) selection highlight", wantSel)
 		}
 	}
 	if highlighted[2] || !unhighlighted[2] {
 		t.Fatalf("unselected compID 2 must not be highlighted (highlighted=%v, unhighlighted=%v)", highlighted[2], unhighlighted[2])
 	}
-	if len(geom.overlayLines) == 0 {
-		t.Fatal("expected selection crease lines in overlayLines")
+	if geom.selLineStart >= len(geom.overlayLines) {
+		t.Fatalf("expected wide selection crease lines in overlayLines[selLineStart:] (selLineStart=%d, total=%d)", geom.selLineStart, len(geom.overlayLines))
 	}
 }
 
@@ -275,13 +275,14 @@ func TestMeshFragSelectionRimZeroAmberWashoutAndSPIRVUpToDate(t *testing.T) {
 		}
 	}
 
-	// Ensure applySelectionRim short-circuits non-custom (amber/yellow) selection rims,
-	// while preserving X-Ray non-selection rim and CAD silhouette contour.
+	// Ensure applySelectionRim applies crisp grazing silhouette/crease highlight without
+	// interior washout, and applyCADSilhouetteContour gates on fwidth(ndotv) so concave
+	// interiors never flood-fill pitch-black.
 	for _, required := range []string{
-		"bool isCustomNonSelectionRim = (rim.g < 0.50 || rim.b > 0.45);",
-		"if (!isCustomNonSelectionRim) {",
-		"if (!isSelAmber && vRim.a > 0.001)",
+		"vec3 applySelectionRim(",
+		"if (!isSelAccent && vRim.a > 0.001)",
 		"vec3 applyCADSilhouetteContour(",
+		"float silGate = smoothstep(",
 	} {
 		if !strings.Contains(src, required) {
 			t.Fatalf("%s missing required guard %q", srcPath, required)

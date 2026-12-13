@@ -591,6 +591,8 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
     VkSampleCountFlags counts = bestProps.limits.framebufferColorSampleCounts & bestProps.limits.framebufferDepthSampleCounts;
     eng->msaaSamples = (counts & VK_SAMPLE_COUNT_4_BIT) ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
     eng->hasWireMode = bestFeats.fillModeNonSolid ? 1 : 0;
+    eng->hasWideLines = bestFeats.wideLines ? 1 : 0;
+    eng->maxLineWidth = (bestProps.limits.lineWidthRange[1] > 1.0f) ? bestProps.limits.lineWidthRange[1] : 1.0f;
 
     snprintf(eng->deviceName, sizeof(eng->deviceName), "%s", bestProps.deviceName);
     snprintf(eng->driverInfo, sizeof(eng->driverInfo), "Vulkan %u.%u.%u (driver 0x%x, %dx MSAA)",
@@ -610,6 +612,9 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
     VkPhysicalDeviceFeatures enabledFeats = {0};
     if (eng->hasWireMode) {
         enabledFeats.fillModeNonSolid = VK_TRUE;
+    }
+    if (eng->hasWideLines) {
+        enabledFeats.wideLines = VK_TRUE;
     }
 
     VkDeviceCreateInfo dci = {0};

@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// appendSelectedCreaseLines extracts boundary and sharp crease edges (> 50 deg dihedral)
-// of every selected component in sc and emits a crisp Flyout-style warm amber-gold (#FACC15) outline.
+// appendSelectedCreaseLines extracts boundary and CAD crease edges (>= 28 deg dihedral)
+// of every selected component in sc and emits a crisp theme-accent orange (#F97316) outline.
 func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.Scene) []lineVertex {
 	if m == nil || sc == nil || sc.SelectedCompsFingerprint() == 0 || m.TriangleCount() == 0 {
 		return dst
@@ -29,9 +29,9 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 	}
 	quant := func(x, y, z float32) vKey {
 		return vKey{
-			int32(math.Round(float64(x) * 2000.0)),
-			int32(math.Round(float64(y) * 2000.0)),
-			int32(math.Round(float64(z) * 2000.0)),
+			int32(math.Round(float64(x) * cadEdgeWeldScale)),
+			int32(math.Round(float64(y) * cadEdgeWeldScale)),
+			int32(math.Round(float64(z) * cadEdgeWeldScale)),
 		}
 	}
 	lessKey := func(a, b vKey) bool {
@@ -89,14 +89,14 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 				info.count++
 				info.n1 = [3]float32{nx, ny, nz}
 				dot := info.n0[0]*nx + info.n0[1]*ny + info.n0[2]*nz
-				if dot < 0.643 { // > ~50 degrees dihedral crease
+				if dot <= float32(math.Cos(DefaultCADCreaseAngleDeg*math.Pi/180.0)) {
 					info.sharp = true
 				}
 			}
 		}
 	}
 
-	const r, g, b, a = float32(250.0 / 255.0), float32(204.0 / 255.0), float32(21.0 / 255.0), float32(0.96)
+	const r, g, b, a = float32(249.0 / 255.0), float32(115.0 / 255.0), float32(22.0 / 255.0), float32(1.0)
 	for _, info := range edges {
 		if info.count == 1 || info.sharp {
 			// Offset slightly along the bisector normal to prevent Z-fighting against either face.
@@ -109,7 +109,7 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 			} else {
 				bx, by, bz = info.n0[0], info.n0[1], info.n0[2]
 			}
-			ox, oy, oz := bx*0.005, by*0.005, bz*0.005
+			ox, oy, oz := bx*0.0055, by*0.0055, bz*0.0055
 			dst = append(dst,
 				lineVertex{info.p0[0] + ox, info.p0[1] + oy, info.p0[2] + oz, r, g, b, a, 0},
 				lineVertex{info.p1[0] + ox, info.p1[1] + oy, info.p1[2] + oz, r, g, b, a, 0},

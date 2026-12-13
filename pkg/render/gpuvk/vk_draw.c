@@ -315,6 +315,7 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
         memcpy(lpc.mvp, p->mvp, sizeof(lpc.mvp));
         memcpy(lpc.gridCenter, p->gridCenter, sizeof(lpc.gridCenter));
         vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeLine);
+        vkCmdSetLineWidth(eng->cmdBuf, 1.0f);
         vkCmdPushConstants(eng->cmdBuf, eng->lineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lpc), &lpc);
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbGridLines.buf, &zeroOff);
         vkCmdDraw(eng->cmdBuf, eng->vbGridLines.count, 1, 0, 0);
@@ -336,14 +337,31 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
         vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
     }
 
-    // 6. Overlay lines (Mach cone wireframe, streamlines, active cross-section loop)
+    // 6. Overlay lines (CAD hard edges, streamlines, loops, and wide selection outlines)
     if (eng->vbOverlayLines.count > 0) {
         LinePushConst lpc = {0};
         memcpy(lpc.mvp, p->mvp, sizeof(lpc.mvp));
         vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeLine);
         vkCmdPushConstants(eng->cmdBuf, eng->lineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lpc), &lpc);
         vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbOverlayLines.buf, &zeroOff);
-        vkCmdDraw(eng->cmdBuf, eng->vbOverlayLines.count, 1, 0, 0);
+
+        uint32_t selStart = p->selLineStart;
+        if (selStart > eng->vbOverlayLines.count) {
+            selStart = eng->vbOverlayLines.count;
+        }
+        if (selStart > 0) {
+            vkCmdSetLineWidth(eng->cmdBuf, 1.0f);
+            vkCmdDraw(eng->cmdBuf, selStart, 1, 0, 0);
+        }
+        if (selStart < eng->vbOverlayLines.count) {
+            float selWidth = 1.0f;
+            if (eng->hasWideLines && eng->maxLineWidth >= 2.0f) {
+                selWidth = (eng->maxLineWidth < 3.0f) ? eng->maxLineWidth : 3.0f;
+            }
+            vkCmdSetLineWidth(eng->cmdBuf, selWidth);
+            vkCmdDraw(eng->cmdBuf, eng->vbOverlayLines.count - selStart, 1, selStart, 0);
+            vkCmdSetLineWidth(eng->cmdBuf, 1.0f);
+        }
     }
 
     vkCmdEndRenderPass(eng->cmdBuf);

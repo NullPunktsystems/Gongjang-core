@@ -45,6 +45,8 @@ struct VkEngine {
     VkPhysicalDeviceMemoryProperties memProps;
     VkSampleCountFlagBits    msaaSamples;
     int                      hasWireMode;
+    int                      hasWideLines;
+    float                    maxLineWidth;
 
     char deviceName[256];
     char driverInfo[256];

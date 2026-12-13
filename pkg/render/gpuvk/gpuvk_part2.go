@@ -159,9 +159,9 @@ func appendPrimaryVerts(
 			alpha = sc.FocusDimAlpha
 			rimStr = 0.0
 		} else if isSelected {
-			// Crisp Flyout-style warm amber-gold Fresnel silhouette rim (#FACC15 / #F59E0B)
+			// Crisp theme accent orange Fresnel silhouette rim (#F97316)
 			// while keeping interior material detail cleanly visible.
-			rimR, rimG, rimB, rimStr = 250.0/255.0, 204.0/255.0, 21.0/255.0, 1.05
+			rimR, rimG, rimB, rimStr = 249.0/255.0, 115.0/255.0, 22.0/255.0, 1.05
 		}
 		if isFailing && !dimNonFocused {
 			// Unmistakable crimson warning rim (#DC2626) for detached or unbuildable parts
@@ -454,7 +454,7 @@ func appendMovingPartVerts(
 		if focusAlphaOverride > 0 && focusAlphaOverride < 0.99 {
 			rs = 0.0
 		} else if sc.IsComponentSelected(compID) {
-			rr, rg, rb, rs = 250.0/255.0, 204.0/255.0, 21.0/255.0, 1.05
+			rr, rg, rb, rs = 249.0/255.0, 115.0/255.0, 22.0/255.0, 1.05
 		}
 		var pid uint32
 		if compID != 0 || panelID != 0 {
