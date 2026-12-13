@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-cd "$root"
-
-if ! find . \
-  \( -name .git -o -name .worktrees -o -name vendor -o -name node_modules -o -name dist -o -name build -o -name .cache -o -name .unslop-anything -o -name third_party -o -name testdata -o -name .nix-bin \) -prune \
-  -o -type f \
-  \( -name '*.go' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.css' -o -name '*.frag' -o -name '*.vert' -o -name '*.comp' -o -name '*.glsl' -o -name '*.py' -o -name '*.c' -o -name '*.h' -o -name '*.sh' -o -name '*.nix' \) \
-  ! -name '*_generated.go' ! -name '*.pb.go' ! -name '*_string.go' \
-  -print0 | xargs -0 -r awk '
-    FNR == 1001 {
-      f = FILENAME
-      sub(/^\.\//, "", f)
-      printf "%s:1001: exceeds max 1000 lines\n", f > "/dev/stderr"
-      fail = 1
-    }
-    END { exit fail }
-  '; then
-  echo "pre-push: blocked — one or more source files exceed the 1000-line hard cap." >&2
-  exit 1
-fi
+ROOT="$(git rev-parse --show-toplevel)"
+exec python3 "$ROOT/scripts/np-vv" pre-push

@@ -1,0 +1,663 @@
+#!/usr/bin/env python3
+"""Nullpunkt Unified Fail-Closed V&V, License-Guard & Context-Aware Archive Wrapper.
+
+Single entry point for all git hooks and manual DevCycle verification across
+Gongjang-core, Aperture, and Trace — runs Gate 0..5 in ONE Python process
+(instead of spawning a chain of separate helper scripts on every commit):
+
+  Gate 0: License-Critical Code Guard (pre-commit warning + explicit confirmation
+          flag; pre-push mandatory explanation >= 20 chars; EVERY attempt archived)
+  Gate 1: Lineguard (<= 1000 lines/source file, in-process)
+  Gate 2: Secret Scanner (gitleaks + Nullpunkt token/JWS/Paddle/Ed25519 regexes)
+  Gate 3: UI Slop Check (detect.js == 0 findings)
+  Gate 4: Go Vet & Unit / -race Tests
+  Gate 5: External Ground-Truth Oracles (FreeCAD 1.1.4, ngspice 45, kicad-cli, gerbv, AVL)
+  Archive: Always sanitizes output + attaches live Context Size & Compaction History
+           telemetry from the active Antigravity transcript.jsonl, verifies with
+           gitleaks fail-closed, and records into Docs/swarm-board/vv-runs/.
+
+Usage:
+  scripts/np-vv pre-commit [--allow-license-edit] [--license-reason "..."]
+  scripts/np-vv pre-push   [--license-reason "..."]
+  scripts/np-vv full
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import glob
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+VV_RUNS_DIR = Path("/mnt/bigdrive/Projects/Docs/swarm-board/vv-runs")
+DOCS_SYNC_SCRIPT = Path("/mnt/bigdrive/Projects/Docs/scripts/sync_swarm_board.py")
+DETECT_JS = Path("/home/cinder/.gemini/config/skills/unslop-anything/scripts/detect.js")
+BRAIN_DIR = Path.home() / ".gemini" / "antigravity" / "brain"
+
+LICENSE_PATH_PATTERNS = [
+    re.compile(r"(^|/)pkg/license(/|$)", re.I),
+    re.compile(r"(^|/)pkg/evalgate(/|$)", re.I),
+    re.compile(r"(^|/)cmd/np-keygen(/|$)", re.I),
+    re.compile(r"(^|/)cmd/np-license-api(/|$)", re.I),
+    re.compile(r"(^|/)cmd/(aperture|trace)-server(/|$)", re.I),
+    re.compile(r"(^|/)pkg/server/(license|auth)[^/]*$", re.I),
+    re.compile(r"(^|/)[^/]*(license|evalgate)[^/]*\.(go|js|ts|html|sh|py)$", re.I),
+]
+EXEMPT_LICENSE_PATHS = {
+    "scripts/np-vv",
+    "scripts/vv-gate.sh",
+    "scripts/vv-external.py",
+    "scripts/vv-archive.py",
+    "scripts/vv-license-guard.py",
+}
+PLACEHOLDER_REASONS = {
+    "test", "fix", "update", "wip", "todo", "none", "n/a", "ok", "yes",
+    "force", "bypass", "license", "change", "misc", "asdf", "placeholder",
+}
+
+SECRET_PATTERNS = [
+    ("nullpunkt-pro-token", re.compile(r"NP-PRO-[A-F0-9]{4}(?:-[A-F0-9]{4}){4,7}")),
+    ("nullpunkt-nplic-jws", re.compile(r"(?:pro-online|ent-master|master-offline)-20[0-9]{2}-v[0-9]+\.[A-Za-z0-9_-]{20,}")),
+    ("paddle-secret", re.compile(r"pdl_(?:sdbx|live|ntfset)_[A-Za-z0-9_-]{10,}")),
+    ("pem-private-key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |ED25519 )?PRIVATE KEY-----")),
+    ("raw-ed25519-hex64", re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{128}(?![0-9a-fA-F])")),
+]
+
+FALLBACK_REDACT = [
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*(?:PRIVATE|OPENSSH|EC|RSA|DSA|PGP) KEY-----[\s\S]*?-----END [A-Z0-9 ]*(?:PRIVATE|OPENSSH|EC|RSA|DSA|PGP) KEY-----", re.M), "[PEM-KEY-REDACTED]"),
+    (re.compile(r"NP-PRO-[A-F0-9]{4}(?:-[A-F0-9]{4}){4,7}"), "[NP-PRO-TOKEN-REDACTED]"),
+    (re.compile(r"(?:pro-online|ent-master|master-offline)-[0-9a-z-]+\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{40,}"), "[NPLIC-JWS-REDACTED]"),
+    (re.compile(r"pdl_(?:sdbx|live)_(?:apikey|ntfset)_[A-Za-z0-9_]{8,}|pdl_ntfset_[A-Za-z0-9_]{8,}"), "[PADDLE-SECRET-REDACTED]"),
+    (re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{128}(?![0-9a-fA-F])"), "[ED25519-HEX-REDACTED]"),
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}"), r"\1[BEARER-REDACTED]"),
+    (re.compile(r"\b(?:DE|AT|CH|NL|FR|BE|LU|ES|IT|PL|SE|DK|NO|FI|GB)\d{2}(?:\s?[0-9A-Z]{4}){3,5}(?:\s?[0-9A-Z]{1,4})?\b"), "[IBAN-REDACTED]"),
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[EMAIL-REDACTED]"),
+    (re.compile(r"/home/[^/\s`'\".,;)]+(/?)"), r"<HOME>\1"),
+]
+
+REPO_PROFILES = {
+    "gongjang-core": {
+        "ui_dirs": ["pkg/ui"],
+        "fast_pkgs": ["./pkg/license/...", "./pkg/spice/...", "./pkg/blueprint/cadexport/...", "./pkg/geom/mesh/...", "./pkg/server/..."],
+        "cli_pkg": None,
+        "ext_args": lambda mode, _cli, _root: ["--mode", "pre-commit" if mode == "pre-commit" else "full"],
+    },
+    "aperture": {
+        "ui_dirs": ["internal/ui", "cmd/aperture"],
+        "fast_pkgs": ["./pkg/evalgate/...", "./pkg/geom/...", "./pkg/blueprint/cad/...", "./pkg/mcp/..."],
+        "cli_pkg": "./cmd/aperture-cli",
+        "ext_args": lambda mode, cli, _root: ["--cli", cli, "--fast" if mode == "pre-commit" else "--full"],
+    },
+    "trace": {
+        "ui_dirs": ["internal/ui"],
+        "fast_pkgs": ["./pkg/importkicad/...", "./pkg/export/...", "./pkg/pcb/...", "./pkg/evalgate/...", "./pkg/spice/...", "./pkg/hwvcs/...", "./internal/archcheck/..."],
+        "cli_pkg": "./cmd/trace-cli",
+        "ext_args": lambda mode, cli, root: ["--cli", cli, "--fast" if mode == "pre-commit" else "--full", "--manifest", str(Path(root) / "testdata/vv_external_manifest.json")],
+    },
+}
+
+
+class TeeLogger:
+    def __init__(self) -> None:
+        self.buf = io.StringIO()
+
+    def info(self, msg: str) -> None:
+        print(msg, flush=True)
+        self.buf.write(msg + "\n")
+
+    def err(self, msg: str) -> None:
+        print(msg, file=sys.stderr, flush=True)
+        self.buf.write(msg + "\n")
+
+    def raw(self, text: str) -> None:
+        if text:
+            sys.stdout.write(text)
+            if not text.endswith("\n"):
+                sys.stdout.write("\n")
+            sys.stdout.flush()
+            self.buf.write(text if text.endswith("\n") else text + "\n")
+
+
+def resolve_bin(name: str, nix_glob: str, env_var: str = "") -> str:
+    if env_var:
+        val = os.environ.get(env_var, "").strip()
+        if val and os.path.isfile(val) and os.access(val, os.X_OK):
+            return val
+    found = shutil.which(name)
+    if found:
+        return found
+    matches = sorted(glob.glob(f"/nix/store/{nix_glob}/bin/{name}"))
+    for cand in reversed(matches):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    raise RuntimeError(f"missing required oracle '{name}' (checked PATH and /nix/store/{nix_glob})")
+
+
+def redact_text(text: str) -> str:
+    if DOCS_SYNC_SCRIPT.is_file():
+        try:
+            spec = importlib.util.spec_from_file_location("sync_swarm_board", str(DOCS_SYNC_SCRIPT))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                fn = getattr(mod, "sanitize", None) or getattr(mod, "redact_text", None)
+                if fn:
+                    res = fn(text)
+                    text = res[0] if isinstance(res, tuple) else str(res)
+        except Exception:
+            pass
+    for rx, repl in FALLBACK_REDACT:
+        text = rx.sub(repl, text)
+    return text
+
+
+def collect_context_telemetry() -> dict:
+    """Read live context size (exact tokens) and compaction history from transcript.jsonl."""
+    transcript: Path | None = None
+    conv_id = os.environ.get("AGY_CONVERSATION_ID", "").strip()
+    if conv_id:
+        cand = BRAIN_DIR / conv_id / ".system_generated" / "logs" / "transcript.jsonl"
+        if cand.is_file():
+            transcript = cand
+    if transcript is None and BRAIN_DIR.is_dir():
+        cands = sorted(
+            BRAIN_DIR.glob("*/.system_generated/logs/transcript.jsonl"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if cands:
+            transcript = cands[0]
+            conv_id = transcript.parents[2].name
+    if transcript is None or not transcript.is_file():
+        return {"available": False}
+
+    compactions: list[dict] = []
+    last_ctx_tokens = 0
+    last_step = 0
+    window_bytes = 0
+    total_lines = 0
+    try:
+        with transcript.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                total_lines += 1
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    window_bytes += len(line)
+                    continue
+                t = d.get("type")
+                in_tok = int(d.get("input_tokens") or 0)
+                cache_tok = int(d.get("cache_read_tokens") or 0)
+                out_tok = int(d.get("output_tokens") or 0)
+                ctx_tok = in_tok + cache_tok
+                if t == "CHECKPOINT":
+                    compactions.append({
+                        "timestamp": d.get("created_at") or "",
+                        "step_index": d.get("step_index") or total_lines,
+                        "pre_compact_tokens": ctx_tok,
+                        "summary_tokens": out_tok,
+                        "window_bytes_before": window_bytes,
+                    })
+                    window_bytes = 0
+                else:
+                    window_bytes += len(line)
+                    if ctx_tok > 0:
+                        last_ctx_tokens = ctx_tok
+                        last_step = d.get("step_index") or total_lines
+    except OSError:
+        return {"available": False}
+
+    return {
+        "available": True,
+        "conversation_id": conv_id[:8] if conv_id else "unknown",
+        "current_context_tokens": last_ctx_tokens,
+        "current_window_bytes": window_bytes,
+        "transcript_total_bytes": transcript.stat().st_size,
+        "latest_step_index": last_step,
+        "compaction_count": len(compactions),
+        "compactions": compactions,
+    }
+
+
+def format_context_md(ctx: dict) -> str:
+    if not ctx.get("available"):
+        return "## Context Telemetry\n\n- _(no active Antigravity transcript found)_\n"
+    lines = [
+        "## Context Telemetry",
+        "",
+        f"- **Conversation:** `{ctx['conversation_id']}...` (step `{ctx['latest_step_index']}`)",
+        f"- **Current Context Size:** `{ctx['current_context_tokens']:,}` tokens (`{ctx['current_window_bytes']:,}` bytes since last compact; `{ctx['transcript_total_bytes']:,}` total transcript bytes)",
+        f"- **Compactions Observed:** `{ctx['compaction_count']}`",
+    ]
+    comps = ctx.get("compactions") or []
+    if comps:
+        lines.extend([
+            "",
+            "| # | Compaction UTC | Step | Pre-Compact Context (tokens) | Post-Compact Summary (tokens) | Window Bytes |",
+            "|---|---|---|---|---|---|",
+        ])
+        for i, c in enumerate(comps[-10:], start=max(1, len(comps) - 9)):
+            lines.append(
+                f"| {i} | `{c['timestamp']}` | `{c['step_index']}` | `{c['pre_compact_tokens']:,}` | `{c['summary_tokens']:,}` | `{c['window_bytes_before']:,}` |"
+            )
+    return "\n".join(lines) + "\n"
+
+
+def gitleaks_scan_file(gitleaks_bin: str, path: Path) -> None:
+    cmd = [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--source", str(path)]
+    if subprocess.run([gitleaks_bin, "dir", "--help"], capture_output=True).returncode == 0:
+        cmd = [gitleaks_bin, "dir", "--no-banner", "--redact", str(path)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"gitleaks rejected archive file (residual secret); deleted {path}\n{proc.stdout}{proc.stderr}")
+
+
+def detect_repo_slug(root: Path) -> str:
+    go_mod = root / "go.mod"
+    if go_mod.is_file():
+        first = go_mod.read_text(encoding="utf-8", errors="replace").splitlines()[0].lower()
+        if "gongjang-core" in first:
+            return "gongjang-core"
+        if "aperture" in first:
+            return "aperture"
+        if "trace" in first:
+            return "trace"
+    name = root.name.lower()
+    for slug in REPO_PROFILES:
+        if slug in name:
+            return slug
+    return name
+
+
+def git_out(args: list[str], cwd: Path) -> tuple[int, str]:
+    p = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
+    return p.returncode, p.stdout.strip()
+
+
+def is_license_critical(rel: str) -> bool:
+    norm = rel.replace("\\", "/").lstrip("./")
+    if norm in EXEMPT_LICENSE_PATHS:
+        return False
+    return any(rx.search(norm) for rx in LICENSE_PATH_PATTERNS)
+
+
+def is_valid_explanation(reason: str) -> bool:
+    cleaned = re.sub(r"\s+", " ", reason.strip())
+    if len(cleaned) < 20:
+        return False
+    words = [w.lower().strip(".,;:!?()[]{}\"'") for w in cleaned.split() if w.strip()]
+    return len(words) >= 3 and cleaned.lower() not in PLACEHOLDER_REASONS
+
+
+def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reason_arg: str, gitleaks_bin: str, ctx: dict, log: TeeLogger) -> bool:
+    _, branch = git_out(["rev-parse", "--abbrev-ref", "HEAD"], root)
+    files: list[str] = []
+    stat = ""
+    commits: list[str] = []
+
+    if mode == "pre-commit":
+        _, out = git_out(["diff", "--cached", "--name-only"], root)
+        files = sorted({f for f in out.splitlines() if f and is_license_critical(f)})
+        if files:
+            _, stat = git_out(["diff", "--cached", "--stat", "--", *files], root)
+    else:
+        rev_range = ""
+        if git_out(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], root)[0] == 0:
+            rev_range = "@{u}..HEAD"
+        elif git_out(["rev-parse", "--verify", "origin/main"], root)[0] == 0:
+            rev_range = "origin/main..HEAD"
+        if rev_range:
+            _, log_out = git_out(["log", "--format=%H %s", rev_range], root)
+            fset: set[str] = set()
+            for line in log_out.splitlines():
+                if not line.strip():
+                    continue
+                sha = line.split()[0]
+                _, cf = git_out(["diff-tree", "--no-commit-id", "--name-only", "-r", sha], root)
+                touched = [f for f in cf.splitlines() if f and is_license_critical(f)]
+                if touched:
+                    commits.append(line.strip())
+                    fset.update(touched)
+            files = sorted(fset)
+            if files:
+                _, stat = git_out(["diff", "--stat", rev_range, "--", *files], root)
+        if not files and mode == "full":
+            _, out = git_out(["diff", "--cached", "--name-only"], root)
+            files = sorted({f for f in out.splitlines() if f and is_license_critical(f)})
+            if files:
+                _, stat = git_out(["diff", "--cached", "--stat", "--", *files], root)
+
+    if not files:
+        log.info(f"[Gate 0/5] License guard ({mode}): clean (no license-critical files touched)")
+        return True
+
+    trailer_reason = ""
+    for line in commits:
+        _, body = git_out(["log", "-1", "--format=%B", line.split()[0]], root)
+        for bl in body.splitlines():
+            m = re.match(r"^\s*License-Change-Reason\s*:\s*(.+?)\s*$", bl, re.I)
+            if m:
+                trailer_reason = m.group(1).strip()
+                break
+
+    allow_flag = allow_arg or os.environ.get("NULLPUNKT_ALLOW_LICENSE_EDIT", "").strip() in ("1", "true", "yes", "YES")
+    reason = (
+        reason_arg.strip()
+        or os.environ.get("NULLPUNKT_LICENSE_PUSH_REASON", "").strip()
+        or os.environ.get("NULLPUNKT_LICENSE_REASON", "").strip()
+        or trailer_reason
+    )
+
+    banner = "=" * 78
+    log.err(f"\n{banner}")
+    log.err(f"!!! WARNING: LICENSE-CRITICAL CODE MODIFIED ({repo} / {mode}) !!!")
+    log.err("Licensing is the most critical security and revenue boundary in Nullpunkt.")
+    for f in files:
+        log.err(f"  - {f}")
+    for c in commits:
+        log.err(f"  commit: {c}")
+    if stat:
+        for sl in stat.splitlines():
+            log.err(f"  {sl}")
+    log.err(f"{banner}\n")
+
+    outcome = "WARN_LOCAL_FULL_RUN"
+    passed = True
+    if mode == "pre-commit":
+        if not allow_flag:
+            outcome = "BLOCKED_NO_CONFIRMATION"
+            passed = False
+        else:
+            outcome = "APPROVED_WITH_FLAG"
+    elif mode == "pre-push":
+        if not is_valid_explanation(reason):
+            outcome = "BLOCKED_NO_EXPLANATION"
+            passed = False
+        else:
+            outcome = "APPROVED_WITH_EXPLANATION"
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    day_str, time_str, iso_str = now.strftime("%Y-%m-%d"), now.strftime("%H%M%S"), now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    day_dir = VV_RUNS_DIR / day_str
+    day_dir.mkdir(parents=True, exist_ok=True)
+    out_file = day_dir / f"{repo}-license-guard-{mode}-{time_str}.md"
+    files_md = "\n".join(f"- `{f}`" for f in files)
+    commits_md = "\n".join(f"- `{c}`" for c in commits) if commits else "- _(staged working tree)_"
+    reason_clean = redact_text(reason) if reason else "(none provided)"
+    report = (
+        f"# License-Critical Change Guard Event: {repo} ({mode})\n\n"
+        f"- **Timestamp (UTC):** {iso_str}\n"
+        f"- **Repository:** `{repo}`\n"
+        f"- **Branch:** `{redact_text(branch)}`\n"
+        f"- **Hook Mode:** `{mode}`\n"
+        f"- **Outcome:** `{outcome}`\n"
+        f"- **Explanation:** {reason_clean}\n\n"
+        f"{format_context_md(ctx)}\n"
+        f"## Touched License-Critical Files ({len(files)})\n\n{files_md}\n\n"
+        f"## Commits\n\n{commits_md}\n\n"
+        f"## Diff Stat\n\n```text\n{redact_text(stat) or '(none)'}\n```\n"
+    )
+    out_file.write_text(redact_text(report), encoding="utf-8")
+    gitleaks_scan_file(gitleaks_bin, out_file)
+
+    audit_log = VV_RUNS_DIR / "license-audit.md"
+    if not audit_log.is_file():
+        audit_log.write_text(
+            "# Nullpunkt License-Critical Change Audit Log\n\n"
+            "| Timestamp (UTC) | Repo | Mode | Outcome | Files | Context (tok / compacts) | Explanation | Report |\n"
+            "|---|---|---|---|---|---|---|---|\n",
+            encoding="utf-8",
+        )
+    ctx_cell = f"`{ctx.get('current_context_tokens', 0):,}` / `{ctx.get('compaction_count', 0)}`" if ctx.get("available") else "`n/a`"
+    short_reason = reason_clean.replace("|", "/").replace("\n", " ")[:110]
+    with audit_log.open("a", encoding="utf-8") as fh:
+        fh.write(f"| {iso_str} | `{repo}` | `{mode}` | **{outcome}** | `{len(files)}` | {ctx_cell} | {short_reason} | [{out_file.name}]({day_str}/{out_file.name}) |\n")
+
+    if not passed:
+        log.err(f"DOCUMENTED ATTEMPT IN ARCHIVE: {out_file}")
+        if mode == "pre-commit":
+            log.err('BLOCKED: Re-run with NULLPUNKT_ALLOW_LICENSE_EDIT=1 NULLPUNKT_LICENSE_REASON="Why (>=20 chars)" git commit -m "..." (or --allow-license-edit)')
+        else:
+            log.err('BLOCKED: Pushing license code requires explanation (>=20 chars, >=3 words): NULLPUNKT_LICENSE_PUSH_REASON="Why" git push (or commit trailer License-Change-Reason: ...)')
+        return False
+
+    log.info(f"[Gate 0/5] License guard ({mode}): {outcome} (archived {out_file})")
+    return True
+
+
+def gate1_lineguard(root: Path, log: TeeLogger) -> None:
+    exts = {".go", ".sh", ".py", ".c", ".h", ".glsl", ".wgsl", ".js", ".ts", ".tsx", ".jsx", ".css", ".frag", ".vert", ".comp", ".nix"}
+    skip_dirs = {"vendor", ".git", "node_modules", ".worktrees", ".nix-bin", "testdata", "dist", "build", "third_party"}
+    _, out = git_out(["ls-files", "-co", "--exclude-standard"], root)
+    bad: list[tuple[str, int]] = []
+    checked = 0
+    for rel in out.splitlines():
+        if not rel or rel.endswith(("_generated.go", ".pb.go", "_string.go")):
+            continue
+        parts = rel.split("/")
+        if any(p in skip_dirs for p in parts) or rel.startswith("pkg/evo/neural/weights/"):
+            continue
+        if Path(rel).suffix not in exts:
+            continue
+        fp = root / rel
+        if not fp.is_file():
+            continue
+        checked += 1
+        with fp.open("rb") as fh:
+            lines = sum(1 for _ in fh)
+        if lines > 1000:
+            bad.append((rel, lines))
+    if bad:
+        for rel, lines in bad:
+            log.err(f"FAIL: Lineguard violation: {rel} has {lines} lines (max 1000)")
+        raise RuntimeError(f"Lineguard blocked ({len(bad)} file(s) > 1000 lines)")
+    log.info(f"[Gate 1/5] Lineguard: PASS ({checked} files <= 1000 lines)")
+
+
+def gate2_secrets(root: Path, mode: str, gitleaks_bin: str, log: TeeLogger) -> None:
+    if mode == "pre-commit":
+        cmd = [gitleaks_bin, "git", "--staged", "--no-banner", "--redact", str(root)]
+        if subprocess.run([gitleaks_bin, "git", "--help"], capture_output=True).returncode != 0:
+            cmd = [gitleaks_bin, "protect", "--staged", "--no-banner", "--redact", "--source", str(root)]
+        _, flist = git_out(["diff", "--cached", "--name-only", "--diff-filter=ACMR"], root)
+    else:
+        cmd = [gitleaks_bin, "dir", "--no-banner", "--redact", str(root)]
+        if subprocess.run([gitleaks_bin, "dir", "--help"], capture_output=True).returncode != 0:
+            cmd = [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--source", str(root)]
+        _, flist = git_out(["ls-files"], root)
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        log.err(p.stdout + p.stderr)
+        raise RuntimeError("gitleaks detected a secret")
+
+    hits: list[tuple[str, str]] = []
+    for rel in flist.splitlines():
+        if not rel or rel.endswith("_test.go") or rel in EXEMPT_LICENSE_PATHS:
+            continue
+        fp = root / rel
+        if not fp.is_file() or fp.suffix in {".png", ".jpg", ".gz", ".zip", ".pdf", ".step"}:
+            continue
+        data = fp.read_bytes()
+        if b"\x00" in data[:4096]:
+            continue
+        text = data.decode("utf-8", errors="ignore")
+        for pname, rx in SECRET_PATTERNS:
+            if rx.search(text):
+                hits.append((rel, pname))
+    if hits:
+        for rel, pname in hits:
+            log.err(f"FAIL: Custom secret pattern ({pname}) matched in {rel}")
+        raise RuntimeError(f"Secret scanner blocked ({len(hits)} hit(s))")
+    log.info("[Gate 2/5] Secret scanner: PASS (gitleaks + Nullpunkt regexes clean)")
+
+
+def gate3_ui_slop(root: Path, profile: dict, node_bin: str, log: TeeLogger) -> None:
+    if not DETECT_JS.is_file():
+        raise RuntimeError(f"missing detect.js at {DETECT_JS}")
+    dirs = [d for d in profile["ui_dirs"] if (root / d).exists()]
+    if not dirs:
+        log.info("[Gate 3/5] UI slop: PASS (no UI dirs)")
+        return
+    p = subprocess.run([node_bin, str(DETECT_JS), *dirs, "--platform", "desktop", "--json"], cwd=str(root), capture_output=True, text=True)
+    if p.returncode != 0:
+        log.err(p.stdout + p.stderr)
+        raise RuntimeError("detect.js exited non-zero")
+    data = json.loads(p.stdout)
+    findings = data.get("findings", data if isinstance(data, list) else [])
+    if findings:
+        for f in findings[:10]:
+            log.err(f"  UI slop finding: {f}")
+        raise RuntimeError(f"detect.js reported {len(findings)} finding(s)")
+    log.info(f"[Gate 3/5] UI slop: PASS (0 findings across {', '.join(dirs)})")
+
+
+def run_go(root: Path, args: list[str], log: TeeLogger, env_extra: dict | None = None) -> None:
+    env = dict(os.environ)
+    if env_extra:
+        env.update(env_extra)
+    if shutil.which("go") and shutil.which("gcc"):
+        cmd = ["go", *args]
+    elif shutil.which("nix"):
+        cmd = ["nix", "develop", "--command", "go", *args]
+    else:
+        raise RuntimeError("missing go/gcc and nix unavailable")
+    p = subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, text=True)
+    if p.stdout:
+        log.raw(p.stdout)
+    if p.stderr:
+        log.raw(p.stderr)
+    if p.returncode != 0:
+        raise RuntimeError(f"go {' '.join(args)} failed (rc={p.returncode})")
+
+
+def archive_vv_run(repo: str, mode: str, status: str, log_text: str, gitleaks_bin: str, ctx: dict) -> Path:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    day_str, time_str, iso_str = now.strftime("%Y-%m-%d"), now.strftime("%H%M%S"), now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    day_dir = VV_RUNS_DIR / day_str
+    day_dir.mkdir(parents=True, exist_ok=True)
+    out_file = day_dir / f"{repo}-{mode}-{time_str}.md"
+    clean_log = redact_text(log_text)
+    body = (
+        f"# V&V Run: {repo} ({mode})\n\n"
+        f"- **Timestamp (UTC):** {iso_str}\n"
+        f"- **Repository:** `{repo}`\n"
+        f"- **Mode:** `{mode}`\n"
+        f"- **Status:** `{status.upper()}`\n\n"
+        f"{format_context_md(ctx)}\n"
+        f"## Sanitized Gate Output\n\n```text\n{clean_log.rstrip()}\n```\n"
+    )
+    out_file.write_text(redact_text(body), encoding="utf-8")
+    gitleaks_scan_file(gitleaks_bin, out_file)
+
+    index_path = VV_RUNS_DIR / "INDEX.md"
+    if not index_path.is_file():
+        index_path.write_text(
+            "# Nullpunkt V&V Run Archive\n\n"
+            "| Timestamp (UTC) | Repo | Mode | Status | Context (tok / compacts) | Report |\n"
+            "|---|---|---|---|---|---|\n",
+            encoding="utf-8",
+        )
+    ctx_cell = f"`{ctx.get('current_context_tokens', 0):,}` / `{ctx.get('compaction_count', 0)}`" if ctx.get("available") else "`n/a`"
+    with index_path.open("a", encoding="utf-8") as fh:
+        fh.write(f"| {iso_str} | `{repo}` | `{mode}` | **{status.upper()}** | {ctx_cell} | [{out_file.name}]({day_str}/{out_file.name}) |\n")
+    return out_file
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Nullpunkt unified fail-closed V&V wrapper")
+    parser.add_argument("mode", nargs="?", default="pre-commit", choices=["pre-commit", "pre-push", "full"])
+    parser.add_argument("--pre-commit", dest="mode_flag", action="store_const", const="pre-commit")
+    parser.add_argument("--pre-push", dest="mode_flag", action="store_const", const="pre-push")
+    parser.add_argument("--full", dest="mode_flag", action="store_const", const="full")
+    parser.add_argument("--allow-license-edit", action="store_true")
+    parser.add_argument("--license-reason", default="")
+    args = parser.parse_args()
+    mode = args.mode_flag or args.mode
+
+    rc, top = git_out(["rev-parse", "--show-toplevel"], Path.cwd())
+    root = Path(top) if rc == 0 and top else Path.cwd()
+    repo = detect_repo_slug(root)
+    profile = REPO_PROFILES.get(repo)
+    if profile is None:
+        print(f"FAIL: unknown Nullpunkt repo '{repo}' at {root}", file=sys.stderr)
+        return 1
+
+    log = TeeLogger()
+    ctx = collect_context_telemetry()
+    gitleaks_bin = resolve_bin("gitleaks", "*-gitleaks-*", "VV_GITLEAKS_BIN")
+    node_bin = resolve_bin("node", "*-nodejs-*", "VV_NODE_BIN")
+
+    log.info(f"=== Nullpunkt Unified V&V Gate: {repo} (mode={mode}) ===")
+    if ctx.get("available"):
+        log.info(f"  context: {ctx['current_context_tokens']:,} tokens | compactions: {ctx['compaction_count']}")
+
+    status = "pass"
+    tmp_cli = None
+    try:
+        if not gate0_license_guard(root, repo, mode, args.allow_license_edit, args.license_reason, gitleaks_bin, ctx, log):
+            status = "fail"
+            return 1
+        gate1_lineguard(root, log)
+        gate2_secrets(root, mode, gitleaks_bin, log)
+        gate3_ui_slop(root, profile, node_bin, log)
+
+        log.info(f"[Gate 4/5] Go vet & tests (mode={mode})...")
+        run_go(root, ["vet", "./..."], log)
+        if mode == "pre-commit":
+            run_go(root, ["test", *profile["fast_pkgs"]], log)
+        else:
+            run_go(root, ["test", "-race", "./..."], log)
+        log.info("[Gate 4/5] Go vet & tests: PASS")
+
+        log.info(f"[Gate 5/5] External ground-truth oracles (mode={mode})...")
+        ext_script = root / "scripts" / "vv-external.py"
+        if not ext_script.is_file():
+            raise RuntimeError(f"missing external oracle script {ext_script}")
+        if profile["cli_pkg"]:
+            fd, tmp_cli = tempfile.mkstemp(prefix=f"np-vv-{repo}-cli-")
+            os.close(fd)
+            run_go(root, ["build", "-o", tmp_cli, profile["cli_pkg"]], log, env_extra={"NULLPUNKT_LINEGUARD_ACTIVE": "1"})
+        ext_args = profile["ext_args"](mode, tmp_cli, str(root))
+        ext_cmd = [sys.executable, str(ext_script), *ext_args]
+        if not (shutil.which("go") and shutil.which("gcc")) and shutil.which("nix"):
+            ext_cmd = ["nix", "develop", "--command", *ext_cmd]
+        p_ext = subprocess.run(ext_cmd, cwd=str(root), capture_output=True, text=True)
+        if p_ext.stdout:
+            log.raw(p_ext.stdout)
+        if p_ext.stderr:
+            log.raw(p_ext.stderr)
+        if p_ext.returncode != 0:
+            raise RuntimeError(f"vv-external.py failed (rc={p_ext.returncode})")
+        log.info(f"=== PASS: All 6 gates succeeded for {repo} (mode={mode}) ===")
+        return 0
+    except Exception as exc:
+        status = "fail"
+        log.err(f"FAIL: {exc}")
+        return 1
+    finally:
+        if tmp_cli and os.path.exists(tmp_cli):
+            try:
+                os.unlink(tmp_cli)
+            except OSError:
+                pass
+        try:
+            archived = archive_vv_run(repo, mode, status, log.buf.getvalue(), gitleaks_bin, ctx)
+            print(f"ARCHIVED (sanitized + context telemetry + gitleaks clean): {archived}", flush=True)
+        except Exception as arch_exc:
+            print(f"FAIL: archiving V&V log failed: {arch_exc}", file=sys.stderr, flush=True)
+            if status == "pass":
+                return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

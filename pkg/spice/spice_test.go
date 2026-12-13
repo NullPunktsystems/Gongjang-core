@@ -324,3 +324,196 @@ func TestNGSpiceBridgeFallbackAndSafety(t *testing.T) {
 		t.Error("expected validateNetlistSafety to reject .shell directive")
 	}
 }
+
+func TestNonlinearDiodeBridgeRectifier(t *testing.T) {
+	t.Parallel()
+	c := NewCircuit("Full-Wave Diode Bridge")
+	c.AddModel(DefaultDiodeModel("D1N4148"))
+	c.Elements = append(c.Elements, Element{
+		Name: "V1", Kind: ElemVSource, Nodes: []string{"acp", "acn"},
+		Wave: Waveform{Kind: WaveSin, DC: 0, Amp: 10.0, FreqHz: 1000.0},
+	})
+	c.AddResistor("Rbal1", "acp", "0", 1e6)
+	c.AddResistor("Rbal2", "acn", "0", 1e6)
+	c.AddDiode("D1", "acp", "vout", "D1N4148")
+	c.AddDiode("D2", "acn", "vout", "D1N4148")
+	c.AddDiode("D3", "0", "acp", "D1N4148")
+	c.AddDiode("D4", "0", "acn", "D1N4148")
+	c.AddResistor("Rload", "vout", "0", 1000.0)
+	c.AddCapacitor("C1", "vout", "0", 10e-6)
+
+	tr, err := c.SimulateTransient(TransientConfig{
+		StepS: 10e-6, MaxStepS: 10e-6, StopS: 5e-3,
+		Method: MethodTrapezoidal, UseInitialConditions: true,
+	})
+	if err != nil {
+		t.Fatalf("diode bridge transient: %v", err)
+	}
+	vout := tr.NodeVoltages["vout"]
+	peak, minSS := -1e9, 1e9
+	for i, tm := range tr.Times {
+		if tm >= 3e-3 {
+			if vout[i] > peak {
+				peak = vout[i]
+			}
+			if vout[i] < minSS {
+				minSS = vout[i]
+			}
+		}
+	}
+	// 10V peak minus ~2 diode drops (~1.4-1.6V) => peak ~8.3-8.7V, ripple ~0.2-0.6V.
+	if peak < 8.0 || peak > 9.0 {
+		t.Errorf("diode bridge steady peak = %.4f V, want ~8.4-8.7 V", peak)
+	}
+	if ripple := peak - minSS; ripple < 0.1 || ripple > 0.8 {
+		t.Errorf("diode bridge ripple = %.4f V, want ~0.3-0.5 V", ripple)
+	}
+}
+
+func TestNonlinearBJTCommonEmitterDCACAndClipping(t *testing.T) {
+	t.Parallel()
+	buildCE := func(sinAmp, acMag float64) *Circuit {
+		c := NewCircuit("CE Amplifier")
+		c.AddModel(DefaultBJTModel("Q2N2222", false))
+		c.AddVSource("VCC", "vcc", "0", 12.0, 0)
+		c.Elements = append(c.Elements, Element{
+			Name: "VIN", Kind: ElemVSource, Nodes: []string{"in", "0"},
+			ACMag: acMag,
+			Wave:  Waveform{Kind: WaveSin, DC: 0, Amp: sinAmp, FreqHz: 1000.0},
+		})
+		c.AddResistor("R1", "vcc", "base", 47_000.0)
+		c.AddResistor("R2", "base", "0", 10_000.0)
+		c.AddResistor("RC", "vcc", "coll", 2_200.0)
+		c.AddResistor("RE", "emit", "0", 470.0)
+		c.AddCapacitor("CE", "emit", "0", 100e-6)
+		c.AddCapacitor("CIN", "in", "base", 10e-6)
+		c.AddCapacitor("COUT", "coll", "out", 10e-6)
+		c.AddResistor("RL", "out", "0", 10_000.0)
+		c.AddBJT("Q1", "coll", "base", "emit", "Q2N2222")
+		return c
+	}
+
+	cAC := buildCE(0, 1.0)
+	dc, err := cAC.SolveDC()
+	if err != nil {
+		t.Fatalf("CE SolveDC: %v", err)
+	}
+	vce := dc.NodeVoltages["coll"] - dc.NodeVoltages["emit"]
+	if vce < 3.0 || vce > 8.0 {
+		t.Errorf("CE Q-point Vce = %.3f V, want ~4-6 V active region", vce)
+	}
+
+	ac, err := cAC.SweepAC(ACSweepConfig{StartHz: 5000, StopHz: 5000, LinearPoints: 1})
+	if err != nil {
+		t.Fatalf("CE SweepAC: %v", err)
+	}
+	// Midband inverting gain should be ~40-46 dB with ~180 deg phase shift.
+	gainDB := ac.MagDB["out"][0]
+	if gainDB < 35.0 || gainDB > 50.0 {
+		t.Errorf("CE midband gain = %.2f dB, want ~40-46 dB", gainDB)
+	}
+
+	cTr := buildCE(0.25, 0)
+	tr, err := cTr.SimulateTransient(TransientConfig{
+		StepS: 5e-6, MaxStepS: 5e-6, StopS: 2e-3,
+		Method: MethodTrapezoidal,
+	})
+	if err != nil {
+		t.Fatalf("CE clipping transient: %v", err)
+	}
+	vcoll := tr.NodeVoltages["coll"]
+	minC, maxC := 1e9, -1e9
+	for _, v := range vcoll {
+		if v < minC {
+			minC = v
+		}
+		if v > maxC {
+			maxC = v
+		}
+	}
+	// Large 250 mVpp input must drive collector into both saturation (<2.5V) and cutoff (>10V).
+	if minC > 2.5 || maxC < 10.0 {
+		t.Errorf("CE clipping range = [%.3f, %.3f] V, expected saturation <2.5V and cutoff >10V", minC, maxC)
+	}
+}
+
+func TestNonlinearMOSFETBuckTransient(t *testing.T) {
+	t.Parallel()
+	c := NewCircuit("MOSFET PWM Buck")
+	c.AddModel(DeviceModel{Name: "MBUCK", Type: "NMOS", Vto: 1.5, Kp: 0.2, Lambda: 0.01, W: 1.0, L: 1.0})
+	c.AddModel(DefaultDiodeModel("D1N4148"))
+	c.AddVSource("VIN", "vin", "0", 12.0, 0)
+	c.Elements = append(c.Elements, Element{
+		Name: "VGATE", Kind: ElemVSource, Nodes: []string{"gate", "sw"},
+		Wave: Waveform{Kind: WavePulse, V1: 0, V2: 10, DelayS: 0, RiseS: 10e-9, FallS: 10e-9, WidthS: 10e-6, PeriodS: 20e-6},
+	})
+	c.AddMOSFET("M1", "vin", "gate", "sw", "MBUCK")
+	c.AddDiode("DFW", "0", "sw", "D1N4148")
+	c.AddInductor("L1", "sw", "vout", 220e-6)
+	c.AddCapacitor("C1", "vout", "0", 22e-6)
+	c.AddResistor("RL", "vout", "0", 10.0)
+
+	tr, err := c.SimulateTransient(TransientConfig{
+		StepS: 200e-9, MaxStepS: 200e-9, StopS: 400e-6,
+		Method: MethodTrapezoidal, UseInitialConditions: true,
+	})
+	if err != nil {
+		t.Fatalf("MOSFET buck transient: %v", err)
+	}
+	vout := tr.NodeVoltages["vout"]
+	lastV := vout[len(vout)-1]
+	// 50% duty on 12V buck with diode/MOSFET drop => ~4.0-6.5V output.
+	if lastV < 3.0 || lastV > 7.5 || math.IsNaN(lastV) {
+		t.Errorf("MOSFET buck final Vout = %.4f V, expected ~4.5-6.0 V", lastV)
+	}
+}
+
+func TestNonlinearSchmittTriggerHysteresis(t *testing.T) {
+	t.Parallel()
+	c := NewCircuit("Schmitt Trigger")
+	c.AddModel(DefaultDiodeModel("D1N4148"))
+	c.Elements = append(c.Elements,
+		Element{Name: "E1", Kind: ElemVCVS, Nodes: []string{"int", "0", "nplus", "vin"}, Value: 10000.0},
+		Element{
+			Name: "VIN", Kind: ElemVSource, Nodes: []string{"vin", "0"},
+			Wave: Waveform{Kind: WavePWL, Points: []PWLPoint{
+				{TimeS: 0, Value: -2.5},
+				{TimeS: 1.5e-3, Value: 3.5},
+				{TimeS: 3.5e-3, Value: -3.5},
+				{TimeS: 4.0e-3, Value: -2.5},
+			}},
+		},
+	)
+	c.AddResistor("ROUT", "int", "out", 1000.0)
+	c.AddVSource("VHI", "vhi", "0", 4.3, 0)
+	c.AddDiode("DHI", "out", "vhi", "D1N4148")
+	c.AddVSource("VLO", "vlo", "0", -4.3, 0)
+	c.AddDiode("DLO", "vlo", "out", "D1N4148")
+	c.AddResistor("R1", "nplus", "out", 20_000.0)
+	c.AddResistor("R2", "nplus", "0", 10_000.0)
+
+	tr, err := c.SimulateTransient(TransientConfig{
+		StepS: 5e-6, MaxStepS: 5e-6, StopS: 4e-3,
+		Method: MethodTrapezoidal,
+	})
+	if err != nil {
+		t.Fatalf("Schmitt trigger transient: %v", err)
+	}
+	vout := tr.NodeVoltages["out"]
+	vin := tr.NodeVoltages["vin"]
+	vthPos, vthNeg := 0.0, 0.0
+	for i := 1; i < len(tr.Times); i++ {
+		if vout[i-1] > 0 && vout[i] <= 0 && vthPos == 0 {
+			vthPos = vin[i]
+		}
+		if vout[i-1] < 0 && vout[i] >= 0 && vthNeg == 0 {
+			vthNeg = vin[i]
+		}
+	}
+	if vthPos < 1.3 || vthPos > 2.1 {
+		t.Errorf("Schmitt V_TH+ = %.4f V, want ~+1.67 V", vthPos)
+	}
+	if vthNeg > -1.3 || vthNeg < -2.1 {
+		t.Errorf("Schmitt V_TH- = %.4f V, want ~-1.67 V", vthNeg)
+	}
+}
