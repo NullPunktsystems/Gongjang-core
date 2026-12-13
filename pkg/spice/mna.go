@@ -592,6 +592,41 @@ func (c *Circuit) hasNonlinear() bool {
 	return false
 }
 
+func (c *Circuit) solveDCWithGmin(idx *mnaIndex) ([]float64, int, error) {
+	x, iters, err := c.solveDCVec(idx, 1e-12, 1.0, nil)
+	if err == nil {
+		return x, iters, nil
+	}
+	// Homotopy 1: SPICE3 Gmin-stepping from 10 S down to 1e-12 S.
+	// Starting at 10 S stabilizes positive-feedback / negative-conductance loops
+	// (e.g. Schmitt triggers, latches) onto a physical clamped branch.
+	xCur := make([]float64, idx.size)
+	gminOK := true
+	for _, gmin := range []float64{10.0, 1.0, 1e-1, 1e-2, 1e-3, 1e-5, 1e-7, 1e-9, 1e-12} {
+		xNext, it, stepErr := c.solveDCVec(idx, gmin, 1.0, xCur)
+		iters += it
+		if stepErr != nil {
+			gminOK = false
+			break
+		}
+		xCur = xNext
+	}
+	if gminOK {
+		return xCur, iters, nil
+	}
+	// Homotopy 2: SPICE3 source stepping (ramp independent sources 0 -> 1).
+	xCur = make([]float64, idx.size)
+	for _, scale := range []float64{0.0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0} {
+		xNext, it, stepErr := c.solveDCVec(idx, 1e-12, scale, xCur)
+		iters += it
+		if stepErr != nil {
+			return nil, iters, stepErr
+		}
+		xCur = xNext
+	}
+	return xCur, iters, nil
+}
+
 // SolveDC computes the DC operating point of c using damped Newton-Raphson
 // with automatic Gmin-stepping fallback for stiff nonlinear circuits.
 func (c *Circuit) SolveDC() (*DCResult, error) {
@@ -607,18 +642,9 @@ func (c *Circuit) SolveDC() (*DCResult, error) {
 		}, nil
 	}
 
-	x, iters, err := c.solveDCVec(idx, 1e-12, nil)
+	x, iters, err := c.solveDCWithGmin(idx)
 	if err != nil {
-		xCur := make([]float64, idx.size)
-		for _, gmin := range []float64{1e-3, 1e-5, 1e-7, 1e-9, 1e-12} {
-			xNext, it, stepErr := c.solveDCVec(idx, gmin, xCur)
-			if stepErr != nil {
-				return nil, stepErr
-			}
-			xCur = xNext
-			iters += it
-		}
-		x = xCur
+		return nil, err
 	}
 
 	res := &DCResult{
@@ -636,7 +662,7 @@ func (c *Circuit) SolveDC() (*DCResult, error) {
 	return res, nil
 }
 
-func (c *Circuit) solveDCVec(idx *mnaIndex, gmin float64, xInit []float64) ([]float64, int, error) {
+func (c *Circuit) solveDCVec(idx *mnaIndex, gmin, srcScale float64, xInit []float64) ([]float64, int, error) {
 	x := make([]float64, idx.size)
 	xNew := make([]float64, idx.size)
 	if len(xInit) == idx.size {
@@ -646,6 +672,17 @@ func (c *Circuit) solveDCVec(idx *mnaIndex, gmin float64, xInit []float64) ([]fl
 	maxIter := 1
 	if hasNL {
 		maxIter = 120
+	}
+	fixedNode := make([]bool, idx.numNodes+1)
+	for i := range idx.elems {
+		ce := &idx.elems[i]
+		if ce.kind == ElemVSource {
+			if ce.n0 > 0 && ce.n1 == 0 {
+				fixedNode[ce.n0] = true
+			} else if ce.n1 > 0 && ce.n0 == 0 {
+				fixedNode[ce.n1] = true
+			}
+		}
 	}
 	mat := newDenseMat(idx.size)
 
@@ -682,7 +719,7 @@ func (c *Circuit) solveDCVec(idx *mnaIndex, gmin float64, xInit []float64) ([]fl
 				if ce.isDCZero {
 					vDC = ce.value
 				}
-				mat.stampVSource(ce.n0, ce.n1, ce.br, vDC)
+				mat.stampVSource(ce.n0, ce.n1, ce.br, vDC*srcScale)
 			case ElemISource:
 				if len(e.Nodes) < 2 {
 					continue
@@ -691,7 +728,7 @@ func (c *Circuit) solveDCVec(idx *mnaIndex, gmin float64, xInit []float64) ([]fl
 				if ce.isDCZero {
 					iDC = ce.value
 				}
-				mat.stampCurrent(ce.n0, ce.n1, iDC)
+				mat.stampCurrent(ce.n0, ce.n1, iDC*srcScale)
 			case ElemVCVS:
 				if len(e.Nodes) < 4 {
 					continue
@@ -719,15 +756,11 @@ func (c *Circuit) solveDCVec(idx *mnaIndex, gmin float64, xInit []float64) ([]fl
 			return nil, iter, err
 		}
 
-		maxDiff := 0.0
+		converged := true
 		for i := range x {
 			diff := math.Abs(xNew[i] - x[i])
-			if i < idx.numNodes && diff > 2.0 && hasNL {
-				xNew[i] = x[i] + math.Copysign(2.0, xNew[i]-x[i])
-				diff = math.Abs(xNew[i] - x[i])
-			}
-			if diff > maxDiff {
-				maxDiff = diff
+			if diff > 1e-9+1e-7*math.Abs(xNew[i]) {
+				converged = false
 			}
 		}
 		if hasNL {
@@ -751,19 +784,23 @@ func (c *Circuit) solveDCVec(idx *mnaIndex, gmin float64, xInit []float64) ([]fl
 					vdLim := pnjlim(vdNew, vdOld, vt, vCrit)
 					if vdLim != vdNew {
 						delta := vdLim - vdNew
-						if na > 0 {
+						if na > 0 && !fixedNode[na] {
+							xNew[na-1] += delta
+						} else if nk > 0 && !fixedNode[nk] {
+							xNew[nk-1] -= delta
+						} else if na > 0 {
 							xNew[na-1] += delta
 						} else if nk > 0 {
 							xNew[nk-1] -= delta
 						}
-						maxDiff = math.Max(maxDiff, math.Abs(vdLim-vdOld))
+						converged = false
 					}
 				}
 			}
 		}
 
 		x, xNew = xNew, x
-		if !hasNL || maxDiff < 1e-9 {
+		if !hasNL || converged {
 			return x, iter, nil
 		}
 	}
@@ -779,7 +816,7 @@ func (c *Circuit) SweepAC(cfg ACSweepConfig) (*ACResult, error) {
 		return nil, fmt.Errorf("spice: invalid AC sweep range [%.3g, %.3g]", cfg.StartHz, cfg.StopHz)
 	}
 	idx := buildMNAIndex(c)
-	dcX, _, err := c.solveDCVec(idx, 1e-12, nil)
+	dcX, _, err := c.solveDCWithGmin(idx)
 	if err != nil {
 		return nil, fmt.Errorf("ac operating point: %w", err)
 	}

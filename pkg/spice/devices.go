@@ -377,11 +377,11 @@ func diodeEval(vd float64, m DeviceModel) (id, gd float64) {
 func pnjlim(vNew, vOld, vt, vCrit float64) float64 {
 	if vNew > vCrit && math.Abs(vNew-vOld) > 2*vt {
 		if vOld > 0 {
-			arg := (vNew - vOld) / vt
+			arg := 1.0 + (vNew-vOld)/vt
 			if arg > 0 {
-				vNew = vOld + vt*(2.0+math.Log(arg-2.0))
+				vNew = vOld + vt*math.Log(arg)
 			} else {
-				vNew = vOld - vt*(2.0+math.Log(2.0-arg))
+				vNew = vCrit
 			}
 		} else {
 			vNew = vt * math.Log(vNew/vt)
@@ -423,11 +423,13 @@ func bjtEval(vbe, vbc float64, m DeviceModel) (ic, ib, gce, gcc, gbe, gbc float6
 	irev, gr := diodeEval(vbc, DeviceModel{Is: is, N: nr})
 
 	early := 1.0
+	dEarlyDVbc := 0.0
 	if m.VAF > 0 {
-		vce := vbe - vbc
-		early = 1.0 + vce/m.VAF
+		early = 1.0 - vbc/m.VAF
 		if early < 0.1 {
 			early = 0.1
+		} else {
+			dEarlyDVbc = -1.0 / m.VAF
 		}
 	}
 
@@ -435,7 +437,7 @@ func bjtEval(vbe, vbc float64, m DeviceModel) (ic, ib, gce, gcc, gbe, gbc float6
 	ib = ifwd/bf + irev/br
 
 	gce = gf * early
-	gcc = -gr*early - gr/br
+	gcc = -gr*early + (ifwd-irev)*dEarlyDVbc - gr/br
 	gbe = gf / bf
 	gbc = gr / br
 

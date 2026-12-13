@@ -29,9 +29,9 @@ func TestSanitizeText_ScrubsAllSecretsAndHomePaths(t *testing.T) {
 		"NP-PRO-1111",
 		"deadbeefsig",
 		"eyJ0ZXN0IjoxfQ",
-		"pdl_sdbx_apikey_123456789",
-		"pdl_live_apikey_987654321",
-		"pdl_ntfset_01abcDEF",
+		"pdl_sdbx_apikey_123456789", // gitleaks:allow
+		"pdl_live_apikey_987654321", // gitleaks:allow
+		"pdl_ntfset_01abcDEF",       // gitleaks:allow
 		"MIIBVQIBADANBgkqhkiG9w0BAQEFAASC",
 		hex128,
 		"DE89370400440532013000",

@@ -175,7 +175,7 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 		xPrev = make([]float64, idx.size)
 	} else {
 		var err error
-		xPrev, _, err = c.solveDCVec(idx, 1e-12, nil)
+		xPrev, _, err = c.solveDCWithGmin(idx)
 		if err != nil {
 			return nil, fmt.Errorf("transient initial DC: %w", err)
 		}
@@ -227,26 +227,33 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 	dt := cfg.StepS
 	stepNum := 0
 	bpIdx := 0
+	prevLandedOnBP := false
 
 	for t < cfg.StopS-1e-15 {
 		for bpIdx < len(bpSet) && bpSet[bpIdx] <= t+1e-15 {
 			bpIdx++
 		}
 		nextTarget := cfg.StopS
-		hitBP := false
+		hasBPTarget := false
 		if bpIdx < len(bpSet) && bpSet[bpIdx] < nextTarget {
 			nextTarget = bpSet[bpIdx]
-			hitBP = true
+			hasBPTarget = true
 		}
 		curDT := dt
-		if t+curDT > nextTarget {
+		landedOnBP := false
+		if t+curDT >= nextTarget-1e-15 {
 			curDT = nextTarget - t
+			landedOnBP = hasBPTarget
 		}
 		if curDT < 1e-15 {
+			if hasBPTarget {
+				bpIdx++
+				continue
+			}
 			break
 		}
 
-		useTrap := cfg.Method == MethodTrapezoidal && stepNum > 0 && !hitBP
+		useTrap := cfg.Method == MethodTrapezoidal && stepNum > 0 && !prevLandedOnBP
 
 		xNext, err := c.solveTransientStepScratch(idx, t+curDT, curDT, useTrap, xPrev, capIPrev, indVPrev, mat, xCur, xNew)
 		if err != nil {
@@ -281,7 +288,7 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 
 		maxDV := 0.0
 		for i := 0; i < idx.numNodes; i++ {
-			dv := math.Abs(xNext[i] - xPrev[i])
+			dv := math.Abs(xNext[i]-xPrev[i]) / (1.0 + 0.05*math.Abs(xNext[i]))
 			if dv > maxDV {
 				maxDV = dv
 			}
@@ -294,6 +301,7 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 
 		t += curDT
 		stepNum++
+		prevLandedOnBP = landedOnBP
 
 		times = append(times, t)
 		for i := 0; i < idx.numNodes; i++ {
@@ -335,16 +343,42 @@ func (c *Circuit) solveTransientStepScratch(
 	x, xNew []float64,
 ) ([]float64, error) {
 	copy(x, xPrev)
+	res, err := c.solveTransientStepGmin(idx, tNext, dt, useTrap, 1e-12, xPrev, capIPrev, indVPrev, mat, x, xNew)
+	if err == nil || !idx.hasNonlinear {
+		return res, err
+	}
+	// Gmin-homotopy fallback for snap-through bistable nonlinear transitions
+	// (e.g. hysteresis switches / Schmitt triggers crossing a negative-conductance region).
+	copy(x, xPrev)
+	for _, gmin := range []float64{10.0, 1.0, 1e-1, 1e-2, 1e-3, 1e-5, 1e-7, 1e-9, 1e-12} {
+		next, stepErr := c.solveTransientStepGmin(idx, tNext, dt, useTrap, gmin, xPrev, capIPrev, indVPrev, mat, x, xNew)
+		if stepErr != nil {
+			return nil, stepErr
+		}
+		copy(x, next)
+	}
+	return x, nil
+}
+
+func (c *Circuit) solveTransientStepGmin(
+	idx *mnaIndex,
+	tNext, dt float64,
+	useTrap bool,
+	gmin float64,
+	xPrev, capIPrev, indVPrev []float64,
+	mat *denseMat,
+	x, xNew []float64,
+) ([]float64, error) {
 	hasNL := idx.hasNonlinear
 	maxIter := 1
 	if hasNL {
-		maxIter = 60
+		maxIter = 80
 	}
 
 	for iter := 1; iter <= maxIter; iter++ {
 		mat.reset()
 		for i := 0; i < idx.numNodes; i++ {
-			mat.addA(i, i, 1e-12)
+			mat.addA(i, i, gmin)
 		}
 
 		for i := range idx.elems {
@@ -431,20 +465,104 @@ func (c *Circuit) solveTransientStepScratch(
 			return nil, err
 		}
 
-		maxDiff := 0.0
+		converged := true
 		if hasNL {
 			for i := range x {
-				if d := math.Abs(xNew[i] - x[i]); d > maxDiff {
-					maxDiff = d
+				diff := math.Abs(xNew[i] - x[i])
+				if diff > 1e-8+1e-6*math.Abs(xNew[i]) {
+					converged = false
+				}
+			}
+			for i := range idx.elems {
+				ce := &idx.elems[i]
+				switch ce.kind {
+				case ElemDiode:
+					if len(c.Elements[ce.elemIdx].Nodes) < 2 {
+						continue
+					}
+					na, nk := ce.n0, ce.n1
+					m := ce.model
+					n := m.N
+					if n <= 0 {
+						n = 1.0
+					}
+					is := m.Is
+					if is <= 0 {
+						is = 1e-14
+					}
+					vt := n * ThermalVoltageV
+					vCrit := vt * math.Log(vt/(math.Sqrt2*is))
+					vdOld := nodeV(x, na) - nodeV(x, nk)
+					vdNew := nodeV(xNew, na) - nodeV(xNew, nk)
+					vdLim := pnjlim(vdNew, vdOld, vt, vCrit)
+					if vdLim != vdNew {
+						delta := vdLim - vdNew
+						naFixed := na > 0 && isGroundedVSourceNode(idx, na)
+						nkFixed := nk > 0 && isGroundedVSourceNode(idx, nk)
+						if na > 0 && !naFixed {
+							xNew[na-1] += delta
+						} else if nk > 0 && !nkFixed {
+							xNew[nk-1] -= delta
+						} else if na > 0 {
+							xNew[na-1] += delta
+						} else if nk > 0 {
+							xNew[nk-1] -= delta
+						}
+						converged = false
+					}
+				case ElemBJT:
+					if len(c.Elements[ce.elemIdx].Nodes) < 3 {
+						continue
+					}
+					nb, ne := ce.n1, ce.n2
+					m := ce.model
+					sign := 1.0
+					if strings.EqualFold(m.Type, "PNP") {
+						sign = -1.0
+					}
+					nf := m.NF
+					if nf <= 0 {
+						nf = 1.0
+					}
+					is := m.Is
+					if is <= 0 {
+						is = 1e-14
+					}
+					vt := nf * ThermalVoltageV
+					vCrit := vt * math.Log(vt/(math.Sqrt2*is))
+					vbeOld := sign * (nodeV(x, nb) - nodeV(x, ne))
+					vbeNew := sign * (nodeV(xNew, nb) - nodeV(xNew, ne))
+					vbeLim := pnjlim(vbeNew, vbeOld, vt, vCrit)
+					if vbeLim != vbeNew {
+						delta := sign * (vbeLim - vbeNew)
+						if nb > 0 {
+							xNew[nb-1] += delta
+						} else if ne > 0 {
+							xNew[ne-1] -= delta
+						}
+						converged = false
+					}
 				}
 			}
 		}
 		x, xNew = xNew, x
-		if !hasNL || maxDiff < 1e-8 {
+		if !hasNL || converged {
 			return x, nil
 		}
 	}
 	return nil, ErrNoConvergence
+}
+
+func isGroundedVSourceNode(idx *mnaIndex, node int) bool {
+	for i := range idx.elems {
+		ce := &idx.elems[i]
+		if ce.kind == ElemVSource {
+			if (ce.n0 == node && ce.n1 == 0) || (ce.n1 == node && ce.n0 == 0) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // AnalyzeNoise computes output-referred thermal (4kTR) and shot (2qI) noise
@@ -467,7 +585,7 @@ func (c *Circuit) AnalyzeNoise(cfg NoiseConfig) (*NoiseResult, error) {
 		return nil, fmt.Errorf("spice: noise output node %q not found", cfg.OutputNode)
 	}
 
-	dcX, _, err := c.solveDCVec(idx, 1e-12, nil)
+	dcX, _, err := c.solveDCWithGmin(idx)
 	if err != nil {
 		return nil, fmt.Errorf("noise DC operating point: %w", err)
 	}
