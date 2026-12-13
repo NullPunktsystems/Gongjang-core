@@ -1,0 +1,64 @@
+package components
+
+import (
+	"image"
+	"testing"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/widget"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+)
+
+func TestBuildDiscreteMassRows(t *testing.T) {
+	t.Parallel()
+
+	th := theme.New()
+	clicks := map[string]*widget.Clickable{}
+	sliders := map[string]*widget.Float{}
+	hooks := DiscreteMassHooks{
+		OnAdd:    func() {},
+		OnDelete: func(int) {},
+		OnUpdate: func(int, DiscreteMassEntry) {},
+		Click: func(key string) *widget.Clickable {
+			if c, ok := clicks[key]; ok {
+				return c
+			}
+			c := new(widget.Clickable)
+			clicks[key] = c
+			return c
+		},
+		Slider: func(key string) *widget.Float {
+			if fl, ok := sliders[key]; ok {
+				return fl
+			}
+			fl := new(widget.Float)
+			sliders[key] = fl
+			return fl
+		},
+	}
+
+	items := []DiscreteMassEntry{
+		{ID: "bat_1", Name: "Main Battery", DryMassKg: 2.5, FuelMassKg: 0.0, CGCAD: math3d.Vec3{X: 0.8, Y: 0, Z: -0.05}},
+		{ID: "tank_1", Name: "Fuel Tank", DryMassKg: 1.2, FuelMassKg: 6.4, CGCAD: math3d.Vec3{X: 1.4, Y: 0, Z: 0.0}},
+	}
+	rows := BuildDiscreteMassRows(th, items, hooks)
+	// 1 add button + 6 rows per item = 13 rows.
+	if len(rows) != 13 {
+		t.Fatalf("len(rows) = %d, want 13", len(rows))
+	}
+
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(320, 32)),
+	}
+	for i, row := range rows {
+		dims := row(gtx)
+		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			t.Errorf("row %d rendered zero dims: %+v", i, dims.Size)
+		}
+	}
+}
