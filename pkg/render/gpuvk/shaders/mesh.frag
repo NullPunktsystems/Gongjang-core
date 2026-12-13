@@ -480,13 +480,15 @@ void main() {
     vec3 toEye = pc.eyePos.xyz - vWorldPos;
     float vLen = length(toEye);
     vec3 V = (vLen > 1e-5) ? (toEye / vLen) : vec3(0.0, 0.0, 1.0);
-    float ndotv = dot(N, V);
-    bool isBackface = (ndotv < 0.0);
+    // Use geometric hardware triangle facing so curved concave inner walls
+    // (which are wound inward and geometrically front-facing) never falsely flip
+    // normal polarity or snap into dark backface shading at grazing angles.
+    bool isBackface = !gl_FrontFacing;
     if (isBackface) {
         N = -N;
-        ndotv = -ndotv;
+        Ngeom = -Ngeom;
     }
-    ndotv = clamp(ndotv, 0.0, 1.0);
+    float ndotv = clamp(dot(N, V), 0.0, 1.0);
     bool isInteriorWall = isBackface && (vColor.a >= 0.95);
 
     bool isDark = (pc.flags.w != 0);
