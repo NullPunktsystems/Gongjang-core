@@ -315,7 +315,7 @@ func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now tim
 		SELECT COALESCE(ae.org_id,''), ae.app_id, ae.tier, ae.status, ae.paid_months_total,
 		       ae.valid_until, COALESCE(ae.perpetual_max_build_date,''),
 		       COALESCE(ae.grace_until,''), COALESCE(s.management_update_url,''),
-		       ae.seats, ae.server_enabled
+		       ae.infinite, ae.seats, ae.server_enabled
 		FROM account_entitlements ae
 		LEFT JOIN subscriptions s ON s.paddle_sub_id = ae.paddle_sub_id
 		WHERE ae.user_id = ?
@@ -326,34 +326,44 @@ func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now tim
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var orgID, appID, tier, status, validUntil, perpStr, graceUntil, updURL string
-		var paidMonths, seats, srvInt int
-		if err := rows.Scan(&orgID, &appID, &tier, &status, &paidMonths, &validUntil, &perpStr, &graceUntil, &updURL, &seats, &srvInt); err != nil {
+		var paidMonths, infInt, seats, srvInt int
+		if err := rows.Scan(&orgID, &appID, &tier, &status, &paidMonths, &validUntil, &perpStr, &graceUntil, &updURL, &infInt, &seats, &srvInt); err != nil {
 			return nil, err
 		}
-		exp, pErr := time.Parse(time.RFC3339, validUntil)
+		isInf := infInt != 0
 		effStatus := status
 		payStatus := ""
 		daysRem := 0
-		switch status {
-		case "active":
-			if pErr == nil && !nowUTC.After(exp) {
-				daysRem = ceilDaysRemaining(nowUTC, exp)
-			} else {
-				effStatus = "expired"
-			}
-		case "past_due":
-			payStatus = "past_due"
-			if gExp, gErr := time.Parse(time.RFC3339, graceUntil); gErr == nil && !nowUTC.After(gExp) {
-				effStatus = "active"
-				daysRem = ceilDaysRemaining(nowUTC, gExp)
-			} else {
-				effStatus = "expired"
-			}
-		}
 		var perp *string
 		if perpStr != "" {
 			v := perpStr
 			perp = &v
+		}
+		if isInf {
+			rollingExp := nowUTC.Add(365 * 24 * time.Hour)
+			validUntil = rollingExp.Format(time.RFC3339)
+			v := validUntil
+			perp = &v
+			effStatus = "active"
+			daysRem = 365
+		} else {
+			exp, pErr := time.Parse(time.RFC3339, validUntil)
+			switch status {
+			case "active":
+				if pErr == nil && !nowUTC.After(exp) {
+					daysRem = ceilDaysRemaining(nowUTC, exp)
+				} else {
+					effStatus = "expired"
+				}
+			case "past_due":
+				payStatus = "past_due"
+				if gExp, gErr := time.Parse(time.RFC3339, graceUntil); gErr == nil && !nowUTC.After(gExp) {
+					effStatus = "active"
+					daysRem = ceilDaysRemaining(nowUTC, gExp)
+				} else {
+					effStatus = "expired"
+				}
+			}
 		}
 		put(UserEntitlement{
 			AppID:                 appID,
@@ -371,6 +381,7 @@ func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now tim
 			Seats:                 max(1, seats),
 			AccountID:             userID,
 			OrgID:                 orgID,
+			Infinite:              isInf,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -384,14 +395,21 @@ func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now tim
 	}
 	if stdEnt != nil && stdEnt.Status != "none" {
 		existing, has := byApp[license.BundleStandard]
-		if !has || existing.Status != "active" || stdEnt.Tier == license.TierEnterprise {
+		if !has || (!existing.Infinite && (existing.Status != "active" || stdEnt.Tier == license.TierEnterprise)) {
 			put(*stdEnt)
 		}
 	}
 
+	// Attach latest unacknowledged license gift metadata per app_id.
 	out := make([]UserEntitlement, 0, len(order))
 	for _, k := range order {
-		out = append(out, byApp[k])
+		e := byApp[k]
+		if g, gErr := s.GetPendingGift(ctx, userID, e.AppID); gErr == nil && g != nil {
+			e.GiftID = g.ID
+			e.GiftMessage = g.Message
+			e.GiftDays = g.DurationDays
+		}
+		out = append(out, e)
 	}
 	return out, nil
 }

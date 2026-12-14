@@ -1,0 +1,160 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+)
+
+func TestAdminFailClosedAndGiftInfiniteLifecycle(t *testing.T) {
+	h, cm := newAccountHarness(t)
+	now := h.clock.Now()
+
+	adminUser, _, _ := h.srv.store.UpsertUserByEmail(context.Background(), "founder@xenoo.dev", "Founder", now)
+	normalUser, _, _ := h.srv.store.UpsertUserByEmail(context.Background(), "guest@example.com", "Guest", now)
+	adminSess, _ := h.srv.store.CreateSession(context.Background(), adminUser.ID, "web", webSessionTTL, now)
+	normalSess, _ := h.srv.store.CreateSession(context.Background(), normalUser.ID, "web", webSessionTTL, now)
+	normalRef, _ := h.srv.store.CreateSession(context.Background(), normalUser.ID, "desktop_refresh", desktopRefreshTTL, now)
+	founderRef, _ := h.srv.store.CreateSession(context.Background(), adminUser.ID, "desktop_refresh", desktopRefreshTTL, now)
+
+	adminCookies := []*http.Cookie{{Name: sessionCookieName, Value: adminSess}}
+	normalCookies := []*http.Cookie{{Name: sessionCookieName, Value: normalSess}}
+	origHeaders := map[string]string{"Origin": "https://nullpunkt.xenoo.dev"}
+
+	// 1. Fail-closed when NP_ADMIN_EMAILS is empty: even founder@xenoo.dev gets 403!
+	if rr := doWithCookies(h.srv, http.MethodGet, "/api/v1/admin/users", nil, adminCookies, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("empty AdminEmails must fail closed with 403, got %d", rr.Code)
+	}
+
+	// Enable founder@xenoo.dev as admin.
+	h.srv.adminEmails["founder@xenoo.dev"] = struct{}{}
+
+	// 2. Non-admin gets 403 on all admin routes and is_admin == false on /api/v1/me.
+	if rr := doWithCookies(h.srv, http.MethodGet, "/api/v1/admin/users", nil, normalCookies, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("non-admin /admin/users = %d, want 403", rr.Code)
+	}
+	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/admin/users/"+normalUser.ID+"/gift",
+		map[string]any{"tier": "pro", "duration_days": 30}, normalCookies, origHeaders); rr.Code != http.StatusForbidden {
+		t.Fatalf("non-admin /admin/users/gift = %d, want 403", rr.Code)
+	}
+	if rr := doWithCookies(h.srv, http.MethodGet, "/api/v1/admin/audit", nil, normalCookies, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("non-admin /admin/audit = %d, want 403", rr.Code)
+	}
+	meNorm := doWithCookies(h.srv, http.MethodGet, "/api/v1/me", nil, normalCookies, nil)
+	var meNormResp struct {
+		IsAdmin bool `json:"is_admin"`
+	}
+	_ = json.Unmarshal(meNorm.Body.Bytes(), &meNormResp)
+	if meNormResp.IsAdmin {
+		t.Fatal("non-admin must have is_admin=false")
+	}
+
+	// 3. Admin grants +30d Pro gift with custom message + Brevo email to normalUser.
+	giftRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/admin/users/"+normalUser.ID+"/gift", map[string]any{
+		"app_id":        license.BundleStandard,
+		"tier":          license.TierPro,
+		"duration_days": 30,
+		"infinite":      false,
+		"message":       "Thanks for testing Nullpunkt!",
+		"send_email":    true,
+	}, adminCookies, origHeaders)
+	if giftRR.Code != http.StatusOK {
+		t.Fatalf("admin grant gift = %d, body=%s", giftRR.Code, giftRR.Body.String())
+	}
+	var giftResp struct {
+		OK   bool       `json:"ok"`
+		Gift GiftRecord `json:"gift"`
+	}
+	_ = json.Unmarshal(giftRR.Body.Bytes(), &giftResp)
+	if !giftResp.OK || giftResp.Gift.ID == "" {
+		t.Fatalf("unexpected gift response: %+v", giftResp)
+	}
+	if msg, ok := cm.Last(); !ok || msg.ToEmail != "guest@example.com" {
+		t.Fatalf("expected gift notification email to guest@example.com, got %+v", msg)
+	}
+
+	// Desktop refresh delivers signed .nplic containing GiftID + GiftMessage + GiftDays.
+	refRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/desktop/refresh", nil, nil,
+		map[string]string{"Authorization": "Bearer " + normalRef})
+	if refRR.Code != http.StatusOK {
+		t.Fatalf("guest desktop refresh = %d, body=%s", refRR.Code, refRR.Body.String())
+	}
+	var refBody struct {
+		LicenseNplic string `json:"license_nplic"`
+	}
+	_ = json.Unmarshal(refRR.Body.Bytes(), &refBody)
+	st := license.VerifyBytes([]byte(refBody.LicenseNplic), license.VerifyOptions{
+		Now: now, BuildTime: now.Add(-24 * time.Hour), Keyring: h.keyring,
+	})
+	if st.Code != license.CodeOK || !st.HasGift() || st.Payload.GiftID != giftResp.Gift.ID || st.Payload.GiftMessage != "Thanks for testing Nullpunkt!" || st.Payload.GiftDays != 30 {
+		t.Fatalf("gifted .nplic payload mismatch: %+v", st)
+	}
+
+	// Ack gift via desktop Bearer token -> clears pending_gift on /api/v1/me.
+	ackRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/gifts/"+giftResp.Gift.ID+"/ack", nil, nil,
+		map[string]string{"Authorization": "Bearer " + normalRef})
+	if ackRR.Code != http.StatusOK {
+		t.Fatalf("ack gift = %d, body=%s", ackRR.Code, ackRR.Body.String())
+	}
+	meAfterAck := doWithCookies(h.srv, http.MethodGet, "/api/v1/me", nil, normalCookies, nil)
+	var meAckBody struct {
+		PendingGift any `json:"pending_gift"`
+	}
+	_ = json.Unmarshal(meAfterAck.Body.Bytes(), &meAckBody)
+	if meAckBody.PendingGift != nil {
+		t.Fatalf("expected pending_gift=nil after ack, got %+v", meAckBody.PendingGift)
+	}
+
+	// 4. Founder self-grants Infinite Access -> survives +200d time travel on rolling 365d refresh.
+	infRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/admin/users/"+adminUser.ID+"/gift", map[string]any{
+		"app_id":   license.BundleStandard,
+		"tier":     license.TierPro,
+		"infinite": true,
+		"message":  "Founder Lifetime Access",
+	}, adminCookies, origHeaders)
+	if infRR.Code != http.StatusOK {
+		t.Fatalf("founder infinite grant = %d, body=%s", infRR.Code, infRR.Body.String())
+	}
+	future := h.clock.Advance(200 * 24 * time.Hour)
+	// Refresh founder token (re-issue desktop_refresh since 90d TTL expired after 200d).
+	founderRef2, _ := h.srv.store.CreateSession(context.Background(), adminUser.ID, "desktop_refresh", desktopRefreshTTL, future)
+	_ = founderRef
+	fRef := doWithCookies(h.srv, http.MethodPost, "/api/v1/desktop/refresh", nil, nil,
+		map[string]string{"Authorization": "Bearer " + founderRef2})
+	if fRef.Code != http.StatusOK {
+		t.Fatalf("founder future refresh = %d, body=%s", fRef.Code, fRef.Body.String())
+	}
+	var fBody struct {
+		LicenseNplic string `json:"license_nplic"`
+	}
+	_ = json.Unmarshal(fRef.Body.Bytes(), &fBody)
+	stInf := license.VerifyBytes([]byte(fBody.LicenseNplic), license.VerifyOptions{
+		Now: future, BuildTime: now, Keyring: h.keyring,
+	})
+	if stInf.Code != license.CodeOK || !stInf.IsInfinite() || stInf.Payload.PerpetualMaxBuildDate == nil {
+		t.Fatalf("founder infinite rolling .nplic failed: %+v", stInf)
+	}
+
+	// 5. Admin revokes guest entitlement + audit log records all actions (re-auth admin session after +200d advance).
+	adminSess2, _ := h.srv.store.CreateSession(context.Background(), adminUser.ID, "web", webSessionTTL, future)
+	adminCookies2 := []*http.Cookie{{Name: sessionCookieName, Value: adminSess2}}
+	revRR := doWithCookies(h.srv, http.MethodDelete, "/api/v1/admin/users/"+normalUser.ID+"/entitlement?app_id=bundle:standard", nil, adminCookies2, origHeaders)
+	if revRR.Code != http.StatusOK {
+		t.Fatalf("admin revoke entitlement = %d, body=%s", revRR.Code, revRR.Body.String())
+	}
+	audRR := doWithCookies(h.srv, http.MethodGet, "/api/v1/admin/audit", nil, adminCookies2, nil)
+	if audRR.Code != http.StatusOK {
+		t.Fatalf("admin audit = %d", audRR.Code)
+	}
+	var audBody struct {
+		Audit []AuditLogRecord `json:"audit"`
+	}
+	_ = json.Unmarshal(audRR.Body.Bytes(), &audBody)
+	if len(audBody.Audit) < 3 {
+		t.Fatalf("expected >= 3 audit log entries, got %d", len(audBody.Audit))
+	}
+}

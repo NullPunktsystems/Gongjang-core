@@ -557,19 +557,34 @@ func (s *Server) mintEntitlementNplic(ent *UserEntitlement, now time.Time) (stri
 		}
 		apps = []string{appID}
 	}
+	validUntil := ent.ValidUntil
+	perpMax := ent.PerpetualMaxBuildDate
+	maxRolling := now.UTC().Add(365 * 24 * time.Hour)
+	if parsed, pErr := time.Parse(time.RFC3339, validUntil); pErr == nil && parsed.After(maxRolling) {
+		validUntil = maxRolling.Format(time.RFC3339)
+	}
+	if ent.Infinite {
+		validUntil = maxRolling.Format(time.RFC3339)
+		v := validUntil
+		perpMax = &v
+	}
 	raw, err := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
 		LicenseID:             licID,
 		Tier:                  ent.Tier,
 		Seats:                 seats,
 		IssuedAt:              now.UTC().Format(time.RFC3339),
-		ValidUntil:            ent.ValidUntil,
-		PerpetualMaxBuildDate: ent.PerpetualMaxBuildDate,
+		ValidUntil:            validUntil,
+		PerpetualMaxBuildDate: perpMax,
 		ServerEnabled:         ent.ServerEnabled,
 		AccountID:             ent.AccountID,
 		OrgID:                 ent.OrgID,
 		Apps:                  apps,
 		GraceUntil:            ent.GraceUntil,
 		PaymentStatus:         ent.PaymentStatus,
+		GiftID:                ent.GiftID,
+		GiftMessage:           ent.GiftMessage,
+		GiftDays:              ent.GiftDays,
+		Infinite:              ent.Infinite,
 	})
 	if err != nil {
 		return "", err

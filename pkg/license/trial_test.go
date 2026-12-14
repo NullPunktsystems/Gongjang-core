@@ -327,3 +327,70 @@ func TestPaymentGraceVerificationAndBounds(t *testing.T) {
 		t.Fatalf("trial_pro with grace_until code = %s, want %s", stBad.Code, CodeKeyScopeViolation)
 	}
 }
+
+func TestGiftAndInfiniteBounds(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	kr := Keyring{
+		DefaultOnlineProKID: {KID: DefaultOnlineProKID, PubKey: pub, KeyClass: KeyClassOnlinePro},
+	}
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	opts := VerifyOptions{Now: now, BuildTime: now.Add(-24 * time.Hour), Keyring: kr}
+	valid365 := now.Add(365 * 24 * time.Hour).Format(time.RFC3339)
+
+	// 1. Valid infinite founder Pro with gift message.
+	infBytes, err := Sign(priv, DefaultOnlineProKID, Payload{
+		LicenseID:             "lic_founder_1",
+		Tier:                  TierPro,
+		Seats:                 1,
+		IssuedAt:              now.Format(time.RFC3339),
+		ValidUntil:            valid365,
+		PerpetualMaxBuildDate: &valid365,
+		AccountID:             "usr_founder",
+		GiftID:                "gift_001",
+		GiftMessage:           "Welcome founder!",
+		Infinite:              true,
+	})
+	if err != nil {
+		t.Fatalf("sign founder: %v", err)
+	}
+	st := VerifyBytes(infBytes, opts)
+	if st.Code != CodeOK || !st.HasGift() || !st.IsInfinite() {
+		t.Fatalf("founder infinite license verify failed: %+v", st)
+	}
+
+	// 2. Oversized GiftMessage (>500 runes) rejected as CodeCorruptFile.
+	longMsg := ""
+	for i := 0; i < 501; i++ {
+		longMsg += "a"
+	}
+	badMsgBytes, _ := Sign(priv, DefaultOnlineProKID, Payload{
+		LicenseID:   "lic_long_msg",
+		Tier:        TierPro,
+		Seats:       1,
+		IssuedAt:    now.Format(time.RFC3339),
+		ValidUntil:  valid365,
+		AccountID:   "usr_1",
+		GiftID:      "gift_002",
+		GiftMessage: longMsg,
+	})
+	if stBad := VerifyBytes(badMsgBytes, opts); stBad.Code != CodeCorruptFile {
+		t.Fatalf("oversized gift_message code = %s, want %s", stBad.Code, CodeCorruptFile)
+	}
+
+	// 3. Infinite=true on trial_pro rejected with CodeKeyScopeViolation.
+	badInfTrial, _ := Sign(priv, DefaultOnlineProKID, Payload{
+		LicenseID:  "lic_inf_trial",
+		Tier:       TierTrialPro,
+		Seats:      1,
+		IssuedAt:   now.Format(time.RFC3339),
+		ValidUntil: now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+		AccountID:  "usr_1",
+		Infinite:   true,
+	})
+	if stBad := VerifyBytes(badInfTrial, opts); stBad.Code != CodeKeyScopeViolation {
+		t.Fatalf("infinite trial_pro code = %s, want %s", stBad.Code, CodeKeyScopeViolation)
+	}
+}

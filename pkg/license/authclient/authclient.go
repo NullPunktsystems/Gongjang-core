@@ -458,6 +458,44 @@ func (c *Client) SignOut() error {
 	return nil
 }
 
+// AckGift notifies the license API that the user acknowledged an in-app gift popup.
+// Returns ErrAirGapped without opening any network socket when no desktop session exists.
+func (c *Client) AckGift(ctx context.Context, giftID string) error {
+	giftID = strings.TrimSpace(giftID)
+	if giftID == "" {
+		return errors.New("authclient: gift id is required")
+	}
+	_, sessPath, err := c.resolvePaths()
+	if err != nil {
+		return err
+	}
+	sess, err := readStoredSession(sessPath)
+	if err != nil || strings.TrimSpace(sess.RefreshToken) == "" {
+		return ErrAirGapped
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint := c.cfg.APIBaseURL + "/api/v1/gifts/" + url.PathEscape(giftID) + "/ack"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("authclient: build ack gift request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+sess.RefreshToken)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.cfg.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("authclient: ack gift request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("authclient: ack gift returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
+	}
+	return nil
+}
+
 func buildPortalAuthURL(portalBase, callbackURL, state, challenge string) (string, error) {
 	u, err := url.Parse(portalBase)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {

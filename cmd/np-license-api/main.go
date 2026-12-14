@@ -111,6 +111,7 @@ type Config struct {
 	MailFrom                 string
 	MailFromName             string
 	DevMailLog               bool
+	AdminEmails              []string // fail-closed: empty => zero admins
 	CORSAllowedOrigins       []string
 	AllowLocalhostDev        bool
 	TrustProxy               bool
@@ -131,6 +132,7 @@ type Server struct {
 	refreshLimiter *IPRateLimiter
 	recoverLimiter *IPRateLimiter
 	allowedOrigins map[string]struct{}
+	adminEmails    map[string]struct{}
 	allowLocalhost bool
 	mux            *http.ServeMux
 	handler        http.Handler
@@ -237,6 +239,13 @@ func NewServer(cfg Config) (*Server, error) {
 		mailer = NewBrevoMailer(cfg.BrevoAPIKey, cfg.MailFrom, cfg.MailFromName, cfg.DevMailLog, cfg.Logger)
 	}
 
+	adminSet := make(map[string]struct{})
+	for _, em := range cfg.AdminEmails {
+		if norm := normalizeEmail(em); norm != "" && strings.Contains(norm, "@") {
+			adminSet[norm] = struct{}{}
+		}
+	}
+
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:            cfg,
@@ -246,6 +255,7 @@ func NewServer(cfg Config) (*Server, error) {
 		refreshLimiter: NewIPRateLimiter(cfg.RefreshRatePerSec, cfg.RefreshBurst, cfg.Now),
 		recoverLimiter: NewIPRateLimiter(cfg.RecoverRatePerSec, cfg.RecoverBurst, cfg.Now),
 		allowedOrigins: origins,
+		adminEmails:    adminSet,
 		allowLocalhost: cfg.AllowLocalhostDev,
 		mux:            http.NewServeMux(),
 		bgCtx:          bgCtx,
@@ -357,6 +367,7 @@ func main() {
 		discStuYr     = flag.String("discount-student-yr", envOrDefault("PADDLE_DISCOUNT_ID_STUDENT_ANNUAL", DefaultDiscountStudentAnnualID), "Paddle discount ID for 50% student annual")
 		portalBaseURL = flag.String("portal-base-url", envOrDefault("NP_PORTAL_BASE_URL", "https://nullpunkt.xenoo.dev"), "Account portal base URL")
 		publicAPIURL  = flag.String("public-api-url", envOrDefault("NP_PUBLIC_API_BASE_URL", "https://api-sandbox.nullpunkt.xenoo.dev"), "Public API base URL for OAuth callbacks and email links")
+		adminEmails   = flag.String("admin-emails", os.Getenv("NP_ADMIN_EMAILS"), "Comma-separated admin email allowlist (fail-closed when empty)")
 		corsList      = flag.String("cors-origins", envOrDefault("NP_CORS_ORIGINS", "https://nullpunkt.xenoo.dev"), "Comma-separated allowed CORS origins")
 		allowLocal    = flag.Bool("allow-localhost-cors", os.Getenv("NP_ALLOW_LOCALHOST_CORS") == "true", "Allow localhost/127.0.0.1 dev CORS origins")
 		trustProxy    = flag.Bool("trust-proxy", os.Getenv("NP_TRUST_PROXY") == "true", "Trust X-Real-IP / X-Forwarded-For from reverse proxy")
@@ -395,6 +406,7 @@ func main() {
 		MailFrom:                 envOrDefault("NP_MAIL_FROM", defaultMailFrom),
 		MailFromName:             envOrDefault("NP_MAIL_FROM_NAME", defaultMailFromName),
 		DevMailLog:               os.Getenv("NP_DEV_MAIL_LOG") == "1" || strings.EqualFold(os.Getenv("NP_DEV_MAIL_LOG"), "true"),
+		AdminEmails:              strings.Split(*adminEmails, ","),
 		CORSAllowedOrigins:       strings.Split(*corsList, ","),
 		AllowLocalhostDev:        *allowLocal,
 		TrustProxy:               *trustProxy,

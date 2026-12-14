@@ -125,13 +125,37 @@ CREATE TABLE IF NOT EXISTS account_entitlements (
 	perpetual_max_build_date TEXT,
 	grace_until TEXT NOT NULL DEFAULT '',
 	grace_email_sent_at TEXT NOT NULL DEFAULT '',
+	infinite INTEGER NOT NULL DEFAULT 0,
 	seats INTEGER NOT NULL DEFAULT 1,
 	server_enabled INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL,
 	UNIQUE(user_id, app_id)
 );
-CREATE INDEX IF NOT EXISTS idx_account_entitlements_user_id ON account_entitlements(user_id);`
+CREATE INDEX IF NOT EXISTS idx_account_entitlements_user_id ON account_entitlements(user_id);
+CREATE TABLE IF NOT EXISTS license_gifts (
+	id TEXT PRIMARY KEY,
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	app_id TEXT NOT NULL DEFAULT 'bundle:standard',
+	tier TEXT NOT NULL,
+	duration_days INTEGER NOT NULL,
+	infinite INTEGER NOT NULL DEFAULT 0,
+	message TEXT NOT NULL,
+	granted_by TEXT NOT NULL,
+	valid_until TEXT NOT NULL,
+	acknowledged_at TEXT,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_license_gifts_user_id ON license_gifts(user_id);
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+	id TEXT PRIMARY KEY,
+	admin_user_id TEXT NOT NULL,
+	admin_email TEXT NOT NULL,
+	action TEXT NOT NULL,
+	target_user_id TEXT,
+	details_json TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);`
 
 func initAccountSchema(db *sql.DB) error {
 	if _, err := db.Exec(accountSchemaSQL); err != nil {
@@ -157,6 +181,13 @@ func initAccountSchema(db *sql.DB) error {
 			if _, err := db.Exec(`ALTER TABLE account_entitlements ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
 				return fmt.Errorf("alter account_entitlements add %s: %w", col, err)
 			}
+		}
+	}
+	if has, err := tableHasColumn(db, "account_entitlements", "infinite"); err != nil {
+		return err
+	} else if !has {
+		if _, err := db.Exec(`ALTER TABLE account_entitlements ADD COLUMN infinite INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("alter account_entitlements add infinite: %w", err)
 		}
 	}
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id)`)
@@ -284,6 +315,10 @@ type UserEntitlement struct {
 	AccountID             string
 	OrgID                 string
 	LicenseID             string
+	Infinite              bool
+	GiftID                string
+	GiftMessage           string
+	GiftDays              int
 }
 
 // UpsertUserByEmail creates or loads a user by normalized email, auto-linking any invited org_seats.

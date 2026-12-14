@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Code identifies the deterministic outcome of license verification.
@@ -64,6 +65,9 @@ const (
 
 	// PaymentGraceDuration is the 3-day (72h) payment overstretch grace window.
 	PaymentGraceDuration = 72 * time.Hour
+
+	// MaxGiftMessageRunes caps custom in-app gift messages embedded in .nplic payloads.
+	MaxGiftMessageRunes = 500
 
 	// IssuedAtClockSkewTolerance allows up to 24 hours of local clock lag behind issued_at.
 	IssuedAtClockSkewTolerance = 24 * time.Hour
@@ -186,6 +190,10 @@ type Payload struct {
 	Apps                  []string `json:"apps,omitempty"`
 	GraceUntil            string   `json:"grace_until,omitempty"`
 	PaymentStatus         string   `json:"payment_status,omitempty"`
+	GiftID                string   `json:"gift_id,omitempty"`
+	GiftMessage           string   `json:"gift_message,omitempty"`
+	GiftDays              int      `json:"gift_days,omitempty"`
+	Infinite              bool     `json:"infinite,omitempty"`
 }
 
 // Status describes the full deterministic verification outcome for a license.
@@ -243,6 +251,16 @@ func (st Status) AllowsApp(appID string, inStandardBundle bool) bool {
 		}
 	}
 	return false
+}
+
+// HasGift reports whether st carries a verified license gift identifier.
+func (st Status) HasGift() bool {
+	return st.Valid && st.Unlocked && st.Code == CodeOK && st.Payload != nil && strings.TrimSpace(st.Payload.GiftID) != ""
+}
+
+// IsInfinite reports whether st is an infinite/founder rolling license.
+func (st Status) IsInfinite() bool {
+	return st.Valid && st.Unlocked && st.Code == CodeOK && st.Payload != nil && st.Payload.Infinite
 }
 
 // InPaymentGrace reports whether st is currently active inside a 3-day payment
@@ -471,6 +489,14 @@ func VerifyBytes(raw []byte, opts VerifyOptions) Status {
 			KID:      f.KID,
 			KeyClass: entry.KeyClass,
 			Message:  "license payload missing license_id or tier",
+		}
+	}
+	if utf8.RuneCountInString(p.GiftMessage) > MaxGiftMessageRunes {
+		return Status{
+			Code:     CodeCorruptFile,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  fmt.Sprintf("gift_message exceeds %d-rune maximum", MaxGiftMessageRunes),
 		}
 	}
 
@@ -727,6 +753,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, pe
 			if graceUntil != nil {
 				return "online_pro key cannot set grace_until on trial_pro"
 			}
+			if p.Infinite {
+				return "online_pro key cannot set infinite=true on trial_pro"
+			}
 			return ""
 		case TierTrialEnt:
 			if p.Seats < 1 {
@@ -741,6 +770,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, pe
 			if graceUntil != nil {
 				return "online_pro key cannot set grace_until on trial_ent"
 			}
+			if p.Infinite {
+				return "online_pro key cannot set infinite=true on trial_ent"
+			}
 			return ""
 		case TierEnterprise:
 			if strings.TrimSpace(p.AccountID) == "" && strings.TrimSpace(p.OrgID) == "" {
@@ -753,7 +785,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, pe
 				return fmt.Sprintf("online_pro key enterprise validity (%s) exceeds 375-day maximum", dur)
 			}
 			if perpetualMax != nil {
-				return "online_pro key cannot set perpetual_max_build_date on enterprise"
+				if !p.Infinite || perpetualMax.After(validUntil) {
+					return "online_pro key cannot set unbounded perpetual_max_build_date on enterprise"
+				}
 			}
 			if graceUntil != nil && graceUntil.After(validUntil.Add(PaymentGraceDuration+24*time.Hour)) {
 				return "online_pro key grace_until exceeds 3-day payment grace bound"

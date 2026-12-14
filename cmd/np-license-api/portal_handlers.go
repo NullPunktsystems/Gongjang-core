@@ -94,6 +94,19 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		graceResp["update_payment_url"] = firstNonEmpty(ent.UpdatePaymentURL, strings.TrimRight(s.cfg.PortalBaseURL, "/")+"/account.html")
 	}
 
+	var pendingGift any
+	if pg, pgErr := s.store.GetPendingGift(r.Context(), u.ID, ""); pgErr == nil && pg != nil {
+		pendingGift = map[string]any{
+			"id":            pg.ID,
+			"app_id":        pg.AppID,
+			"tier":          pg.Tier,
+			"duration_days": pg.DurationDays,
+			"infinite":      pg.Infinite,
+			"message":       pg.Message,
+			"created_at":    pg.CreatedAt,
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": map[string]string{
 			"id":         u.ID,
@@ -101,7 +114,9 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 			"name":       u.Name,
 			"created_at": u.CreatedAt,
 		},
-		"providers": providers,
+		"is_admin":     s.isAdminEmail(u.Email),
+		"pending_gift": pendingGift,
+		"providers":    providers,
 		"entitlement": map[string]any{
 			"app_id":                   ent.AppID,
 			"apps":                     ent.Apps,
@@ -109,6 +124,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 			"status":                   ent.Status,
 			"payment_status":           ent.PaymentStatus,
 			"grace_until":              ent.GraceUntil,
+			"infinite":                 ent.Infinite,
 			"valid_until":              ent.ValidUntil,
 			"days_remaining":           ent.DaysRemaining,
 			"paid_months_total":        ent.PaidMonthsTotal,
