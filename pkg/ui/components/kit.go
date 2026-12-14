@@ -504,8 +504,7 @@ func Button(
 	radius := gtx.Dp(unit.Dp(2))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
-		hovered := clk != nil && clk.Hovered()
-		pressed := clk != nil && clk.Pressed()
+		hovered, pressed := trackHover(gtx, clk)
 
 		var bg, fg, border color.NRGBA
 		weight := font.SemiBold
@@ -519,8 +518,13 @@ func Button(
 				bg = scaleNRGBA(bg, 0.85)
 				border = bg
 			} else if hovered {
-				bg = scaleNRGBA(bg, 1.08)
-				border = bg
+				if th.Dark {
+					bg = scaleNRGBA(bg, 1.08)
+					border = scaleNRGBA(th.Pal.AccentPrimary, 1.18)
+				} else {
+					bg = scaleNRGBA(bg, 0.90)
+					border = scaleNRGBA(th.Pal.AccentPrimary, 0.78)
+				}
 			}
 		case ButtonGhost:
 			fg = th.Pal.TextSecondary
@@ -532,14 +536,17 @@ func Button(
 				bg = th.Pal.BgSelection
 				fg = th.Pal.TextPrimary
 				border = withAlpha(th.Pal.AccentPrimary, 140)
+				if hovered {
+					border = th.Pal.AccentPrimary
+				}
 			case pressed:
 				bg = th.Pal.BgSelection
 				fg = th.Pal.TextPrimary
-				border = th.Pal.BorderStrong
+				border = hoverBorderLift(th)
 			case hovered:
 				bg = th.Pal.BgHover
 				fg = th.Pal.TextPrimary
-				border = th.Pal.BorderSubtle
+				border = th.Pal.BorderStrong
 			}
 		case ButtonDanger:
 			danger := th.Pal.StatusCritical
@@ -553,6 +560,11 @@ func Button(
 				bg = withAlpha(danger, 56)
 			} else if hovered {
 				bg = withAlpha(danger, 36)
+				if th.Dark {
+					border = scaleNRGBA(danger, 1.18)
+				} else {
+					border = scaleNRGBA(danger, 0.82)
+				}
 			}
 		default: // ButtonSecondary
 			bg = th.Pal.BgElevated
@@ -562,10 +574,15 @@ func Button(
 			case active:
 				bg = th.Pal.BgSelection
 				border = withAlpha(th.Pal.AccentPrimary, 140)
+				if hovered {
+					border = th.Pal.AccentPrimary
+				}
 			case pressed:
 				bg = th.Pal.BgSelection
+				border = hoverBorderLift(th)
 			case hovered:
 				bg = th.Pal.BgHover
+				border = hoverBorderLift(th)
 			}
 		}
 
@@ -594,6 +611,9 @@ func Button(
 		}
 		if border.A > 0 {
 			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		}
+		if clk != nil {
+			addPointerCursor(gtx, rect)
 		}
 		cl := clip.Rect(rect).Push(gtx.Ops)
 		offX := max(0, (w-dims.Size.X)/2)

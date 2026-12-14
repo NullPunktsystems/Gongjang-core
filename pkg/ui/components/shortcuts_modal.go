@@ -188,12 +188,13 @@ func (m *ShortcutsModal) layoutHeader(gtx layout.Context, th *theme.Theme, title
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return m.closeClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					hovered, _ := trackHover(gtx, &m.closeClk)
 					innerMacro := op.Record(gtx.Ops)
 					innerDims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, "Esc  Close")
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
-						if m.closeClk.Hovered() {
+						if hovered {
 							lbl.Color = th.Pal.TextPrimary
 						} else {
 							lbl.Color = th.Pal.TextSecondary
@@ -201,9 +202,12 @@ func (m *ShortcutsModal) layoutHeader(gtx layout.Context, th *theme.Theme, title
 						return CenteredLabel(gtx, h, layout.Center, lbl)
 					})
 					innerCall := innerMacro.Stop()
-					if m.closeClk.Hovered() {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(innerDims.Size.X, max(0, innerDims.Size.Y-1))}.Op())
+					rect := image.Rect(0, 0, innerDims.Size.X, max(0, innerDims.Size.Y-1))
+					if hovered {
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 					}
+					addPointerCursor(gtx, image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y))
 					innerCall.Add(gtx.Ops)
 					return innerDims
 				})

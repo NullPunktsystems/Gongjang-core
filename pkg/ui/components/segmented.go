@@ -137,8 +137,7 @@ func segmentedControlPtrs(
 
 			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
 			d := clk.Layout(segGtx, func(gtx layout.Context) layout.Dimensions {
-				hovered := clk.Hovered()
-				pressed := clk.Pressed()
+				hovered, pressed := trackHover(gtx, clk)
 
 				innerMacro := op.Record(gtx.Ops)
 				innerDims := layout.Inset{Left: padX, Right: padX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -167,18 +166,31 @@ func segmentedControlPtrs(
 				switch {
 				case isActive:
 					paint.FillShape(gtx.Ops, activeBg, clip.Rect(segRect).Op())
-					paint.FillShape(gtx.Ops, withAlpha(th.Pal.AccentPrimary, 140), clip.Stroke{
+					borderCol := withAlpha(th.Pal.AccentPrimary, 140)
+					if hovered {
+						borderCol = th.Pal.AccentPrimary
+					}
+					paint.FillShape(gtx.Ops, borderCol, clip.Stroke{
 						Path:  clip.Rect(segRect).Path(),
 						Width: 1,
 					}.Op())
 				case pressed:
 					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(segRect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
+						Path:  clip.Rect(segRect).Path(),
+						Width: 1,
+					}.Op())
 				case hovered:
 					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(segRect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
+						Path:  clip.Rect(segRect).Path(),
+						Width: 1,
+					}.Op())
 				}
 				if idx > 0 && !isActive && idx-1 != activeIdx {
 					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerH)}.Op())
 				}
+				addPointerCursor(gtx, segRect)
 				offX := max(0, (segW-innerDims.Size.X)/2)
 				st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
 				innerCall.Add(gtx.Ops)

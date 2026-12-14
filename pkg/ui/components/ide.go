@@ -188,7 +188,7 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 	h := gtx.Dp(MenuBarHeightDp)
 
 	draw := func(gtx layout.Context) layout.Dimensions {
-		hovered := clk != nil && clk.Hovered()
+		hovered, _ := trackHover(gtx, clk)
 		macro := op.Record(gtx.Ops)
 		innerGtx := gtx
 		innerGtx.Constraints.Min = image.Point{}
@@ -213,8 +213,13 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 		rect := image.Rect(0, 0, w, h)
 		if open {
 			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+		}
+		if clk != nil {
+			addPointerCursor(gtx, rect)
 		}
 		cl := clip.Rect(rect).Push(gtx.Ops)
 		offX := max(0, (w-dims.Size.X)/2)
@@ -388,10 +393,14 @@ func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []Menu
 				}
 			}
 			drawRow := func(gtx layout.Context) layout.Dimensions {
-				hovered := it.Click != nil && it.Click.Hovered()
+				hovered, _ := trackHover(gtx, it.Click)
 				rect := image.Rect(0, 0, w, rowH)
 				if hovered {
 					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+				}
+				if it.Click != nil {
+					addPointerCursor(gtx, rect)
 				}
 				rowGtx := gtx
 				rowGtx.Constraints = layout.Exact(rect.Max)
@@ -559,7 +568,7 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 			}
 			isActive := idx == activeIdx
 			drawTab := func(gtx layout.Context) layout.Dimensions {
-				hovered := clk != nil && clk.Hovered()
+				hovered, _ := trackHover(gtx, clk)
 				macro := op.Record(gtx.Ops)
 				tgtx := gtx
 				tgtx.Constraints.Min = image.Point{}
@@ -588,7 +597,12 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 						Max: image.Pt(tw, h),
 					}.Op())
 				} else if hovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(tw, h-1)}.Op())
+					hoverRect := image.Rect(0, 0, tw, max(0, h-1))
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
+				}
+				if clk != nil {
+					addPointerCursor(gtx, image.Rect(0, 0, tw, h))
 				}
 				call.Add(gtx.Ops)
 				return layout.Dimensions{Size: image.Pt(tw, h)}
@@ -666,7 +680,7 @@ func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeId
 		}
 		isActive := idx == activeIdx
 		drawTab := func(gtx layout.Context) layout.Dimensions {
-			hovered := clk != nil && clk.Hovered()
+			hovered, _ := trackHover(gtx, clk)
 			macro := op.Record(gtx.Ops)
 			tgtx := gtx
 			tgtx.Constraints.Min = image.Point{}
@@ -693,7 +707,12 @@ func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeId
 				paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(tw, h)}.Op())
 				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(tw, h)}.Op())
 			} else if hovered {
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Min: image.Pt(0, 1), Max: image.Pt(tw, h)}.Op())
+				hoverRect := image.Rect(0, 1, tw, h)
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
+			}
+			if clk != nil {
+				addPointerCursor(gtx, image.Rect(0, 0, tw, h))
 			}
 			call.Add(gtx.Ops)
 			return layout.Dimensions{Size: image.Pt(tw, h)}
@@ -727,14 +746,21 @@ func TreeRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, depth i
 	caretW := gtx.Dp(unit.Dp(14))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
-		hovered := clk != nil && clk.Hovered()
+		hovered, _ := trackHover(gtx, clk)
 		rect := image.Rect(0, 0, w, h)
 		if selected {
 			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+			if hovered {
+				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			}
 			// Crisp 2px left selection bar
 			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, h)}.Op())
 		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+		}
+		if clk != nil {
+			addPointerCursor(gtx, rect)
 		}
 
 		// Subtle vertical indent guide ticks

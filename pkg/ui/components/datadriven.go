@@ -185,13 +185,14 @@ func SchemaToolRail(
 		}
 
 		isActive := def.ID == activeID || (def.CommandID != "" && def.CommandID == activeID)
-		hovered := clk != nil && clk.Hovered()
+		var hovered bool
 
 		off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 		bgtx := gtx
 		bgtx.Constraints = layout.Exact(image.Pt(w-1, itemH))
 
 		drawBtn := func(gtx layout.Context) layout.Dimensions {
+			hovered, _ = trackHover(gtx, clk)
 			rect := image.Rect(0, 0, w-1, itemH)
 			iconCol := th.Pal.TextSecondary
 			switch {
@@ -201,7 +202,11 @@ func SchemaToolRail(
 				iconCol = th.Pal.AccentPrimary
 			case hovered:
 				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 				iconCol = th.Pal.TextPrimary
+			}
+			if clk != nil {
+				addPointerCursor(gtx, rect)
 			}
 
 			if icons.Has(def.Icon) {

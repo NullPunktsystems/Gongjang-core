@@ -51,9 +51,9 @@ func TestDragSplitterVerticalResizeNoOscillation(t *testing.T) {
 		return dims
 	}
 
-	// Frame 1: register hit area at x=[240..245]
-	if dims := layoutFrame(); dims.Size != image.Pt(5, 300) {
-		t.Fatalf("LayoutVertical dims = %v, want (5, 300)", dims.Size)
+	// Frame 1: register hit area at x=[240..246]
+	if dims := layoutFrame(); dims.Size != image.Pt(6, 300) {
+		t.Fatalf("LayoutVertical dims = %v, want (6, 300)", dims.Size)
 	}
 
 	// Move over splitter (triggers Enter) + press at window x=242 (local x=2)
@@ -126,8 +126,8 @@ func TestDragSplitterHorizontalResizeAndCancel(t *testing.T) {
 		return dims
 	}
 
-	if dims := layoutFrame(); dims.Size != image.Pt(400, 5) {
-		t.Fatalf("LayoutHorizontal dims = %v, want (400, 5)", dims.Size)
+	if dims := layoutFrame(); dims.Size != image.Pt(400, 6) {
+		t.Fatalf("LayoutHorizontal dims = %v, want (400, 6)", dims.Size)
 	}
 
 	// Press at y=202, drag up by 25px to y=177

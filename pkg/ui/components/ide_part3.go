@@ -65,14 +65,24 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 		return list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 			it := items[i]
 			drawRow := func(gtx layout.Context) layout.Dimensions {
-				hovered := !it.Disabled && it.Click != nil && it.Click.Hovered()
+				var hovered bool
+				if !it.Disabled {
+					hovered, _ = trackHover(gtx, it.Click)
+				}
 				rowRect := image.Rect(0, 0, innerW, rowH)
 				if hovered {
 					hoverBg := th.Pal.BgHover
+					hoverBorder := th.Pal.BorderSubtle
 					if it.Danger {
 						hoverBg = withAlpha(dangerCol, 42)
+						hoverBorder = withAlpha(dangerCol, 140)
 					}
-					paint.FillShape(gtx.Ops, hoverBg, clip.UniformRRect(rowRect, rowR).Op(gtx.Ops))
+					rr := clip.UniformRRect(rowRect, rowR)
+					paint.FillShape(gtx.Ops, hoverBg, rr.Op(gtx.Ops))
+					paint.FillShape(gtx.Ops, hoverBorder, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+				}
+				if !it.Disabled && it.Click != nil {
+					addPointerCursor(gtx, rowRect)
 				}
 				rgtx := gtx
 				rgtx.Constraints = layout.Exact(rowRect.Max)

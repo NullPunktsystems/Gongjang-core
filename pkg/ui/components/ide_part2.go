@@ -28,14 +28,20 @@ func CategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, 
 	w := gtx.Constraints.Max.X
 
 	draw := func(gtx layout.Context) layout.Dimensions {
+		hovered, _ := trackHover(gtx, clk)
 		bg := th.Pal.BgCategory
-		if clk != nil && clk.Hovered() {
+		border := th.Pal.BorderSubtle
+		if hovered {
 			bg = th.Pal.BgHover
+			border = th.Pal.BorderStrong
 		}
 		rect := image.Rect(0, 0, w, h)
 		paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+		paint.FillShape(gtx.Ops, border, clip.Rect{Max: image.Pt(w, 1)}.Op())
+		paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+		if clk != nil {
+			addPointerCursor(gtx, rect)
+		}
 
 		rgtx := gtx
 		rgtx.Constraints = layout.Exact(rect.Max)
@@ -141,14 +147,24 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 	}
 	sz := gtx.Dp(unit.Dp(20))
 	draw := func(gtx layout.Context) layout.Dimensions {
+		hovered, pressed := trackHover(gtx, clk)
 		bg := th.Pal.BgElevated
-		if clk != nil && clk.Hovered() {
+		border := th.Pal.BorderStrong
+		switch {
+		case pressed:
+			bg = th.Pal.BgSelection
+			border = hoverBorderLift(th)
+		case hovered:
 			bg = th.Pal.BgHover
+			border = hoverBorderLift(th)
 		}
 		rect := image.Rect(0, 0, sz, sz)
 		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		if clk != nil {
+			addPointerCursor(gtx, rect)
+		}
 		bgtx := gtx
 		bgtx.Constraints = layout.Exact(rect.Max)
 		lbl := material.Body2(th.Mat, glyph)
@@ -229,6 +245,20 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		drawCell := func(gtx layout.Context) layout.Dimensions {
+			hovered, pressed := trackHover(gtx, clk)
+			cellRect := image.Rect(0, 0, gtx.Constraints.Max.X, h)
+			boxBorder := th.Pal.BorderStrong
+			if pressed {
+				paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(cellRect).Op())
+				boxBorder = hoverBorderLift(th)
+			} else if hovered {
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(cellRect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(cellRect).Path(), Width: 1}.Op())
+				boxBorder = hoverBorderLift(th)
+			}
+			if clk != nil {
+				addPointerCursor(gtx, cellRect)
+			}
 			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min = image.Point{}
@@ -237,11 +267,15 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 							rect := image.Rect(0, 0, boxSz, boxSz)
 							if value {
 								paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-								paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+								paint.FillShape(gtx.Ops, boxBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 								drawVectorCheck(gtx.Ops, 0, 0, float32(boxSz), th.Pal.TextPrimary)
 							} else {
-								paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
-								paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+								boxBg := th.Pal.BgElevated
+								if hovered {
+									boxBg = th.Pal.BgHover
+								}
+								paint.FillShape(gtx.Ops, boxBg, clip.Rect(rect).Op())
+								paint.FillShape(gtx.Ops, boxBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 							}
 							return layout.Dimensions{Size: rect.Max}
 						}),
@@ -250,6 +284,8 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 							stateCol := th.Pal.TextSecondary
 							if value {
 								stateText = "On"
+								stateCol = th.Pal.TextPrimary
+							} else if hovered {
 								stateCol = th.Pal.TextPrimary
 							}
 							return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

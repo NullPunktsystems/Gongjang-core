@@ -61,7 +61,7 @@ func SubTabStrip(
 
 		d := clicks[i].Layout(tabGtx, func(gtx layout.Context) layout.Dimensions {
 			isActive := i == activeIdx
-			hovered := clicks[i].Hovered()
+			hovered, _ := trackHover(gtx, &clicks[i])
 
 			innerMacro := op.Record(gtx.Ops)
 			innerDims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -82,17 +82,18 @@ func SubTabStrip(
 			innerCall := innerMacro.Stop()
 
 			tabW := innerDims.Size.X
+			tabRect := image.Rect(0, 0, tabW, barH)
 			if isActive {
 				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
 					Min: image.Pt(0, max(0, barH-2)),
 					Max: image.Pt(tabW, barH),
 				}.Op())
 			} else if hovered {
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{
-					Min: image.Pt(0, 0),
-					Max: image.Pt(tabW, max(0, barH-1)),
-				}.Op())
+				hoverRect := image.Rect(0, 0, tabW, max(0, barH-1))
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
+				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
 			}
+			addPointerCursor(gtx, tabRect)
 
 			innerCall.Add(gtx.Ops)
 			return layout.Dimensions{Size: image.Pt(tabW, barH)}

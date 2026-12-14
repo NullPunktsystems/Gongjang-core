@@ -15,7 +15,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
-// DragSplitter renders a 5dp industrial pane-resize hit strip with a crisp
+// DragSplitter renders a 6dp industrial pane-resize hit strip with a crisp
 // centered 1px hairline at rest that highlights to a 2px AccentPrimary bar on
 // hover or active drag. It is stateful and should be stored on the owning view
 // struct rather than allocated inside Layout.
@@ -38,11 +38,11 @@ func (s *DragSplitter) Hovered() bool {
 	return s.hovered
 }
 
-// LayoutVertical renders a 5dp wide vertical splitter between horizontally
+// LayoutVertical renders a 6dp wide vertical splitter between horizontally
 // adjacent panes (e.g., Left Explorer | Viewport | Right Inspector). Dragging
 // adds the horizontal pixel delta to *deltaPx without feedback oscillation.
 func (s *DragSplitter) LayoutVertical(gtx layout.Context, th *theme.Theme, deltaPx *int) layout.Dimensions {
-	w := max(5, gtx.Dp(unit.Dp(5)))
+	w := max(6, gtx.Dp(unit.Dp(6)))
 	h := max(0, gtx.Constraints.Max.Y)
 	sz := image.Pt(w, h)
 	if h == 0 {
@@ -72,12 +72,12 @@ func (s *DragSplitter) LayoutVertical(gtx layout.Context, th *theme.Theme, delta
 	return layout.Dimensions{Size: sz}
 }
 
-// LayoutHorizontal renders a 5dp tall horizontal splitter between vertically
+// LayoutHorizontal renders a 6dp tall horizontal splitter between vertically
 // stacked panes (e.g., Viewport / Bottom Drawer). Dragging adds the vertical
 // pixel delta to *deltaPx without feedback oscillation.
 func (s *DragSplitter) LayoutHorizontal(gtx layout.Context, th *theme.Theme, deltaPx *int) layout.Dimensions {
 	w := max(0, gtx.Constraints.Max.X)
-	h := max(5, gtx.Dp(unit.Dp(5)))
+	h := max(6, gtx.Dp(unit.Dp(6)))
 	sz := image.Pt(w, h)
 	if w == 0 {
 		return layout.Dimensions{Size: sz}
@@ -107,8 +107,9 @@ func (s *DragSplitter) LayoutHorizontal(gtx layout.Context, th *theme.Theme, del
 
 func (s *DragSplitter) handleEvents(gtx layout.Context, vertical bool, deltaPx *int) {
 	var (
-		hasDrag   bool
-		dragDelta int
+		hasDrag     bool
+		dragDelta   int
+		prevHovered = s.hovered
 	)
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
@@ -161,6 +162,9 @@ func (s *DragSplitter) handleEvents(gtx layout.Context, vertical bool, deltaPx *
 				s.hovered = false
 			}
 		}
+	}
+	if s.hovered != prevHovered {
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	if hasDrag {
 		s.prevDelta = dragDelta
