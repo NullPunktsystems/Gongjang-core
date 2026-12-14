@@ -5,7 +5,7 @@ Canonical: Gongjang-core/scripts/np-vv (Aperture/Trace invoke via thin launchers
 Gates: 0=License/Gate Guard, 1=Lineguard (<=1000L), 2=Secrets (gitleaks+custom),
 3=UI Slop (detect.js), 4=go vet + tests, 5=External Oracles + Fuzz (full/release) + ELF Hygiene.
 Modes: pre-commit | verify (alias: test) | pre-push (Gate 0 + fail-closed stamp check) | full | release.
-Env: NP_DOCS_DIR, NP_DETECT_JS, NP_CORE_DIR, NP_VV_RUN_ON_PUSH=1 (opt-in inline verify on push).
+Env: NP_VV_RUNS_DIR, NP_DOCS_SYNC_SCRIPT, NP_DETECT_JS, NP_FORBIDDEN_HOME_USER, NP_DOCS_DIR, NP_CORE_DIR, NP_VV_RUN_ON_PUSH=1.
 """
 
 from __future__ import annotations
@@ -162,6 +162,18 @@ def resolve_docs_dir(root: Path) -> Path | None:
     return None
 
 
+def resolve_vv_runs_dir(docs_dir: Path | None) -> tuple[Path | None, str]:
+    if env_dir := os.environ.get("NP_VV_RUNS_DIR", "").strip():
+        return (p, "") if (p := Path(env_dir).expanduser()).is_dir() else (None, f"NP_VV_RUNS_DIR={env_dir!r} does not exist or is not a directory")
+    return (docs_dir / "swarm-board" / "vv-runs", "") if docs_dir is not None else (None, "sibling Docs repo not present; set NP_VV_RUNS_DIR or NP_DOCS_DIR to enable")
+
+
+def resolve_docs_sync_script(docs_dir: Path | None) -> Path | None:
+    if env_p := os.environ.get("NP_DOCS_SYNC_SCRIPT", "").strip():
+        return p if (p := Path(env_p).expanduser()).is_file() else None
+    return cand if (docs_dir is not None and (cand := docs_dir / "scripts" / "sync_swarm_board.py").is_file()) else None
+
+
 def resolve_detect_js() -> Path | None:
     env_p = os.environ.get("NP_DETECT_JS", "").strip()
     if env_p:
@@ -187,7 +199,7 @@ def resolve_bin(name: str, nix_glob: str, env_var: str = "", required: bool = Tr
 
 
 def redact_text(text: str, docs_dir: Path | None) -> str:
-    if docs_dir is not None and (sync_script := docs_dir / "scripts" / "sync_swarm_board.py").is_file():
+    if sync_script := resolve_docs_sync_script(docs_dir):
         try:
             spec = importlib.util.spec_from_file_location("sync_swarm_board", str(sync_script))
             if spec and spec.loader:
@@ -376,42 +388,39 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
             outcome = "APPROVED_WITH_EXPLANATION_AND_HEAD_APPROVAL"
 
     out_file: Path | None = None
-    if docs_dir is not None:
-        vv_runs = docs_dir / "swarm-board" / "vv-runs"
+    vv_runs, skip_reason = resolve_vv_runs_dir(docs_dir)
+    if vv_runs is None:
+        log.info(f"[Gate 0/5] License audit archive: SKIP ({skip_reason})")
+    else:
         now = datetime.datetime.now(datetime.timezone.utc)
         day_str, time_str, iso_str = now.strftime("%Y-%m-%d"), now.strftime("%H%M%S"), now.strftime("%Y-%m-%dT%H:%M:%SZ")
-        day_dir = vv_runs / day_str
-        day_dir.mkdir(parents=True, exist_ok=True)
-        out_file = day_dir / f"{repo}-license-guard-{mode}-{time_str}.md"
         files_md = "\n".join(f"- `{f}`" for f in files)
         commits_md = "\n".join(f"- `{c}`" for c in commits) if commits else "- _(staged index)_"
         reason_clean = redact_text(reason, docs_dir) if reason else "(none provided)"
         report = (
             f"# License / Gate-Integrity Change Guard Event: {repo} ({mode})\n\n"
-            f"- **Timestamp (UTC):** {iso_str}\n"
-            f"- **Repository:** `{repo}`\n"
-            f"- **Branch / HEAD:** `{redact_text(branch, docs_dir)}` (`{head_short}`)\n"
-            f"- **Hook Mode:** `{mode}`\n"
-            f"- **Outcome:** `{outcome}`\n"
-            f"- **Explanation:** {reason_clean}\n\n"
-            f"## Touched Protected Files ({len(files)})\n\n{files_md}\n\n"
-            f"## Commits\n\n{commits_md}\n\n"
-            f"## Diff Stat\n\n```text\n{redact_text(stat, docs_dir) or '(none)'}\n```\n"
+            f"- **Timestamp (UTC):** {iso_str}\n- **Repository:** `{repo}`\n- **Branch / HEAD:** `{redact_text(branch, docs_dir)}` (`{head_short}`)\n- **Hook Mode:** `{mode}`\n- **Outcome:** `{outcome}`\n- **Explanation:** {reason_clean}\n\n"
+            f"## Touched Protected Files ({len(files)})\n\n{files_md}\n\n## Commits\n\n{commits_md}\n\n## Diff Stat\n\n```text\n{redact_text(stat, docs_dir) or '(none)'}\n```\n"
         )
-        out_file.write_text(redact_text(report, docs_dir), encoding="utf-8")
-        gitleaks_scan_file(gitleaks_bin, out_file)
-
-        audit_log = vv_runs / "license-audit.md"
-        if not audit_log.is_file():
-            audit_log.write_text(
-                "# Nullpunkt License & Gate-Integrity Change Audit Log\n\n"
-                "| Timestamp (UTC) | Repo | Mode | Outcome | Files | Explanation | Report |\n"
-                "|---|---|---|---|---|---|---|\n",
-                encoding="utf-8",
-            )
-        short_reason = reason_clean.replace("|", "/").replace("\n", " ")[:110]
-        with audit_log.open("a", encoding="utf-8") as fh:
-            fh.write(f"| {iso_str} | `{repo}` | `{mode}` | **{outcome}** | `{len(files)}` | {short_reason} | [{out_file.name}]({day_str}/{out_file.name}) |\n")
+        try:
+            day_dir = vv_runs / day_str
+            day_dir.mkdir(parents=True, exist_ok=True)
+            out_file = day_dir / f"{repo}-license-guard-{mode}-{time_str}.md"
+            out_file.write_text(redact_text(report, docs_dir), encoding="utf-8")
+        except OSError as exc:
+            log.info(f"[Gate 0/5] License audit archive: SKIP (unwritable {vv_runs}: {exc})")
+            out_file = None
+        if out_file is not None:
+            gitleaks_scan_file(gitleaks_bin, out_file)
+            try:
+                audit_log = vv_runs / "license-audit.md"
+                if not audit_log.is_file():
+                    audit_log.write_text("# Nullpunkt License & Gate-Integrity Change Audit Log\n\n| Timestamp (UTC) | Repo | Mode | Outcome | Files | Explanation | Report |\n|---|---|---|---|---|---|---|\n", encoding="utf-8")
+                short_reason = reason_clean.replace("|", "/").replace("\n", " ")[:110]
+                with audit_log.open("a", encoding="utf-8") as fh:
+                    fh.write(f"| {iso_str} | `{repo}` | `{mode}` | **{outcome}** | `{len(files)}` | {short_reason} | [{out_file.name}]({day_str}/{out_file.name}) |\n")
+            except OSError as exc:
+                log.info(f"[Gate 0/5] License audit index: SKIP ({exc})")
 
     if not passed:
         if out_file:
@@ -472,12 +481,12 @@ def gate2_secrets(root: Path, mode: str, gitleaks_bin: str, log: TeeLogger) -> N
             cmd = [gitleaks_bin, "git", "--staged", "--no-banner", "--redact", "--config", tmp_cfg, str(root)]
             if subprocess.run([gitleaks_bin, "git", "--help"], capture_output=True).returncode != 0:
                 cmd = [gitleaks_bin, "protect", "--staged", "--no-banner", "--redact", "--config", tmp_cfg, "--source", str(root)]
-            _, flist = git_out(["diff", "--cached", "--name-only", "--diff-filter=ACMR"], root)
+            _, flist = git_out(["-c", "core.quotePath=false", "diff", "--cached", "--name-only", "--diff-filter=ACMR"], root)
         else:
             cmd = [gitleaks_bin, "dir", "--no-banner", "--redact", "--config", tmp_cfg, str(root)]
             if subprocess.run([gitleaks_bin, "dir", "--help"], capture_output=True).returncode != 0:
                 cmd = [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--config", tmp_cfg, "--source", str(root)]
-            _, flist = git_out(["ls-files"], root)
+            _, flist = git_out(["-c", "core.quotePath=false", "ls-files"], root)
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0:
             log.err(p.stdout + p.stderr)
@@ -553,38 +562,31 @@ def run_go(root: Path, args: list[str], log: TeeLogger, env_extra: dict | None =
         raise RuntimeError(f"go {' '.join(args)} failed (rc={p.returncode})")
 
 
-def archive_vv_run(repo: str, mode: str, status: str, log_text: str, gitleaks_bin: str, docs_dir: Path | None) -> Path | None:
-    if docs_dir is None:
-        return None
-    vv_runs = docs_dir / "swarm-board" / "vv-runs"
+def archive_vv_run(repo: str, mode: str, status: str, log_text: str, gitleaks_bin: str, docs_dir: Path | None) -> tuple[Path | None, str]:
+    vv_runs, skip_reason = resolve_vv_runs_dir(docs_dir)
+    if vv_runs is None:
+        return None, skip_reason
     now = datetime.datetime.now(datetime.timezone.utc)
     day_str, time_str, iso_str = now.strftime("%Y-%m-%d"), now.strftime("%H%M%S"), now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    day_dir = vv_runs / day_str
-    day_dir.mkdir(parents=True, exist_ok=True)
-    out_file = day_dir / f"{repo}-{mode}-{time_str}.md"
     clean_log = redact_text(log_text, docs_dir)
-    body = (
-        f"# V&V Run: {repo} ({mode})\n\n"
-        f"- **Timestamp (UTC):** {iso_str}\n"
-        f"- **Repository:** `{repo}`\n"
-        f"- **Mode:** `{mode}`\n"
-        f"- **Status:** `{status.upper()}`\n\n"
-        f"## Sanitized Gate Output\n\n```text\n{clean_log.rstrip()}\n```\n"
-    )
-    out_file.write_text(redact_text(body, docs_dir), encoding="utf-8")
+    body = f"# V&V Run: {repo} ({mode})\n\n- **Timestamp (UTC):** {iso_str}\n- **Repository:** `{repo}`\n- **Mode:** `{mode}`\n- **Status:** `{status.upper()}`\n\n## Sanitized Gate Output\n\n```text\n{clean_log.rstrip()}\n```\n"
+    try:
+        day_dir = vv_runs / day_str
+        day_dir.mkdir(parents=True, exist_ok=True)
+        out_file = day_dir / f"{repo}-{mode}-{time_str}.md"
+        out_file.write_text(redact_text(body, docs_dir), encoding="utf-8")
+    except OSError as exc:
+        return None, f"unwritable archive dir {vv_runs}: {exc}"
     gitleaks_scan_file(gitleaks_bin, out_file)
-
-    index_path = vv_runs / "INDEX.md"
-    if not index_path.is_file():
-        index_path.write_text(
-            "# Nullpunkt V&V Run Archive\n\n"
-            "| Timestamp (UTC) | Repo | Mode | Status | Report |\n"
-            "|---|---|---|---|---|\n",
-            encoding="utf-8",
-        )
-    with index_path.open("a", encoding="utf-8") as fh:
-        fh.write(f"| {iso_str} | `{repo}` | `{mode}` | **{status.upper()}** | [{out_file.name}]({day_str}/{out_file.name}) |\n")
-    return out_file
+    try:
+        index_path = vv_runs / "INDEX.md"
+        if not index_path.is_file():
+            index_path.write_text("# Nullpunkt V&V Run Archive\n\n| Timestamp (UTC) | Repo | Mode | Status | Report |\n|---|---|---|---|---|\n", encoding="utf-8")
+        with index_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"| {iso_str} | `{repo}` | `{mode}` | **{status.upper()}** | [{out_file.name}]({day_str}/{out_file.name}) |\n")
+    except OSError as exc:
+        print(f"ARCHIVE INDEX: skipped ({exc})", flush=True)
+    return out_file, ""
 
 
 class StepTimer:
@@ -715,10 +717,13 @@ def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger, t
     if not build_ts or not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$", build_ts):
         raise RuntimeError(f"invalid RFC3339 BuildTimestamp in ldflags: {ldflags!r}")
 
+    home_tok = (str(Path.home()).rstrip("/") + "/").encode("utf-8")
     forbidden_literals = [
         ("discord.com", b"discord.com"), ("pdl_sdbx_", b"pdl_sdbx_"), ("pdl_live_", b"pdl_live_"),
-        ("ghp_", b"ghp_"), ("local-home-path", (str(Path.home()).rstrip("/") + "/").encode("utf-8")),
+        ("ghp_", b"ghp_"), ("local-home-path", home_tok),
     ]
+    if forbid_user := os.environ.get("NP_FORBIDDEN_HOME_USER", "").strip().strip("/"):
+        forbidden_literals.extend((f"forbidden-home:{pre}{forbid_user}/", tok) for pre in ("/home/", "/Users/") if (tok := f"{pre}{forbid_user}/".encode("utf-8")) != home_tok)
     token_rx = re.compile(rb"NP-PRO-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}")
 
     for target_pkg in targets:
@@ -971,14 +976,16 @@ def main() -> int:
     finally:
         timer.emit_summary(log)
         try:
-            archived = archive_vv_run(repo, mode, status, log.buf.getvalue(), gitleaks_bin, docs_dir)
-            print(f"ARCHIVED (sanitized + gitleaks clean): {archived}" if archived else "ARCHIVE: skipped (sibling Docs repo not present; set NP_DOCS_DIR to enable)", flush=True)
-            if mode == "pre-push" and status == "pass" and docs_dir and os.environ.get("NP_SKIP_ARCHIVE_SYNC", "") != "1":
-                sync_py = docs_dir / "scripts" / "sync_swarm_board.py"
-                if sync_py.is_file():
-                    res = subprocess.run([sys.executable, str(sync_py), "--auto-brain", "--push"], cwd=str(docs_dir))
+            archived, arch_skip = archive_vv_run(repo, mode, status, log.buf.getvalue(), gitleaks_bin, docs_dir)
+            print(f"ARCHIVED (sanitized + gitleaks clean): {archived}" if archived else f"ARCHIVE: skipped ({arch_skip})", flush=True)
+            if mode == "pre-push" and status == "pass" and os.environ.get("NP_SKIP_ARCHIVE_SYNC", "") != "1":
+                sync_py = resolve_docs_sync_script(docs_dir)
+                if sync_py is not None:
+                    res = subprocess.run([sys.executable, str(sync_py), "--auto-brain", "--push"], cwd=str(docs_dir or sync_py.parent.parent))
                     if res.returncode != 0:
                         raise RuntimeError(f"Docs auto-archive sync failed (exit={res.returncode})")
+                elif env_sync := os.environ.get("NP_DOCS_SYNC_SCRIPT", "").strip():
+                    print(f"ARCHIVE SYNC: skipped (NP_DOCS_SYNC_SCRIPT={env_sync!r} not found)", flush=True)
         except Exception as arch_exc:
             print(f"FAIL: archiving V&V log failed: {arch_exc}", file=sys.stderr, flush=True)
             if status == "pass":
