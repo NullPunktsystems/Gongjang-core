@@ -368,7 +368,23 @@ func TestBrevoMailerWireAndDevMode(t *testing.T) {
 }
 
 func TestSwotAcademicDomains(t *testing.T) {
-	valid := []string{"alice@tum.de", "bob@cs.rwth-aachen.de", "carol@uni-stuttgart.de", "dave@mit.edu", "eve@ox.ac.uk", "frank@ethz.ch", "gina@hs-munich.de"}
+	domCount, stopCount, tldCount := SwotStats()
+	if domCount < 25000 || stopCount < 1000 || tldCount < 50 {
+		t.Fatalf("expected full upstream JetBrains swot db embedded, got domains=%d stoplist=%d tlds=%d", domCount, stopCount, tldCount)
+	}
+	t.Logf("Embedded JetBrains swot database: domains=%d stoplist=%d tlds=%d", domCount, stopCount, tldCount)
+
+	valid := []string{
+		"alice@tum.de",
+		"bob@cs.rwth-aachen.de",
+		"carol@uni-stuttgart.de",
+		"dave@mit.edu",
+		"eve@ox.ac.uk",
+		"frank@ethz.ch",
+		"gina@hm.edu",
+		"hiro@u-tokyo.ac.jp",
+		"ines@polytechnique.edu",
+	}
 	for _, em := range valid {
 		if inst, ok := IsAcademicEmail(em); !ok || inst == "" {
 			t.Errorf("IsAcademicEmail(%q) = (%q, %v), want true", em, inst, ok)
@@ -379,5 +395,69 @@ func TestSwotAcademicDomains(t *testing.T) {
 		if inst, ok := IsAcademicEmail(em); ok {
 			t.Errorf("IsAcademicEmail(%q) = (%q, true), want false", em, inst)
 		}
+	}
+}
+
+func TestOAuthPersonalEmailLinksSeparateUniversityEmail(t *testing.T) {
+	h, cm := newAccountHarness(t)
+	now := h.clock.Now()
+
+	// User signed in via GitHub OAuth with a personal Gmail address.
+	u, _, err := h.srv.store.UpsertOAuthUser(context.Background(), "github", "gh_personal_99", "dev@gmail.com", "Dev Student", now)
+	if err != nil {
+		t.Fatalf("UpsertOAuthUser: %v", err)
+	}
+	sessTok, err := h.srv.store.CreateSession(context.Background(), u.ID, "web", webSessionTTL, now)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	cookies := []*http.Cookie{{Name: sessionCookieName, Value: sessTok}}
+
+	// Link & verify a separate university email (dev@tum.de) on that same OAuth account.
+	reqRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/student/verify/request",
+		map[string]string{"uni_email": "dev@tum.de"}, cookies,
+		map[string]string{"Origin": "https://nullpunkt.xenoo.dev"})
+	if reqRR.Code != http.StatusOK {
+		t.Fatalf("student verify request = %d, body=%s", reqRR.Code, reqRR.Body.String())
+	}
+	mailMsg, ok := cm.Last()
+	if !ok || mailMsg.ToEmail != "dev@tum.de" || mailMsg.ActionURL == "" {
+		t.Fatalf("expected verification email sent to dev@tum.de, got %+v", mailMsg)
+	}
+	confirmURL, err := url.Parse(mailMsg.ActionURL)
+	if err != nil {
+		t.Fatalf("parse confirm url: %v", err)
+	}
+	confRR := doWithCookies(h.srv, http.MethodGet, confirmURL.RequestURI(), nil, nil, nil)
+	if confRR.Code != http.StatusFound || !strings.Contains(confRR.Header().Get("Location"), "student=verified") {
+		t.Fatalf("student confirm = %d loc=%q", confRR.Code, confRR.Header().Get("Location"))
+	}
+
+	// GET /api/v1/me on the same GitHub OAuth account now shows verified student discount eligibility.
+	meRR := doWithCookies(h.srv, http.MethodGet, "/api/v1/me", nil, cookies, nil)
+	if meRR.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/me = %d, body=%s", meRR.Code, meRR.Body.String())
+	}
+	var me struct {
+		User struct {
+			ID    string `json:"id"`
+			Email string `json:"email"`
+		} `json:"user"`
+		Providers []string `json:"providers"`
+		Student   struct {
+			Verified    bool              `json:"verified"`
+			UniEmail    string            `json:"uni_email"`
+			Institution string            `json:"institution"`
+			DiscountIDs map[string]string `json:"discount_ids"`
+		} `json:"student"`
+	}
+	if err := json.Unmarshal(meRR.Body.Bytes(), &me); err != nil {
+		t.Fatalf("decode /me: %v", err)
+	}
+	if me.User.Email != "dev@gmail.com" || !me.Student.Verified || me.Student.UniEmail != "dev@tum.de" || me.Student.Institution != "Technical University of Munich" {
+		t.Fatalf("expected OAuth personal account (dev@gmail.com) linked to verified dev@tum.de, got %+v", me)
+	}
+	if me.Student.DiscountIDs["monthly"] != DefaultDiscountStudentMonthlyID || me.Student.DiscountIDs["annual"] != DefaultDiscountStudentAnnualID {
+		t.Fatalf("unexpected student discount IDs: %+v", me.Student.DiscountIDs)
 	}
 }

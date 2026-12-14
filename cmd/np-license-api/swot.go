@@ -1,12 +1,35 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	_ "embed"
 	"net/mail"
 	"strings"
+	"sync"
 )
 
-// publicEmailProviders lists consumer/free email domains explicitly blocked from
-// automatic academic verification even if a sub-pattern ever overlaps.
+// swotDomainsGZ embeds the full upstream JetBrains swot academic domain database
+// (https://github.com/JetBrains/swot, MIT License): lib/domains/**, stoplist.txt,
+// and tlds.txt packed as gzipped TSV (T\t<tld>, S\t<stoplist>, D\t<domain>\t<institution>).
+//
+//go:embed swot_domains.tsv.gz
+var swotDomainsGZ []byte
+
+type swotIndex struct {
+	domains  map[string]string
+	stoplist map[string]struct{}
+	tlds     map[string]struct{}
+}
+
+var (
+	swotOnce sync.Once
+	swotDB   *swotIndex
+)
+
+// publicEmailProviders lists consumer/free email domains always rejected even if
+// not listed in upstream stoplist.txt.
 var publicEmailProviders = map[string]struct{}{
 	"gmail.com":      {},
 	"googlemail.com": {},
@@ -31,158 +54,53 @@ var publicEmailProviders = map[string]struct{}{
 	"hey.com":        {},
 }
 
-// academicExactDomains maps curated JetBrains swot-compatible university domains
-// (particularly DACH, European, and major global institutions) to readable names.
-var academicExactDomains = map[string]string{
-	// Germany (DACH)
-	"tum.de":           "Technical University of Munich",
-	"tu-muenchen.de":   "Technical University of Munich",
-	"rwth-aachen.de":   "RWTH Aachen University",
-	"kit.edu":          "Karlsruhe Institute of Technology",
-	"tu-berlin.de":     "Technische Universitaet Berlin",
-	"tu-darmstadt.de":  "Technische Universitaet Darmstadt",
-	"tu-dresden.de":    "Technische Universitaet Dresden",
-	"tu-braunschweig.de": "Technische Universitaet Braunschweig",
-	"tu-dortmund.de":   "TU Dortmund University",
-	"tu-chemnitz.de":   "Chemnitz University of Technology",
-	"tu-clausthal.de":  "Clausthal University of Technology",
-	"tu-ilmenau.de":    "Technische Universitaet Ilmenau",
-	"tu-kaiserslautern.de": "RPTU Kaiserslautern-Landau",
-	"tuhh.de":          "Hamburg University of Technology",
-	"lmu.de":           "Ludwig-Maximilians-Universitaet Muenchen",
-	"fu-berlin.de":     "Freie Universitaet Berlin",
-	"hu-berlin.de":     "Humboldt-Universitaet zu Berlin",
-	"fau.de":           "Friedrich-Alexander-Universitaet Erlangen-Nuernberg",
-	"rub.de":           "Ruhr-Universitaet Bochum",
-	"rptu.de":          "RPTU Kaiserslautern-Landau",
-	"ovgu.de":          "Otto von Guericke University Magdeburg",
-	"hhu.de":           "Heinrich Heine University Duesseldorf",
-	"jlu.de":           "Justus Liebig University Giessen",
-	"hm.edu":           "Munich University of Applied Sciences",
-	"htw-berlin.de":    "HTW Berlin",
-	"beuth-hochschule.de": "Berliner Hochschule fuer Technik",
-	"bht-berlin.de":    "Berliner Hochschule fuer Technik",
-	"haw-hamburg.de":   "HAW Hamburg",
-	"fh-aachen.de":     "FH Aachen",
-	"th-koeln.de":      "TH Koeln",
-	// Switzerland & Austria
-	"ethz.ch":          "ETH Zurich",
-	"epfl.ch":          "EPFL",
-	"uzh.ch":           "University of Zurich",
-	"unibas.ch":        "University of Basel",
-	"unibe.ch":         "University of Bern",
-	"unige.ch":         "University of Geneva",
-	"unil.ch":          "University of Lausanne",
-	"unisg.ch":         "University of St. Gallen",
-	"zhaw.ch":          "ZHAW Zurich University of Applied Sciences",
-	"tuwien.ac.at":     "TU Wien",
-	"tugraz.at":        "Graz University of Technology",
-	"univie.ac.at":     "University of Vienna",
-	"jku.at":           "Johannes Kepler University Linz",
-	"uibk.ac.at":       "University of Innsbruck",
-	// Benelux, Nordics, France, Italy, Spain, Portugal, UK, Eastern Europe
-	"tudelft.nl":       "Delft University of Technology",
-	"tue.nl":           "Eindhoven University of Technology",
-	"utwente.nl":       "University of Twente",
-	"uva.nl":           "University of Amsterdam",
-	"vu.nl":            "Vrije Universiteit Amsterdam",
-	"uu.nl":            "Utrecht University",
-	"rug.nl":           "University of Groningen",
-	"leidenuniv.nl":    "Leiden University",
-	"kuleuven.be":      "KU Leuven",
-	"ugent.be":         "Ghent University",
-	"uclouvain.be":     "UCLouvain",
-	"kth.se":           "KTH Royal Institute of Technology",
-	"chalmers.se":      "Chalmers University of Technology",
-	"lu.se":            "Lund University",
-	"uu.se":            "Uppsala University",
-	"dtu.dk":           "Technical University of Denmark",
-	"ku.dk":            "University of Copenhagen",
-	"ntnu.no":          "Norwegian University of Science and Technology",
-	"uio.no":           "University of Oslo",
-	"aalto.fi":         "Aalto University",
-	"helsinki.fi":      "University of Helsinki",
-	"polytechnique.edu": "Ecole Polytechnique",
-	"inria.fr":         "Inria",
-	"ens.fr":           "Ecole Normale Superieure",
-	"sorbonne-universite.fr": "Sorbonne Universite",
-	"universite-paris-saclay.fr": "Universite Paris-Saclay",
-	"polimi.it":        "Politecnico di Milano",
-	"polito.it":        "Politecnico di Torino",
-	"unibo.it":         "University of Bologna",
-	"uniroma1.it":      "Sapienza University of Rome",
-	"upm.es":           "Universidad Politecnica de Madrid",
-	"upc.edu":          "Universitat Politecnica de Catalunya",
-	"ub.edu":           "Universitat de Barcelona",
-	"ucm.es":           "Universidad Complutense de Madrid",
-	"tecnico.ulisboa.pt": "Instituto Superior Tecnico",
-	"ox.ac.uk":         "University of Oxford",
-	"cam.ac.uk":        "University of Cambridge",
-	"imperial.ac.uk":   "Imperial College London",
-	"ucl.ac.uk":        "University College London",
-	"ed.ac.uk":         "University of Edinburgh",
-	"manchester.ac.uk": "University of Manchester",
-	"cvut.cz":          "Czech Technical University in Prague",
-	"cuni.cz":          "Charles University",
-	"pw.edu.pl":        "Warsaw University of Technology",
-	"uw.edu.pl":        "University of Warsaw",
-	"agh.edu.pl":       "AGH University of Krakow",
-	// North America & Global
-	"mit.edu":          "Massachusetts Institute of Technology",
-	"stanford.edu":     "Stanford University",
-	"berkeley.edu":     "University of California, Berkeley",
-	"caltech.edu":      "California Institute of Technology",
-	"cmu.edu":          "Carnegie Mellon University",
-	"harvard.edu":      "Harvard University",
-	"princeton.edu":    "Princeton University",
-	"yale.edu":         "Yale University",
-	"cornell.edu":      "Cornell University",
-	"columbia.edu":     "Columbia University",
-	"gatech.edu":       "Georgia Institute of Technology",
-	"umich.edu":        "University of Michigan",
-	"utexas.edu":       "University of Texas at Austin",
-	"uwaterloo.ca":     "University of Waterloo",
-	"utoronto.ca":      "University of Toronto",
-	"ubc.ca":           "University of British Columbia",
-	"mcgill.ca":        "McGill University",
+func loadSwotIndex() *swotIndex {
+	swotOnce.Do(func() {
+		idx := &swotIndex{
+			domains:  make(map[string]string, 28000),
+			stoplist: make(map[string]struct{}, 2000),
+			tlds:     make(map[string]struct{}, 128),
+		}
+		gz, err := gzip.NewReader(bytes.NewReader(swotDomainsGZ))
+		if err != nil {
+			swotDB = idx
+			return
+		}
+		defer func() { _ = gz.Close() }()
+
+		sc := bufio.NewScanner(gz)
+		sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+		for sc.Scan() {
+			line := sc.Text()
+			if len(line) < 3 || line[1] != '\t' {
+				continue
+			}
+			switch line[0] {
+			case 'T':
+				idx.tlds[line[2:]] = struct{}{}
+			case 'S':
+				idx.stoplist[line[2:]] = struct{}{}
+			case 'D':
+				dom, inst, ok := strings.Cut(line[2:], "\t")
+				if ok && dom != "" {
+					idx.domains[dom] = inst
+				}
+			}
+		}
+		swotDB = idx
+	})
+	return swotDB
 }
 
-// academicTLDSuffixes lists recognized academic second-level / top-level suffixes
-// following JetBrains swot conventions.
-var academicTLDSuffixes = []string{
-	".edu",
-	".ac.uk",
-	".ac.at",
-	".ac.jp",
-	".ac.kr",
-	".ac.in",
-	".ac.nz",
-	".ac.za",
-	".ac.il",
-	".ac.be",
-	".ac.id",
-	".ac.th",
-	".edu.au",
-	".edu.cn",
-	".edu.sg",
-	".edu.hk",
-	".edu.tw",
-	".edu.in",
-	".edu.br",
-	".edu.mx",
-	".edu.pl",
-	".edu.es",
-	".edu.tr",
-	".edu.co",
-	".edu.ar",
-	".edu.ua",
-	".edu.my",
-	".edu.ph",
-	".edu.vn",
+// SwotStats returns the counts of embedded upstream JetBrains swot entries.
+func SwotStats() (domains, stoplist, tlds int) {
+	idx := loadSwotIndex()
+	return len(idx.domains), len(idx.stoplist), len(idx.tlds)
 }
 
-// IsAcademicEmail validates an email address against the JetBrains swot-compatible
-// academic domain list and returns the matched institution name if recognized.
+// IsAcademicEmail validates an email address against the full embedded upstream
+// JetBrains swot database (stoplist, 26k+ university domains, and academic TLDs)
+// and returns the matched institution name if recognized.
 func IsAcademicEmail(rawEmail string) (institution string, ok bool) {
 	trimmed := strings.TrimSpace(rawEmail)
 	if trimmed == "" {
@@ -202,35 +120,32 @@ func IsAcademicEmail(rawEmail string) (institution string, ok bool) {
 		return "", false
 	}
 
-	if _, blocked := publicEmailProviders[domain]; blocked {
-		return "", false
-	}
-
-	// Check exact domain and parent domains (e.g. cs.tum.de -> tum.de).
+	idx := loadSwotIndex()
 	parts := strings.Split(domain, ".")
+
+	// 1. Check public providers & upstream stoplist on domain and all parent suffixes.
 	for i := 0; i <= len(parts)-2; i++ {
 		cand := strings.Join(parts[i:], ".")
 		if _, blocked := publicEmailProviders[cand]; blocked {
 			return "", false
 		}
-		if name, found := academicExactDomains[cand]; found {
-			return name, true
+		if _, stopped := idx.stoplist[cand]; stopped {
+			return "", false
 		}
 	}
 
-	// German public university/Fachhochschule naming conventions (uni-*.de, tu-*.de, hs-*.de, fh-*.de, haw-*.de).
-	if len(parts) >= 2 && parts[len(parts)-1] == "de" {
-		rootLabel := parts[len(parts)-2]
-		for _, pfx := range []string{"uni-", "tu-", "hs-", "fh-", "haw-", "th-"} {
-			if strings.HasPrefix(rootLabel, pfx) && len(rootLabel) > len(pfx)+1 {
-				return rootLabel + ".de", true
-			}
+	// 2. Match exact or parent academic institution domain from lib/domains/**.
+	for i := 0; i <= len(parts)-2; i++ {
+		cand := strings.Join(parts[i:], ".")
+		if inst, found := idx.domains[cand]; found {
+			return inst, true
 		}
 	}
 
-	// Standard JetBrains swot academic TLD / second-level domain suffixes.
-	for _, sfx := range academicTLDSuffixes {
-		if strings.HasSuffix(domain, sfx) && len(domain) > len(sfx)+1 {
+	// 3. Match academic TLD / second-level TLD from tlds.txt (requiring at least one subdomain label).
+	for i := 1; i < len(parts); i++ {
+		cand := strings.Join(parts[i:], ".")
+		if _, isTLD := idx.tlds[cand]; isTLD {
 			return domain, true
 		}
 	}
