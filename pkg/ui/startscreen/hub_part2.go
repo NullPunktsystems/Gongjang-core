@@ -714,12 +714,12 @@ func industrialInput(gtx layout.Context, th *theme.Theme, ed *widget.Editor, hin
 	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: strokeW}.Op())
 
 	egtx := gtx
-	egtx.Constraints.Min = image.Pt(w, 0)
+	egtx.Constraints.Min = image.Pt(w, h)
 	egtx.Constraints.Max = image.Pt(w, h)
 	cStack := clip.Rect(rect).Push(gtx.Ops)
 	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = 0
+			gtx.Constraints.Min = image.Point{}
 			e := material.Editor(th.Mat, ed, hint)
 			e.TextSize = unit.Sp(13)
 			e.Color = th.Pal.TextPrimary

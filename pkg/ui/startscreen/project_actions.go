@@ -209,8 +209,19 @@ func (h *Hub) layoutDeleteStrip(gtx layout.Context, th *theme.Theme, target Proj
 }
 
 func (h *Hub) layoutUnlockStrip(gtx layout.Context, th *theme.Theme, target ProjectEntry, errMsg string) layout.Dimensions {
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+			h.CloseUnlockPrompt()
+			return layout.Dimensions{}
+		}
+	}
 	for h.cancelUnlockBtn.Clicked(gtx) {
 		h.CloseUnlockPrompt()
+		return layout.Dimensions{}
 	}
 	for h.showUnlockPassBtn.Clicked(gtx) {
 		h.showUnlockPassword = !h.showUnlockPassword

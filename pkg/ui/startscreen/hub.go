@@ -490,11 +490,13 @@ func (h *Hub) layoutWorkspaceStage(gtx layout.Context, th *theme.Theme) layout.D
 	}
 
 	return layout.Inset{Top: padY, Bottom: padY, Left: padX, Right: padX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		maxStageW := gtx.Dp(unit.Dp(1120))
+		maxStageW := gtx.Dp(unit.Dp(1140))
 		maxStageH := gtx.Dp(unit.Dp(680))
 		stageW := min(gtx.Constraints.Max.X, maxStageW)
 		stageH := min(gtx.Constraints.Max.Y, maxStageH)
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		cgtx := gtx
+		cgtx.Constraints.Min = gtx.Constraints.Max
+		return layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 			sgtx := gtx
 			sgtx.Constraints.Min = image.Pt(stageW, stageH)
 			sgtx.Constraints.Max = image.Pt(stageW, stageH)
