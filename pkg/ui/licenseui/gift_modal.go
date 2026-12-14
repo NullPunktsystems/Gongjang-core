@@ -243,8 +243,8 @@ func (m *GiftModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dimension
 		}),
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				maxW := gtx.Dp(unit.Dp(580))
-				margin := gtx.Dp(unit.Dp(24))
+				maxW := gtx.Dp(unit.Dp(640))
+				margin := gtx.Dp(unit.Dp(32))
 				if availW := gtx.Constraints.Max.X - margin; availW > 0 && availW < maxW {
 					maxW = availW
 				}
@@ -276,14 +276,23 @@ func (m *GiftModal) layoutCard(
 			return m.layoutHeader(gtx, th, title, badge)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(26)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return m.layoutMessageBox(gtx, th, msg)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &m.acceptBtn, "Accept & Continue", components.ButtonPrimary, components.ButtonStandard, false, func() {
+						lbl := material.Body2(th.Mat, "Signed Ed25519 license verified and installed locally · Zero telemetry")
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = th.Pal.TextSecondary
+						return lbl.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(20)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						bgtx := gtx
+						bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(44))
+						return components.Button(bgtx, th, &m.acceptBtn, "Accept & Continue", components.ButtonPrimary, components.ButtonStandard, false, func() {
 							m.handleAccept(st)
 						})
 					}),
@@ -296,31 +305,31 @@ func (m *GiftModal) layoutCard(
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
 	rr := clip.UniformRRect(rect, radius)
 	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(rect.Max.X, gtx.Dp(unit.Dp(2)))}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }
 
 func (m *GiftModal) layoutHeader(gtx layout.Context, th *theme.Theme, title, badge string) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(38))
+	h := gtx.Dp(unit.Dp(54))
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(3, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, max(0, h-1)), Max: image.Pt(w, h)}.Op())
 
 	hgtx := gtx
 	hgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(14), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(24), Right: unit.Dp(20)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body1(th.Mat, title)
-				lbl.TextSize = unit.Sp(13)
+				lbl.TextSize = unit.Sp(16)
 				lbl.Font.Weight = font.Bold
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
 				return components.CenteredLabel(gtx, h, layout.W, lbl)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.Badge(gtx, th, badge, components.ToneAccent)
 			}),
@@ -330,9 +339,9 @@ func (m *GiftModal) layoutHeader(gtx layout.Context, th *theme.Theme, title, bad
 
 func (m *GiftModal) layoutMessageBox(gtx layout.Context, th *theme.Theme, msg string) layout.Dimensions {
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Top: unit.Dp(18), Bottom: unit.Dp(18), Left: unit.Dp(18), Right: unit.Dp(18)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, msg)
-		lbl.TextSize = unit.Sp(13)
+		lbl.TextSize = unit.Sp(14)
 		lbl.Color = th.Pal.TextPrimary
 		return lbl.Layout(gtx)
 	})
@@ -342,7 +351,7 @@ func (m *GiftModal) layoutMessageBox(gtx layout.Context, th *theme.Theme, msg st
 	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, rr.Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, dims.Size.Y)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(3, dims.Size.Y)}.Op())
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }

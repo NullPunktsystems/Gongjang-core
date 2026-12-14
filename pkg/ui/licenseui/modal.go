@@ -278,7 +278,7 @@ func (m *ActivationModal) layoutSignInView(
 	feedback string,
 	feedbackErr bool,
 ) layout.Dimensions {
-	signInLabel := "Sign in / Start 14-Day Free Trial"
+	signInLabel := "Sign in / Register"
 	if signingIn {
 		signInLabel = "Waiting for browser sign-in..."
 	}
