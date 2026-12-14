@@ -809,47 +809,50 @@ def exec_gate5(root: Path, repo: str, mode: str, profile: dict, run_ext: bool, r
             Path(tmp_cli).unlink(missing_ok=True)
 
 
-def stamp_path(root: Path) -> Path:
-    rc, gdir = git_out(["rev-parse", "--git-dir"], root)
+def stamp_path(root: Path, head: str = "") -> Path:
+    rc, gdir = git_out(["rev-parse", "--git-common-dir"], root)
     p = Path(gdir) if rc == 0 and gdir else (root / ".git")
-    return (p if p.is_absolute() else (root / p)) / "np-vv-verified.json"
-
+    base = p if p.is_absolute() else (root / p)
+    return (base / "np-vv-stamps" / f"{head}.json") if head else (base / "np-vv-verified.json")
 
 def current_git_refs(root: Path) -> tuple[str, str, str]:
     _, head = git_out(["rev-parse", "HEAD"], root)
     _, tree = git_out(["rev-parse", "HEAD^{tree}"], root)
     rc_u, up = git_out(["rev-parse", "@{u}"], root)
+    if rc_u != 0:
+        rc_u, up = git_out(["rev-parse", "--verify", "origin/main"], root)
     return head, tree, (up if rc_u == 0 else "")
-
 
 def write_verified_stamp(root: Path, repo: str, wall_ms: int) -> Path:
     head, tree, up = current_git_refs(root)
-    sp = stamp_path(root)
-    payload = {
-        "repo": repo, "head_sha": head, "tree_sha": tree, "upstream_sha": up,
-        "verified_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "wall_ms": wall_ms, "status": "PASS",
-    }
-    sp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    sp = stamp_path(root, head)
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sp.write_text(json.dumps({"repo": repo, "head_sha": head, "tree_sha": tree, "upstream_sha": up, "verified_at_utc": ts, "wall_ms": wall_ms, "status": "PASS"}, indent=2) + "\n", encoding="utf-8")
     return sp
 
-
 def clear_verified_stamp(root: Path) -> None:
-    stamp_path(root).unlink(missing_ok=True)
-
+    head, _, _ = current_git_refs(root)
+    stamp_path(root, head).unlink(missing_ok=True)
 
 def check_verified_stamp(root: Path, repo: str, log: TeeLogger) -> bool:
     head, tree, up = current_git_refs(root)
     short = head[:7] if head else "UNKNOWN"
-    sp = stamp_path(root)
-    if sp.is_file():
+    for sp in (stamp_path(root, head), stamp_path(root)):
+        if not sp.is_file():
+            continue
         try:
             d = json.loads(sp.read_text(encoding="utf-8"))
         except Exception:
             d = {}
-        up_ok = (not up) or (d.get("upstream_sha") == up)
+        up_ok = (not up) or (up == head) or (d.get("upstream_sha") == up)
         if d.get("status") == "PASS" and d.get("repo") == repo and head and d.get("head_sha") == head and tree and d.get("tree_sha") == tree and up_ok:
             log.info(f"[pre-push] PASS: verified V&V stamp matched HEAD {short} (verified at {d.get('verified_at_utc', '?')}, {d.get('wall_ms', 0)} ms) - skipping duplicate test run")
+            return True
+    if head and up and head == up and git_out(["merge-base", "--is-ancestor", head, "origin/main"], root)[0] == 0:
+        refs = [] if sys.stdin.isatty() else [ln.split()[1] for ln in sys.stdin.read().splitlines() if len(ln.split()) >= 2]
+        if all(s == "0" * 40 or git_out(["merge-base", "--is-ancestor", f"{s}^{{commit}}", "origin/main"], root)[0] == 0 for s in refs):
+            log.info(f"[pre-push] PASS: pushed ref(s) already verified on origin/main (HEAD {short}, 0 new commits)")
             return True
     log.err(f"BLOCKED: Full V&V verification has not passed for HEAD {short}. Run './scripts/np-vv verify' first (all tests + external oracles must pass before git push).")
     return False
