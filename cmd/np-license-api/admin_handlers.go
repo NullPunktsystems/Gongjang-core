@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -114,7 +115,7 @@ func (s *Server) handleAdminGrantGift(w http.ResponseWriter, r *http.Request) {
 				ToEmail:     targetUser.Email,
 				Subject:     "You received a Nullpunkt license gift (" + summary + ")",
 				TextContent: bodyText,
-				HTMLContent: `<p>You have received a Nullpunkt license gift (<strong>` + summary + `</strong>).</p><p>` + gift.Message + `</p><p><a href="` + portalURL + `">Open Account Portal</a></p>`,
+				HTMLContent: `<p>You have received a Nullpunkt license gift (<strong>` + html.EscapeString(summary) + `</strong>).</p><p>` + html.EscapeString(gift.Message) + `</p><p><a href="` + html.EscapeString(portalURL) + `">Open Account Portal</a></p>`,
 				ActionURL:   portalURL,
 			})
 		}

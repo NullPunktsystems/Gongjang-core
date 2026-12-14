@@ -53,6 +53,7 @@ type AdminUserSummary struct {
 
 type TrialSummary struct {
 	Tier      string `json:"tier"`
+	Status    string `json:"status"`
 	StartedAt string `json:"started_at"`
 	ExpiresAt string `json:"expires_at"`
 }
@@ -348,6 +349,10 @@ func (s *Store) ListAdminUsers(ctx context.Context, query string, now time.Time)
 		var tr *TrialSummary
 		var tRow TrialSummary
 		if s.db.QueryRowContext(ctx, `SELECT tier, started_at, expires_at FROM trials WHERE user_id = ?`, u.ID).Scan(&tRow.Tier, &tRow.StartedAt, &tRow.ExpiresAt) == nil {
+			tRow.Status = "expired"
+			if exp, pErr := time.Parse(time.RFC3339, tRow.ExpiresAt); pErr == nil && !now.UTC().After(exp) {
+				tRow.Status = "active"
+			}
 			tr = &tRow
 		}
 		gifts := s.listUserGifts(ctx, u.ID)

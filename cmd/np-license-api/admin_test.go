@@ -157,4 +157,43 @@ func TestAdminFailClosedAndGiftInfiniteLifecycle(t *testing.T) {
 	if len(audBody.Audit) < 3 {
 		t.Fatalf("expected >= 3 audit log entries, got %d", len(audBody.Audit))
 	}
+
+	// 6. Verify GET /api/v1/admin/users emits strict snake_case JSON keys (app_id, tier, valid_until, infinite, trial.status).
+	_ = h.srv.store.EnsureAutoTrial(context.Background(), normalUser.ID, future)
+	usersRR := doWithCookies(h.srv, http.MethodGet, "/api/v1/admin/users", nil, adminCookies2, nil)
+	if usersRR.Code != http.StatusOK {
+		t.Fatalf("admin list users = %d, body=%s", usersRR.Code, usersRR.Body.String())
+	}
+	var rawUsers struct {
+		Users []struct {
+			Email        string                   `json:"email"`
+			Trial        map[string]any           `json:"trial"`
+			Entitlements []map[string]any         `json:"entitlements"`
+		} `json:"users"`
+	}
+	if err := json.Unmarshal(usersRR.Body.Bytes(), &rawUsers); err != nil {
+		t.Fatalf("decode admin users: %v", err)
+	}
+	foundFounder, foundGuestTrial := false, false
+	for _, u := range rawUsers.Users {
+		if u.Email == "founder@xenoo.dev" && len(u.Entitlements) > 0 {
+			ent := u.Entitlements[0]
+			if _, ok := ent["AppID"]; ok {
+				t.Fatalf("unexpected PascalCase AppID key in admin users entitlement: %+v", ent)
+			}
+			if ent["app_id"] != license.BundleStandard || ent["tier"] != license.TierPro || ent["infinite"] != true || ent["valid_until"] == "" {
+				t.Fatalf("expected snake_case entitlement keys, got %+v", ent)
+			}
+			foundFounder = true
+		}
+		if u.Email == "guest@example.com" && u.Trial != nil {
+			if u.Trial["status"] != "active" || u.Trial["tier"] != license.TierTrialPro {
+				t.Fatalf("expected trial.status=active, got %+v", u.Trial)
+			}
+			foundGuestTrial = true
+		}
+	}
+	if !foundFounder || !foundGuestTrial {
+		t.Fatalf("missing expected users in /admin/users: foundFounder=%v foundGuestTrial=%v", foundFounder, foundGuestTrial)
+	}
 }

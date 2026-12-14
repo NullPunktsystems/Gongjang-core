@@ -299,26 +299,26 @@ type Organization struct {
 // UserEntitlement summarizes a user's entitlement for an app or bundle across
 // Enterprise seats, individual Pro/standalone subscriptions, and trials.
 type UserEntitlement struct {
-	AppID                 string
-	Apps                  []string
-	Tier                  string
-	Status                string // "active", "expired", "none"
-	PaymentStatus         string // "", "past_due"
-	GraceUntil            string
-	UpdatePaymentURL      string
-	ValidUntil            string
-	DaysRemaining         int
-	PaidMonthsTotal       int
-	PerpetualMaxBuildDate *string
-	ServerEnabled         bool
-	Seats                 int
-	AccountID             string
-	OrgID                 string
-	LicenseID             string
-	Infinite              bool
-	GiftID                string
-	GiftMessage           string
-	GiftDays              int
+	AppID                 string   `json:"app_id"`
+	Apps                  []string `json:"apps,omitempty"`
+	Tier                  string   `json:"tier"`
+	Status                string   `json:"status"` // "active", "expired", "none"
+	PaymentStatus         string   `json:"payment_status,omitempty"`
+	GraceUntil            string   `json:"grace_until,omitempty"`
+	UpdatePaymentURL      string   `json:"update_payment_url,omitempty"`
+	ValidUntil            string   `json:"valid_until,omitempty"`
+	DaysRemaining         int      `json:"days_remaining"`
+	PaidMonthsTotal       int      `json:"paid_months_total"`
+	PerpetualMaxBuildDate *string  `json:"perpetual_max_build_date"`
+	ServerEnabled         bool     `json:"server_enabled"`
+	Seats                 int      `json:"seats"`
+	AccountID             string   `json:"account_id,omitempty"`
+	OrgID                 string   `json:"org_id,omitempty"`
+	LicenseID             string   `json:"license_id,omitempty"`
+	Infinite              bool     `json:"infinite"`
+	GiftID                string   `json:"gift_id,omitempty"`
+	GiftMessage           string   `json:"gift_message,omitempty"`
+	GiftDays              int      `json:"gift_days,omitempty"`
 }
 
 // UpsertUserByEmail creates or loads a user by normalized email, auto-linking any invited org_seats.
