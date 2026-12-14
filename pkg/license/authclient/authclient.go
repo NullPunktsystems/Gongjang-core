@@ -52,12 +52,14 @@ var (
 
 // Config configures a desktop authclient.Client.
 type Config struct {
-	PortalBaseURL string       // e.g. "https://nullpunkt.xenoo.dev/account.html"
-	APIBaseURL    string       // e.g. "https://api-sandbox.nullpunkt.xenoo.dev"
-	DestPath      string       // defaults to license.DefaultLicensePath()
-	VerifyOpts    license.VerifyOptions
-	HTTPClient    *http.Client
-	OpenBrowser   func(url string) error // defaults to xdg-open / open / cmd start
+	PortalBaseURL    string       // e.g. "https://nullpunkt.xenoo.dev/account.html"
+	APIBaseURL       string       // e.g. "https://api-sandbox.nullpunkt.xenoo.dev"
+	DestPath         string       // defaults to license.DefaultLicensePathForApp(AppID, InStandardBundle)
+	AppID            string       // optional application identifier for multi-app entitlement scoping
+	InStandardBundle bool         // true if this application is part of bundle:standard
+	VerifyOpts       license.VerifyOptions
+	HTTPClient       *http.Client
+	OpenBrowser      func(url string) error // defaults to xdg-open / open / cmd start
 }
 
 // SessionMeta holds non-sensitive display metadata for an active desktop account session.
@@ -110,10 +112,15 @@ func New(cfg Config) *Client {
 func (c *Client) resolvePaths() (destPath, sessionPath string, err error) {
 	dest := strings.TrimSpace(c.cfg.DestPath)
 	if dest == "" {
-		dest, err = license.DefaultLicensePath()
+		dest, err = license.DefaultLicensePathForApp(c.cfg.AppID, c.cfg.InStandardBundle)
 		if err != nil {
 			return "", "", fmt.Errorf("authclient: resolve license path: %w", err)
 		}
+		sessDir := filepath.Dir(dest)
+		if strings.TrimSpace(c.cfg.AppID) != "" && !c.cfg.InStandardBundle {
+			sessDir = filepath.Dir(sessDir)
+		}
+		return dest, filepath.Join(sessDir, "session.json"), nil
 	}
 	return dest, filepath.Join(filepath.Dir(dest), "session.json"), nil
 }
@@ -239,9 +246,16 @@ func (c *Client) Login(ctx context.Context) (*LoginResult, error) {
 }
 
 type desktopExchangeRequest struct {
-	Code         string `json:"code"`
-	CodeVerifier string `json:"code_verifier"`
-	RedirectURI  string `json:"redirect_uri"`
+	Code             string `json:"code"`
+	CodeVerifier     string `json:"code_verifier"`
+	RedirectURI      string `json:"redirect_uri"`
+	AppID            string `json:"app_id,omitempty"`
+	InStandardBundle bool   `json:"in_standard_bundle,omitempty"`
+}
+
+type desktopRefreshRequest struct {
+	AppID            string `json:"app_id,omitempty"`
+	InStandardBundle bool   `json:"in_standard_bundle,omitempty"`
 }
 
 type desktopLicenseResponse struct {
@@ -257,9 +271,11 @@ type desktopLicenseResponse struct {
 
 func (c *Client) exchangeCode(ctx context.Context, code, verifier, redirectURI string) (*LoginResult, error) {
 	bodyBytes, err := json.Marshal(desktopExchangeRequest{
-		Code:         code,
-		CodeVerifier: verifier,
-		RedirectURI:  redirectURI,
+		Code:             code,
+		CodeVerifier:     verifier,
+		RedirectURI:      redirectURI,
+		AppID:            strings.TrimSpace(c.cfg.AppID),
+		InStandardBundle: c.cfg.InStandardBundle,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("authclient: marshal exchange request: %w", err)
@@ -319,11 +335,25 @@ func (c *Client) RefreshSilent(ctx context.Context) (*LoginResult, error) {
 		ctx = context.Background()
 	}
 	endpoint := c.cfg.APIBaseURL + "/api/v1/desktop/refresh"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	var bodyReader io.Reader
+	if strings.TrimSpace(c.cfg.AppID) != "" {
+		b, mErr := json.Marshal(desktopRefreshRequest{
+			AppID:            strings.TrimSpace(c.cfg.AppID),
+			InStandardBundle: c.cfg.InStandardBundle,
+		})
+		if mErr != nil {
+			return nil, fmt.Errorf("authclient: marshal refresh request: %w", mErr)
+		}
+		bodyReader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bodyReader)
 	if err != nil {
 		return nil, fmt.Errorf("authclient: build refresh request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+sess.RefreshToken)
+	if bodyReader != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.cfg.HTTPClient.Do(req)
@@ -362,10 +392,13 @@ func (c *Client) verifyAndPersist(resp desktopLicenseResponse, refreshToken stri
 		return nil, err
 	}
 
-	// Verify Ed25519 signature BEFORE writing anything to disk.
+	// Verify Ed25519 signature and app entitlement scope BEFORE writing anything to disk.
 	st := license.VerifyBytes([]byte(resp.LicenseNplic), c.cfg.VerifyOpts)
 	if !st.Valid || st.Code != license.CodeOK || st.Payload == nil {
 		return nil, fmt.Errorf("%w (%s): %s", ErrInvalidLicense, st.Code, st.Message)
+	}
+	if appID := strings.TrimSpace(c.cfg.AppID); appID != "" && !st.AllowsApp(appID, c.cfg.InStandardBundle) {
+		return nil, fmt.Errorf("%w: license does not authorize app %q", ErrInvalidLicense, appID)
 	}
 
 	installedSt, writtenPath, err := license.InstallLicenseBytes([]byte(resp.LicenseNplic), destPath, c.cfg.VerifyOpts)

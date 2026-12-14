@@ -31,6 +31,44 @@ func DefaultLicensePath() (string, error) {
 	return filepath.Join(home, ".config", "nullpunkt", "license.nplic"), nil
 }
 
+// DefaultLicensePathForApp resolves the canonical license path for an application.
+// Standard-bundle apps (or empty appID) use ~/.config/nullpunkt/license.nplic for
+// full backwards compatibility; standalone non-bundle apps use an isolated path
+// under ~/.config/nullpunkt/licenses/<sanitized-appID>.nplic so multiple standalone
+// apps on the same machine never overwrite each other's .nplic.
+func DefaultLicensePathForApp(appID string, inStandardBundle bool) (string, error) {
+	defPath, err := DefaultLicensePath()
+	if err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(appID)
+	if trimmed == "" || inStandardBundle {
+		return defPath, nil
+	}
+	sanitized := sanitizeAppFilename(trimmed)
+	if sanitized == "" {
+		return "", errors.New("license: invalid app_id for license path")
+	}
+	return filepath.Join(filepath.Dir(defPath), "licenses", sanitized+".nplic"), nil
+}
+
+func sanitizeAppFilename(appID string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(appID)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		case r == '.':
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-_")
+	if out == "" || out == "." || out == ".." {
+		return ""
+	}
+	return out
+}
+
 // Discover locates and verifies a Nullpunkt license following strict deterministic
 // precedence:
 //  1. Explicit --license flagPath (when non-empty)

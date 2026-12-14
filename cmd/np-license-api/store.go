@@ -115,7 +115,7 @@ func (s *Store) Close() error {
 
 type CompletedTxnInput struct {
 	EventID, TxnID, PaddleSubID, PaddleCustomerID string
-	UserID, OrgID                                 string
+	UserID, OrgID, AppID                          string
 	EnterpriseSeats                               int
 	Tier, BillingInterval, PurchaseDate, Currency string
 	ManagementUpdateURL, ManagementCancelURL      string
@@ -241,7 +241,8 @@ func (s *Store) ProcessCompletedTransaction(
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE subscriptions SET
 				paddle_customer_id = ?, tier = ?, billing_interval = ?, paid_months_total = ?,
-				perpetual_unlocked_at = ?, status = 'active', valid_until = ?, last_signed_nplic = ?,
+				perpetual_unlocked_at = ?, status = 'active', grace_until = '', grace_email_sent_at = '',
+				valid_until = ?, last_signed_nplic = ?,
 				last_txn_id = ?, last_purchase_date = ?, last_amount_cents = ?, currency = ?,
 				management_update_url = ?, management_cancel_url = ?, updated_at = ?,
 				user_id = COALESCE(?, user_id), org_id = COALESCE(?, org_id)
@@ -250,6 +251,28 @@ func (s *Store) ProcessCompletedTransaction(
 			in.TxnID, in.PurchaseDate, in.AmountCents, in.Currency, updURL, cancURL, nowStr, userNull, orgNull, in.PaddleSubID,
 		); err != nil {
 			return nil, fmt.Errorf("update subscription: %w", err)
+		}
+	}
+
+	if strings.TrimSpace(in.UserID) != "" {
+		appID := strings.TrimSpace(in.AppID)
+		if appID == "" {
+			appID = "bundle:standard"
+		}
+		seats := max(1, in.EnterpriseSeats)
+		if err := upsertAccountEntitlementTx(ctx, tx, UserEntitlement{
+			AppID:                 appID,
+			Tier:                  in.Tier,
+			Status:                "active",
+			ValidUntil:            validUntil,
+			PaidMonthsTotal:       newMonths,
+			PerpetualMaxBuildDate: perpMaxBuild,
+			ServerEnabled:         in.Tier == "enterprise",
+			Seats:                 seats,
+			AccountID:             strings.TrimSpace(in.UserID),
+			OrgID:                 resolvedOrgID,
+		}, in.PaddleSubID, in.Now); err != nil {
+			return nil, fmt.Errorf("upsert account_entitlements: %w", err)
 		}
 	}
 
@@ -406,11 +429,21 @@ func (s *Store) RecordSubscriptionUpdate(ctx context.Context, eventID, paddleSub
 	if curStatus != "revoked" && status != "" {
 		curStatus = status
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE subscriptions SET status = ?, management_update_url = ?, management_cancel_url = ?, updated_at = ? WHERE paddle_sub_id = ?`,
-		curStatus, firstNonEmpty(updateURL, curUpd.String), firstNonEmpty(cancelURL, curCanc.String), nowStr, paddleSubID,
-	); err != nil {
-		return err
+	if curStatus == "active" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE subscriptions SET status = ?, grace_until = '', grace_email_sent_at = '', management_update_url = ?, management_cancel_url = ?, updated_at = ? WHERE paddle_sub_id = ?`,
+			curStatus, firstNonEmpty(updateURL, curUpd.String), firstNonEmpty(cancelURL, curCanc.String), nowStr, paddleSubID,
+		); err != nil {
+			return err
+		}
+		_, _ = tx.ExecContext(ctx, `UPDATE account_entitlements SET status = 'active', grace_until = '', grace_email_sent_at = '', updated_at = ? WHERE paddle_sub_id = ?`, nowStr, paddleSubID)
+	} else {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE subscriptions SET status = ?, management_update_url = ?, management_cancel_url = ?, updated_at = ? WHERE paddle_sub_id = ?`,
+			curStatus, firstNonEmpty(updateURL, curUpd.String), firstNonEmpty(cancelURL, curCanc.String), nowStr, paddleSubID,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

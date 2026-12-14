@@ -93,6 +93,7 @@ type Config struct {
 	DiscountStudentMonthlyID string
 	DiscountStudentAnnualID  string
 	AnnualPriceIDs           []string
+	PriceAppIDs              map[string]string // server-side Paddle price_id -> app_id mapping (default bundle:standard)
 	PortalBaseURL            string
 	PublicAPIBaseURL         string
 	GitHubClientID           string
@@ -325,6 +326,20 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
+func parsePriceAppMap(raw string) map[string]string {
+	out := map[string]string{}
+	for _, entry := range strings.Split(raw, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		if ok {
+			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+			if k != "" && v != "" {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
 func main() {
 	var (
 		listenAddr   = flag.String("listen", envOrDefault("NP_LICENSE_LISTEN", "127.0.0.1:8787"), "HTTP listen address")
@@ -369,6 +384,7 @@ func main() {
 		PriceEnterpriseMonthlyID: *priceEntMo,
 		DiscountStudentMonthlyID: *discStuMo,
 		DiscountStudentAnnualID:  *discStuYr,
+		PriceAppIDs:              parsePriceAppMap(os.Getenv("NP_PRICE_APP_MAP")),
 		PortalBaseURL:            *portalBaseURL,
 		PublicAPIBaseURL:         *publicAPIURL,
 		GitHubClientID:           os.Getenv("GITHUB_CLIENT_ID"),

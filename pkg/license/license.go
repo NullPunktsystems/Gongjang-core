@@ -45,6 +45,10 @@ const (
 	TierEnterprise = "enterprise"
 	TierEvalEnt    = "eval_ent"
 
+	// BundleStandard is the generic bundle identifier granted by standard Pro,
+	// Enterprise, and legacy .nplic licenses without an explicit Apps claim.
+	BundleStandard = "bundle:standard"
+
 	DefaultOnlineProKID     = "pro-online-2026-v1"
 	DefaultOfflineMasterKID = "master-offline-2026-v1"
 
@@ -57,6 +61,9 @@ const (
 
 	// MaxOnlineTrialEntDuration caps online-minted 30-day Enterprise trials to 31 days (30d + 1d skew).
 	MaxOnlineTrialEntDuration = 31 * 24 * time.Hour
+
+	// PaymentGraceDuration is the 3-day (72h) payment overstretch grace window.
+	PaymentGraceDuration = 72 * time.Hour
 
 	// IssuedAtClockSkewTolerance allows up to 24 hours of local clock lag behind issued_at.
 	IssuedAtClockSkewTolerance = 24 * time.Hour
@@ -167,15 +174,18 @@ type File struct {
 
 // Payload represents the cryptographically signed claims inside payload_b64.
 type Payload struct {
-	LicenseID             string  `json:"license_id"`
-	Tier                  string  `json:"tier"`
-	Seats                 int     `json:"seats"`
-	IssuedAt              string  `json:"issued_at"`
-	ValidUntil            string  `json:"valid_until"`
-	PerpetualMaxBuildDate *string `json:"perpetual_max_build_date"`
-	ServerEnabled         bool    `json:"server_enabled"`
-	AccountID             string  `json:"account_id,omitempty"`
-	OrgID                 string  `json:"org_id,omitempty"`
+	LicenseID             string   `json:"license_id"`
+	Tier                  string   `json:"tier"`
+	Seats                 int      `json:"seats"`
+	IssuedAt              string   `json:"issued_at"`
+	ValidUntil            string   `json:"valid_until"`
+	PerpetualMaxBuildDate *string  `json:"perpetual_max_build_date"`
+	ServerEnabled         bool     `json:"server_enabled"`
+	AccountID             string   `json:"account_id,omitempty"`
+	OrgID                 string   `json:"org_id,omitempty"`
+	Apps                  []string `json:"apps,omitempty"`
+	GraceUntil            string   `json:"grace_until,omitempty"`
+	PaymentStatus         string   `json:"payment_status,omitempty"`
 }
 
 // Status describes the full deterministic verification outcome for a license.
@@ -210,6 +220,82 @@ func (st Status) IsAccountBacked() bool {
 		return false
 	}
 	return strings.TrimSpace(st.Payload.AccountID) != "" || strings.TrimSpace(st.Payload.OrgID) != ""
+}
+
+// AllowsApp reports whether st authorizes execution of the application identified
+// by appID. Legacy .nplic payloads with an empty Apps claim authorize standard-bundle
+// applications (inStandardBundle == true) only and never standalone non-bundle apps.
+func (st Status) AllowsApp(appID string, inStandardBundle bool) bool {
+	if !st.Valid || !st.Unlocked || st.Code != CodeOK || st.Payload == nil {
+		return false
+	}
+	appID = strings.TrimSpace(appID)
+	if appID == "" {
+		return true
+	}
+	if len(st.Payload.Apps) == 0 {
+		return inStandardBundle
+	}
+	for _, entry := range st.Payload.Apps {
+		e := strings.TrimSpace(entry)
+		if e == "*" || e == appID || (e == BundleStandard && inStandardBundle) {
+			return true
+		}
+	}
+	return false
+}
+
+// InPaymentGrace reports whether st is currently active inside a 3-day payment
+// overstretch grace period (either past ValidUntil within GraceUntil, or marked
+// PaymentStatus=="past_due" with an active GraceUntil window).
+func (st Status) InPaymentGrace(now time.Time) bool {
+	if !st.Valid || !st.Unlocked || st.Code != CodeOK || st.Payload == nil {
+		return false
+	}
+	if strings.TrimSpace(st.Payload.GraceUntil) == "" {
+		return false
+	}
+	graceUntil, err := parseRFC3339Strict(st.Payload.GraceUntil)
+	if err != nil {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if now.After(graceUntil) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(st.Payload.PaymentStatus), "past_due") {
+		return true
+	}
+	if validUntil, vErr := parseRFC3339Strict(st.Payload.ValidUntil); vErr == nil && now.After(validUntil) {
+		return true
+	}
+	return false
+}
+
+// GraceRemainingDays returns the ceiling number of days (1..3) remaining in the
+// payment grace window, or 0 if st is not in payment grace.
+func (st Status) GraceRemainingDays(now time.Time) int {
+	if !st.InPaymentGrace(now) {
+		return 0
+	}
+	graceUntil, err := parseRFC3339Strict(st.Payload.GraceUntil)
+	if err != nil {
+		return 0
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	rem := graceUntil.Sub(now)
+	if rem <= 0 {
+		return 0
+	}
+	days := int(math.Ceil(rem.Hours() / 24.0))
+	if days < 1 {
+		return 1
+	}
+	return days
 }
 
 // RemainingDays returns the ceiling number of full days remaining until ValidUntil,
@@ -429,6 +515,20 @@ func VerifyBytes(raw []byte, opts VerifyOptions) Status {
 		perpetualMax = &pt
 	}
 
+	var graceUntil *time.Time
+	if strings.TrimSpace(p.GraceUntil) != "" {
+		gt, err := parseRFC3339Strict(p.GraceUntil)
+		if err != nil {
+			return Status{
+				Code:     CodeCorruptFile,
+				KID:      f.KID,
+				KeyClass: entry.KeyClass,
+				Message:  fmt.Sprintf("invalid grace_until timestamp: %v", err),
+			}
+		}
+		graceUntil = &gt
+	}
+
 	pCopy := clonePayload(p)
 
 	revokedIDs := opts.RevokedIDs
@@ -451,7 +551,7 @@ func VerifyBytes(raw []byte, opts VerifyOptions) Status {
 		}
 	}
 
-	if scopeMsg := checkKeyScope(entry, p, issuedAt, validUntil, perpetualMax); scopeMsg != "" {
+	if scopeMsg := checkKeyScope(entry, p, issuedAt, validUntil, perpetualMax, graceUntil); scopeMsg != "" {
 		return Status{
 			Code:     CodeKeyScopeViolation,
 			Payload:  &pCopy,
@@ -509,6 +609,19 @@ func VerifyBytes(raw []byte, opts VerifyOptions) Status {
 			KID:               f.KID,
 			KeyClass:          entry.KeyClass,
 			Message:           "license active",
+		}
+	}
+
+	if graceUntil != nil && !now.After(*graceUntil) {
+		return Status{
+			Code:              CodeOK,
+			Valid:             true,
+			Unlocked:          true,
+			PerpetualFallback: false,
+			Payload:           &pCopy,
+			KID:               f.KID,
+			KeyClass:          entry.KeyClass,
+			Message:           "license active in payment grace period",
 		}
 	}
 
@@ -572,7 +685,7 @@ func VerifyFile(path string, opts VerifyOptions) Status {
 	return st
 }
 
-func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, perpetualMax *time.Time) string {
+func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, perpetualMax, graceUntil *time.Time) string {
 	if entry.MinEpoch > 0 && issuedAt.Unix() < entry.MinEpoch {
 		return fmt.Sprintf("license issued_at (%d) precedes key MinEpoch (%d)", issuedAt.Unix(), entry.MinEpoch)
 	}
@@ -594,6 +707,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, pe
 			if perpetualMax != nil && perpetualMax.After(validUntil) {
 				return "online_pro key perpetual_max_build_date cannot exceed valid_until"
 			}
+			if graceUntil != nil && graceUntil.After(validUntil.Add(PaymentGraceDuration+24*time.Hour)) {
+				return "online_pro key grace_until exceeds 3-day payment grace bound"
+			}
 			return ""
 		case TierTrialPro:
 			if p.ServerEnabled {
@@ -608,6 +724,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, pe
 			if perpetualMax != nil {
 				return "online_pro key cannot set perpetual_max_build_date on trial_pro"
 			}
+			if graceUntil != nil {
+				return "online_pro key cannot set grace_until on trial_pro"
+			}
 			return ""
 		case TierTrialEnt:
 			if p.Seats < 1 {
@@ -618,6 +737,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, pe
 			}
 			if perpetualMax != nil {
 				return "online_pro key cannot set perpetual_max_build_date on trial_ent"
+			}
+			if graceUntil != nil {
+				return "online_pro key cannot set grace_until on trial_ent"
 			}
 			return ""
 		case TierEnterprise:
@@ -632,6 +754,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, pe
 			}
 			if perpetualMax != nil {
 				return "online_pro key cannot set perpetual_max_build_date on enterprise"
+			}
+			if graceUntil != nil && graceUntil.After(validUntil.Add(PaymentGraceDuration+24*time.Hour)) {
+				return "online_pro key grace_until exceeds 3-day payment grace bound"
 			}
 			return ""
 		default:
@@ -659,6 +784,9 @@ func clonePayload(p Payload) Payload {
 	if p.PerpetualMaxBuildDate != nil {
 		s := *p.PerpetualMaxBuildDate
 		cp.PerpetualMaxBuildDate = &s
+	}
+	if len(p.Apps) > 0 {
+		cp.Apps = append([]string(nil), p.Apps...)
 	}
 	return cp
 }

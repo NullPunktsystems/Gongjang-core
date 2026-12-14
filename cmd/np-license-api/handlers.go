@@ -168,11 +168,25 @@ func (s *Server) handlePaddleWebhook(w http.ResponseWriter, r *http.Request) {
 	switch strings.TrimSpace(env.EventType) {
 	case "transaction.completed", "transaction.paid":
 		s.handlePaddleTransactionCompleted(w, r, env, now)
-	case "transaction.payment_failed", "transaction.past_due", "transaction.canceled", "transaction.updated":
+	case "transaction.payment_failed", "transaction.past_due":
+		var txn PaddleTransactionData
+		if err := json.Unmarshal(env.Data, &txn); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_transaction_data"})
+			return
+		}
+		s.handlePaymentFailure(w, r, strings.TrimSpace(env.EventID), strings.TrimSpace(txn.SubscriptionID), strings.TrimSpace(txn.ID), txn.ManagementURLs.UpdatePaymentMethod, now)
+	case "transaction.canceled", "transaction.updated":
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored_transaction_state"})
 	case "adjustment.updated", "adjustment.created":
 		s.handlePaddleAdjustment(w, r, env, now)
-	case "subscription.updated", "subscription.canceled", "subscription.paused", "subscription.past_due", "subscription.activated", "subscription.resumed":
+	case "subscription.past_due":
+		var sub PaddleSubscriptionData
+		if err := json.Unmarshal(env.Data, &sub); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_subscription_data"})
+			return
+		}
+		s.handlePaymentFailure(w, r, strings.TrimSpace(env.EventID), strings.TrimSpace(sub.ID), "", sub.ManagementURLs.UpdatePaymentMethod, now)
+	case "subscription.updated", "subscription.canceled", "subscription.paused", "subscription.activated", "subscription.resumed":
 		var sub PaddleSubscriptionData
 		if err := json.Unmarshal(env.Data, &sub); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_subscription_data"})
@@ -205,6 +219,17 @@ func (s *Server) handlePaddleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) resolveAppIDForTransaction(txn *PaddleTransactionData) string {
+	if txn != nil && len(s.cfg.PriceAppIDs) > 0 {
+		for _, it := range txn.Items {
+			if appID := strings.TrimSpace(s.cfg.PriceAppIDs[strings.TrimSpace(it.Price.ID)]); appID != "" {
+				return appID
+			}
+		}
+	}
+	return license.BundleStandard
+}
+
 func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http.Request, env PaddleWebhookEnvelope, now time.Time) {
 	var txn PaddleTransactionData
 	if err := json.Unmarshal(env.Data, &txn); err != nil || strings.TrimSpace(txn.ID) == "" {
@@ -221,6 +246,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 	interval := txn.ResolveBillingInterval(annualIDs...)
 	userID := txn.CustomString("user_id")
 	orgID := txn.CustomString("org_id")
+	appID := s.resolveAppIDForTransaction(&txn)
 	tier := license.TierPro
 	seats := 1
 	isEnterprise := txn.HasPriceID(s.cfg.PriceEnterpriseMonthlyID)
@@ -244,6 +270,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 			PaddleCustomerID:    strings.TrimSpace(txn.CustomerID),
 			UserID:              userID,
 			OrgID:               orgID,
+			AppID:               appID,
 			EnterpriseSeats:     entSeats,
 			Tier:                tier,
 			BillingInterval:     interval,
@@ -269,6 +296,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 					ServerEnabled: true,
 					AccountID:     userID,
 					OrgID:         resolvedOrgID,
+					Apps:          []string{appID},
 				})
 				if signErr != nil {
 					return "", signErr
@@ -289,6 +317,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 					PerpetualMaxBuildDate: perpetualMaxBuild,
 					ServerEnabled:         false,
 					AccountID:             userID,
+					Apps:                  []string{appID},
 				})
 				if signErr != nil {
 					return "", signErr
@@ -337,6 +366,54 @@ func (s *Server) dispatchLoyaltyPriceUpdate(subID, priceID string, milestone int
 			s.logger().Warn("paddle loyalty price update failed", "sub_id", subID, "milestone", milestone, "err", err)
 		}
 	}()
+}
+
+func (s *Server) handlePaymentFailure(w http.ResponseWriter, r *http.Request, eventID, paddleSubID, txnID, updateURL string, now time.Time) {
+	out, err := s.store.RecordPaymentFailure(r.Context(), eventID, paddleSubID, txnID, updateURL, now, func(tier, validUntil, graceUntil, userID, orgID string, paidMonths int) (string, error) {
+		var perp *string
+		if paidMonths >= 12 && validUntil != "" {
+			v := validUntil
+			perp = &v
+		}
+		licID, idErr := GenerateLicenseID()
+		if idErr != nil {
+			return "", idErr
+		}
+		raw, signErr := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
+			LicenseID:             licID,
+			Tier:                  tier,
+			Seats:                 1,
+			IssuedAt:              now.UTC().Format(time.RFC3339),
+			ValidUntil:            validUntil,
+			PerpetualMaxBuildDate: perp,
+			ServerEnabled:         tier == license.TierEnterprise,
+			AccountID:             userID,
+			OrgID:                 orgID,
+			Apps:                  []string{license.BundleStandard},
+			GraceUntil:            graceUntil,
+			PaymentStatus:         "past_due",
+		})
+		if signErr != nil {
+			return "", signErr
+		}
+		return strings.TrimSpace(string(raw)), nil
+	})
+	if err != nil {
+		s.logger().Error("record payment failure failed", "sub_id", paddleSubID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	if !out.Duplicate && out.Found && out.ShouldSendEmail && out.UserEmail != "" && s.mailer != nil {
+		link := firstNonEmpty(out.UpdatePaymentURL, strings.TrimRight(s.cfg.PortalBaseURL, "/")+"/account.html")
+		if mailErr := sendPaymentGraceEmail(r.Context(), s.mailer, out.UserEmail, link, out.GraceUntil); mailErr != nil {
+			s.logger().Warn("payment grace email failed", "err", mailErr)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "processed",
+		"duplicate":  out.Duplicate,
+		"grace_mode": out.Found,
+	})
 }
 
 func (s *Server) handlePaddleAdjustment(w http.ResponseWriter, r *http.Request, env PaddleWebhookEnvelope, now time.Time) {

@@ -335,11 +335,13 @@ func lastIndexFoldASCII(haystack []byte, needleLower string) int {
 // unit tests continue to run without a license file; calling InitFromDiscovery,
 // SetStatus, or EnforceInTests(true) activates full cryptographic enforcement.
 type ProcessGate struct {
-	mu             sync.RWMutex
-	activeStatus   Status
-	initialized    bool
-	enforceInTests bool
-	flagPath       string
+	mu               sync.RWMutex
+	activeStatus     Status
+	initialized      bool
+	enforceInTests   bool
+	flagPath         string
+	appID            string
+	inStandardBundle bool
 }
 
 // NewProcessGate constructs a new ProcessGate ready for process-wide use.
@@ -378,6 +380,20 @@ func (g *ProcessGate) SetStatus(st Status) {
 	g.mu.Unlock()
 }
 
+// SetAppIdentity configures the application identifier and bundle membership
+// checked by Allows and AllowsApp on this ProcessGate.
+func (g *ProcessGate) SetAppIdentity(appID string, inStandardBundle bool) {
+	g.mu.Lock()
+	g.appID = strings.TrimSpace(appID)
+	g.inStandardBundle = inStandardBundle
+	g.mu.Unlock()
+}
+
+// AllowsApp reports whether the active license authorizes appID.
+func (g *ProcessGate) AllowsApp(appID string, inStandardBundle bool) bool {
+	return g.Active().AllowsApp(appID, inStandardBundle)
+}
+
 // Reset clears the active license status back to its uninitialized state.
 func (g *ProcessGate) Reset() {
 	g.mu.Lock()
@@ -385,6 +401,8 @@ func (g *ProcessGate) Reset() {
 	g.initialized = false
 	g.enforceInTests = false
 	g.flagPath = ""
+	g.appID = ""
+	g.inStandardBundle = false
 	g.mu.Unlock()
 }
 
@@ -422,6 +440,7 @@ func (g *ProcessGate) Active() Status {
 				Tier:          TierEnterprise,
 				Seats:         1,
 				ServerEnabled: true,
+				Apps:          []string{"*"},
 			},
 		}
 	}
@@ -438,7 +457,15 @@ func (g *ProcessGate) Active() Status {
 
 // Allows reports whether the active license authorizes commercial feature feat.
 func (g *ProcessGate) Allows(feat Feature) bool {
-	return g.Active().Allows(feat)
+	g.mu.RLock()
+	appID := g.appID
+	inStd := g.inStandardBundle
+	g.mu.RUnlock()
+	st := g.Active()
+	if appID != "" && !st.AllowsApp(appID, inStd) {
+		return false
+	}
+	return st.Allows(feat)
 }
 
 // CheckFeature returns nil when the active license authorizes feat, or a

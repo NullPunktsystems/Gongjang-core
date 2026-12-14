@@ -402,9 +402,11 @@ func (s *Server) handleDesktopAuthorize(w http.ResponseWriter, r *http.Request) 
 }
 
 type desktopExchangePayload struct {
-	Code         string `json:"code"`
-	CodeVerifier string `json:"code_verifier"`
-	RedirectURI  string `json:"redirect_uri"`
+	Code             string `json:"code"`
+	CodeVerifier     string `json:"code_verifier"`
+	RedirectURI      string `json:"redirect_uri"`
+	AppID            string `json:"app_id,omitempty"`
+	InStandardBundle bool   `json:"in_standard_bundle,omitempty"`
 }
 
 func (s *Server) handleDesktopExchange(w http.ResponseWriter, r *http.Request) {
@@ -436,16 +438,20 @@ func (s *Server) handleDesktopExchange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "user_not_found"})
 		return
 	}
-	_ = s.store.EnsureAutoTrial(r.Context(), u.ID, now)
+	reqAppID := strings.TrimSpace(req.AppID)
+	inStd := req.InStandardBundle || reqAppID == "" || reqAppID == license.BundleStandard
+	if inStd {
+		_ = s.store.EnsureAutoTrial(r.Context(), u.ID, now)
+	}
 
-	ent, err := s.store.ResolveUserEntitlement(r.Context(), u.ID, now)
+	ent, err := s.store.ResolveUserEntitlementForApp(r.Context(), u.ID, reqAppID, inStd, now)
 	if err != nil {
 		s.logger().Error("resolve entitlement failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 	if ent.Status != "active" {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "no_active_entitlement", "status": ent.Status})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "entitlement_required", "status": ent.Status, "app_id": reqAppID})
 		return
 	}
 	nplic, err := s.mintEntitlementNplic(ent, now)
@@ -461,12 +467,14 @@ func (s *Server) handleDesktopExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"license_nplic": nplic,
 		"refresh_token": refreshTok,
 		"account_id":    u.ID,
 		"email":         u.Email,
 		"org_id":        ent.OrgID,
+		"app_id":        ent.AppID,
+		"apps":          ent.Apps,
 		"tier":          ent.Tier,
 		"valid_until":   ent.ValidUntil,
 	})
@@ -481,20 +489,29 @@ func (s *Server) handleDesktopRefresh(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing_refresh_token"})
 		return
 	}
+	var scopeReq struct {
+		AppID            string `json:"app_id"`
+		InStandardBundle bool   `json:"in_standard_bundle"`
+	}
+	if strings.TrimSpace(r.Header.Get("Authorization")) != "" && r.Body != nil && r.ContentLength != 0 {
+		_ = decodeJSONBody(w, r, &scopeReq)
+	}
 	now := s.now()
 	u, err := s.store.LookupSessionUser(r.Context(), rawTok, "desktop_refresh", now)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_refresh_token"})
 		return
 	}
-	ent, err := s.store.ResolveUserEntitlement(r.Context(), u.ID, now)
+	reqAppID := strings.TrimSpace(scopeReq.AppID)
+	inStd := scopeReq.InStandardBundle || reqAppID == "" || reqAppID == license.BundleStandard
+	ent, err := s.store.ResolveUserEntitlementForApp(r.Context(), u.ID, reqAppID, inStd, now)
 	if err != nil {
 		s.logger().Error("resolve entitlement on refresh failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 	if ent.Status != "active" {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "entitlement_inactive", "status": ent.Status})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "entitlement_required", "status": ent.Status, "app_id": reqAppID})
 		return
 	}
 	nplic, err := s.mintEntitlementNplic(ent, now)
@@ -504,11 +521,13 @@ func (s *Server) handleDesktopRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"license_nplic": nplic,
 		"account_id":    u.ID,
 		"email":         u.Email,
 		"org_id":        ent.OrgID,
+		"app_id":        ent.AppID,
+		"apps":          ent.Apps,
 		"tier":          ent.Tier,
 		"valid_until":   ent.ValidUntil,
 	})
@@ -530,6 +549,14 @@ func (s *Server) mintEntitlementNplic(ent *UserEntitlement, now time.Time) (stri
 	if seats < 1 {
 		seats = 1
 	}
+	apps := ent.Apps
+	if len(apps) == 0 {
+		appID := strings.TrimSpace(ent.AppID)
+		if appID == "" {
+			appID = license.BundleStandard
+		}
+		apps = []string{appID}
+	}
 	raw, err := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
 		LicenseID:             licID,
 		Tier:                  ent.Tier,
@@ -540,6 +567,9 @@ func (s *Server) mintEntitlementNplic(ent *UserEntitlement, now time.Time) (stri
 		ServerEnabled:         ent.ServerEnabled,
 		AccountID:             ent.AccountID,
 		OrgID:                 ent.OrgID,
+		Apps:                  apps,
+		GraceUntil:            ent.GraceUntil,
+		PaymentStatus:         ent.PaymentStatus,
 	})
 	if err != nil {
 		return "", err

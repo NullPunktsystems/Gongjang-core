@@ -148,3 +148,21 @@ func (m *BrevoMailer) Send(ctx context.Context, msg MailMessage) error {
 	}
 	return nil
 }
+
+// SendPaymentGraceEmail dispatches the single 3-day payment overstretch notice via BrevoMailer.
+func (m *BrevoMailer) SendPaymentGraceEmail(ctx context.Context, toEmail, updatePaymentURL, graceUntil string) error {
+	return sendPaymentGraceEmail(ctx, m, toEmail, updatePaymentURL, graceUntil)
+}
+
+func sendPaymentGraceEmail(ctx context.Context, m Mailer, toEmail, updatePaymentURL, graceUntil string) error {
+	if m == nil {
+		return errors.New("mailer not configured")
+	}
+	return m.Send(ctx, MailMessage{
+		ToEmail:     toEmail,
+		Subject:     "Action required: update your Nullpunkt payment method (3-day grace period)",
+		TextContent: "Your recent Nullpunkt subscription payment failed. Your workstation remains fully unlocked during a 3-day grace period until " + graceUntil + ".\n\nPlease update your payment method here:\n" + updatePaymentURL + "\n",
+		HTMLContent: `<p>Your recent Nullpunkt subscription payment failed. Your workstation remains fully unlocked during a 3-day grace period until <strong>` + graceUntil + `</strong>.</p><p><a href="` + updatePaymentURL + `">Update Payment Method</a></p>`,
+		ActionURL:   updatePaymentURL,
+	})
+}

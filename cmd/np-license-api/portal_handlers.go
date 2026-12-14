@@ -17,7 +17,9 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 	providers, _ := s.store.ListUserProviders(r.Context(), u.ID)
-	ent, err := s.store.ResolveUserEntitlement(r.Context(), u.ID, now)
+	reqAppID := strings.TrimSpace(r.URL.Query().Get("app_id"))
+	inStd := reqAppID == "" || reqAppID == license.BundleStandard
+	ent, err := s.store.ResolveUserEntitlementForApp(r.Context(), u.ID, reqAppID, inStd, now)
 	if err != nil {
 		s.logger().Error("resolve user entitlement failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
@@ -29,6 +31,29 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		if signed, signErr := s.mintEntitlementNplic(ent, now); signErr == nil {
 			nplic = signed
 		}
+	}
+
+	allEnts, _ := s.store.ListUserEntitlements(r.Context(), u.ID, now)
+	entList := make([]map[string]any, 0, len(allEnts))
+	for i := range allEnts {
+		e := allEnts[i]
+		var eNplic string
+		if e.Status == "active" {
+			if signed, sErr := s.mintEntitlementNplic(&e, now); sErr == nil {
+				eNplic = signed
+			}
+		}
+		entList = append(entList, map[string]any{
+			"app_id":                   e.AppID,
+			"apps":                     e.Apps,
+			"tier":                     e.Tier,
+			"status":                   e.Status,
+			"valid_until":              e.ValidUntil,
+			"days_remaining":           e.DaysRemaining,
+			"paid_months_total":        e.PaidMonthsTotal,
+			"perpetual_max_build_date": e.PerpetualMaxBuildDate,
+			"license_nplic":            eNplic,
+		})
 	}
 
 	studentResp := map[string]any{
@@ -56,6 +81,19 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	graceResp := map[string]any{
+		"active":             false,
+		"grace_until":        "",
+		"days_remaining":     0,
+		"update_payment_url": "",
+	}
+	if ent.PaymentStatus == "past_due" && ent.Status == "active" && ent.GraceUntil != "" {
+		graceResp["active"] = true
+		graceResp["grace_until"] = ent.GraceUntil
+		graceResp["days_remaining"] = ent.DaysRemaining
+		graceResp["update_payment_url"] = firstNonEmpty(ent.UpdatePaymentURL, strings.TrimRight(s.cfg.PortalBaseURL, "/")+"/account.html")
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": map[string]string{
 			"id":         u.ID,
@@ -65,16 +103,22 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		},
 		"providers": providers,
 		"entitlement": map[string]any{
+			"app_id":                   ent.AppID,
+			"apps":                     ent.Apps,
 			"tier":                     ent.Tier,
 			"status":                   ent.Status,
+			"payment_status":           ent.PaymentStatus,
+			"grace_until":              ent.GraceUntil,
 			"valid_until":              ent.ValidUntil,
 			"days_remaining":           ent.DaysRemaining,
 			"paid_months_total":        ent.PaidMonthsTotal,
 			"perpetual_max_build_date": ent.PerpetualMaxBuildDate,
 			"license_nplic":            nplic,
 		},
-		"student":      studentResp,
-		"organization": orgResp,
+		"entitlements":  entList,
+		"payment_grace": graceResp,
+		"student":       studentResp,
+		"organization":  orgResp,
 		"paddle": map[string]any{
 			"custom_data": map[string]string{
 				"user_id": u.ID,

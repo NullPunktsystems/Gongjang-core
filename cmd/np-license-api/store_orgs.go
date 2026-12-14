@@ -218,7 +218,220 @@ func upsertEnterpriseOrgTx(ctx context.Context, tx *sql.Tx, orgID, ownerUserID, 
 	return resolvedID, nil
 }
 
-// ResolveUserEntitlement evaluates live entitlement priority:
+// UpsertAccountEntitlement records or updates a per-app license entitlement for userID
+// without overwriting entitlements for other apps on the same account.
+func (s *Store) UpsertAccountEntitlement(ctx context.Context, ent UserEntitlement, paddleSubID string, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := upsertAccountEntitlementTx(ctx, tx, ent, paddleSubID, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func upsertAccountEntitlementTx(ctx context.Context, tx *sql.Tx, ent UserEntitlement, paddleSubID string, now time.Time) error {
+	userID := strings.TrimSpace(ent.AccountID)
+	if userID == "" {
+		return nil
+	}
+	appID := strings.TrimSpace(ent.AppID)
+	if appID == "" {
+		appID = license.BundleStandard
+	}
+	id, err := generatePrefixedID("ent_", 10)
+	if err != nil {
+		return err
+	}
+	nowStr := now.UTC().Format(time.RFC3339)
+	orgNull := sql.NullString{String: strings.TrimSpace(ent.OrgID), Valid: strings.TrimSpace(ent.OrgID) != ""}
+	subNull := sql.NullString{String: strings.TrimSpace(paddleSubID), Valid: strings.TrimSpace(paddleSubID) != ""}
+	var perpNull sql.NullString
+	if ent.PerpetualMaxBuildDate != nil && strings.TrimSpace(*ent.PerpetualMaxBuildDate) != "" {
+		perpNull = sql.NullString{String: strings.TrimSpace(*ent.PerpetualMaxBuildDate), Valid: true}
+	}
+	seats := ent.Seats
+	if seats < 1 {
+		seats = 1
+	}
+	srvInt := 0
+	if ent.ServerEnabled {
+		srvInt = 1
+	}
+	status := strings.TrimSpace(ent.Status)
+	if status == "" {
+		status = "active"
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO account_entitlements (
+			id, user_id, org_id, app_id, tier, status, paddle_sub_id,
+			paid_months_total, valid_until, perpetual_max_build_date,
+			grace_until, grace_email_sent_at,
+			seats, server_enabled, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?)
+		ON CONFLICT(user_id, app_id) DO UPDATE SET
+			org_id = COALESCE(excluded.org_id, account_entitlements.org_id),
+			tier = excluded.tier,
+			status = excluded.status,
+			paddle_sub_id = COALESCE(excluded.paddle_sub_id, account_entitlements.paddle_sub_id),
+			paid_months_total = excluded.paid_months_total,
+			valid_until = excluded.valid_until,
+			perpetual_max_build_date = excluded.perpetual_max_build_date,
+			grace_until = '',
+			grace_email_sent_at = '',
+			seats = excluded.seats,
+			server_enabled = excluded.server_enabled,
+			updated_at = excluded.updated_at`,
+		id, userID, orgNull, appID, ent.Tier, status, subNull,
+		ent.PaidMonthsTotal, ent.ValidUntil, perpNull,
+		seats, srvInt, nowStr, nowStr,
+	)
+	return err
+}
+
+// ListUserEntitlements returns all entitlements attached to userID across
+// bundle:standard (Enterprise org seat / Pro / Trial) and any standalone app entitlements.
+func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now time.Time) ([]UserEntitlement, error) {
+	nowUTC := now.UTC()
+	byApp := make(map[string]UserEntitlement)
+	order := []string{}
+	put := func(e UserEntitlement) {
+		if e.AppID == "" {
+			e.AppID = license.BundleStandard
+		}
+		if len(e.Apps) == 0 {
+			e.Apps = []string{e.AppID}
+		}
+		if _, exists := byApp[e.AppID]; !exists {
+			order = append(order, e.AppID)
+		}
+		byApp[e.AppID] = e
+	}
+
+	// Load explicit account_entitlements rows first.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(ae.org_id,''), ae.app_id, ae.tier, ae.status, ae.paid_months_total,
+		       ae.valid_until, COALESCE(ae.perpetual_max_build_date,''),
+		       COALESCE(ae.grace_until,''), COALESCE(s.management_update_url,''),
+		       ae.seats, ae.server_enabled
+		FROM account_entitlements ae
+		LEFT JOIN subscriptions s ON s.paddle_sub_id = ae.paddle_sub_id
+		WHERE ae.user_id = ?
+		ORDER BY ae.created_at ASC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var orgID, appID, tier, status, validUntil, perpStr, graceUntil, updURL string
+		var paidMonths, seats, srvInt int
+		if err := rows.Scan(&orgID, &appID, &tier, &status, &paidMonths, &validUntil, &perpStr, &graceUntil, &updURL, &seats, &srvInt); err != nil {
+			return nil, err
+		}
+		exp, pErr := time.Parse(time.RFC3339, validUntil)
+		effStatus := status
+		payStatus := ""
+		daysRem := 0
+		switch status {
+		case "active":
+			if pErr == nil && !nowUTC.After(exp) {
+				daysRem = ceilDaysRemaining(nowUTC, exp)
+			} else {
+				effStatus = "expired"
+			}
+		case "past_due":
+			payStatus = "past_due"
+			if gExp, gErr := time.Parse(time.RFC3339, graceUntil); gErr == nil && !nowUTC.After(gExp) {
+				effStatus = "active"
+				daysRem = ceilDaysRemaining(nowUTC, gExp)
+			} else {
+				effStatus = "expired"
+			}
+		}
+		var perp *string
+		if perpStr != "" {
+			v := perpStr
+			perp = &v
+		}
+		put(UserEntitlement{
+			AppID:                 appID,
+			Apps:                  []string{appID},
+			Tier:                  tier,
+			Status:                effStatus,
+			PaymentStatus:         payStatus,
+			GraceUntil:            graceUntil,
+			UpdatePaymentURL:      updURL,
+			ValidUntil:            validUntil,
+			DaysRemaining:         daysRem,
+			PaidMonthsTotal:       paidMonths,
+			PerpetualMaxBuildDate: perp,
+			ServerEnabled:         srvInt != 0,
+			Seats:                 max(1, seats),
+			AccountID:             userID,
+			OrgID:                 orgID,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Merge canonical bundle:standard resolution (Enterprise seat > Pro sub > Trial).
+	stdEnt, err := s.ResolveUserEntitlement(ctx, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	if stdEnt != nil && stdEnt.Status != "none" {
+		existing, has := byApp[license.BundleStandard]
+		if !has || existing.Status != "active" || stdEnt.Tier == license.TierEnterprise {
+			put(*stdEnt)
+		}
+	}
+
+	out := make([]UserEntitlement, 0, len(order))
+	for _, k := range order {
+		out = append(out, byApp[k])
+	}
+	return out, nil
+}
+
+// ResolveUserEntitlementForApp resolves the entitlement authorizing appID.
+// Standalone non-bundle apps require an explicit active account_entitlements row
+// for appID and are NEVER unlocked by bundle:standard.
+func (s *Store) ResolveUserEntitlementForApp(ctx context.Context, userID, appID string, inStandardBundle bool, now time.Time) (*UserEntitlement, error) {
+	reqApp := strings.TrimSpace(appID)
+	all, err := s.ListUserEntitlements(ctx, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	if reqApp != "" && reqApp != license.BundleStandard {
+		for i := range all {
+			if all[i].AppID == reqApp {
+				cp := all[i]
+				return &cp, nil
+			}
+		}
+		if !inStandardBundle {
+			return &UserEntitlement{
+				AppID:     reqApp,
+				Apps:      []string{reqApp},
+				Tier:      "none",
+				Status:    "none",
+				AccountID: userID,
+			}, nil
+		}
+	}
+	for i := range all {
+		if all[i].AppID == license.BundleStandard {
+			cp := all[i]
+			return &cp, nil
+		}
+	}
+	return s.ResolveUserEntitlement(ctx, userID, now)
+}
+
+// ResolveUserEntitlement evaluates live bundle:standard entitlement priority:
 //  1. Active Enterprise organization seat
 //  2. Active individual Pro subscription linked to user_id
 //  3. Active or expired Trial record
@@ -240,6 +453,8 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 	if err == nil && orgID != "" {
 		if exp, pErr := time.Parse(time.RFC3339, orgValidUntil); pErr == nil && !nowUTC.After(exp) {
 			return &UserEntitlement{
+				AppID:         license.BundleStandard,
+				Apps:          []string{license.BundleStandard},
 				Tier:          license.TierEnterprise,
 				Status:        "active",
 				ValidUntil:    orgValidUntil,
@@ -252,24 +467,45 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 		}
 	}
 
-	// 2. Check individual Pro subscription linked to user_id.
-	var subTier, subStatus, subValidUntil string
+	// 2. Check individual Pro subscription linked to user_id (standard bundle).
+	var subTier, subStatus, subValidUntil, subGraceUntil, subUpdURL string
 	var paidMonths int
 	err = s.db.QueryRowContext(ctx, `
-		SELECT tier, status, valid_until, paid_months_total
+		SELECT tier, status, valid_until, COALESCE(grace_until,''), COALESCE(management_update_url,''), paid_months_total
 		FROM subscriptions
 		WHERE user_id = ? AND status != 'revoked'
 		ORDER BY valid_until DESC
 		LIMIT 1`, userID,
-	).Scan(&subTier, &subStatus, &subValidUntil, &paidMonths)
+	).Scan(&subTier, &subStatus, &subValidUntil, &subGraceUntil, &subUpdURL, &paidMonths)
 	if err == nil && subValidUntil != "" {
 		var perp *string
 		if paidMonths >= 12 {
 			v := subValidUntil
 			perp = &v
 		}
-		if exp, pErr := time.Parse(time.RFC3339, subValidUntil); pErr == nil && !nowUTC.After(exp) && subStatus == "active" {
+		if subStatus == "past_due" {
+			if gExp, gErr := time.Parse(time.RFC3339, subGraceUntil); gErr == nil && !nowUTC.After(gExp) {
+				return &UserEntitlement{
+					AppID:                 license.BundleStandard,
+					Apps:                  []string{license.BundleStandard},
+					Tier:                  subTier,
+					Status:                "active",
+					PaymentStatus:         "past_due",
+					GraceUntil:            subGraceUntil,
+					UpdatePaymentURL:      subUpdURL,
+					ValidUntil:            subValidUntil,
+					DaysRemaining:         ceilDaysRemaining(nowUTC, gExp),
+					PaidMonthsTotal:       paidMonths,
+					PerpetualMaxBuildDate: perp,
+					ServerEnabled:         subTier == license.TierEnterprise,
+					Seats:                 1,
+					AccountID:             userID,
+				}, nil
+			}
+		} else if exp, pErr := time.Parse(time.RFC3339, subValidUntil); pErr == nil && !nowUTC.After(exp) && subStatus == "active" {
 			return &UserEntitlement{
+				AppID:                 license.BundleStandard,
+				Apps:                  []string{license.BundleStandard},
 				Tier:                  subTier,
 				Status:                "active",
 				ValidUntil:            subValidUntil,
@@ -291,6 +527,8 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 		exp, pErr := time.Parse(time.RFC3339, tr.ExpiresAt)
 		if pErr == nil && !nowUTC.After(exp) {
 			return &UserEntitlement{
+				AppID:         license.BundleStandard,
+				Apps:          []string{license.BundleStandard},
 				Tier:          tr.Tier,
 				Status:        "active",
 				ValidUntil:    tr.ExpiresAt,
@@ -302,6 +540,8 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 			}, nil
 		}
 		return &UserEntitlement{
+			AppID:      license.BundleStandard,
+			Apps:       []string{license.BundleStandard},
 			Tier:       tr.Tier,
 			Status:     "expired",
 			ValidUntil: tr.ExpiresAt,
@@ -311,6 +551,8 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 	}
 
 	return &UserEntitlement{
+		AppID:     license.BundleStandard,
+		Apps:      []string{license.BundleStandard},
 		Tier:      "none",
 		Status:    "none",
 		AccountID: userID,
@@ -338,6 +580,118 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+type PaymentFailureOutcome struct {
+	Duplicate        bool
+	Found            bool
+	ShouldSendEmail  bool
+	UserEmail        string
+	GraceUntil       string
+	UpdatePaymentURL string
+}
+
+// RecordPaymentFailure marks a subscription past_due, initializes a single 72-hour
+// grace_until window if not already set, atomically guards 1x email notification
+// via grace_email_sent_at, and re-signs the cached .nplic with grace claims.
+func (s *Store) RecordPaymentFailure(
+	ctx context.Context,
+	eventID, paddleSubID, txnID, updateURL string,
+	now time.Time,
+	signFn func(tier, validUntil, graceUntil, userID, orgID string, paidMonths int) (string, error),
+) (*PaymentFailureOutcome, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists int
+	if tx.QueryRowContext(ctx, `SELECT 1 FROM processed_webhooks WHERE event_id = ?`, eventID).Scan(&exists) == nil {
+		return &PaymentFailureOutcome{Duplicate: true}, nil
+	}
+	nowStr := now.UTC().Format(time.RFC3339)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO processed_webhooks (event_id, txn_id, processed_at) VALUES (?, NULL, ?)`, eventID, nowStr); err != nil {
+		return nil, err
+	}
+
+	var subID, tier, validUntil, curUpd, graceUntil, emailSentAt, userID, orgID string
+	var paidMonths int
+	found := false
+	lookup := func(col, val string) error {
+		if val == "" || found {
+			return nil
+		}
+		q := `SELECT paddle_sub_id, tier, valid_until, COALESCE(management_update_url,''), COALESCE(grace_until,''), COALESCE(grace_email_sent_at,''), COALESCE(user_id,''), COALESCE(org_id,''), paid_months_total FROM subscriptions WHERE ` + col + ` = ?`
+		qErr := tx.QueryRowContext(ctx, q, val).Scan(&subID, &tier, &validUntil, &curUpd, &graceUntil, &emailSentAt, &userID, &orgID, &paidMonths)
+		if qErr == nil {
+			found = true
+			return nil
+		}
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return nil
+		}
+		return qErr
+	}
+	if err := lookup("paddle_sub_id", paddleSubID); err != nil {
+		return nil, err
+	}
+	if err := lookup("last_txn_id", txnID); err != nil {
+		return nil, err
+	}
+	if !found {
+		return &PaymentFailureOutcome{Found: false}, tx.Commit()
+	}
+
+	if strings.TrimSpace(graceUntil) == "" {
+		graceUntil = now.UTC().Add(license.PaymentGraceDuration).Format(time.RFC3339)
+	}
+	shouldSend := strings.TrimSpace(emailSentAt) == ""
+	if shouldSend {
+		emailSentAt = nowStr
+	}
+	effUpdURL := firstNonEmpty(updateURL, curUpd)
+
+	var signedNplic string
+	if signFn != nil {
+		if nplic, sErr := signFn(tier, validUntil, graceUntil, userID, orgID, paidMonths); sErr == nil && nplic != "" {
+			signedNplic = nplic
+		}
+	}
+
+	if signedNplic != "" {
+		_, err = tx.ExecContext(ctx,
+			`UPDATE subscriptions SET status = 'past_due', grace_until = ?, grace_email_sent_at = ?, management_update_url = ?, last_signed_nplic = ?, updated_at = ? WHERE paddle_sub_id = ?`,
+			graceUntil, emailSentAt, effUpdURL, signedNplic, nowStr, subID,
+		)
+	} else {
+		_, err = tx.ExecContext(ctx,
+			`UPDATE subscriptions SET status = 'past_due', grace_until = ?, grace_email_sent_at = ?, management_update_url = ?, updated_at = ? WHERE paddle_sub_id = ?`,
+			graceUntil, emailSentAt, effUpdURL, nowStr, subID,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, _ = tx.ExecContext(ctx,
+		`UPDATE account_entitlements SET status = 'past_due', grace_until = ?, grace_email_sent_at = ?, updated_at = ? WHERE paddle_sub_id = ?`,
+		graceUntil, emailSentAt, nowStr, subID,
+	)
+
+	var userEmail string
+	if userID != "" {
+		_ = tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, userID).Scan(&userEmail)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &PaymentFailureOutcome{
+		Found:            true,
+		ShouldSendEmail:  shouldSend,
+		UserEmail:        userEmail,
+		GraceUntil:       graceUntil,
+		UpdatePaymentURL: effUpdURL,
+	}, nil
 }
 
 func ceilDaysRemaining(now, exp time.Time) int {

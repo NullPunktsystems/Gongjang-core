@@ -111,13 +111,33 @@ CREATE TABLE IF NOT EXISTS magic_link_tokens (
 	next_url TEXT NOT NULL DEFAULT '',
 	expires_at TEXT NOT NULL,
 	used_at TEXT
-);`
+);
+CREATE TABLE IF NOT EXISTS account_entitlements (
+	id TEXT PRIMARY KEY,
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	org_id TEXT,
+	app_id TEXT NOT NULL DEFAULT 'bundle:standard',
+	tier TEXT NOT NULL,
+	status TEXT NOT NULL,
+	paddle_sub_id TEXT,
+	paid_months_total INTEGER NOT NULL DEFAULT 0,
+	valid_until TEXT NOT NULL,
+	perpetual_max_build_date TEXT,
+	grace_until TEXT NOT NULL DEFAULT '',
+	grace_email_sent_at TEXT NOT NULL DEFAULT '',
+	seats INTEGER NOT NULL DEFAULT 1,
+	server_enabled INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	UNIQUE(user_id, app_id)
+);
+CREATE INDEX IF NOT EXISTS idx_account_entitlements_user_id ON account_entitlements(user_id);`
 
 func initAccountSchema(db *sql.DB) error {
 	if _, err := db.Exec(accountSchemaSQL); err != nil {
 		return fmt.Errorf("init account schema: %w", err)
 	}
-	for _, col := range []string{"user_id", "org_id"} {
+	for _, col := range []string{"user_id", "org_id", "grace_until", "grace_email_sent_at"} {
 		has, err := tableHasColumn(db, "subscriptions", col)
 		if err != nil {
 			return err
@@ -125,6 +145,17 @@ func initAccountSchema(db *sql.DB) error {
 		if !has {
 			if _, err := db.Exec(`ALTER TABLE subscriptions ADD COLUMN ` + col + ` TEXT`); err != nil {
 				return fmt.Errorf("alter subscriptions add %s: %w", col, err)
+			}
+		}
+	}
+	for _, col := range []string{"grace_until", "grace_email_sent_at"} {
+		has, err := tableHasColumn(db, "account_entitlements", col)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := db.Exec(`ALTER TABLE account_entitlements ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return fmt.Errorf("alter account_entitlements add %s: %w", col, err)
 			}
 		}
 	}
@@ -234,11 +265,16 @@ type Organization struct {
 	Seats       []OrgSeat `json:"seats,omitempty"`
 }
 
-// UserEntitlement summarizes a user's highest active entitlement across Enterprise seat,
-// Pro subscription, and 14/30-day trial.
+// UserEntitlement summarizes a user's entitlement for an app or bundle across
+// Enterprise seats, individual Pro/standalone subscriptions, and trials.
 type UserEntitlement struct {
+	AppID                 string
+	Apps                  []string
 	Tier                  string
 	Status                string // "active", "expired", "none"
+	PaymentStatus         string // "", "past_due"
+	GraceUntil            string
+	UpdatePaymentURL      string
 	ValidUntil            string
 	DaysRemaining         int
 	PaidMonthsTotal       int
