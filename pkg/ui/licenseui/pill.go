@@ -79,6 +79,12 @@ func pillPresentation(st license.Status, appID string, inStandardBundle bool, no
 	if st.InPaymentGrace(now) {
 		return fmt.Sprintf("PAYMENT DUE · %dd", st.GraceRemainingDays(now)), pillToneWarning
 	}
+	if st.IsInfinite() {
+		if st.Payload.Tier == license.TierEnterprise {
+			return "ENTERPRISE · ∞", pillToneActive
+		}
+		return "PRO · ∞", pillToneActive
+	}
 	switch st.Payload.Tier {
 	case license.TierTrialPro, license.TierTrialEnt:
 		return fmt.Sprintf("TRIAL · %dd left", st.RemainingDays(now)), pillToneTrial

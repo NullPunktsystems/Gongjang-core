@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"image"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -690,5 +692,136 @@ func TestAppIDScopingAndPaymentGraceModal(t *testing.T) {
 	router.Frame(&ops)
 	if gm.IsOpen() {
 		t.Fatal("expected Esc to dismiss PaymentGraceModal")
+	}
+}
+
+func TestInfinitePillAndGiftModalPersistence(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	valid1y := now.Add(365 * 24 * time.Hour).Format(time.RFC3339)
+
+	infPro := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:   "LIC-INF-PRO",
+			Tier:        license.TierPro,
+			ValidUntil:  valid1y,
+			AccountID:   "usr_founder",
+			Infinite:    true,
+			GiftID:      "gift_founder_1",
+			GiftMessage: "Welcome founder. Lifetime access is active.",
+		},
+	}
+	if got := FormatPillLabel(infPro, now); got != "PRO · ∞" {
+		t.Fatalf("infinite Pro pill = %q, want %q", got, "PRO · ∞")
+	}
+
+	infEnt := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:  "LIC-INF-ENT",
+			Tier:       license.TierEnterprise,
+			ValidUntil: valid1y,
+			OrgID:      "org_founder",
+			Infinite:   true,
+		},
+	}
+	if got := FormatPillLabel(infEnt, now); got != "ENTERPRISE · ∞" {
+		t.Fatalf("infinite Enterprise pill = %q, want %q", got, "ENTERPRISE · ∞")
+	}
+
+	tmpPath := filepath.Join(t.TempDir(), "seen_gifts.json")
+	origPath := seenGiftsPath
+	seenGiftsPath = func() (string, error) { return tmpPath, nil }
+	defer func() { seenGiftsPath = origPath }()
+
+	acked := make(chan string, 1)
+	gm := NewGiftModal(Config{
+		AppName: "Workstation",
+		Status:  func() license.Status { return infPro },
+		OnAckGift: func(_ context.Context, giftID string) error {
+			acked <- giftID
+			return nil
+		},
+	})
+	if !gm.ShouldOpen(infPro) {
+		t.Fatal("expected ShouldOpen=true for unseen gift")
+	}
+	gm.Open()
+
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+		dims := gm.Layout(gtx, th)
+		if dims.Size != image.Pt(1280, 800) {
+			t.Fatalf("dark=%v gift modal dims=%+v, want (1280,800)", dark, dims.Size)
+		}
+	}
+
+	gm.handleAccept(infPro)
+	if gm.IsOpen() {
+		t.Fatal("expected GiftModal to close after handleAccept")
+	}
+	if !HasSeenGift("gift_founder_1") {
+		t.Fatal("expected gift_founder_1 to be persisted in seen_gifts.json")
+	}
+	if gm.ShouldOpen(infPro) {
+		t.Fatal("expected ShouldOpen=false after gift was marked seen")
+	}
+	info, err := os.Stat(tmpPath)
+	if err != nil {
+		t.Fatalf("stat seen_gifts.json: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("seen_gifts.json mode = %o, want 0600", perm)
+	}
+	select {
+	case gotID := <-acked:
+		if gotID != "gift_founder_1" {
+			t.Fatalf("OnAckGift got %q, want gift_founder_1", gotID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OnAckGift callback")
+	}
+
+	// Air-gapped gift must never call OnAckGift.
+	var offlineAcks atomic.Int32
+	airgapGift := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:   "LIC-OFF-GIFT",
+			Tier:        license.TierPro,
+			ValidUntil:  valid1y,
+			GiftID:      "gift_airgap_1",
+			GiftDays:    30,
+			GiftMessage: "Offline gift.",
+		},
+	}
+	offModal := NewGiftModal(Config{
+		Status: func() license.Status { return airgapGift },
+		OnAckGift: func(context.Context, string) error {
+			offlineAcks.Add(1)
+			return nil
+		},
+	})
+	offModal.Open()
+	offModal.handleAccept(airgapGift)
+	time.Sleep(30 * time.Millisecond)
+	if offlineAcks.Load() != 0 {
+		t.Fatalf("air-gapped gift must never invoke OnAckGift; got %d calls", offlineAcks.Load())
 	}
 }

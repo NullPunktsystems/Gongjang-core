@@ -46,6 +46,7 @@ type Config struct {
 	OnImportBytes    func(raw []byte) (license.Status, string, error)
 	OnReloadDisk     func() license.Status
 	OnOpenURL        func(url string) error
+	OnAckGift        func(ctx context.Context, giftID string) error
 }
 
 // pickNplicFile is a package-level hook around filedialog.PickOpenFile so
@@ -142,8 +143,14 @@ func formatTierTitle(st license.Status) string {
 	case license.TierEvalEnt:
 		return "Offline Enterprise Eval"
 	case license.TierEnterprise:
+		if st.IsInfinite() {
+			return "Enterprise (Infinite)"
+		}
 		return "Enterprise"
 	case license.TierPro:
+		if st.IsInfinite() {
+			return "Pro (Infinite)"
+		}
 		if st.PerpetualFallback {
 			return "Pro (Perpetual Fallback)"
 		}
@@ -177,6 +184,9 @@ func formatValidityLine(st license.Status, now time.Time) string {
 			unitWord = "day"
 		}
 		return fmt.Sprintf("Payment overdue: %d %s remaining in grace period", days, unitWord)
+	}
+	if st.IsInfinite() {
+		return "Infinite Access (auto-renewing)"
 	}
 	if st.PerpetualFallback && st.Payload.PerpetualMaxBuildDate != nil && *st.Payload.PerpetualMaxBuildDate != "" {
 		return "Perpetual builds through " + shortDate(*st.Payload.PerpetualMaxBuildDate)
