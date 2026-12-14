@@ -241,7 +241,7 @@ func TestActivationModalAsyncSignInLifecycle(t *testing.T) {
 		t.Fatal("timed out waiting for OnSignIn goroutine")
 	}
 
-	_, _, signingIn, _, _, _, _ := modal.stateSnapshot()
+	_, _, _, signingIn, _, _, _ := modal.stateSnapshot()
 	if !signingIn {
 		t.Fatalf("expected signingIn=true while OnSignIn is blocked")
 	}
@@ -271,7 +271,7 @@ func TestActivationModalSignInCancelAndError(t *testing.T) {
 	modal.startSignIn()
 	modal.cancelActiveSignIn()
 
-	_, _, signingIn, _, _, feedback, feedbackErr := modal.stateSnapshot()
+	_, _, _, signingIn, _, feedback, feedbackErr := modal.stateSnapshot()
 	if signingIn {
 		t.Fatalf("expected signingIn=false after cancel")
 	}
@@ -290,7 +290,7 @@ func TestActivationModalSignInCancelAndError(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		_, _, busy, _, _, msg, isErr := errModal.stateSnapshot()
+		_, _, _, busy, _, msg, isErr := errModal.stateSnapshot()
 		if !busy && msg != "" {
 			if !isErr || msg != "exchange failed" {
 				t.Fatalf("unexpected error state: msg=%q isErr=%v", msg, isErr)
@@ -303,6 +303,62 @@ func TestActivationModalSignInCancelAndError(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for error feedback")
+}
+
+func TestActivationModalTwoViewsAndOpaqueBlockingBackdrop(t *testing.T) {
+	t.Parallel()
+
+	modal := NewActivationModal(Config{
+		AppName: "Workstation",
+		Status:  func() license.Status { return license.Status{Code: license.CodeNoLicense} },
+	})
+	modal.SetBlocking(true)
+	modal.Open()
+
+	_, blocking, manualView, _, _, _, _ := modal.stateSnapshot()
+	if !blocking || manualView {
+		t.Fatalf("expected blocking=true manualView=false on initial Open, got blocking=%v manualView=%v", blocking, manualView)
+	}
+
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		bg := modalBackdropColor(th, true)
+		if bg != th.Pal.BgCanvas || bg.A != 0xFF {
+			t.Fatalf("dark=%v blocking backdrop = %+v, want opaque BgCanvas %+v", dark, bg, th.Pal.BgCanvas)
+		}
+		overlay := modalBackdropColor(th, false)
+		if overlay.A == 0xFF {
+			t.Fatalf("dark=%v non-blocking backdrop should be translucent scrim, got alpha=255", dark)
+		}
+
+		for _, manual := range []bool{false, true} {
+			modal.setManualView(manual)
+			var ops op.Ops
+			gtx := layout.Context{
+				Ops:         &ops,
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Exact(image.Pt(1280, 800)),
+			}
+			dims := modal.Layout(gtx, th)
+			if dims.Size != image.Pt(1280, 800) {
+				t.Fatalf("dark=%v manual=%v dims=%+v, want (1280,800)", dark, manual, dims.Size)
+			}
+		}
+	}
+
+	modal.setManualView(true)
+	_, _, manualView, _, _, _, _ = modal.stateSnapshot()
+	if !manualView {
+		t.Fatal("expected manualView=true after switching to manual view")
+	}
+	modal.setManualView(false)
+	_, _, manualView, _, _, _, _ = modal.stateSnapshot()
+	if manualView {
+		t.Fatal("expected manualView=false after returning to sign-in view")
+	}
 }
 
 func TestActivationModalFilePickerUnavailableExpandsFallback(t *testing.T) {
@@ -319,20 +375,18 @@ func TestActivationModalFilePickerUnavailableExpandsFallback(t *testing.T) {
 		},
 	})
 	modal.Open()
+	modal.setManualView(true)
 	modal.startFilePicker()
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		_, _, _, picking, showFallback, _, isErr := modal.stateSnapshot()
-		if !picking && showFallback {
-			if !isErr {
-				t.Fatalf("expected error feedback when file picker unavailable")
-			}
+		_, _, manualView, _, picking, _, isErr := modal.stateSnapshot()
+		if !picking && manualView && isErr {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("timed out waiting for fallback expansion")
+	t.Fatal("timed out waiting for file picker unavailable feedback")
 }
 
 func TestAccountPopoverAirGappedNeverCallsNetworkRefresh(t *testing.T) {

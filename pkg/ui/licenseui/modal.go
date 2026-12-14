@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"strings"
 	"sync"
 	"time"
@@ -27,32 +28,33 @@ import (
 
 const privacyAssuranceCopy = "Zero usage telemetry · Zero cloud project storage · Air-gapped .nplic supported"
 
-// ActivationModal renders the Sign-In / Start 14-Day Free Trial and 1-click
-// Air-Gapped .nplic activation modal in Nullpunkt's industrial CAD theme.
+// ActivationModal renders the 2-view Sign-In / Start 14-Day Free Trial and
+// manual Air-Gapped .nplic activation screen in Nullpunkt's industrial CAD theme.
 type ActivationModal struct {
 	cfg Config
 
 	mu           sync.Mutex
 	open         bool
 	blocking     bool
+	manualView   bool
 	signingIn    bool
 	pickingFile  bool
-	showFallback bool
 	cancelSignIn context.CancelFunc
 	feedback     string
 	feedbackErr  bool
 
-	backdropClk       widget.Clickable
-	cardClk           widget.Clickable
-	closeClk          widget.Clickable
-	signInBtn         widget.Clickable
-	cancelSignInBtn   widget.Clickable
-	loadFileBtn       widget.Clickable
-	toggleFallbackBtn widget.Clickable
-	importPathBtn     widget.Clickable
-	importPasteBtn    widget.Clickable
-	filePathEd        widget.Editor
-	pasteEd           widget.Editor
+	backdropClk     widget.Clickable
+	cardClk         widget.Clickable
+	closeClk        widget.Clickable
+	signInBtn       widget.Clickable
+	cancelSignInBtn widget.Clickable
+	manualViewBtn   widget.Clickable
+	backToSignInBtn widget.Clickable
+	loadFileBtn     widget.Clickable
+	importPathBtn   widget.Clickable
+	importPasteBtn  widget.Clickable
+	filePathEd      widget.Editor
+	pasteEd         widget.Editor
 }
 
 // NewActivationModal constructs an ActivationModal bound to cfg.
@@ -62,10 +64,11 @@ func NewActivationModal(cfg Config) *ActivationModal {
 	return m
 }
 
-// Open displays the activation modal.
+// Open displays the activation modal on the default Sign-In view.
 func (m *ActivationModal) Open() {
 	m.mu.Lock()
 	m.open = true
+	m.manualView = false
 	m.mu.Unlock()
 	m.filePathEd.SingleLine = true
 }
@@ -74,6 +77,7 @@ func (m *ActivationModal) Open() {
 func (m *ActivationModal) Close() {
 	m.mu.Lock()
 	m.open = false
+	m.manualView = false
 	cancel := m.cancelSignIn
 	m.cancelSignIn = nil
 	m.signingIn = false
@@ -90,18 +94,26 @@ func (m *ActivationModal) IsOpen() bool {
 	return m.open
 }
 
-// SetBlocking toggles whether Esc and backdrop clicks are suppressed (true for
-// unlicensed or expired startup gates).
+// SetBlocking toggles whether the modal renders as an opaque non-dismissible
+// startup login screen (true) or a dismissible overlay modal (false).
 func (m *ActivationModal) SetBlocking(blocking bool) {
 	m.mu.Lock()
 	m.blocking = blocking
 	m.mu.Unlock()
 }
 
-func (m *ActivationModal) stateSnapshot() (open, blocking, signingIn, pickingFile, showFallback bool, feedback string, feedbackErr bool) {
+func (m *ActivationModal) setManualView(manual bool) {
+	m.mu.Lock()
+	m.manualView = manual
+	m.feedback = ""
+	m.feedbackErr = false
+	m.mu.Unlock()
+}
+
+func (m *ActivationModal) stateSnapshot() (open, blocking, manualView, signingIn, pickingFile bool, feedback string, feedbackErr bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.open, m.blocking, m.signingIn, m.pickingFile, m.showFallback, m.feedback, m.feedbackErr
+	return m.open, m.blocking, m.manualView, m.signingIn, m.pickingFile, m.feedback, m.feedbackErr
 }
 
 func (m *ActivationModal) setFeedback(msg string, isErr bool) {
@@ -111,9 +123,20 @@ func (m *ActivationModal) setFeedback(msg string, isErr bool) {
 	m.mu.Unlock()
 }
 
-// Layout draws the centered ActivationModal overlay when open.
+func modalBackdropColor(th *theme.Theme, blocking bool) color.NRGBA {
+	if blocking {
+		return th.Pal.BgCanvas
+	}
+	if th.Dark {
+		return withAlpha(th.Pal.BgCanvas, 0x96)
+	}
+	return withAlpha(th.Pal.TextPrimary, 0x5A)
+}
+
+// Layout draws the centered ActivationModal overlay (or opaque full-window
+// login screen when blocking=true).
 func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	open, blocking, signingIn, pickingFile, showFallback, feedback, feedbackErr := m.stateSnapshot()
+	open, blocking, manualView, signingIn, pickingFile, feedback, feedbackErr := m.stateSnapshot()
 	if !open || th == nil {
 		return layout.Dimensions{}
 	}
@@ -144,14 +167,7 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 	for m.cardClk.Clicked(gtx) {
 	}
 
-	scrimAlpha := uint8(0x96)
-	if !th.Dark {
-		scrimAlpha = 0x5A
-	}
-	scrim := withAlpha(th.Pal.BgCanvas, scrimAlpha)
-	if !th.Dark {
-		scrim = withAlpha(th.Pal.TextPrimary, scrimAlpha)
-	}
+	scrim := modalBackdropColor(th, blocking)
 
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
@@ -163,7 +179,7 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				maxW := gtx.Dp(unit.Dp(540))
+				maxW := gtx.Dp(unit.Dp(500))
 				margin := gtx.Dp(unit.Dp(24))
 				if availW := gtx.Constraints.Max.X - margin; availW > 0 && availW < maxW {
 					maxW = availW
@@ -175,7 +191,7 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 					cgtx.Constraints.Max.Y = availH
 				}
 				return m.cardClk.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-					return m.layoutCard(gtx, th, blocking, signingIn, pickingFile, showFallback, feedback, feedbackErr)
+					return m.layoutCard(gtx, th, blocking, manualView, signingIn, pickingFile, feedback, feedbackErr)
 				})
 			})
 		}),
@@ -185,7 +201,7 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 func (m *ActivationModal) layoutCard(
 	gtx layout.Context,
 	th *theme.Theme,
-	blocking, signingIn, pickingFile, showFallback bool,
+	blocking, manualView, signingIn, pickingFile bool,
 	feedback string,
 	feedbackErr bool,
 ) layout.Dimensions {
@@ -195,33 +211,14 @@ func (m *ActivationModal) layoutCard(
 	macro := op.Record(gtx.Ops)
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.layoutHeader(gtx, th, blocking)
+			return m.layoutHeader(gtx, th, blocking, manualView)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return m.layoutStatusSummary(gtx, th, st)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, privacyAssuranceCopy)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return m.layoutPrimaryActions(gtx, th, signingIn, pickingFile)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return m.layoutFallbackSection(gtx, th, showFallback)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return m.layoutFeedback(gtx, th, feedback, feedbackErr)
-					}),
-				)
+			return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if manualView {
+					return m.layoutManualView(gtx, th, pickingFile, feedback, feedbackErr)
+				}
+				return m.layoutSignInView(gtx, th, st, signingIn, feedback, feedbackErr)
 			})
 		}),
 	)
@@ -235,15 +232,18 @@ func (m *ActivationModal) layoutCard(
 	return layout.Dimensions{Size: rect.Max}
 }
 
-func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, blocking bool) layout.Dimensions {
+func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, blocking, manualView bool) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(36))
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, max(0, h-1)), Max: image.Pt(w, h)}.Op())
 
 	title := "Sign In & Activation"
+	if manualView {
+		title = "Manual .nplic Activation"
+	}
 	if app := strings.TrimSpace(m.cfg.AppName); app != "" {
-		title = app + " Sign In & Activation"
+		title = app + " " + title
 	}
 
 	hgtx := gtx
@@ -268,6 +268,137 @@ func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, bloc
 			}),
 		)
 	})
+}
+
+func (m *ActivationModal) layoutSignInView(
+	gtx layout.Context,
+	th *theme.Theme,
+	st license.Status,
+	signingIn bool,
+	feedback string,
+	feedbackErr bool,
+) layout.Dimensions {
+	signInLabel := "Sign in / Start 14-Day Free Trial"
+	if signingIn {
+		signInLabel = "Waiting for browser sign-in..."
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return m.layoutStatusSummary(gtx, th, st)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, privacyAssuranceCopy)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &m.signInBtn, signInLabel, components.ButtonPrimary, components.ButtonStandard, signingIn, func() {
+						m.startSignIn()
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !signingIn {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &m.cancelSignInBtn, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
+							m.cancelActiveSignIn()
+						})
+					})
+				}),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return m.layoutFeedback(gtx, th, feedback, feedbackErr)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Divider(gtx, th)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &m.manualViewBtn, "Login manually", components.ButtonGhost, components.ButtonCompact, false, func() {
+						m.setManualView(true)
+					})
+				}),
+			)
+		}),
+	)
+}
+
+func (m *ActivationModal) layoutManualView(
+	gtx layout.Context,
+	th *theme.Theme,
+	pickingFile bool,
+	feedback string,
+	feedbackErr bool,
+) layout.Dimensions {
+	fileLabel := "Load Air-Gapped .nplic File"
+	if pickingFile {
+		fileLabel = "Opening file picker..."
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, "Select a signed .nplic license file or paste its contents below. Zero network requests are made.")
+			lbl.TextSize = unit.Sp(12)
+			lbl.Color = th.Pal.TextSecondary
+			return lbl.Layout(gtx)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &m.loadFileBtn, fileLabel, components.ButtonPrimary, components.ButtonStandard, pickingFile, func() {
+				m.startFilePicker()
+			})
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layoutEditorBox(gtx, th, &m.filePathEd, "/path/to/license.nplic", 0)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &m.importPathBtn, "Import Path", components.ButtonSecondary, components.ButtonStandard, false, func() {
+						m.handleImportPath()
+					})
+				}),
+			)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutEditorBox(gtx, th, &m.pasteEd, "Paste raw .nplic JSON or Base64 payload", gtx.Dp(unit.Dp(72)))
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &m.importPasteBtn, "Verify & Install Pasted .nplic", components.ButtonSecondary, components.ButtonStandard, false, func() {
+				m.handleImportBytes()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return m.layoutFeedback(gtx, th, feedback, feedbackErr)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Divider(gtx, th)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &m.backToSignInBtn, "Back to Sign In", components.ButtonGhost, components.ButtonCompact, false, func() {
+						m.setManualView(false)
+					})
+				}),
+			)
+		}),
+	)
 }
 
 func (m *ActivationModal) layoutStatusSummary(gtx layout.Context, th *theme.Theme, st license.Status) layout.Dimensions {
@@ -320,94 +451,6 @@ func (m *ActivationModal) layoutBannerBox(gtx layout.Context, th *theme.Theme, t
 	}
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
-}
-
-func (m *ActivationModal) layoutPrimaryActions(gtx layout.Context, th *theme.Theme, signingIn, pickingFile bool) layout.Dimensions {
-	signInLabel := "Sign in / Start 14-Day Free Trial"
-	if signingIn {
-		signInLabel = "Waiting for browser sign-in..."
-	}
-	fileLabel := "Load Air-Gapped .nplic File"
-	if pickingFile {
-		fileLabel = "Opening file picker..."
-	}
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &m.signInBtn, signInLabel, components.ButtonPrimary, components.ButtonStandard, signingIn, func() {
-						m.startSignIn()
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !signingIn {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &m.cancelSignInBtn, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
-							m.cancelActiveSignIn()
-						})
-					})
-				}),
-			)
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &m.loadFileBtn, fileLabel, components.ButtonSecondary, components.ButtonStandard, pickingFile, func() {
-				m.startFilePicker()
-			})
-		}),
-	)
-}
-
-func (m *ActivationModal) layoutFallbackSection(gtx layout.Context, th *theme.Theme, expanded bool) layout.Dimensions {
-	toggleLabel := "Manual Path or Paste .nplic +"
-	if expanded {
-		toggleLabel = "Manual Path or Paste .nplic -"
-	}
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &m.toggleFallbackBtn, toggleLabel, components.ButtonGhost, components.ButtonCompact, expanded, func() {
-				m.mu.Lock()
-				m.showFallback = !m.showFallback
-				m.mu.Unlock()
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !expanded {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return layoutEditorBox(gtx, th, &m.filePathEd, "/path/to/license.nplic", 0)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &m.importPathBtn, "Import Path", components.ButtonSecondary, components.ButtonStandard, false, func() {
-									m.handleImportPath()
-								})
-							}),
-						)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutEditorBox(gtx, th, &m.pasteEd, `Paste raw .nplic JSON or Base64 payload`, gtx.Dp(unit.Dp(72)))
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &m.importPasteBtn, "Verify & Install Pasted .nplic", components.ButtonSecondary, components.ButtonCompact, false, func() {
-							m.handleImportBytes()
-						})
-					}),
-				)
-			})
-		}),
-	)
 }
 
 func (m *ActivationModal) layoutFeedback(gtx layout.Context, th *theme.Theme, msg string, isErr bool) layout.Dimensions {
@@ -512,7 +555,7 @@ func (m *ActivationModal) startFilePicker() {
 				return
 			}
 			if errors.Is(err, filedialog.ErrUnavailable) {
-				m.showFallback = true
+				m.manualView = true
 				m.feedback = "No system file picker available. Enter a .nplic path or paste JSON below."
 				m.feedbackErr = true
 				m.mu.Unlock()
@@ -537,6 +580,7 @@ func (m *ActivationModal) startFilePicker() {
 		m.feedbackErr = false
 		if isActiveStatus(st) {
 			m.open = false
+			m.manualView = false
 		}
 		m.mu.Unlock()
 	}()
@@ -562,6 +606,7 @@ func (m *ActivationModal) handleImportPath() {
 	m.feedbackErr = false
 	if isActiveStatus(st) {
 		m.open = false
+		m.manualView = false
 	}
 	m.mu.Unlock()
 }
@@ -586,6 +631,7 @@ func (m *ActivationModal) handleImportBytes() {
 	m.feedbackErr = false
 	if isActiveStatus(st) {
 		m.open = false
+		m.manualView = false
 	}
 	m.mu.Unlock()
 }
