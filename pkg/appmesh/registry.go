@@ -87,6 +87,9 @@ func DefaultRegistryDir() string {
 	if cfg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); cfg != "" {
 		return filepath.Join(cfg, "nullpunkt", "apps")
 	}
+	if cfg, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfg) != "" {
+		return filepath.Join(cfg, "nullpunkt", "apps")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return filepath.Join(os.TempDir(), "nullpunkt-apps")

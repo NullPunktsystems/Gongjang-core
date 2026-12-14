@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -15,7 +16,9 @@ func AllowedTempRoots(extra ...string) []string {
 	if tmp := strings.TrimSpace(os.TempDir()); tmp != "" {
 		candidates = append(candidates, tmp)
 	}
-	candidates = append(candidates, "/tmp")
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates, "/tmp")
+	}
 	for _, ex := range extra {
 		if trimmed := strings.TrimSpace(ex); trimmed != "" {
 			candidates = append(candidates, trimmed)

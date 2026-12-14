@@ -129,8 +129,13 @@ func (l *Launcher) DiscoverDefaultApps() {
 		}
 	}
 
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		cfgPath := filepath.Join(home, ".config", "gongjang", "apps.json")
+	var cfgPath string
+	if cfgDir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
+		cfgPath = filepath.Join(cfgDir, "gongjang", "apps.json")
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cfgPath = filepath.Join(home, ".config", "gongjang", "apps.json")
+	}
+	if cfgPath != "" {
 		if raw, err := os.ReadFile(cfgPath); err == nil {
 			var extras []AppDescriptor
 			if json.Unmarshal(raw, &extras) == nil {

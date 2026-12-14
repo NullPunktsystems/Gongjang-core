@@ -195,6 +195,9 @@ func ResolveOverridePathForApp(appID, explicit string) string {
 		if env := os.Getenv(envName); env != "" {
 			return env
 		}
+		if cfg, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfg) != "" {
+			return filepath.Join(cfg, strings.ToLower(cleanID), "manifest.json")
+		}
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			return filepath.Join(home, ".config", strings.ToLower(cleanID), "manifest.json")
 		}

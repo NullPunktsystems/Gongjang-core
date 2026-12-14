@@ -1,19 +1,34 @@
-// Package filedialog provides a lightweight, zero-CGO native file picker
-// backed by zenity or kdialog on Linux desktops.
+// Package filedialog provides a lightweight, zero-CGO native file picker across
+// Linux (zenity/kdialog), Windows (Win32 comdlg32.dll), and macOS (osascript).
 package filedialog
 
 import (
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
+	"unicode/utf16"
 )
 
 // ErrCanceled is returned when the user dismisses the native file dialog.
 var ErrCanceled = errors.New("filedialog: selection canceled")
 
-// ErrUnavailable is returned when neither zenity nor kdialog is installed.
-var ErrUnavailable = errors.New("filedialog: no native file dialog (zenity or kdialog) available")
+// ErrUnavailable is returned when no native file dialog backend is available.
+var ErrUnavailable = errors.New("filedialog: no native file dialog available")
+
+// PickOpenFile opens a native OS file-selection dialog and returns the chosen
+// file path. Returns ErrCanceled if dismissed or ErrUnavailable if no supported
+// dialog backend is available.
+func PickOpenFile(title, filterLabel, pattern string) (string, error) {
+	return pickOpenFile(title, filterLabel, pattern)
+}
+
+// PickSaveFile opens a native OS save-file dialog and returns the chosen output
+// path. defaultName optionally pre-populates the filename field. Returns
+// ErrCanceled if dismissed or ErrUnavailable if no supported dialog backend is
+// available.
+func PickSaveFile(title, defaultName, filterLabel, pattern string) (string, error) {
+	return pickSaveFile(title, defaultName, filterLabel, pattern)
+}
 
 // commandSpec describes a resolved external dialog command and its arguments.
 type commandSpec struct {
@@ -27,6 +42,26 @@ func formatZenityArgs(title, filterLabel, pattern string) []string {
 		t = "Open File"
 	}
 	args := []string{"--file-selection", "--title=" + t}
+	pat := strings.TrimSpace(pattern)
+	if pat != "" {
+		lbl := strings.TrimSpace(filterLabel)
+		if lbl == "" {
+			lbl = "Files (" + pat + ")"
+		}
+		args = append(args, fmt.Sprintf("--file-filter=%s|%s", lbl, pat))
+	}
+	return args
+}
+
+func formatZenitySaveArgs(title, defaultName, filterLabel, pattern string) []string {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		t = "Save File"
+	}
+	args := []string{"--file-selection", "--save", "--confirm-overwrite", "--title=" + t}
+	if name := strings.TrimSpace(defaultName); name != "" {
+		args = append(args, "--filename="+name)
+	}
 	pat := strings.TrimSpace(pattern)
 	if pat != "" {
 		lbl := strings.TrimSpace(filterLabel)
@@ -54,6 +89,26 @@ func formatKDialogArgs(title, filterLabel, pattern string) []string {
 	return args
 }
 
+func formatKDialogSaveArgs(title, defaultName, filterLabel, pattern string) []string {
+	target := strings.TrimSpace(defaultName)
+	if target == "" {
+		target = "."
+	}
+	args := []string{"--getsavefilename", target}
+	pat := strings.TrimSpace(pattern)
+	if pat != "" {
+		lbl := strings.TrimSpace(filterLabel)
+		if lbl == "" {
+			lbl = pat
+		}
+		args = append(args, fmt.Sprintf("%s|%s", pat, lbl))
+	}
+	if t := strings.TrimSpace(title); t != "" {
+		args = append(args, "--title", t)
+	}
+	return args
+}
+
 func resolveOpenDialog(lookPath func(string) (string, error), title, filterLabel, pattern string) (commandSpec, error) {
 	if bin, err := lookPath("zenity"); err == nil && strings.TrimSpace(bin) != "" {
 		return commandSpec{bin: bin, args: formatZenityArgs(title, filterLabel, pattern)}, nil
@@ -64,25 +119,174 @@ func resolveOpenDialog(lookPath func(string) (string, error), title, filterLabel
 	return commandSpec{}, ErrUnavailable
 }
 
-// PickOpenFile opens a native OS file-selection dialog using zenity or kdialog
-// and returns the selected file path. Returns ErrCanceled if dismissed or
-// ErrUnavailable if no supported dialog binary is found in PATH.
-func PickOpenFile(title, filterLabel, pattern string) (string, error) {
-	spec, err := resolveOpenDialog(exec.LookPath, title, filterLabel, pattern)
-	if err != nil {
-		return "", err
+func resolveSaveDialog(lookPath func(string) (string, error), title, defaultName, filterLabel, pattern string) (commandSpec, error) {
+	if bin, err := lookPath("zenity"); err == nil && strings.TrimSpace(bin) != "" {
+		return commandSpec{bin: bin, args: formatZenitySaveArgs(title, defaultName, filterLabel, pattern)}, nil
 	}
-	out, err := exec.Command(spec.bin, spec.args...).Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return "", ErrCanceled
+	if bin, err := lookPath("kdialog"); err == nil && strings.TrimSpace(bin) != "" {
+		return commandSpec{bin: bin, args: formatKDialogSaveArgs(title, defaultName, filterLabel, pattern)}, nil
+	}
+	return commandSpec{}, ErrUnavailable
+}
+
+// parseFilterPatterns splits a whitespace-, comma-, or semicolon-separated
+// glob pattern list (e.g. "*.step *.stp" or "*.dat;*.txt") into clean tokens.
+func parseFilterPatterns(pattern string) []string {
+	fields := strings.FieldsFunc(pattern, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == ';' || r == ','
+	})
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
+	for _, f := range fields {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
 		}
-		return "", fmt.Errorf("filedialog: %w", err)
+		if _, dup := seen[f]; dup {
+			continue
+		}
+		seen[f] = struct{}{}
+		out = append(out, f)
 	}
-	chosen := strings.TrimSpace(string(out))
-	if chosen == "" {
-		return "", ErrCanceled
+	return out
+}
+
+// buildWin32FilterUTF16 builds a Win32 OPENFILENAMEW lpstrFilter double-NUL-
+// terminated UTF-16 buffer containing the requested filter pair (if any)
+// followed by "All Files (*.*)\x00*.*\x00\x00".
+func buildWin32FilterUTF16(filterLabel, pattern string) []uint16 {
+	var parts []string
+	pats := parseFilterPatterns(pattern)
+	if len(pats) > 0 {
+		winPat := strings.Join(pats, ";")
+		lbl := strings.TrimSpace(filterLabel)
+		if lbl == "" {
+			lbl = "Files (" + winPat + ")"
+		}
+		parts = append(parts, stripNUL(lbl), stripNUL(winPat))
 	}
-	return chosen, nil
+	parts = append(parts, "All Files (*.*)", "*.*")
+
+	var out []uint16
+	for _, p := range parts {
+		out = append(out, utf16.Encode([]rune(p))...)
+		out = append(out, 0)
+	}
+	out = append(out, 0)
+	return out
+}
+
+// defaultWin32Ext extracts the first bare extension (without leading "*.") from
+// pattern for OPENFILENAMEW.lpstrDefExt (e.g. "*.aperture *.zip" -> "aperture").
+func defaultWin32Ext(pattern string) string {
+	exts := extractMacExtensions(pattern)
+	if len(exts) == 0 {
+		return ""
+	}
+	return exts[0]
+}
+
+// escapeAppleScriptString sanitizes and escapes a string for safe inclusion
+// inside an AppleScript double-quoted literal (stripping NUL/CR/LF control
+// characters and escaping backslashes and double quotes).
+func escapeAppleScriptString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == 0 || r == '\r' || r == '\n' {
+			continue
+		}
+		if r == '\\' || r == '"' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// extractMacExtensions extracts clean alphanumeric file extensions (without
+// leading "*." or ".") from glob patterns for AppleScript "of type {...}".
+func extractMacExtensions(pattern string) []string {
+	pats := parseFilterPatterns(pattern)
+	out := make([]string, 0, len(pats))
+	seen := make(map[string]struct{}, len(pats))
+	for _, p := range pats {
+		ext := strings.TrimPrefix(p, "*")
+		ext = strings.TrimPrefix(ext, ".")
+		ext = strings.TrimSpace(ext)
+		if ext == "" || ext == "*" {
+			continue
+		}
+		if !isSafeExtension(ext) {
+			continue
+		}
+		lower := strings.ToLower(ext)
+		if _, dup := seen[lower]; dup {
+			continue
+		}
+		seen[lower] = struct{}{}
+		out = append(out, lower)
+	}
+	return out
+}
+
+func isSafeExtension(ext string) bool {
+	for _, r := range ext {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlphaNum && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return len(ext) > 0
+}
+
+// buildMacOpenScript builds an AppleScript snippet for native macOS open-file
+// selection with safe prompt escaping and optional extension filtering.
+func buildMacOpenScript(title, pattern string) string {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		t = "Open File"
+	}
+	var b strings.Builder
+	b.WriteString(`POSIX path of (choose file with prompt "`)
+	b.WriteString(escapeAppleScriptString(t))
+	b.WriteByte('"')
+	if exts := extractMacExtensions(pattern); len(exts) > 0 {
+		b.WriteString(" of type {")
+		for i, ext := range exts {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteByte('"')
+			b.WriteString(ext)
+			b.WriteByte('"')
+		}
+		b.WriteByte('}')
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
+// buildMacSaveScript builds an AppleScript snippet for native macOS save-file
+// selection with safe prompt and default-name escaping.
+func buildMacSaveScript(title, defaultName string) string {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		t = "Save File"
+	}
+	var b strings.Builder
+	b.WriteString(`POSIX path of (choose file name with prompt "`)
+	b.WriteString(escapeAppleScriptString(t))
+	b.WriteByte('"')
+	if name := strings.TrimSpace(defaultName); name != "" {
+		b.WriteString(` default name "`)
+		b.WriteString(escapeAppleScriptString(name))
+		b.WriteByte('"')
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
+func stripNUL(s string) string {
+	return strings.ReplaceAll(s, "\x00", "")
 }

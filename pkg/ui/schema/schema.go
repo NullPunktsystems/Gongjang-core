@@ -230,6 +230,9 @@ func ResolveOverridePath(explicit string) string {
 	if env := os.Getenv("APERTURE_UI_SCHEMA"); env != "" {
 		return env
 	}
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		return filepath.Join(cfg, "aperture", "ui_schema.json")
+	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".config", "aperture", "ui_schema.json")
 	}

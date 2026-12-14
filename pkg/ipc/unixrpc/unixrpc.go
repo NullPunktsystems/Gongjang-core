@@ -96,7 +96,10 @@ func DefaultSocketPath(appName string) string {
 	if base := os.Getenv("XDG_RUNTIME_DIR"); base != "" {
 		return filepath.Join(base, appName, sock)
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d", appName, os.Getuid()), sock)
+	if uid := os.Getuid(); uid >= 0 {
+		return filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d", appName, uid), sock)
+	}
+	return filepath.Join(os.TempDir(), appName+"-local", sock)
 }
 
 // EnsurePrivateSocketDir creates dir with mode 0700 if needed and verifies it

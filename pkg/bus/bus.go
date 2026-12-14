@@ -90,5 +90,8 @@ func DefaultSocketPath() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); xdg != "" {
 		return filepath.Join(xdg, "gongjang", "bus.sock")
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("gongjang-%d", os.Getuid()), "bus.sock")
+	if uid := os.Getuid(); uid >= 0 {
+		return filepath.Join(os.TempDir(), fmt.Sprintf("gongjang-%d", uid), "bus.sock")
+	}
+	return filepath.Join(os.TempDir(), "gongjang-local", "bus.sock")
 }
