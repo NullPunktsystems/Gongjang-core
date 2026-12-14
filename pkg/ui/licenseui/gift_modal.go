@@ -241,9 +241,9 @@ func (m *GiftModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dimension
 				return layout.Dimensions{Size: sz}
 			})
 		}),
-		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				maxW := gtx.Dp(unit.Dp(480))
+				maxW := gtx.Dp(unit.Dp(580))
 				margin := gtx.Dp(unit.Dp(24))
 				if availW := gtx.Constraints.Max.X - margin; availW > 0 && availW < maxW {
 					maxW = availW

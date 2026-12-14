@@ -177,10 +177,10 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 				return layout.Dimensions{Size: sz}
 			})
 		}),
-		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				maxW := gtx.Dp(unit.Dp(500))
-				margin := gtx.Dp(unit.Dp(24))
+				maxW := gtx.Dp(unit.Dp(700))
+				margin := gtx.Dp(unit.Dp(32))
 				if availW := gtx.Constraints.Max.X - margin; availW > 0 && availW < maxW {
 					maxW = availW
 				}
@@ -214,7 +214,7 @@ func (m *ActivationModal) layoutCard(
 			return m.layoutHeader(gtx, th, blocking, manualView)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(28)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if manualView {
 					return m.layoutManualView(gtx, th, pickingFile, feedback, feedbackErr)
 				}
@@ -233,7 +233,7 @@ func (m *ActivationModal) layoutCard(
 }
 
 func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, blocking, manualView bool) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(36))
+	h := gtx.Dp(unit.Dp(52))
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, max(0, h-1)), Max: image.Pt(w, h)}.Op())
@@ -248,11 +248,11 @@ func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, bloc
 
 	hgtx := gtx
 	hgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(14), Right: unit.Dp(10)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(24), Right: unit.Dp(16)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body1(th.Mat, title)
-				lbl.TextSize = unit.Sp(13)
+				lbl.TextSize = unit.Sp(16)
 				lbl.Font.Weight = font.Bold
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
@@ -287,18 +287,20 @@ func (m *ActivationModal) layoutSignInView(
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return m.layoutStatusSummary(gtx, th, st)
 		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, privacyAssuranceCopy)
-			lbl.TextSize = unit.Sp(12)
+			lbl.TextSize = unit.Sp(13)
 			lbl.Color = th.Pal.TextSecondary
 			return lbl.Layout(gtx)
 		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(22)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &m.signInBtn, signInLabel, components.ButtonPrimary, components.ButtonStandard, signingIn, func() {
+					bgtx := gtx
+					bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(44))
+					return components.Button(bgtx, th, &m.signInBtn, signInLabel, components.ButtonPrimary, components.ButtonStandard, signingIn, func() {
 						m.startSignIn()
 					})
 				}),
@@ -306,8 +308,10 @@ func (m *ActivationModal) layoutSignInView(
 					if !signingIn {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &m.cancelSignInBtn, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
+					return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						bgtx := gtx
+						bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(44))
+						return components.Button(bgtx, th, &m.cancelSignInBtn, "Cancel", components.ButtonSecondary, components.ButtonStandard, false, func() {
 							m.cancelActiveSignIn()
 						})
 					})
@@ -317,10 +321,11 @@ func (m *ActivationModal) layoutSignInView(
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return m.layoutFeedback(gtx, th, feedback, feedbackErr)
 		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(18)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Divider(gtx, th)
 		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -421,20 +426,20 @@ func (m *ActivationModal) layoutStatusSummary(gtx layout.Context, th *theme.Them
 func (m *ActivationModal) layoutBannerBox(gtx layout.Context, th *theme.Theme, title, subtitle string, tone components.Tone) layout.Dimensions {
 	_, border, accent, _ := components.IndustrialToneStyle(th, tone)
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Top: unit.Dp(14), Bottom: unit.Dp(14), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, title)
-				lbl.TextSize = unit.Sp(13)
+				lbl.TextSize = unit.Sp(16)
 				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
 				lbl.Color = th.Pal.TextPrimary
 				return lbl.Layout(gtx)
 			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(3)}.Layout),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, subtitle)
-				lbl.TextSize = unit.Sp(12)
+				lbl.TextSize = unit.Sp(13)
 				lbl.Color = th.Pal.TextSecondary
 				return lbl.Layout(gtx)
 			}),
