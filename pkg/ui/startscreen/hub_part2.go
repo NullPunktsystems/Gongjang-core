@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/color"
 	"strings"
+	"sync"
+	"weak"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -226,6 +228,7 @@ func (h *Hub) layoutTemplatePicker(gtx layout.Context, th *theme.Theme, title, d
 	}
 
 	return h.templatePickerBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered, _ := trackHover(gtx, &h.templatePickerBtn)
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -272,13 +275,14 @@ func (h *Hub) layoutTemplatePicker(gtx layout.Context, th *theme.Theme, title, d
 		if browsing {
 			bg = th.Pal.BgSelection
 			border = th.Pal.AccentPrimary
-		} else if h.templatePickerBtn.Hovered() {
+		} else if hovered {
 			bg = th.Pal.BgHover
 		}
 		box := image.Rect(0, 0, w, dims.Size.Y)
 		rr := clip.UniformRRect(box, rad)
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		addPointerCursor(gtx, box)
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: box.Max}
 	})
@@ -345,19 +349,9 @@ func (h *Hub) layoutStatusBar(gtx layout.Context, th *theme.Theme) layout.Dimens
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
 
-	extLabel := "Vault: AES-256-GCM"
-	if h.cfg.FileExt != "" {
-		extLabel = "Format: " + h.cfg.FileExt
-	}
 	return components.HRow(gtx, barH, 0,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.StatusCell(gtx, th, h.cfg.AppName+" "+h.cfg.Subtitle, th.Pal.AccentPrimary)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.StatusCell(gtx, th, extLabel, color.NRGBA{})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.StatusCell(gtx, th, "Local-only storage", color.NRGBA{})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
@@ -375,6 +369,7 @@ func layoutHeaderTab(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 		}
 	}
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered, _ := trackHover(gtx, clk)
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
@@ -399,9 +394,10 @@ func layoutHeaderTab(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 				Min: image.Pt(0, barH-barThick),
 				Max: image.Pt(w, barH),
 			}.Op())
-		} else if clk.Hovered() {
+		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(w, barH-1)}.Op())
 		}
+		addPointerCursor(gtx, image.Rect(0, 0, w, barH))
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: image.Pt(w, barH)}
 	})
@@ -410,6 +406,8 @@ func layoutHeaderTab(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk, moreClk *widget.Clickable, ptrTag *uint8, idx int, entry ProjectEntry, selected, showManage bool) layout.Dimensions {
 	rowH := gtx.Dp(unit.Dp(58))
 	w := gtx.Constraints.Max.X
+	rowHovered, _ := trackHover(gtx, clk)
+	moreHovered, _ := trackHover(gtx, moreClk)
 
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -419,7 +417,7 @@ func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk, moreClk *widget.
 			}
 			if selected {
 				bg = th.Pal.BgSelection
-			} else if clk.Hovered() || moreClk.Hovered() {
+			} else if rowHovered || moreHovered {
 				bg = th.Pal.BgHover
 			}
 			paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(w, rowH)}.Op())
@@ -436,6 +434,7 @@ func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk, moreClk *widget.
 			cols := []layout.FlexChild{
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						addPointerCursor(gtx, image.Rect(0, 0, gtx.Constraints.Max.X, rowH))
 						return layout.Inset{Left: unit.Dp(16), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return components.HRow(gtx, rowH, 0,
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -483,7 +482,7 @@ func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk, moreClk *widget.
 			if showManage {
 				cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layoutRowMoreButton(gtx, th, moreClk, selected || clk.Hovered() || moreClk.Hovered())
+						return layoutRowMoreButton(gtx, th, moreClk, selected || rowHovered || moreHovered)
 					})
 				}))
 			}
@@ -505,19 +504,21 @@ func layoutRowMoreButton(gtx layout.Context, th *theme.Theme, clk *widget.Clicka
 	sz := gtx.Dp(unit.Dp(28))
 	rad := gtx.Dp(unit.Dp(2))
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered, _ := trackHover(gtx, clk)
 		rect := image.Rect(0, 0, sz, sz)
 		rr := clip.UniformRRect(rect, rad)
-		if clk.Hovered() {
+		if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
 			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		} else if emphasized {
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		}
+		addPointerCursor(gtx, rect)
 		lbl := material.Body2(th.Mat, "···")
 		lbl.TextSize = unit.Sp(13)
 		lbl.Font.Weight = font.Bold
 		lbl.MaxLines = 1
-		if clk.Hovered() || emphasized {
+		if hovered || emphasized {
 			lbl.Color = th.Pal.TextPrimary
 		} else {
 			lbl.Color = th.Pal.TextMuted
@@ -533,9 +534,12 @@ func layoutContextMenuItem(gtx layout.Context, th *theme.Theme, clk *widget.Clic
 	h := gtx.Dp(unit.Dp(32))
 	w := gtx.Constraints.Max.X
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		if clk.Hovered() {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(w, h)}.Op())
+		hovered, _ := trackHover(gtx, clk)
+		rect := image.Rect(0, 0, w, h)
+		if hovered {
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
+		addPointerCursor(gtx, rect)
 		return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
 			lbl.TextSize = unit.Sp(12.5)
@@ -554,6 +558,7 @@ func layoutContextMenuItem(gtx layout.Context, th *theme.Theme, clk *widget.Clic
 func layoutTemplateCard(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, card TemplateCard, selected bool) layout.Dimensions {
 	w := gtx.Constraints.Max.X
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered, _ := trackHover(gtx, clk)
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16), Top: unit.Dp(13), Bottom: unit.Dp(13)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -606,7 +611,7 @@ func layoutTemplateCard(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 		bg := th.Pal.BgPanel
 		if selected {
 			bg = th.Pal.BgSelection
-		} else if clk.Hovered() {
+		} else if hovered {
 			bg = th.Pal.BgHover
 		}
 		box := image.Rect(0, 0, w, dims.Size.Y)
@@ -615,6 +620,7 @@ func layoutTemplateCard(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(max(2, gtx.Dp(unit.Dp(2))), dims.Size.Y)}.Op())
 		}
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, dims.Size.Y-1), Max: image.Pt(w, dims.Size.Y)}.Op())
+		addPointerCursor(gtx, box)
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: box.Max}
 	})
@@ -633,7 +639,8 @@ func industrialCheckbox(gtx layout.Context, th *theme.Theme, b *widget.Bool, lab
 	rowH := gtx.Dp(unit.Dp(24))
 	boxSz := gtx.Dp(unit.Dp(16))
 	return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return components.HRow(gtx, rowH, 0,
+		hovered := trackBoolHover(gtx, b)
+		dims := components.HRow(gtx, rowH, 0,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				rect := image.Rect(0, 0, boxSz, boxSz)
 				bg := th.Pal.BgElevated
@@ -641,6 +648,8 @@ func industrialCheckbox(gtx layout.Context, th *theme.Theme, b *widget.Bool, lab
 				if b.Value {
 					bg = th.Pal.BgSelection
 					border = th.Pal.BorderStrong
+				} else if hovered {
+					bg = th.Pal.BgHover
 				}
 				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 				paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
@@ -665,6 +674,8 @@ func industrialCheckbox(gtx layout.Context, th *theme.Theme, b *widget.Bool, lab
 				return components.CenteredLabel(gtx, rowH, layout.W, lbl)
 			}),
 		)
+		addPointerCursor(gtx, image.Rect(0, 0, dims.Size.X, dims.Size.Y))
+		return dims
 	})
 }
 
@@ -735,6 +746,7 @@ func industrialButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 	h := gtx.Dp(unit.Dp(heightDp))
 	rad := gtx.Dp(unit.Dp(2))
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered, pressed := trackHover(gtx, clk)
 		bg := th.Pal.BgElevated
 		fg := th.Pal.TextPrimary
 		border := th.Pal.BorderStrong
@@ -742,7 +754,9 @@ func industrialButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 			bg = th.Pal.AccentPrimary
 			fg = th.Mat.ContrastFg
 			border = th.Pal.AccentPrimary
-		} else if clk.Hovered() && !disabled {
+		} else if pressed && !disabled {
+			bg = th.Pal.BgSelection
+		} else if hovered && !disabled {
 			bg = th.Pal.BgHover
 		}
 		if disabled {
@@ -770,6 +784,9 @@ func industrialButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 		rr := clip.UniformRRect(rect, rad)
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		if !disabled {
+			addPointerCursor(gtx, rect)
+		}
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}
 	})
@@ -779,8 +796,9 @@ func dangerButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 	h := gtx.Dp(unit.Dp(heightDp))
 	rad := gtx.Dp(unit.Dp(2))
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hovered, _ := trackHover(gtx, clk)
 		bg, border, _, fg := components.IndustrialToneStyle(th, components.ToneCritical)
-		if clk.Hovered() && !disabled {
+		if hovered && !disabled {
 			border = th.Pal.StatusCritical
 		}
 		if disabled {
@@ -808,9 +826,102 @@ func dangerButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, la
 		rr := clip.UniformRRect(rect, rad)
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		if !disabled {
+			addPointerCursor(gtx, rect)
+		}
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: rect.Max}
 	})
+}
+
+var (
+	hoverTrackMu     sync.Mutex
+	hoverActive      = map[weak.Pointer[widget.Clickable]]struct{}{}
+	hoverBoolActive  = map[weak.Pointer[widget.Bool]]struct{}{}
+)
+
+func trackHover(gtx layout.Context, clk *widget.Clickable) (hovered, pressed bool) {
+	if clk == nil {
+		return false, false
+	}
+	clk.Update(gtx)
+	hovered = clk.Hovered()
+	pressed = clk.Pressed()
+
+	wp := weak.Make(clk)
+	changed := false
+
+	hoverTrackMu.Lock()
+	if hovered {
+		if _, ok := hoverActive[wp]; !ok {
+			hoverActive[wp] = struct{}{}
+			changed = true
+			if len(hoverActive) > 64 {
+				for k := range hoverActive {
+					if k.Value() == nil {
+						delete(hoverActive, k)
+					}
+				}
+			}
+		}
+	} else {
+		if _, ok := hoverActive[wp]; ok {
+			delete(hoverActive, wp)
+			changed = true
+		}
+	}
+	hoverTrackMu.Unlock()
+
+	if changed {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	return hovered, pressed
+}
+
+func trackBoolHover(gtx layout.Context, b *widget.Bool) bool {
+	if b == nil {
+		return false
+	}
+	b.Update(gtx)
+	hovered := b.Hovered()
+
+	wp := weak.Make(b)
+	changed := false
+
+	hoverTrackMu.Lock()
+	if hovered {
+		if _, ok := hoverBoolActive[wp]; !ok {
+			hoverBoolActive[wp] = struct{}{}
+			changed = true
+			if len(hoverBoolActive) > 64 {
+				for k := range hoverBoolActive {
+					if k.Value() == nil {
+						delete(hoverBoolActive, k)
+					}
+				}
+			}
+		}
+	} else {
+		if _, ok := hoverBoolActive[wp]; ok {
+			delete(hoverBoolActive, wp)
+			changed = true
+		}
+	}
+	hoverTrackMu.Unlock()
+
+	if changed {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	return hovered
+}
+
+func addPointerCursor(gtx layout.Context, rect image.Rectangle) {
+	if rect.Empty() {
+		return
+	}
+	st := clip.Rect(rect).Push(gtx.Ops)
+	pointer.CursorPointer.Add(gtx.Ops)
+	st.Pop()
 }
 
 func layoutStrengthBar(gtx layout.Context, th *theme.Theme, score int, label string, tone components.Tone) layout.Dimensions {

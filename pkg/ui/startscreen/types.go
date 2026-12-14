@@ -62,6 +62,9 @@ type Config struct {
 	// HeaderRight optionally renders a right-aligned status widget in the top bar
 	// (for example, the shared licenseui.StatusPill).
 	HeaderRight func(gtx layout.Context, th *theme.Theme) layout.Dimensions
+	// AppIcon optionally renders a custom application logo in the top-left of the
+	// title bar at sizePx (24dp) instead of the default vertical accent stripe.
+	AppIcon func(gtx layout.Context, sizePx int) layout.Dimensions
 
 	// OnOpenLocal opens an unencrypted project directly.
 	OnOpenLocal func(ProjectEntry) error

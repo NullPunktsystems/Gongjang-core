@@ -169,7 +169,7 @@ func TestStatusPillLabelsAllStates(t *testing.T) {
 				Constraints: layout.Constraints{Max: image.Pt(320, 48)},
 			}
 			dims, _ := pill.Layout(gtx, th, tc.st, now)
-			if dims.Size.X <= 0 || dims.Size.Y != 22 {
+			if dims.Size.X <= 0 || dims.Size.Y != 26 {
 				t.Errorf("%s (dark=%v): unexpected pill dims %+v", tc.name, dark, dims.Size)
 			}
 		}
@@ -713,8 +713,8 @@ func TestInfinitePillAndGiftModalPersistence(t *testing.T) {
 			GiftMessage: "Welcome founder. Lifetime access is active.",
 		},
 	}
-	if got := FormatPillLabel(infPro, now); got != "PRO · ∞" {
-		t.Fatalf("infinite Pro pill = %q, want %q", got, "PRO · ∞")
+	if got := FormatPillLabel(infPro, now); got != "PRO" {
+		t.Fatalf("infinite Pro pill = %q, want %q", got, "PRO")
 	}
 
 	infEnt := license.Status{
@@ -729,8 +729,38 @@ func TestInfinitePillAndGiftModalPersistence(t *testing.T) {
 			Infinite:   true,
 		},
 	}
-	if got := FormatPillLabel(infEnt, now); got != "ENTERPRISE · ∞" {
-		t.Fatalf("infinite Enterprise pill = %q, want %q", got, "ENTERPRISE · ∞")
+	if got := FormatPillLabel(infEnt, now); got != "ENTERPRISE" {
+		t.Fatalf("infinite Enterprise pill = %q, want %q", got, "ENTERPRISE")
+	}
+
+	pill := NewStatusPill()
+	pill.SetHeightDp(30)
+	pop := NewAccountPopover(Config{
+		AppName: "Workstation",
+		Status:  func() license.Status { return infEnt },
+	})
+	pop.SetTopOffsetDp(54)
+	pop.Open()
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+		pDims, _ := pill.Layout(gtx, th, infEnt, now)
+		if pDims.Size.X <= 0 || pDims.Size.Y != 30 {
+			t.Fatalf("dark=%v golden pill dims = %+v, want Y=30", dark, pDims.Size)
+		}
+		popDims := pop.Layout(gtx, th)
+		if popDims.Size != image.Pt(1280, 800) {
+			t.Fatalf("dark=%v golden popover dims = %+v, want (1280,800)", dark, popDims.Size)
+		}
 	}
 
 	tmpPath := filepath.Join(t.TempDir(), "seen_gifts.json")

@@ -61,7 +61,8 @@ type Hub struct {
 	renameCancelBtn   widget.Clickable
 	deleteConfirmBtn  widget.Clickable
 	deleteCancelBtn   widget.Clickable
-	ctxBackdropBtn    widget.Clickable
+	ctxOutsideTag     uint8
+	ctxCardTag        uint8
 	ctxOpenBtn        widget.Clickable
 	ctxRenameBtn      widget.Clickable
 	ctxDuplicateBtn   widget.Clickable
@@ -361,6 +362,24 @@ func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		}
 	}
 
+	// Process outside-click dismissal BEFORE child rows/buttons so a secondary
+	// press on another project row closes the old menu first and lets the row's
+	// own press handler open the new menu on the same frame.
+	if h.IsContextMenuOpen() {
+		for {
+			ev, ok := gtx.Event(pointer.Filter{
+				Target: &h.ctxOutsideTag,
+				Kinds:  pointer.Press,
+			})
+			if !ok {
+				break
+			}
+			if pe, ok := ev.(pointer.Event); ok && pe.Kind == pointer.Press {
+				h.CloseContextMenu()
+			}
+		}
+	}
+
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
@@ -417,6 +436,16 @@ func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensi
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if h.cfg.AppIcon != nil {
+				iconSz := gtx.Dp(unit.Dp(24))
+				yOff := max(0, (barH-iconSz)/2)
+				st := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
+				igtx := gtx
+				igtx.Constraints = layout.Exact(image.Pt(iconSz, iconSz))
+				h.cfg.AppIcon(igtx, iconSz)
+				st.Pop()
+				return layout.Dimensions{Size: image.Pt(iconSz, barH)}
+			}
 			markW := max(3, gtx.Dp(unit.Dp(3)))
 			markH := gtx.Dp(unit.Dp(18))
 			yOff := (barH - markH) / 2

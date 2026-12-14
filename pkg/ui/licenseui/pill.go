@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -42,6 +43,7 @@ type StatusPill struct {
 	wasHovered       bool
 	appID            string
 	inStandardBundle bool
+	heightDp         int
 }
 
 // NewStatusPill constructs a reusable StatusPill with retained click state.
@@ -54,6 +56,11 @@ func NewStatusPill() *StatusPill {
 func (p *StatusPill) SetAppIdentity(appID string, inStandardBundle bool) {
 	p.appID = appID
 	p.inStandardBundle = inStandardBundle
+}
+
+// SetHeightDp sets the pill height in dp (default 26 when dp <= 0).
+func (p *StatusPill) SetHeightDp(dp int) {
+	p.heightDp = dp
 }
 
 // FormatPillLabel returns the exact top-bar pill text for st at timestamp now.
@@ -81,9 +88,9 @@ func pillPresentation(st license.Status, appID string, inStandardBundle bool, no
 	}
 	if st.IsInfinite() {
 		if st.Payload.Tier == license.TierEnterprise {
-			return "ENTERPRISE · ∞", pillToneActive
+			return "ENTERPRISE", pillToneActive
 		}
-		return "PRO · ∞", pillToneActive
+		return "PRO", pillToneActive
 	}
 	switch st.Payload.Tier {
 	case license.TierTrialPro, license.TierTrialEnt:
@@ -105,33 +112,15 @@ func pillPresentation(st license.Status, appID string, inStandardBundle bool, no
 	}
 }
 
-func pillColors(th *theme.Theme, tone pillTone, hovered, pressed bool) (bg, border, dot, fg color.NRGBA) {
+func pillColors(th *theme.Theme, tone pillTone, hovered, pressed bool) (bg, border, fg color.NRGBA) {
 	switch tone {
-	case pillToneTrial:
-		bg = withAlpha(th.Pal.StatusNominal, 34)
-		border = th.Pal.StatusNominal
-		dot = th.Pal.StatusNominal
-		fg = th.Pal.TextPrimary
-		if !th.Dark {
-			bg = withAlpha(th.Pal.StatusNominal, 24)
-		}
-	case pillToneActive:
-		bg = withAlpha(th.Pal.StatusNominal, 42)
-		border = th.Pal.StatusNominal
-		dot = th.Pal.StatusNominal
-		fg = th.Pal.TextPrimary
-		if !th.Dark {
-			bg = withAlpha(th.Pal.StatusNominal, 28)
-		}
-	case pillToneOffline:
+	case pillToneTrial, pillToneActive, pillToneOffline:
 		bg = th.Pal.BgElevated
-		border = th.Pal.StatusNominal
-		dot = th.Pal.StatusNominal
+		border = th.Pal.BorderStrong
 		fg = th.Pal.TextPrimary
 	default:
 		bg = withAlpha(th.Pal.StatusCaution, 32)
 		border = th.Pal.StatusCaution
-		dot = th.Pal.StatusCaution
 		fg = th.Pal.TextPrimary
 		if !th.Dark {
 			bg = withAlpha(th.Pal.StatusCaution, 24)
@@ -142,11 +131,91 @@ func pillColors(th *theme.Theme, tone pillTone, hovered, pressed bool) (bg, bord
 	} else if hovered {
 		bg = th.Pal.BgHover
 	}
-	return bg, border, dot, fg
+	return bg, border, fg
 }
 
-// Layout draws the compact 22dp top-bar StatusPill and reports whether it was
-// clicked during this frame.
+func goldenBadgeColors(th *theme.Theme) (bg, border, fg, shimmer color.NRGBA) {
+	if th.Dark {
+		return color.NRGBA{R: 0x2A, G: 0x21, B: 0x10, A: 0xFF},
+			color.NRGBA{R: 0xD8, G: 0xA8, B: 0x3C, A: 0xFF},
+			color.NRGBA{R: 0xF7, G: 0xDC, B: 0x88, A: 0xFF},
+			color.NRGBA{R: 0xFF, G: 0xE7, B: 0x9E, A: 75}
+	}
+	return color.NRGBA{R: 0xFB, G: 0xF1, B: 0xD4, A: 0xFF},
+		color.NRGBA{R: 0xB3, G: 0x82, B: 0x18, A: 0xFF},
+		color.NRGBA{R: 0x6B, G: 0x4A, B: 0x04, A: 0xFF},
+		color.NRGBA{R: 0xFF, G: 0xFD, B: 0xF5, A: 140}
+}
+
+func paintGoldenShimmer(gtx layout.Context, th *theme.Theme, rect image.Rectangle, rr clip.RRect, bg, border, shimmer color.NRGBA) {
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+
+	if rect.Dx() > 0 && rect.Dy() > 0 {
+		const cycle = 3200 * time.Millisecond
+		var phase float32
+		if !gtx.Now.IsZero() {
+			phase = float32(gtx.Now.UnixNano()%int64(cycle)) / float32(cycle)
+			if phase < 0 {
+				phase += 1
+			}
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(33 * time.Millisecond)})
+		}
+
+		w := float32(rect.Dx())
+		h := float32(rect.Dy())
+		slant := h * 0.45
+		bandHalfW := max(float32(14), w*0.22)
+		travel := w + slant + 2*bandHalfW
+		center := -bandHalfW + phase*travel
+		trans := color.NRGBA{R: shimmer.R, G: shimmer.G, B: shimmer.B, A: 0}
+
+		clipStack := rr.Push(gtx.Ops)
+		// Left half of diagonal specular band: transparent -> shimmer.
+		{
+			var lp clip.Path
+			lp.Begin(gtx.Ops)
+			lp.MoveTo(f32.Pt(center-bandHalfW+slant, 0))
+			lp.LineTo(f32.Pt(center+slant, 0))
+			lp.LineTo(f32.Pt(center, h))
+			lp.LineTo(f32.Pt(center-bandHalfW, h))
+			lp.Close()
+			lStack := clip.Outline{Path: lp.End()}.Op().Push(gtx.Ops)
+			paint.LinearGradientOp{
+				Stop1:  f32.Pt(center-bandHalfW+slant*0.5, h*0.5),
+				Color1: trans,
+				Stop2:  f32.Pt(center+slant*0.5, h*0.5),
+				Color2: shimmer,
+			}.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			lStack.Pop()
+		}
+		// Right half of diagonal specular band: shimmer -> transparent.
+		{
+			var rp clip.Path
+			rp.Begin(gtx.Ops)
+			rp.MoveTo(f32.Pt(center+slant, 0))
+			rp.LineTo(f32.Pt(center+bandHalfW+slant, 0))
+			rp.LineTo(f32.Pt(center+bandHalfW, h))
+			rp.LineTo(f32.Pt(center, h))
+			rp.Close()
+			rStack := clip.Outline{Path: rp.End()}.Op().Push(gtx.Ops)
+			paint.LinearGradientOp{
+				Stop1:  f32.Pt(center+slant*0.5, h*0.5),
+				Color1: shimmer,
+				Stop2:  f32.Pt(center+bandHalfW+slant*0.5, h*0.5),
+				Color2: trans,
+			}.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			rStack.Pop()
+		}
+		clipStack.Pop()
+	}
+
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+}
+
+// Layout draws the compact top-bar StatusPill (default 26dp, configurable via
+// SetHeightDp) and reports whether it was clicked during this frame.
 func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Status, now time.Time) (layout.Dimensions, bool) {
 	if th == nil {
 		return layout.Dimensions{}, false
@@ -157,9 +226,13 @@ func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Stat
 	}
 
 	label, tone := pillPresentation(st, p.appID, p.inStandardBundle, now)
-	pillH := gtx.Dp(unit.Dp(22))
+	isGold := st.IsInfinite() && (p.appID == "" || st.AllowsApp(p.appID, p.inStandardBundle)) && !st.InPaymentGrace(now)
+	hDp := p.heightDp
+	if hDp <= 0 {
+		hDp = 26
+	}
+	pillH := gtx.Dp(unit.Dp(hDp))
 	radius := gtx.Dp(unit.Dp(2))
-	dotSz := gtx.Dp(unit.Dp(6))
 
 	dims := p.clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		p.clk.Update(gtx)
@@ -170,33 +243,29 @@ func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Stat
 			gtx.Execute(op.InvalidateCmd{})
 		}
 
-		bg, border, dotCol, fg := pillColors(th, tone, hovered, pressed)
+		bg, border, fg := pillColors(th, tone, hovered, pressed)
+		var shimmer color.NRGBA
+		if isGold {
+			gBg, gBorder, gFg, gShimmer := goldenBadgeColors(th)
+			bg, border, fg, shimmer = gBg, gBorder, gFg, gShimmer
+			if pressed {
+				bg = withAlpha(gBorder, 90)
+			} else if hovered {
+				bg = withAlpha(gBorder, 64)
+			}
+		}
 
 		macro := op.Record(gtx.Ops)
 		bgtx := gtx
 		bgtx.Constraints.Min = image.Point{}
 		bgtx.Constraints.Max.Y = pillH
-		inner := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					yOff := max(0, (pillH-dotSz)/2)
-					stOp := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
-					dotRect := image.Rect(0, 0, dotSz, dotSz)
-					rr := clip.UniformRRect(dotRect, dotSz/2)
-					paint.FillShape(gtx.Ops, dotCol, rr.Op(gtx.Ops))
-					stOp.Pop()
-					return layout.Dimensions{Size: image.Pt(dotSz, pillH)}
-				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, label)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = fg
-					return components.CenteredLabel(gtx, pillH, layout.W, lbl)
-				}),
-			)
+		inner := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.MaxLines = 1
+			lbl.Color = fg
+			return components.CenteredLabel(gtx, pillH, layout.Center, lbl)
 		})
 		call := macro.Stop()
 
@@ -206,8 +275,12 @@ func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Stat
 		}
 		rect := image.Rect(0, 0, w, pillH)
 		rr := clip.UniformRRect(rect, radius)
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		if isGold {
+			paintGoldenShimmer(gtx, th, rect, rr, bg, border, shimmer)
+		} else {
+			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		}
 
 		cursorClip := clip.Rect(rect).Push(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)

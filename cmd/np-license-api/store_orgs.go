@@ -616,7 +616,7 @@ func (s *Store) RecordPaymentFailure(
 	ctx context.Context,
 	eventID, paddleSubID, txnID, updateURL string,
 	now time.Time,
-	signFn func(tier, validUntil, graceUntil, userID, orgID string, paidMonths int) (string, error),
+	signFn func(tier, validUntil, graceUntil, userID, orgID string, paidMonths, seats int) (string, error),
 ) (*PaymentFailureOutcome, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -664,15 +664,35 @@ func (s *Store) RecordPaymentFailure(
 	if strings.TrimSpace(graceUntil) == "" {
 		graceUntil = now.UTC().Add(license.PaymentGraceDuration).Format(time.RFC3339)
 	}
+	if vu, vuErr := time.Parse(time.RFC3339, validUntil); vuErr == nil {
+		maxGrace := vu.UTC().Add(96 * time.Hour)
+		if gu, guErr := time.Parse(time.RFC3339, graceUntil); guErr == nil && gu.After(maxGrace) {
+			graceUntil = maxGrace.Format(time.RFC3339)
+		}
+	}
 	shouldSend := strings.TrimSpace(emailSentAt) == ""
 	if shouldSend {
 		emailSentAt = nowStr
 	}
 	effUpdURL := firstNonEmpty(updateURL, curUpd)
 
+	seats := 1
+	if orgID != "" {
+		var seatLimit int
+		if sErr := tx.QueryRowContext(ctx, `SELECT seat_limit FROM organizations WHERE id = ?`, orgID).Scan(&seatLimit); sErr == nil && seatLimit > 0 {
+			seats = seatLimit
+		}
+	}
+	if seats <= 1 {
+		var entSeats int
+		if sErr := tx.QueryRowContext(ctx, `SELECT seats FROM account_entitlements WHERE paddle_sub_id = ? LIMIT 1`, subID).Scan(&entSeats); sErr == nil && entSeats > 0 {
+			seats = entSeats
+		}
+	}
+
 	var signedNplic string
 	if signFn != nil {
-		if nplic, sErr := signFn(tier, validUntil, graceUntil, userID, orgID, paidMonths); sErr == nil && nplic != "" {
+		if nplic, sErr := signFn(tier, validUntil, graceUntil, userID, orgID, paidMonths, seats); sErr == nil && nplic != "" {
 			signedNplic = nplic
 		}
 	}

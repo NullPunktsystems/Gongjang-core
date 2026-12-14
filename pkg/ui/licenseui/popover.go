@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -37,7 +39,8 @@ type AccountPopover struct {
 	feedback    string
 	feedbackErr bool
 
-	backdropClk    widget.Clickable
+	topOffsetDp    int
+	outsideTag     uint8
 	cardClk        widget.Clickable
 	refreshBtn     widget.Clickable
 	manageBtn      widget.Clickable
@@ -48,6 +51,11 @@ type AccountPopover struct {
 // NewAccountPopover constructs an AccountPopover bound to cfg.
 func NewAccountPopover(cfg Config) *AccountPopover {
 	return &AccountPopover{cfg: cfg}
+}
+
+// SetTopOffsetDp configures the vertical top anchor offset in dp (default 38 when dp <= 0).
+func (p *AccountPopover) SetTopOffsetDp(dp int) {
+	p.topOffsetDp = dp
 }
 
 // Open displays the account popover.
@@ -113,21 +121,38 @@ func (p *AccountPopover) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		}
 	}
 
-	if p.backdropClk.Clicked(gtx) {
-		p.Close()
-		return layout.Dimensions{}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &p.outsideTag,
+			Kinds:  pointer.Press,
+		})
+		if !ok {
+			break
+		}
+		if pe, ok := ev.(pointer.Event); ok && pe.Kind == pointer.Press {
+			p.Close()
+			return layout.Dimensions{}
+		}
 	}
 	for p.cardClk.Clicked(gtx) {
 	}
 
+	topOff := p.topOffsetDp
+	if topOff <= 0 {
+		topOff = 38
+	}
+
 	return layout.Stack{Alignment: layout.NE}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			return p.backdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-			})
+			rect := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+			pass := pointer.PassOp{}.Push(gtx.Ops)
+			event.Op(gtx.Ops, &p.outsideTag)
+			pass.Pop()
+			rect.Pop()
+			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(32), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(topOff), Right: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				maxW := gtx.Dp(unit.Dp(320))
 				if availW := gtx.Constraints.Max.X - gtx.Dp(unit.Dp(24)); availW > 0 && availW < maxW {
 					maxW = availW
@@ -187,6 +212,9 @@ func (p *AccountPopover) layoutCard(
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if st.IsInfinite() && isActiveStatusForConfig(p.cfg, st) && !st.InPaymentGrace(gtx.Now) {
+							return layoutGoldenPopoverBadge(gtx, th, badgeLabel)
+						}
 						return components.Badge(gtx, th, badgeLabel, badgeTone)
 					}),
 				)
@@ -256,7 +284,7 @@ func (p *AccountPopover) layoutCard(
 				if strings.TrimSpace(feedback) == "" {
 					return layout.Dimensions{}
 				}
-				col := th.Pal.StatusNominal
+				col := th.Pal.TextSecondary
 				if feedbackErr {
 					col = th.Pal.StatusCritical
 				}
@@ -277,6 +305,30 @@ func (p *AccountPopover) layoutCard(
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
+}
+
+func layoutGoldenPopoverBadge(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
+	bg, border, fg, shimmer := goldenBadgeColors(th)
+	h := gtx.Dp(unit.Dp(18))
+
+	macro := op.Record(gtx.Ops)
+	bgtx := gtx
+	bgtx.Constraints.Min = image.Point{}
+	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+		lbl := material.Body2(th.Mat, text)
+		lbl.TextSize = unit.Sp(12)
+		lbl.Font.Weight = font.SemiBold
+		lbl.MaxLines = 1
+		lbl.Color = fg
+		return components.CenteredLabel(gtx, h, layout.Center, lbl)
+	})
+	call := macro.Stop()
+
+	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
+	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+	paintGoldenShimmer(gtx, th, rect, rr, bg, border, shimmer)
+	call.Add(gtx.Ops)
+	return dims
 }
 
 func layoutMetaRow(gtx layout.Context, th *theme.Theme, label, value string) layout.Dimensions {

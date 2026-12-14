@@ -375,9 +375,9 @@ func (s *Server) dispatchLoyaltyPriceUpdate(subID, priceID string, milestone int
 }
 
 func (s *Server) handlePaymentFailure(w http.ResponseWriter, r *http.Request, eventID, paddleSubID, txnID, updateURL string, now time.Time) {
-	out, err := s.store.RecordPaymentFailure(r.Context(), eventID, paddleSubID, txnID, updateURL, now, func(tier, validUntil, graceUntil, userID, orgID string, paidMonths int) (string, error) {
+	out, err := s.store.RecordPaymentFailure(r.Context(), eventID, paddleSubID, txnID, updateURL, now, func(tier, validUntil, graceUntil, userID, orgID string, paidMonths, seats int) (string, error) {
 		var perp *string
-		if paidMonths >= 12 && validUntil != "" {
+		if tier == license.TierPro && paidMonths >= 12 && validUntil != "" {
 			v := validUntil
 			perp = &v
 		}
@@ -388,7 +388,7 @@ func (s *Server) handlePaymentFailure(w http.ResponseWriter, r *http.Request, ev
 		raw, signErr := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
 			LicenseID:             licID,
 			Tier:                  tier,
-			Seats:                 1,
+			Seats:                 max(1, seats),
 			IssuedAt:              now.UTC().Format(time.RFC3339),
 			ValidUntil:            validUntil,
 			PerpetualMaxBuildDate: perp,

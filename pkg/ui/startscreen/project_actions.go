@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -347,9 +349,15 @@ func (h *Hub) layoutContextMenuOverlay(gtx layout.Context, th *theme.Theme) layo
 			return layout.Dimensions{}
 		}
 	}
-	for h.ctxBackdropBtn.Clicked(gtx) {
-		h.CloseContextMenu()
-		return layout.Dimensions{}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &h.ctxCardTag,
+			Kinds:  pointer.Press,
+		})
+		if !ok {
+			break
+		}
+		_ = ev
 	}
 	for h.ctxOpenBtn.Clicked(gtx) {
 		h.CloseContextMenu()
@@ -391,9 +399,12 @@ func (h *Hub) layoutContextMenuOverlay(gtx layout.Context, th *theme.Theme) layo
 
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			return h.ctxBackdropBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-			})
+			rect := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+			pass := pointer.PassOp{}.Push(gtx.Ops)
+			event.Op(gtx.Ops, &h.ctxOutsideTag)
+			pass.Pop()
+			rect.Pop()
+			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			menuW := gtx.Dp(unit.Dp(196))
@@ -454,6 +465,9 @@ func (h *Hub) layoutContextMenuOverlay(gtx layout.Context, th *theme.Theme) layo
 			box := image.Rect(0, 0, menuW, dims.Size.Y)
 			rr := clip.UniformRRect(box, rad)
 			paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+			cStack := clip.Rect(box).Push(gtx.Ops)
+			event.Op(gtx.Ops, &h.ctxCardTag)
+			cStack.Pop()
 			call.Add(gtx.Ops)
 			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 			off.Pop()
