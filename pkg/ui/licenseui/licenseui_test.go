@@ -1,0 +1,461 @@
+package licenseui
+
+import (
+	"context"
+	"errors"
+	"image"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/license/authclient"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+)
+
+func TestStatusPillLabelsAllStates(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	valid14d := now.Add(14 * 24 * time.Hour).Format(time.RFC3339)
+	valid30d := now.Add(30 * 24 * time.Hour).Format(time.RFC3339)
+	valid1y := now.Add(365 * 24 * time.Hour).Format(time.RFC3339)
+
+	cases := []struct {
+		name string
+		st   license.Status
+		want string
+	}{
+		{
+			name: "trial_pro 14d",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					LicenseID:  "LIC-TP-1",
+					Tier:       license.TierTrialPro,
+					Seats:      1,
+					ValidUntil: valid14d,
+					AccountID:  "usr_001",
+				},
+			},
+			want: "TRIAL · 14d left",
+		},
+		{
+			name: "trial_ent 30d",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					LicenseID:     "LIC-TE-1",
+					Tier:          license.TierTrialEnt,
+					Seats:         4,
+					ValidUntil:    valid30d,
+					ServerEnabled: true,
+					OrgID:         "org_001",
+				},
+			},
+			want: "TRIAL · 30d left",
+		},
+		{
+			name: "pro account-backed",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					LicenseID:  "LIC-PRO-1",
+					Tier:       license.TierPro,
+					Seats:      1,
+					ValidUntil: valid1y,
+					AccountID:  "usr_002",
+				},
+			},
+			want: "PRO",
+		},
+		{
+			name: "enterprise account-backed",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					LicenseID:     "LIC-ENT-1",
+					Tier:          license.TierEnterprise,
+					Seats:         12,
+					ValidUntil:    valid1y,
+					ServerEnabled: true,
+					OrgID:         "org_002",
+				},
+			},
+			want: "ENTERPRISE",
+		},
+		{
+			name: "air-gapped static nplic",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					LicenseID:  "LIC-OFF-1",
+					Tier:       license.TierPro,
+					Seats:      1,
+					ValidUntil: valid1y,
+				},
+			},
+			want: "OFFLINE .NPLIC",
+		},
+		{
+			name: "expired",
+			st: license.Status{
+				Code:    license.CodeExpired,
+				Message: "license expired",
+			},
+			want: "SIGN IN",
+		},
+		{
+			name: "unlicensed",
+			st: license.Status{
+				Code: license.CodeNoLicense,
+			},
+			want: "SIGN IN",
+		},
+	}
+
+	pill := NewStatusPill()
+	for _, tc := range cases {
+		if got := FormatPillLabel(tc.st, now); got != tc.want {
+			t.Errorf("%s: FormatPillLabel() = %q, want %q", tc.name, got, tc.want)
+		}
+		for _, dark := range []bool{true, false} {
+			th := theme.New()
+			if !dark {
+				th.ToggleTheme()
+			}
+			var ops op.Ops
+			gtx := layout.Context{
+				Ops:         &ops,
+				Now:         now,
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Constraints{Max: image.Pt(320, 48)},
+			}
+			dims, _ := pill.Layout(gtx, th, tc.st, now)
+			if dims.Size.X <= 0 || dims.Size.Y != 22 {
+				t.Errorf("%s (dark=%v): unexpected pill dims %+v", tc.name, dark, dims.Size)
+			}
+		}
+	}
+}
+
+func TestActivationModalBlockingAndEsc(t *testing.T) {
+	t.Parallel()
+
+	modal := NewActivationModal(Config{
+		AppName: "Workstation",
+		Status:  func() license.Status { return license.Status{Code: license.CodeNoLicense} },
+	})
+	modal.Open()
+	modal.SetBlocking(true)
+
+	var router input.Router
+	th := theme.New()
+	render := func() layout.Dimensions {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+		dims := modal.Layout(gtx, th)
+		router.Frame(&ops)
+		return dims
+	}
+
+	dims := render()
+	if dims.Size != image.Pt(1280, 800) {
+		t.Fatalf("modal dims = %+v, want (1280,800)", dims.Size)
+	}
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	render()
+	if !modal.IsOpen() {
+		t.Fatalf("expected Esc to be ignored when blocking=true")
+	}
+
+	modal.SetBlocking(false)
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	render()
+	if modal.IsOpen() {
+		t.Fatalf("expected Esc to close modal when blocking=false")
+	}
+}
+
+func TestActivationModalAsyncSignInLifecycle(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	validUntil := time.Now().UTC().Add(14 * 24 * time.Hour).Format(time.RFC3339)
+
+	modal := NewActivationModal(Config{
+		AppName: "Workstation",
+		Status:  func() license.Status { return license.Status{Code: license.CodeNoLicense} },
+		OnSignIn: func(ctx context.Context) (*authclient.LoginResult, error) {
+			started <- struct{}{}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-release:
+				return &authclient.LoginResult{
+					Status: license.Status{
+						Code:     license.CodeOK,
+						Valid:    true,
+						Unlocked: true,
+						Payload: &license.Payload{
+							LicenseID:  "LIC-TRIAL-1",
+							Tier:       license.TierTrialPro,
+							ValidUntil: validUntil,
+							AccountID:  "usr_async",
+						},
+					},
+					DestPath: "/tmp/license.nplic",
+				}, nil
+			}
+		},
+	})
+	modal.Open()
+	modal.startSignIn()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OnSignIn goroutine")
+	}
+
+	_, _, signingIn, _, _, _, _ := modal.stateSnapshot()
+	if !signingIn {
+		t.Fatalf("expected signingIn=true while OnSignIn is blocked")
+	}
+
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !modal.IsOpen() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected modal to auto-close after successful sign-in")
+}
+
+func TestActivationModalSignInCancelAndError(t *testing.T) {
+	t.Parallel()
+
+	modal := NewActivationModal(Config{
+		AppName: "Workstation",
+		OnSignIn: func(ctx context.Context) (*authclient.LoginResult, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	modal.Open()
+	modal.startSignIn()
+	modal.cancelActiveSignIn()
+
+	_, _, signingIn, _, _, feedback, feedbackErr := modal.stateSnapshot()
+	if signingIn {
+		t.Fatalf("expected signingIn=false after cancel")
+	}
+	if feedbackErr || feedback != "Sign-in canceled." {
+		t.Fatalf("unexpected cancel feedback: %q err=%v", feedback, feedbackErr)
+	}
+
+	errModal := NewActivationModal(Config{
+		AppName: "Workstation",
+		OnSignIn: func(context.Context) (*authclient.LoginResult, error) {
+			return nil, errors.New("exchange failed")
+		},
+	})
+	errModal.Open()
+	errModal.startSignIn()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, _, busy, _, _, msg, isErr := errModal.stateSnapshot()
+		if !busy && msg != "" {
+			if !isErr || msg != "exchange failed" {
+				t.Fatalf("unexpected error state: msg=%q isErr=%v", msg, isErr)
+			}
+			if !errModal.IsOpen() {
+				t.Fatalf("modal should stay open on sign-in failure")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for error feedback")
+}
+
+func TestActivationModalFilePickerUnavailableExpandsFallback(t *testing.T) {
+	orig := pickNplicFile
+	pickNplicFile = func() (string, error) {
+		return "", filedialog.ErrUnavailable
+	}
+	defer func() { pickNplicFile = orig }()
+
+	modal := NewActivationModal(Config{
+		AppName: "Workstation",
+		OnImportFile: func(path string) (license.Status, string, error) {
+			return license.Status{Code: license.CodeOK, Valid: true, Payload: &license.Payload{Tier: license.TierPro}}, path, nil
+		},
+	})
+	modal.Open()
+	modal.startFilePicker()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, _, _, picking, showFallback, _, isErr := modal.stateSnapshot()
+		if !picking && showFallback {
+			if !isErr {
+				t.Fatalf("expected error feedback when file picker unavailable")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for fallback expansion")
+}
+
+func TestAccountPopoverAirGappedNeverCallsNetworkRefresh(t *testing.T) {
+	t.Parallel()
+
+	var networkCalls atomic.Int32
+	var diskReloads atomic.Int32
+	offlineStatus := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:  "LIC-AIRGAP-1",
+			Tier:       license.TierPro,
+			Seats:      1,
+			ValidUntil: time.Now().UTC().Add(180 * 24 * time.Hour).Format(time.RFC3339),
+		},
+	}
+
+	pop := NewAccountPopover(Config{
+		AppName:          "Workstation",
+		PortalAccountURL: "https://nullpunkt.xenoo.dev/account.html",
+		Status:           func() license.Status { return offlineStatus },
+		HasDesktopAuth:   func() bool { return false },
+		OnRefresh: func(context.Context) (*authclient.LoginResult, error) {
+			networkCalls.Add(1)
+			return nil, nil
+		},
+		OnReloadDisk: func() license.Status {
+			diskReloads.Add(1)
+			return offlineStatus
+		},
+	})
+	pop.Toggle()
+	if !pop.IsOpen() {
+		t.Fatal("expected Toggle to open popover")
+	}
+
+	pop.handleRefresh(offlineStatus)
+	if networkCalls.Load() != 0 {
+		t.Fatalf("air-gapped refresh must never invoke OnRefresh; got %d calls", networkCalls.Load())
+	}
+	if diskReloads.Load() != 1 {
+		t.Fatalf("expected 1 OnReloadDisk call, got %d", diskReloads.Load())
+	}
+}
+
+func TestAccountPopoverActionsAndThemes(t *testing.T) {
+	t.Parallel()
+
+	var openedURL string
+	var signedOut atomic.Bool
+	var refreshed atomic.Bool
+
+	entStatus := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:     "LIC-ENT-9",
+			Tier:          license.TierEnterprise,
+			Seats:         8,
+			ValidUntil:    time.Now().UTC().Add(60 * 24 * time.Hour).Format(time.RFC3339),
+			ServerEnabled: true,
+			OrgID:         "org_acme",
+		},
+	}
+
+	pop := NewAccountPopover(Config{
+		AppName:          "Workstation",
+		PortalAccountURL: "https://nullpunkt.xenoo.dev/account.html",
+		PortalSeatsURL:   "https://nullpunkt.xenoo.dev/account.html#seats",
+		Status:           func() license.Status { return entStatus },
+		HasDesktopAuth:   func() bool { return true },
+		OnRefresh: func(context.Context) (*authclient.LoginResult, error) {
+			refreshed.Store(true)
+			return &authclient.LoginResult{Status: entStatus}, nil
+		},
+		OnOpenURL: func(u string) error {
+			openedURL = u
+			return nil
+		},
+		OnSignOut: func() error {
+			signedOut.Store(true)
+			return nil
+		},
+	})
+	pop.Open()
+
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Now:         time.Now().UTC(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+		dims := pop.Layout(gtx, th)
+		if dims.Size != image.Pt(1280, 800) {
+			t.Fatalf("dark=%v popover dims = %+v, want (1280,800)", dark, dims.Size)
+		}
+	}
+
+	pop.handleManagePortal(entStatus)
+	if openedURL != "https://nullpunkt.xenoo.dev/account.html#seats" {
+		t.Fatalf("expected enterprise portal URL to route to seats hash, got %q", openedURL)
+	}
+
+	pop.handleRefresh(entStatus)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !refreshed.Load() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !refreshed.Load() {
+		t.Fatal("expected account-backed refresh to call OnRefresh")
+	}
+
+	pop.handleSignOut()
+	if !signedOut.Load() || pop.IsOpen() {
+		t.Fatalf("expected Sign Out to invoke OnSignOut and close popover (signedOut=%v open=%v)", signedOut.Load(), pop.IsOpen())
+	}
+}
