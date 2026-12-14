@@ -93,7 +93,10 @@ func (s *Server) sanitizeNextURL(raw string) string {
 
 func isValidLoopbackRedirect(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "http" || u.Host == "" {
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Host == "" || u.Port() == "" {
+		return false
+	}
+	if u.Path != "/callback" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
 	host := u.Hostname()
@@ -339,6 +342,9 @@ func (s *Server) handleMagicLinkVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
 		_ = s.store.RevokeSession(r.Context(), c.Value)
 	}
@@ -354,6 +360,9 @@ type desktopAuthorizeRequest struct {
 }
 
 func (s *Server) handleDesktopAuthorize(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	u, _, err := s.authenticateWebSession(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
@@ -593,33 +602,37 @@ func (s *Server) fetchGitHubProfile(ctx context.Context, accessToken string) (id
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&u); err != nil {
 		return "", "", "", err
 	}
-	email = normalizeEmail(u.Email)
+	// Always verify email ownership via /user/emails (never trust unverified /user.email).
+	emailReq, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/user/emails", nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	emailReq.Header.Set("Authorization", "Bearer "+accessToken)
+	emailReq.Header.Set("Accept", "application/json")
+	eResp, err := s.oauthHTTPClient().Do(emailReq)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer func() { _ = eResp.Body.Close() }()
+	var emails []struct {
+		Email    string `json:"email"`
+		Primary  bool   `json:"primary"`
+		Verified bool   `json:"verified"`
+	}
+	if err := json.NewDecoder(io.LimitReader(eResp.Body, 64<<10)).Decode(&emails); err != nil {
+		return "", "", "", err
+	}
+	for _, em := range emails {
+		if em.Primary && em.Verified {
+			email = normalizeEmail(em.Email)
+			break
+		}
+	}
 	if email == "" {
-		emailReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/user/emails", nil)
-		emailReq.Header.Set("Authorization", "Bearer "+accessToken)
-		emailReq.Header.Set("Accept", "application/json")
-		if eResp, eErr := s.oauthHTTPClient().Do(emailReq); eErr == nil {
-			defer func() { _ = eResp.Body.Close() }()
-			var emails []struct {
-				Email    string `json:"email"`
-				Primary  bool   `json:"primary"`
-				Verified bool   `json:"verified"`
-			}
-			if json.NewDecoder(io.LimitReader(eResp.Body, 64<<10)).Decode(&emails) == nil {
-				for _, em := range emails {
-					if em.Primary && em.Verified {
-						email = normalizeEmail(em.Email)
-						break
-					}
-				}
-				if email == "" {
-					for _, em := range emails {
-						if em.Verified {
-							email = normalizeEmail(em.Email)
-							break
-						}
-					}
-				}
+		for _, em := range emails {
+			if em.Verified {
+				email = normalizeEmail(em.Email)
+				break
 			}
 		}
 	}
@@ -674,15 +687,16 @@ func (s *Server) fetchGoogleProfile(ctx context.Context, accessToken string) (id
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var u struct {
-		Sub   string `json:"sub"`
-		Email string `json:"email"`
-		Name  string `json:"name"`
+		Sub           string `json:"sub"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"email_verified"`
+		Name          string `json:"name"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&u); err != nil {
 		return "", "", "", err
 	}
-	if u.Sub == "" || normalizeEmail(u.Email) == "" {
-		return "", "", "", errors.New("google profile missing sub or email")
+	if u.Sub == "" || normalizeEmail(u.Email) == "" || !u.EmailVerified {
+		return "", "", "", errors.New("google profile missing sub or verified email")
 	}
 	return u.Sub, normalizeEmail(u.Email), strings.TrimSpace(u.Name), nil
 }

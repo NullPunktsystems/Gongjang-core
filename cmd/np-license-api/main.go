@@ -225,7 +225,7 @@ func NewServer(cfg Config) (*Server, error) {
 		origins["https://nullpunkt.xenoo.dev"] = struct{}{}
 	} else {
 		for _, o := range cfg.CORSAllowedOrigins {
-			if t := strings.TrimSpace(o); t != "" {
+			if t := strings.TrimSpace(o); t != "" && t != "*" {
 				origins[t] = struct{}{}
 			}
 		}
@@ -245,7 +245,7 @@ func NewServer(cfg Config) (*Server, error) {
 		refreshLimiter: NewIPRateLimiter(cfg.RefreshRatePerSec, cfg.RefreshBurst, cfg.Now),
 		recoverLimiter: NewIPRateLimiter(cfg.RecoverRatePerSec, cfg.RecoverBurst, cfg.Now),
 		allowedOrigins: origins,
-		allowLocalhost: cfg.AllowLocalhostDev || len(cfg.CORSAllowedOrigins) == 0,
+		allowLocalhost: cfg.AllowLocalhostDev,
 		mux:            http.NewServeMux(),
 		bgCtx:          bgCtx,
 		bgCancel:       bgCancel,
@@ -343,7 +343,7 @@ func main() {
 		portalBaseURL = flag.String("portal-base-url", envOrDefault("NP_PORTAL_BASE_URL", "https://nullpunkt.xenoo.dev"), "Account portal base URL")
 		publicAPIURL  = flag.String("public-api-url", envOrDefault("NP_PUBLIC_API_BASE_URL", "https://api-sandbox.nullpunkt.xenoo.dev"), "Public API base URL for OAuth callbacks and email links")
 		corsList      = flag.String("cors-origins", envOrDefault("NP_CORS_ORIGINS", "https://nullpunkt.xenoo.dev"), "Comma-separated allowed CORS origins")
-		allowLocal    = flag.Bool("allow-localhost-cors", os.Getenv("NP_ALLOW_LOCALHOST_CORS") != "false", "Allow localhost/127.0.0.1 dev CORS origins")
+		allowLocal    = flag.Bool("allow-localhost-cors", os.Getenv("NP_ALLOW_LOCALHOST_CORS") == "true", "Allow localhost/127.0.0.1 dev CORS origins")
 		trustProxy    = flag.Bool("trust-proxy", os.Getenv("NP_TRUST_PROXY") == "true", "Trust X-Real-IP / X-Forwarded-For from reverse proxy")
 	)
 	flag.Parse()

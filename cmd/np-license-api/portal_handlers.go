@@ -85,6 +85,9 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	u, _, err := s.authenticateWebSession(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
@@ -104,6 +107,9 @@ type startTrialRequest struct {
 }
 
 func (s *Server) handleStartTrial(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	u, _, err := s.authenticateWebSession(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
@@ -162,6 +168,9 @@ type studentVerifyRequest struct {
 }
 
 func (s *Server) handleStudentVerifyRequest(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	u, _, err := s.authenticateWebSession(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
@@ -269,6 +278,9 @@ type addOrgSeatRequest struct {
 }
 
 func (s *Server) handleAddOrgSeat(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	_, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
@@ -301,6 +313,9 @@ func (s *Server) handleAddOrgSeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteOrgSeat(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	_, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return

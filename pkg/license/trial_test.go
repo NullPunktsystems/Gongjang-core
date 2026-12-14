@@ -143,4 +143,56 @@ func TestTrialAndAccountBackedHelpersAndKeyScope(t *testing.T) {
 	if stOff.Code != CodeOK || stOff.IsAccountBacked() || stOff.IsTrial() || stOff.RequiresWatermark() {
 		t.Fatalf("offline enterprise failed: %+v", stOff)
 	}
+
+	// 6. CVE-SWARM-2026-002: KeyClassOnlinePro must bound PerpetualMaxBuildDate.
+	farFuture := "2099-12-31T23:59:59Z"
+	forgedPro, _ := Sign(onlinePriv, DefaultOnlineProKID, Payload{
+		LicenseID:             "lic_forged_perp_pro",
+		Tier:                  TierPro,
+		Seats:                 1,
+		IssuedAt:              now.Format(time.RFC3339),
+		ValidUntil:            now.Add(35 * 24 * time.Hour).Format(time.RFC3339),
+		PerpetualMaxBuildDate: &farFuture,
+	})
+	if st := VerifyBytes(forgedPro, opts); st.Code != CodeKeyScopeViolation {
+		t.Fatalf("forged online_pro perpetual > valid_until code = %s, want %s", st.Code, CodeKeyScopeViolation)
+	}
+	forgedTrial, _ := Sign(onlinePriv, DefaultOnlineProKID, Payload{
+		LicenseID:             "lic_forged_perp_trial",
+		Tier:                  TierTrialPro,
+		Seats:                 1,
+		IssuedAt:              now.Format(time.RFC3339),
+		ValidUntil:            now.Add(14 * 24 * time.Hour).Format(time.RFC3339),
+		PerpetualMaxBuildDate: &farFuture,
+		AccountID:             "usr_1",
+	})
+	if st := VerifyBytes(forgedTrial, opts); st.Code != CodeKeyScopeViolation {
+		t.Fatalf("forged online_pro trial_pro with perpetual code = %s, want %s", st.Code, CodeKeyScopeViolation)
+	}
+	forgedEnt, _ := Sign(onlinePriv, DefaultOnlineProKID, Payload{
+		LicenseID:             "lic_forged_perp_ent",
+		Tier:                  TierEnterprise,
+		Seats:                 4,
+		IssuedAt:              now.Format(time.RFC3339),
+		ValidUntil:            now.Add(35 * 24 * time.Hour).Format(time.RFC3339),
+		PerpetualMaxBuildDate: &farFuture,
+		ServerEnabled:         true,
+		OrgID:                 "org_1",
+	})
+	if st := VerifyBytes(forgedEnt, opts); st.Code != CodeKeyScopeViolation {
+		t.Fatalf("forged online_pro enterprise with perpetual code = %s, want %s", st.Code, CodeKeyScopeViolation)
+	}
+	// Legitimate Pro perpetual_max_build_date <= valid_until succeeds.
+	validUntilStr := now.Add(35 * 24 * time.Hour).Format(time.RFC3339)
+	validPerpPro, _ := Sign(onlinePriv, DefaultOnlineProKID, Payload{
+		LicenseID:             "lic_valid_perp_pro",
+		Tier:                  TierPro,
+		Seats:                 1,
+		IssuedAt:              now.Format(time.RFC3339),
+		ValidUntil:            validUntilStr,
+		PerpetualMaxBuildDate: &validUntilStr,
+	})
+	if st := VerifyBytes(validPerpPro, opts); st.Code != CodeOK {
+		t.Fatalf("valid online_pro perpetual <= valid_until failed: %+v", st)
+	}
 }

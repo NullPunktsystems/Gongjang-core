@@ -451,7 +451,7 @@ func VerifyBytes(raw []byte, opts VerifyOptions) Status {
 		}
 	}
 
-	if scopeMsg := checkKeyScope(entry, p, issuedAt, validUntil); scopeMsg != "" {
+	if scopeMsg := checkKeyScope(entry, p, issuedAt, validUntil, perpetualMax); scopeMsg != "" {
 		return Status{
 			Code:     CodeKeyScopeViolation,
 			Payload:  &pCopy,
@@ -572,7 +572,7 @@ func VerifyFile(path string, opts VerifyOptions) Status {
 	return st
 }
 
-func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time) string {
+func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time, perpetualMax *time.Time) string {
 	if entry.MinEpoch > 0 && issuedAt.Unix() < entry.MinEpoch {
 		return fmt.Sprintf("license issued_at (%d) precedes key MinEpoch (%d)", issuedAt.Unix(), entry.MinEpoch)
 	}
@@ -591,6 +591,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time) st
 			if dur > MaxOnlineProDuration {
 				return fmt.Sprintf("online_pro key validity (%s) exceeds 375-day maximum", dur)
 			}
+			if perpetualMax != nil && perpetualMax.After(validUntil) {
+				return "online_pro key perpetual_max_build_date cannot exceed valid_until"
+			}
 			return ""
 		case TierTrialPro:
 			if p.ServerEnabled {
@@ -602,6 +605,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time) st
 			if dur > MaxOnlineTrialProDuration {
 				return fmt.Sprintf("online_pro key trial_pro validity (%s) exceeds 15-day maximum", dur)
 			}
+			if perpetualMax != nil {
+				return "online_pro key cannot set perpetual_max_build_date on trial_pro"
+			}
 			return ""
 		case TierTrialEnt:
 			if p.Seats < 1 {
@@ -609,6 +615,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time) st
 			}
 			if dur > MaxOnlineTrialEntDuration {
 				return fmt.Sprintf("online_pro key trial_ent validity (%s) exceeds 31-day maximum", dur)
+			}
+			if perpetualMax != nil {
+				return "online_pro key cannot set perpetual_max_build_date on trial_ent"
 			}
 			return ""
 		case TierEnterprise:
@@ -620,6 +629,9 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time) st
 			}
 			if dur > MaxOnlineProDuration {
 				return fmt.Sprintf("online_pro key enterprise validity (%s) exceeds 375-day maximum", dur)
+			}
+			if perpetualMax != nil {
+				return "online_pro key cannot set perpetual_max_build_date on enterprise"
 			}
 			return ""
 		default:

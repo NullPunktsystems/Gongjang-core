@@ -270,8 +270,8 @@ func TestDesktopPKCEAndEnterpriseSeatLifecycle(t *testing.T) {
 	memberSess, _ := h.srv.store.CreateSession(context.Background(), member.ID, "web", webSessionTTL, now)
 	memberCookies := []*http.Cookie{{Name: sessionCookieName, Value: memberSess}}
 
-	// Desktop PKCE authorize -> exchange -> refresh for member.
-	verifier := "test_pkce_verifier_0123456789abcdef"
+	// Desktop PKCE authorize -> exchange -> refresh for member (RFC 7636 verifier >= 43 chars).
+	verifier := "test_pkce_verifier_0123456789abcdef_0123456789abcdef"
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 	redirURI := "http://127.0.0.1:41234/callback"

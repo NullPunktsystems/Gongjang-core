@@ -77,10 +77,10 @@ func (s *Server) corsAndSecurityHeaders(next http.Handler) http.Handler {
 }
 
 func (s *Server) isAllowedOrigin(origin string) bool {
-	if _, ok := s.allowedOrigins[origin]; ok {
-		return true
+	if origin == "" || origin == "*" {
+		return false
 	}
-	if _, ok := s.allowedOrigins["*"]; ok {
+	if _, ok := s.allowedOrigins[origin]; ok {
 		return true
 	}
 	if !s.allowLocalhost {
@@ -92,6 +92,29 @@ func (s *Server) isAllowedOrigin(origin string) bool {
 	}
 	host := u.Hostname()
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// checkCSRF enforces Origin / Sec-Fetch-Site and JSON Content-Type validation
+// on cookie-authenticated state-changing (POST/DELETE) endpoints.
+func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" {
+		if !s.isAllowedOrigin(origin) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf_origin_rejected"})
+			return false
+		}
+	} else if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf_fetch_site_rejected"})
+		return false
+	}
+	if r.Method == http.MethodPost {
+		ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+		if (r.ContentLength != 0 || ct != "") && !strings.HasPrefix(ct, "application/json") {
+			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "json_content_type_required"})
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) signOnlineProLicense(now time.Time, validUntil string, perpetualMaxBuild *string) (string, error) {
@@ -200,10 +223,12 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 	orgID := txn.CustomString("org_id")
 	tier := license.TierPro
 	seats := 1
-	isEnterprise := txn.HasPriceID(s.cfg.PriceEnterpriseMonthlyID) || orgID != ""
+	isEnterprise := txn.HasPriceID(s.cfg.PriceEnterpriseMonthlyID)
 	if isEnterprise {
 		tier = license.TierEnterprise
 		seats = max(4, txn.FirstItemQuantity())
+	} else {
+		orgID = ""
 	}
 
 	entSeats := 0
