@@ -402,7 +402,7 @@ func (m *ActivationModal) layoutManualView(
 }
 
 func (m *ActivationModal) layoutStatusSummary(gtx layout.Context, th *theme.Theme, st license.Status) layout.Dimensions {
-	if isActiveStatus(st) {
+	if isActiveStatusForConfig(m.cfg, st) {
 		return m.layoutBannerBox(gtx, th, formatTierTitle(st), formatValidityLine(st, gtx.Now), components.ToneNominal)
 	}
 	headline := "Activate Your Workstation"
@@ -504,7 +504,7 @@ func (m *ActivationModal) startSignIn() {
 			m.feedbackErr = true
 			return
 		}
-		if res != nil && isActiveStatus(res.Status) {
+		if res != nil && isActiveStatusForConfig(m.cfg, res.Status) {
 			m.feedback = fmt.Sprintf("Activated %s.", formatTierTitle(res.Status))
 			m.feedbackErr = false
 			m.open = false
@@ -578,7 +578,7 @@ func (m *ActivationModal) startFilePicker() {
 		}
 		m.feedback = fmt.Sprintf("Verified %s and saved to %s.", formatTierTitle(st), dest)
 		m.feedbackErr = false
-		if isActiveStatus(st) {
+		if isActiveStatusForConfig(m.cfg, st) {
 			m.open = false
 			m.manualView = false
 		}
@@ -604,7 +604,7 @@ func (m *ActivationModal) handleImportPath() {
 	m.mu.Lock()
 	m.feedback = fmt.Sprintf("Verified %s and saved to %s.", formatTierTitle(st), dest)
 	m.feedbackErr = false
-	if isActiveStatus(st) {
+	if isActiveStatusForConfig(m.cfg, st) {
 		m.open = false
 		m.manualView = false
 	}
@@ -629,7 +629,7 @@ func (m *ActivationModal) handleImportBytes() {
 	m.mu.Lock()
 	m.feedback = fmt.Sprintf("Verified %s and installed to %s.", formatTierTitle(st), dest)
 	m.feedbackErr = false
-	if isActiveStatus(st) {
+	if isActiveStatusForConfig(m.cfg, st) {
 		m.open = false
 		m.manualView = false
 	}

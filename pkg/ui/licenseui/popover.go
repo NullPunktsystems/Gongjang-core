@@ -151,9 +151,9 @@ func (p *AccountPopover) layoutCard(
 	feedbackErr bool,
 ) layout.Dimensions {
 	st := currentStatus(p.cfg)
-	badgeLabel := FormatPillLabel(st, gtx.Now)
+	badgeLabel := FormatPillLabelForApp(st, p.cfg.AppID, p.cfg.InStandardBundle, gtx.Now)
 	badgeTone := components.ToneNominal
-	if !isActiveStatus(st) {
+	if !isActiveStatusForConfig(p.cfg, st) || st.InPaymentGrace(gtx.Now) {
 		badgeTone = components.ToneCaution
 	}
 

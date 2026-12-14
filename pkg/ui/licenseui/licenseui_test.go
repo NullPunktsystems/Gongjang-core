@@ -115,19 +115,37 @@ func TestStatusPillLabelsAllStates(t *testing.T) {
 			want: "OFFLINE .NPLIC",
 		},
 		{
+			name: "payment grace 3d",
+			st: license.Status{
+				Code:     license.CodeOK,
+				Valid:    true,
+				Unlocked: true,
+				Payload: &license.Payload{
+					LicenseID:     "LIC-GRACE-1",
+					Tier:          license.TierPro,
+					Seats:         1,
+					ValidUntil:    now.Add(-2 * time.Hour).Format(time.RFC3339),
+					GraceUntil:    now.Add(70 * time.Hour).Format(time.RFC3339),
+					PaymentStatus: "past_due",
+					AccountID:     "usr_grace",
+				},
+			},
+			want: "PAYMENT DUE · 3d",
+		},
+		{
 			name: "expired",
 			st: license.Status{
 				Code:    license.CodeExpired,
 				Message: "license expired",
 			},
-			want: "SIGN IN",
+			want: "FREE PLAN",
 		},
 		{
 			name: "unlicensed",
 			st: license.Status{
 				Code: license.CodeNoLicense,
 			},
-			want: "SIGN IN",
+			want: "FREE PLAN",
 		},
 	}
 
@@ -558,5 +576,119 @@ func TestAccountPopoverNilOnOpenURLUsesDefaultBrowserFallback(t *testing.T) {
 		if _, err := validateBrowserURL(bad); err == nil {
 			t.Errorf("expected validateBrowserURL(%q) to fail", bad)
 		}
+	}
+}
+
+func TestAppIDScopingAndPaymentGraceModal(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	legacyStd := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:  "LIC-STD",
+			Tier:       license.TierPro,
+			ValidUntil: now.Add(30 * 24 * time.Hour).Format(time.RFC3339),
+			AccountID:  "usr_std",
+		},
+	}
+
+	if got := FormatPillLabelForApp(legacyStd, "std-app", true, now); got != "PRO" {
+		t.Fatalf("standard bundle app should see PRO, got %q", got)
+	}
+	if got := FormatPillLabelForApp(legacyStd, "standalone-cfd", false, now); got != "FREE PLAN" {
+		t.Fatalf("standalone app without explicit entitlement must see FREE PLAN, got %q", got)
+	}
+
+	standalone := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:  "LIC-CFD",
+			Tier:       license.TierPro,
+			ValidUntil: now.Add(30 * 24 * time.Hour).Format(time.RFC3339),
+			AccountID:  "usr_cfd",
+			Apps:       []string{"standalone-cfd"},
+		},
+	}
+	if got := FormatPillLabelForApp(standalone, "standalone-cfd", false, now); got != "PRO" {
+		t.Fatalf("standalone app with explicit app entitlement should see PRO, got %q", got)
+	}
+
+	graceStatus := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID:     "LIC-GRACE-2",
+			Tier:          license.TierPro,
+			ValidUntil:    now.Add(-1 * time.Hour).Format(time.RFC3339),
+			GraceUntil:    now.Add(48 * time.Hour).Format(time.RFC3339),
+			PaymentStatus: "past_due",
+			AccountID:     "usr_grace2",
+		},
+	}
+
+	orig := openBrowserURL
+	var openedURL string
+	openBrowserURL = func(u string) error {
+		openedURL = u
+		return nil
+	}
+	defer func() { openBrowserURL = orig }()
+
+	gm := NewPaymentGraceModal(Config{
+		AppName:          "Workstation",
+		AppID:            "std-app",
+		InStandardBundle: true,
+		PortalAccountURL: "https://nullpunkt.xenoo.dev/account.html",
+		UpdatePaymentURL: "https://nullpunkt.xenoo.dev/account.html#billing",
+		Status:           func() license.Status { return graceStatus },
+	})
+	gm.Open()
+	if !gm.IsOpen() {
+		t.Fatal("expected PaymentGraceModal to be open")
+	}
+
+	var router input.Router
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Now:         now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+		dims := gm.Layout(gtx, th)
+		router.Frame(&ops)
+		if dims.Size != image.Pt(1280, 800) {
+			t.Fatalf("dark=%v grace modal dims=%+v, want (1280,800)", dark, dims.Size)
+		}
+	}
+
+	gm.handleUpdatePayment()
+	if openedURL != "https://nullpunkt.xenoo.dev/account.html#billing" {
+		t.Fatalf("expected UpdatePaymentURL to open, got %q", openedURL)
+	}
+
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      router.Source(),
+		Now:         now,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(1280, 800)),
+	}
+	gm.Layout(gtx, theme.New())
+	router.Frame(&ops)
+	if gm.IsOpen() {
+		t.Fatal("expected Esc to dismiss PaymentGraceModal")
 	}
 }

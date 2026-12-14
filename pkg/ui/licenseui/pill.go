@@ -31,14 +31,17 @@ const (
 )
 
 // StatusPill renders the compact top-bar license status pill:
+//   - "PAYMENT DUE · <N>d" during 3-day payment overstretch grace
 //   - "TRIAL · <N>d left" for active trial_pro / trial_ent
 //   - "PRO" for active account-backed pro
 //   - "ENTERPRISE" for active account-backed enterprise
 //   - "OFFLINE .NPLIC" for valid air-gapped static .nplic with no AccountID/OrgID
-//   - "SIGN IN" for unlicensed or expired states
+//   - "FREE PLAN" strictly when on the free/unlicensed plan (never on paid, trial, offline, or grace)
 type StatusPill struct {
-	clk        widget.Clickable
-	wasHovered bool
+	clk              widget.Clickable
+	wasHovered       bool
+	appID            string
+	inStandardBundle bool
 }
 
 // NewStatusPill constructs a reusable StatusPill with retained click state.
@@ -46,15 +49,35 @@ func NewStatusPill() *StatusPill {
 	return &StatusPill{}
 }
 
+// SetAppIdentity configures optional AppID scoping so licenses lacking this app
+// render as FREE PLAN rather than active.
+func (p *StatusPill) SetAppIdentity(appID string, inStandardBundle bool) {
+	p.appID = appID
+	p.inStandardBundle = inStandardBundle
+}
+
 // FormatPillLabel returns the exact top-bar pill text for st at timestamp now.
 func FormatPillLabel(st license.Status, now time.Time) string {
-	label, _ := pillPresentation(st, now)
+	label, _ := pillPresentation(st, "", false, now)
 	return label
 }
 
-func pillPresentation(st license.Status, now time.Time) (string, pillTone) {
-	if !isActiveStatus(st) {
-		return "SIGN IN", pillToneWarning
+// FormatPillLabelForApp returns the top-bar pill text for st scoped to appID.
+func FormatPillLabelForApp(st license.Status, appID string, inStandardBundle bool, now time.Time) string {
+	label, _ := pillPresentation(st, appID, inStandardBundle, now)
+	return label
+}
+
+func pillPresentation(st license.Status, appID string, inStandardBundle bool, now time.Time) (string, pillTone) {
+	active := isActiveStatus(st)
+	if appID != "" {
+		active = st.AllowsApp(appID, inStandardBundle)
+	}
+	if !active {
+		return "FREE PLAN", pillToneWarning
+	}
+	if st.InPaymentGrace(now) {
+		return fmt.Sprintf("PAYMENT DUE · %dd", st.GraceRemainingDays(now)), pillToneWarning
 	}
 	switch st.Payload.Tier {
 	case license.TierTrialPro, license.TierTrialEnt:
@@ -127,7 +150,7 @@ func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Stat
 		clicked = true
 	}
 
-	label, tone := pillPresentation(st, now)
+	label, tone := pillPresentation(st, p.appID, p.inStandardBundle, now)
 	pillH := gtx.Dp(unit.Dp(22))
 	radius := gtx.Dp(unit.Dp(2))
 	dotSz := gtx.Dp(unit.Dp(6))

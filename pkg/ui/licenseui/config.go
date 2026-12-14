@@ -32,8 +32,11 @@ import (
 // modals and popovers.
 type Config struct {
 	AppName          string
+	AppID            string
+	InStandardBundle bool
 	PortalAccountURL string
 	PortalSeatsURL   string
+	UpdatePaymentURL string
 	Status           func() license.Status
 	HasDesktopAuth   func() bool
 	OnSignIn         func(ctx context.Context) (*authclient.LoginResult, error)
@@ -99,6 +102,13 @@ func isActiveStatus(st license.Status) bool {
 	return st.Code == license.CodeOK && st.Valid && st.Payload != nil
 }
 
+func isActiveStatusForConfig(cfg Config, st license.Status) bool {
+	if cfg.AppID != "" {
+		return st.AllowsApp(cfg.AppID, cfg.InStandardBundle)
+	}
+	return isActiveStatus(st)
+}
+
 func hasDesktopAuth(cfg Config) bool {
 	return cfg.HasDesktopAuth != nil && cfg.HasDesktopAuth()
 }
@@ -159,6 +169,14 @@ func formatValidityLine(st license.Status, now time.Time) string {
 			return msg
 		}
 		return "Sign in or load an air-gapped .nplic file."
+	}
+	if st.InPaymentGrace(now) {
+		days := st.GraceRemainingDays(now)
+		unitWord := "days"
+		if days == 1 {
+			unitWord = "day"
+		}
+		return fmt.Sprintf("Payment overdue: %d %s remaining in grace period", days, unitWord)
 	}
 	if st.PerpetualFallback && st.Payload.PerpetualMaxBuildDate != nil && *st.Payload.PerpetualMaxBuildDate != "" {
 		return "Perpetual builds through " + shortDate(*st.Payload.PerpetualMaxBuildDate)
