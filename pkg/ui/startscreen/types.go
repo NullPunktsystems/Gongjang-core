@@ -10,7 +10,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gioui.org/layout"
+
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 // MinPasswordLen is the shortest passphrase accepted for a new encrypted project.
@@ -50,15 +53,28 @@ type CreateRequest struct {
 
 // Config parameterizes the Project Hub and Vault Lock Modal for a host app.
 type Config struct {
-	AppName   string
-	FileExt   string
-	Subtitle  string
-	Templates []TemplateCard
+	AppName    string
+	FileExt    string
+	Subtitle   string
+	StorageDir string
+	Templates  []TemplateCard
+
+	// HeaderRight optionally renders a right-aligned status widget in the top bar
+	// (for example, the shared licenseui.StatusPill).
+	HeaderRight func(gtx layout.Context, th *theme.Theme) layout.Dimensions
 
 	// OnOpenLocal opens an unencrypted project directly.
 	OnOpenLocal func(ProjectEntry) error
 	// OnCreateProject creates a new project from the inspector form.
 	OnCreateProject func(CreateRequest) error
+	// OnRenameProject renames an existing project to newName.
+	OnRenameProject func(entry ProjectEntry, newName string) error
+	// OnDeleteProject permanently removes an existing project from disk.
+	OnDeleteProject func(entry ProjectEntry) error
+	// OnDuplicateProject creates a copy of an existing project on disk.
+	OnDuplicateProject func(entry ProjectEntry) error
+	// OnRevealProject opens the project's containing directory in the OS file manager.
+	OnRevealProject func(entry ProjectEntry) error
 	// OnUnlock unlocks an encrypted project with the supplied passphrase.
 	OnUnlock func(entry ProjectEntry, password string) error
 	// OnLock encrypts or re-keys an open project with the supplied passphrase.

@@ -2,8 +2,15 @@ package startscreen
 
 import (
 	"fmt"
+	"image"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"gioui.org/f32"
 	"gioui.org/font"
-	"gioui.org/io/key"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -11,12 +18,9 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"strings"
-	"sync"
-	"sync/atomic"
 )
 
 // Hub section indices.
@@ -25,8 +29,9 @@ const (
 	SectionTemplates = 1
 )
 
-// Hub renders the domain-agnostic industrial Project Hub and encrypted vault
-// unlock/lock modals in native Gio.
+// Hub renders the domain-agnostic industrial Project Hub, right-click project
+// management menu (open, rename, duplicate, reveal, delete), and encrypted
+// vault unlock/lock flows in native Gio.
 type Hub struct {
 	cfg Config
 
@@ -36,13 +41,13 @@ type Hub struct {
 	passEd         widget.Editor
 	confirmEd      widget.Editor
 	unlockPassEd   widget.Editor
+	renameEd       widget.Editor
 	modalPassEd    widget.Editor
 	modalConfirmEd widget.Editor
 
 	// Retained interactive controls.
-	navClicks         [2]widget.Clickable
-	narrowTabClicks   [2]widget.Clickable
-	newProjectBtn     widget.Clickable
+	tabClicks         [2]widget.Clickable
+	templatePickerBtn widget.Clickable
 	refreshBtn        widget.Clickable
 	themeBtn          widget.Clickable
 	blankBtn          widget.Clickable
@@ -52,6 +57,16 @@ type Hub struct {
 	showModalPassBtn  widget.Clickable
 	unlockBtn         widget.Clickable
 	cancelUnlockBtn   widget.Clickable
+	renameSaveBtn     widget.Clickable
+	renameCancelBtn   widget.Clickable
+	deleteConfirmBtn  widget.Clickable
+	deleteCancelBtn   widget.Clickable
+	ctxBackdropBtn    widget.Clickable
+	ctxOpenBtn        widget.Clickable
+	ctxRenameBtn      widget.Clickable
+	ctxDuplicateBtn   widget.Clickable
+	ctxRevealBtn      widget.Clickable
+	ctxDeleteBtn      widget.Clickable
 	modalApplyBtn     widget.Clickable
 	modalCancelBtn    widget.Clickable
 	modalBackdropBtn  widget.Clickable
@@ -62,7 +77,12 @@ type Hub struct {
 	inspectorList widget.List
 	narrowList    widget.List
 	rowClicks     []widget.Clickable
+	rowMoreClicks []widget.Clickable
+	rowPtrTags    []*uint8
 	tmplClicks    []widget.Clickable
+
+	rootPtrTag uint8
+	lastPtrPos f32.Point
 
 	activeSection      atomic.Int32
 	busy               atomic.Bool
@@ -73,13 +93,21 @@ type Hub struct {
 	mu                 sync.Mutex
 	projects           []ProjectEntry
 	selectedTemplateID string
+	ctxMenuTarget      *ProjectEntry
+	ctxMenuPos         image.Point
+	renameTarget       *ProjectEntry
+	renameErr          string
+	renameNeedFocus    bool
+	deleteTarget       *ProjectEntry
+	deleteErr          string
 	unlockTarget       *ProjectEntry
+	unlockErr          string
 	lockModalOpen      bool
 	lockTarget         ProjectEntry
 	lockIsEncrypted    bool
-	createErr          string
-	unlockErr          string
 	modalErr           string
+	createErr          string
+	actionErr          string
 	statusMsg          string
 }
 
@@ -102,24 +130,23 @@ func New(cfg Config) *Hub {
 	if len(cfg.Templates) > 0 {
 		h.selectedTemplateID = cfg.Templates[0].ID
 	}
-	h.filterEd.SingleLine = true
-	h.nameEd.SingleLine = true
-	h.nameEd.Submit = true
-	h.passEd.SingleLine = true
-	h.passEd.Mask = '•'
-	h.passEd.Submit = true
-	h.confirmEd.SingleLine = true
-	h.confirmEd.Mask = '•'
-	h.confirmEd.Submit = true
-	h.unlockPassEd.SingleLine = true
-	h.unlockPassEd.Mask = '•'
-	h.unlockPassEd.Submit = true
-	h.modalPassEd.SingleLine = true
-	h.modalPassEd.Mask = '•'
-	h.modalPassEd.Submit = true
-	h.modalConfirmEd.SingleLine = true
-	h.modalConfirmEd.Mask = '•'
-	h.modalConfirmEd.Submit = true
+	for _, ed := range []*widget.Editor{
+		&h.filterEd, &h.nameEd, &h.passEd, &h.confirmEd,
+		&h.unlockPassEd, &h.renameEd, &h.modalPassEd, &h.modalConfirmEd,
+	} {
+		ed.SingleLine = true
+	}
+	for _, ed := range []*widget.Editor{
+		&h.nameEd, &h.passEd, &h.confirmEd, &h.unlockPassEd,
+		&h.renameEd, &h.modalPassEd, &h.modalConfirmEd,
+	} {
+		ed.Submit = true
+	}
+	for _, ed := range []*widget.Editor{
+		&h.passEd, &h.confirmEd, &h.unlockPassEd, &h.modalPassEd, &h.modalConfirmEd,
+	} {
+		ed.Mask = '•'
+	}
 	return h
 }
 
@@ -129,10 +156,21 @@ func (h *Hub) SetProjects(entries []ProjectEntry) {
 	copy(cp, entries)
 	h.mu.Lock()
 	h.projects = cp
-	if len(h.rowClicks) < len(cp) {
-		h.rowClicks = append(h.rowClicks, make([]widget.Clickable, len(cp)-len(h.rowClicks))...)
-	}
+	h.ensureRowSlotsLocked(len(cp))
 	h.mu.Unlock()
+}
+
+func (h *Hub) ensureRowSlotsLocked(n int) {
+	if len(h.rowClicks) < n {
+		h.rowClicks = append(h.rowClicks, make([]widget.Clickable, n-len(h.rowClicks))...)
+	}
+	if len(h.rowMoreClicks) < n {
+		h.rowMoreClicks = append(h.rowMoreClicks, make([]widget.Clickable, n-len(h.rowMoreClicks))...)
+	}
+	for len(h.rowPtrTags) < n {
+		tag := new(uint8)
+		h.rowPtrTags = append(h.rowPtrTags, tag)
+	}
 }
 
 // Projects returns a snapshot of the current project list.
@@ -152,7 +190,7 @@ func (h *Hub) SetActiveSection(section int) {
 	h.activeSection.Store(int32(section))
 }
 
-// ActiveSection returns the active explorer section index.
+// ActiveSection returns the active browser section index.
 func (h *Hub) ActiveSection() int {
 	return int(h.activeSection.Load())
 }
@@ -181,18 +219,98 @@ func (h *Hub) SetFilterQuery(q string) {
 	h.filterEd.SetText(q)
 }
 
-// OpenUnlockPrompt opens the docked Vault Unlock strip for an encrypted project.
+// OpenContextMenu opens the floating context menu for entry at pos (Hub root coordinates).
+func (h *Hub) OpenContextMenu(entry ProjectEntry, pos image.Point) {
+	cp := entry
+	h.mu.Lock()
+	h.ctxMenuTarget = &cp
+	h.ctxMenuPos = pos
+	h.mu.Unlock()
+}
+
+// CloseContextMenu dismisses the floating project context menu.
+func (h *Hub) CloseContextMenu() {
+	h.mu.Lock()
+	h.ctxMenuTarget = nil
+	h.mu.Unlock()
+}
+
+// IsContextMenuOpen reports whether the floating project context menu is open.
+func (h *Hub) IsContextMenuOpen() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.ctxMenuTarget != nil
+}
+
+// OpenRenamePrompt opens the inline Rename bar for entry.
+func (h *Hub) OpenRenamePrompt(entry ProjectEntry) {
+	cp := entry
+	h.renameEd.SetText(entry.Name)
+	h.mu.Lock()
+	h.ctxMenuTarget = nil
+	h.deleteTarget = nil
+	h.deleteErr = ""
+	h.unlockTarget = nil
+	h.unlockErr = ""
+	h.renameTarget = &cp
+	h.renameErr = ""
+	h.renameNeedFocus = true
+	h.actionErr = ""
+	h.mu.Unlock()
+	h.activeSection.Store(SectionProjects)
+}
+
+// CloseRenamePrompt dismisses the inline Rename bar.
+func (h *Hub) CloseRenamePrompt() {
+	h.renameEd.SetText("")
+	h.mu.Lock()
+	h.renameTarget = nil
+	h.renameErr = ""
+	h.renameNeedFocus = false
+	h.mu.Unlock()
+}
+
+// OpenDeletePrompt opens the inline Delete confirmation bar for entry.
+func (h *Hub) OpenDeletePrompt(entry ProjectEntry) {
+	cp := entry
+	h.mu.Lock()
+	h.ctxMenuTarget = nil
+	h.renameTarget = nil
+	h.renameErr = ""
+	h.unlockTarget = nil
+	h.unlockErr = ""
+	h.deleteTarget = &cp
+	h.deleteErr = ""
+	h.actionErr = ""
+	h.mu.Unlock()
+	h.activeSection.Store(SectionProjects)
+}
+
+// CloseDeletePrompt dismisses the inline Delete confirmation bar.
+func (h *Hub) CloseDeletePrompt() {
+	h.mu.Lock()
+	h.deleteTarget = nil
+	h.deleteErr = ""
+	h.mu.Unlock()
+}
+
+// OpenUnlockPrompt opens the inline Vault Unlock strip for an encrypted project.
 func (h *Hub) OpenUnlockPrompt(entry ProjectEntry, errMsg string) {
 	cp := entry
 	h.unlockPassEd.SetText("")
 	h.mu.Lock()
+	h.ctxMenuTarget = nil
+	h.renameTarget = nil
+	h.renameErr = ""
+	h.deleteTarget = nil
+	h.deleteErr = ""
 	h.unlockTarget = &cp
 	h.unlockErr = errMsg
 	h.mu.Unlock()
 	h.activeSection.Store(SectionProjects)
 }
 
-// CloseUnlockPrompt dismisses the docked Vault Unlock strip and wipes its passphrase buffer.
+// CloseUnlockPrompt dismisses the inline Vault Unlock strip and wipes its passphrase buffer.
 func (h *Hub) CloseUnlockPrompt() {
 	h.unlockPassEd.SetText("")
 	h.mu.Lock()
@@ -209,6 +327,7 @@ func (h *Hub) ClearSecrets() {
 	h.modalPassEd.SetText("")
 	h.modalConfirmEd.SetText("")
 	h.nameEd.SetText("")
+	h.renameEd.SetText("")
 }
 
 // HasDraftSecrets reports whether any passphrase editor still holds text.
@@ -220,36 +339,61 @@ func (h *Hub) HasDraftSecrets() bool {
 		h.modalConfirmEd.Text() != ""
 }
 
-// Layout renders the full-bleed industrial Project Hub.
+// Layout renders the centered industrial Project Hub with top bar, workspace stage,
+// status bar, passive pointer tracking, and floating right-click context menu.
 func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	if th == nil {
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.layoutTitleBar(gtx, th)
+	// Drain passive root pointer position so right-click and overflow menus
+	// anchor cleanly at the cursor in Hub root coordinates.
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &h.rootPtrTag,
+			Kinds:  pointer.Move | pointer.Press,
+		})
+		if !ok {
+			break
+		}
+		if pe, ok := ev.(pointer.Event); ok {
+			h.lastPtrPos = pe.Position
+		}
+	}
+
+	return layout.Stack{}.Layout(gtx,
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return h.layoutTitleBar(gtx, th)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return h.layoutWorkspaceStage(gtx, th)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return h.layoutStatusBar(gtx, th)
+				}),
+			)
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.layoutToolStrip(gtx, th)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return h.layoutBody(gtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.layoutStatusBar(gtx, th)
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			rect := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+			pass := pointer.PassOp{}.Push(gtx.Ops)
+			event.Op(gtx.Ops, &h.rootPtrTag)
+			pass.Pop()
+			rect.Pop()
+			return h.layoutContextMenuOverlay(gtx, th)
 		}),
 	)
 }
 
 func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(36))
+	barH := gtx.Dp(unit.Dp(48))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
 
-	themeLabel := "Light"
+	themeLabel := "Daylight"
 	if !th.Dark {
 		themeLabel = "Dark"
 	}
@@ -273,8 +417,19 @@ func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensi
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			markW := max(3, gtx.Dp(unit.Dp(3)))
+			markH := gtx.Dp(unit.Dp(18))
+			yOff := (barH - markH) / 2
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+				Min: image.Pt(0, yOff),
+				Max: image.Pt(markW, yOff+markH),
+			}.Op())
+			return layout.Dimensions{Size: image.Pt(markW, barH)}
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, strings.ToUpper(h.cfg.AppName))
-			lbl.TextSize = unit.Sp(14)
+			lbl.TextSize = unit.Sp(15)
 			lbl.Font.Weight = font.Bold
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextPrimary
@@ -293,208 +448,321 @@ func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensi
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return industrialButton(gtx, th, &h.themeBtn, themeLabel, false, false, 26)
-		}),
 	}
+	if h.cfg.HeaderRight != nil {
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.cfg.HeaderRight(gtx, th)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		)
+	}
+	children = append(children,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return industrialButton(gtx, th, &h.themeBtn, themeLabel, false, false, 30)
+		}),
+	)
 	if h.cfg.OnBlankWorkspace != nil {
 		children = append(children,
-			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return industrialButton(gtx, th, &h.blankBtn, "Blank Workspace", false, h.busy.Load(), 26)
+				return industrialButton(gtx, th, &h.blankBtn, "Blank Workspace", false, h.busy.Load(), 30)
 			}),
 		)
 	}
-	return components.HRow(gtx, barH, unit.Dp(12), children...)
+	return components.HRow(gtx, barH, unit.Dp(16), children...)
 }
 
-func (h *Hub) layoutToolStrip(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(40))
-	totalW := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
-
-	for h.newProjectBtn.Clicked(gtx) {
-		gtx.Execute(key.FocusCmd{Tag: &h.nameEd})
-	}
-	for h.refreshBtn.Clicked(gtx) {
-		if h.cfg.OnRefresh != nil {
-			h.SetProjects(h.cfg.OnRefresh())
-		}
-	}
-
-	filterW := gtx.Dp(unit.Dp(240))
-	if maxW := totalW / 3; maxW < filterW {
-		filterW = max(gtx.Dp(unit.Dp(110)), maxW)
-	}
-
-	return components.HRow(gtx, barH, unit.Dp(12),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return industrialButton(gtx, th, &h.newProjectBtn, "+ New Project", false, false, 28)
-		}),
-		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 28)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.ToolSep(gtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			egtx := gtx
-			egtx.Constraints.Min.X = filterW
-			egtx.Constraints.Max.X = filterW
-			return industrialInput(egtx, th, &h.filterEd, "Filter projects or templates...", 28)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-		}),
-	)
-}
-
-func (h *Hub) layoutBody(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+func (h *Hub) layoutWorkspaceStage(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	availW := gtx.Constraints.Max.X
 	winDp := float32(availW) / max(gtx.Metric.PxPerDp, 1)
-	if winDp < 900 {
-		return h.layoutNarrowBody(gtx, th)
+	if winDp < 860 {
+		return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return h.layoutNarrowBody(gtx, th)
+		})
 	}
 
-	leftPx := gtx.Dp(unit.Dp(210))
-	rightPx := gtx.Dp(unit.Dp(380))
-	if winDp >= 1200 {
-		leftPx = gtx.Dp(unit.Dp(230))
-		rightPx = gtx.Dp(unit.Dp(420))
+	padX := unit.Dp(28)
+	padY := unit.Dp(24)
+	if winDp >= 1320 {
+		padX = unit.Dp(36)
+		padY = unit.Dp(28)
 	}
 
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lgtx := gtx
-			lgtx.Constraints.Min.X = leftPx
-			lgtx.Constraints.Max.X = leftPx
-			return h.layoutLeftRail(lgtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return drawVHairline(gtx, th)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return h.layoutExplorer(gtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return drawVHairline(gtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			rgtx := gtx
-			rgtx.Constraints.Min.X = rightPx
-			rgtx.Constraints.Max.X = rightPx
-			return h.layoutInspector(rgtx, th)
-		}),
-	)
+	return layout.Inset{Top: padY, Bottom: padY, Left: padX, Right: padX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		maxStageW := gtx.Dp(unit.Dp(1120))
+		maxStageH := gtx.Dp(unit.Dp(680))
+		stageW := min(gtx.Constraints.Max.X, maxStageW)
+		stageH := min(gtx.Constraints.Max.Y, maxStageH)
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			sgtx := gtx
+			sgtx.Constraints.Min = image.Pt(stageW, stageH)
+			sgtx.Constraints.Max = image.Pt(stageW, stageH)
+
+			rightPx := gtx.Dp(unit.Dp(348))
+			if winDp >= 1200 {
+				rightPx = gtx.Dp(unit.Dp(368))
+			}
+
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(sgtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					bgtx := gtx
+					bgtx.Constraints.Min.Y = stageH
+					bgtx.Constraints.Max.Y = stageH
+					return h.layoutBrowserCard(bgtx, th)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(20)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					rgtx := gtx
+					rgtx.Constraints.Min = image.Pt(rightPx, 0)
+					rgtx.Constraints.Max = image.Pt(rightPx, stageH)
+					return h.layoutNewProjectCard(rgtx, th)
+				}),
+			)
+		})
+	})
 }
 
 func (h *Hub) layoutNarrowBody(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	tabs := []string{"Recent Projects", "Templates"}
-	active := h.ActiveSection()
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DocTabBar(gtx, th, tabs, active, h.narrowTabClicks[:], func(idx int) {
-				h.SetActiveSection(idx)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return h.narrowList.Layout(gtx, 2, func(gtx layout.Context, idx int) layout.Dimensions {
-				if idx == 0 {
-					egtx := gtx
-					egtx.Constraints.Min.Y = gtx.Dp(unit.Dp(220))
-					egtx.Constraints.Max.Y = gtx.Dp(unit.Dp(320))
-					return h.layoutExplorer(egtx, th)
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return drawHHairline(gtx, th)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return h.layoutNewProjectForm(gtx, th)
-					}),
-				)
-			})
-		}),
-	)
+	return h.narrowList.Layout(gtx, 2, func(gtx layout.Context, idx int) layout.Dimensions {
+		if idx == 0 {
+			egtx := gtx
+			egtx.Constraints.Min.Y = gtx.Dp(unit.Dp(280))
+			egtx.Constraints.Max.Y = gtx.Dp(unit.Dp(380))
+			return h.layoutBrowserCard(egtx, th)
+		}
+		return layout.Inset{Top: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return h.layoutNewProjectCard(gtx, th)
+		})
+	})
 }
 
-func (h *Hub) layoutLeftRail(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+func (h *Hub) layoutBrowserCard(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	w := gtx.Constraints.Max.X
+	minH := gtx.Constraints.Min.Y
+	maxH := gtx.Constraints.Max.Y
+	rad := gtx.Dp(unit.Dp(2))
+
 	h.mu.Lock()
 	projCount := len(h.projects)
 	h.mu.Unlock()
 	active := h.ActiveSection()
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	macro := op.Record(gtx.Ops)
+	igtx := gtx
+	igtx.Constraints.Min = image.Pt(w, minH)
+	igtx.Constraints.Max = image.Pt(w, maxH)
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(igtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "Explorer", nil)
+			return h.layoutBrowserHeader(gtx, th, projCount, len(h.cfg.Templates), active)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if active == SectionTemplates {
+				return h.layoutTemplatesView(gtx, th)
+			}
+			return h.layoutProjectsView(gtx, th)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layoutRailItem(gtx, th, &h.navClicks[SectionProjects], "Recent Projects", fmt.Sprintf("%d", projCount), active == SectionProjects, func() {
+			return h.layoutBrowserFooter(gtx, th)
+		}),
+	)
+	call := macro.Stop()
+
+	box := image.Rect(0, 0, w, dims.Size.Y)
+	rr := clip.UniformRRect(box, rad)
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
+	cStack := rr.Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	cStack.Pop()
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	return layout.Dimensions{Size: box.Max}
+}
+
+func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount, tmplCount, active int) layout.Dimensions {
+	barH := gtx.Dp(unit.Dp(46))
+	w := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(w, barH)}.Op())
+
+	for h.refreshBtn.Clicked(gtx) {
+		if h.cfg.OnRefresh != nil {
+			h.SetProjects(h.cfg.OnRefresh())
+			h.mu.Lock()
+			h.actionErr = ""
+			h.mu.Unlock()
+		}
+	}
+
+	filterW := gtx.Dp(unit.Dp(210))
+	if w < gtx.Dp(unit.Dp(580)) {
+		filterW = max(gtx.Dp(unit.Dp(110)), w/4)
+	}
+
+	return components.HRow(gtx, barH, unit.Dp(12),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layoutHeaderTab(gtx, th, &h.tabClicks[SectionProjects], fmt.Sprintf("Projects (%d)", projCount), active == SectionProjects, barH, func() {
 				h.SetActiveSection(SectionProjects)
 			})
 		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layoutRailItem(gtx, th, &h.navClicks[SectionTemplates], "Templates", fmt.Sprintf("%d", len(h.cfg.Templates)), active == SectionTemplates, func() {
+			return layoutHeaderTab(gtx, th, &h.tabClicks[SectionTemplates], fmt.Sprintf("Templates (%d)", tmplCount), active == SectionTemplates, barH, func() {
 				h.SetActiveSection(SectionTemplates)
 			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			egtx := gtx
+			egtx.Constraints.Min.X = filterW
+			egtx.Constraints.Max.X = filterW
+			return industrialInput(egtx, th, &h.filterEd, "Filter...", 30)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 30)
 		}),
 	)
 }
 
-func (h *Hub) layoutExplorer(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	if h.ActiveSection() == SectionTemplates {
-		return h.layoutTemplatesView(gtx, th)
+func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	barH := gtx.Dp(unit.Dp(32))
+	w := gtx.Constraints.Max.X
+	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
+
+	leftTxt := "Local workspace storage"
+	if strings.TrimSpace(h.cfg.StorageDir) != "" {
+		leftTxt = ShortenPath(h.cfg.StorageDir, 52)
 	}
-	return h.layoutProjectsView(gtx, th)
+	rightTxt := "Click to open · Right-click to manage"
+	if h.ActiveSection() == SectionTemplates {
+		rightTxt = "Select a template for New Project"
+	}
+
+	return components.HRow(gtx, barH, unit.Dp(16),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, leftTxt)
+			lbl.TextSize = unit.Sp(11.5)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextMuted
+			return components.CenteredLabel(gtx, barH, layout.W, lbl)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, rightTxt)
+			lbl.TextSize = unit.Sp(11.5)
+			lbl.MaxLines = 1
+			lbl.Color = th.Pal.TextMuted
+			return components.CenteredLabel(gtx, barH, layout.E, lbl)
+		}),
+	)
 }
 
 func (h *Hub) layoutProjectsView(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	h.mu.Lock()
 	all := make([]ProjectEntry, len(h.projects))
 	copy(all, h.projects)
-	var unlockTarget *ProjectEntry
+	var unlockTarget, renameTarget, deleteTarget, ctxTarget *ProjectEntry
 	if h.unlockTarget != nil {
 		cp := *h.unlockTarget
 		unlockTarget = &cp
 	}
+	if h.renameTarget != nil {
+		cp := *h.renameTarget
+		renameTarget = &cp
+	}
+	if h.deleteTarget != nil {
+		cp := *h.deleteTarget
+		deleteTarget = &cp
+	}
+	if h.ctxMenuTarget != nil {
+		cp := *h.ctxMenuTarget
+		ctxTarget = &cp
+	}
 	unlockErr := h.unlockErr
+	renameErr := h.renameErr
+	deleteErr := h.deleteErr
+	actionErr := h.actionErr
+	filtered := FilterProjects(all, h.filterEd.Text())
+	h.ensureRowSlotsLocked(len(filtered))
 	h.mu.Unlock()
 
-	filtered := FilterProjects(all, h.filterEd.Text())
-	if len(h.rowClicks) < len(filtered) {
-		h.rowClicks = append(h.rowClicks, make([]widget.Clickable, len(filtered)-len(h.rowClicks))...)
+	rows := make([]layout.FlexChild, 0, 5)
+	if renameTarget != nil {
+		rows = append(rows,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.layoutRenameStrip(gtx, th, *renameTarget, renameErr)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return drawHHairline(gtx, th)
+			}),
+		)
+	} else if deleteTarget != nil {
+		rows = append(rows,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.layoutDeleteStrip(gtx, th, *deleteTarget, deleteErr)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return drawHHairline(gtx, th)
+			}),
+		)
+	} else if actionErr != "" {
+		rows = append(rows,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(14), Right: unit.Dp(14), Top: unit.Dp(10), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return statusBanner(gtx, th, actionErr, components.ToneCritical)
+				})
+			}),
+		)
 	}
 
-	rows := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			title := "Recent Projects"
-			if h.cfg.FileExt != "" {
-				title += " (" + h.cfg.FileExt + ")"
+	rows = append(rows, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		if len(filtered) == 0 {
+			title := "No projects yet"
+			sub := "Create a project on the right or launch a Blank Workspace."
+			if strings.TrimSpace(h.filterEd.Text()) != "" {
+				title = "No matching projects"
+				sub = "Try clearing or shortening your search filter."
 			}
-			return components.DockHeader(gtx, th, title, nil)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(filtered) == 0 {
-				msg := "No projects found."
-				if strings.TrimSpace(h.filterEd.Text()) != "" {
-					msg = "No projects match the current filter."
+			return layoutEmptyState(gtx, th, title, sub)
+		}
+		return h.projectList.Layout(gtx, len(filtered), func(gtx layout.Context, idx int) layout.Dimensions {
+			entry := filtered[idx]
+			clk := &h.rowClicks[idx]
+			moreClk := &h.rowMoreClicks[idx]
+			ptrTag := h.rowPtrTags[idx]
+
+			for {
+				ev, ok := gtx.Event(pointer.Filter{
+					Target: ptrTag,
+					Kinds:  pointer.Press,
+				})
+				if !ok {
+					break
 				}
-				return layoutEmptyRow(gtx, th, msg)
+				if pe, ok := ev.(pointer.Event); ok && pe.Buttons.Contain(pointer.ButtonSecondary) {
+					h.OpenContextMenu(entry, h.lastPtrPos.Round())
+				}
 			}
-			return h.projectList.Layout(gtx, len(filtered), func(gtx layout.Context, idx int) layout.Dimensions {
-				entry := filtered[idx]
-				clk := &h.rowClicks[idx]
-				for clk.Clicked(gtx) {
-					h.handleProjectClick(entry)
-				}
-				selected := unlockTarget != nil && unlockTarget.Path == entry.Path
-				return layoutProjectRow(gtx, th, clk, idx, entry, selected)
-			})
-		}),
-	}
+
+			for moreClk.Clicked(gtx) {
+				h.OpenContextMenu(entry, h.lastPtrPos.Round())
+			}
+			for clk.Clicked(gtx) {
+				h.CloseContextMenu()
+				h.handleProjectClick(entry)
+			}
+
+			selected := (unlockTarget != nil && unlockTarget.Path == entry.Path) ||
+				(renameTarget != nil && renameTarget.Path == entry.Path) ||
+				(deleteTarget != nil && deleteTarget.Path == entry.Path) ||
+				(ctxTarget != nil && ctxTarget.Path == entry.Path)
+			return layoutProjectRow(gtx, th, clk, moreClk, ptrTag, idx, entry, selected, h.hasAnyManageActions())
+		})
+	}))
+
 	if unlockTarget != nil {
 		rows = append(rows,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -506,6 +774,14 @@ func (h *Hub) layoutProjectsView(gtx layout.Context, th *theme.Theme) layout.Dim
 		)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+func (h *Hub) hasAnyManageActions() bool {
+	return h.cfg.OnOpenLocal != nil ||
+		h.cfg.OnRenameProject != nil ||
+		h.cfg.OnDuplicateProject != nil ||
+		h.cfg.OnRevealProject != nil ||
+		h.cfg.OnDeleteProject != nil
 }
 
 func (h *Hub) handleProjectClick(entry ProjectEntry) {
@@ -521,115 +797,11 @@ func (h *Hub) handleProjectClick(entry ProjectEntry) {
 	}
 	if err := h.cfg.OnOpenLocal(entry); err != nil {
 		h.mu.Lock()
-		h.unlockErr = err.Error()
+		h.actionErr = err.Error()
 		h.mu.Unlock()
 		return
 	}
 	h.CloseUnlockPrompt()
-}
-
-func (h *Hub) layoutUnlockStrip(gtx layout.Context, th *theme.Theme, target ProjectEntry, errMsg string) layout.Dimensions {
-	for h.cancelUnlockBtn.Clicked(gtx) {
-		h.CloseUnlockPrompt()
-	}
-	for h.showUnlockPassBtn.Clicked(gtx) {
-		h.showUnlockPassword = !h.showUnlockPassword
-		if h.showUnlockPassword {
-			h.unlockPassEd.Mask = 0
-		} else {
-			h.unlockPassEd.Mask = '•'
-		}
-	}
-	submit := false
-	for h.unlockBtn.Clicked(gtx) {
-		submit = true
-	}
-	for {
-		ev, ok := h.unlockPassEd.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.SubmitEvent); ok {
-			submit = true
-		}
-	}
-	if submit && !h.busy.Load() {
-		pw := h.unlockPassEd.Text()
-		h.unlockPassEd.SetText("")
-		if strings.TrimSpace(pw) == "" {
-			h.mu.Lock()
-			h.unlockErr = "Enter the vault passphrase."
-			h.mu.Unlock()
-		} else if h.cfg.OnUnlock != nil {
-			if err := h.cfg.OnUnlock(target, pw); err != nil {
-				h.mu.Lock()
-				h.unlockErr = err.Error()
-				h.mu.Unlock()
-			} else {
-				h.CloseUnlockPrompt()
-			}
-		}
-	}
-
-	showLbl := "Show"
-	if h.showUnlockPassword {
-		showLbl = "Hide"
-	}
-	w := gtx.Constraints.Max.X
-	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				rowH := gtx.Dp(unit.Dp(22))
-				return components.HRow(gtx, rowH, 0,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, "Unlock Vault: "+target.Name)
-						lbl.TextSize = unit.Sp(12.5)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return components.CenteredLabel(gtx, rowH, layout.W, lbl)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Badge(gtx, th, "AES-256-GCM", components.ToneAccent)
-					}),
-				)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return industrialInput(gtx, th, &h.unlockPassEd, "Vault passphrase", 32)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialButton(gtx, th, &h.showUnlockPassBtn, showLbl, false, false, 32)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialButton(gtx, th, &h.unlockBtn, "Unlock", true, h.busy.Load(), 32)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialButton(gtx, th, &h.cancelUnlockBtn, "Cancel", false, false, 32)
-					}),
-				)
-			}),
-		}
-		if errMsg != "" {
-			children = append(children,
-				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return statusBanner(gtx, th, errMsg, components.ToneCritical)
-				}),
-			)
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
-	call := macro.Stop()
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, dims.Size.Y)}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 }
 
 func (h *Hub) layoutTemplatesView(gtx layout.Context, th *theme.Theme) layout.Dimensions {
@@ -639,28 +811,15 @@ func (h *Hub) layoutTemplatesView(gtx layout.Context, th *theme.Theme) layout.Di
 	}
 	selectedID := h.SelectedTemplateID()
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "Templates", nil)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(filtered) == 0 {
-				return layoutEmptyRow(gtx, th, "No templates match the current filter.")
-			}
-			return h.templateList.Layout(gtx, len(filtered), func(gtx layout.Context, idx int) layout.Dimensions {
-				card := filtered[idx]
-				clk := &h.tmplClicks[idx]
-				for clk.Clicked(gtx) {
-					h.SelectTemplate(card.ID)
-				}
-				return layoutTemplateCard(gtx, th, clk, card, card.ID == selectedID)
-			})
-		}),
-	)
-}
-
-func (h *Hub) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	return h.inspectorList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-		return h.layoutNewProjectForm(gtx, th)
+	if len(filtered) == 0 {
+		return layoutEmptyState(gtx, th, "No matching templates", "Clear the search filter to see all available templates.")
+	}
+	return h.templateList.Layout(gtx, len(filtered), func(gtx layout.Context, idx int) layout.Dimensions {
+		card := filtered[idx]
+		clk := &h.tmplClicks[idx]
+		for clk.Clicked(gtx) {
+			h.SelectTemplate(card.ID)
+		}
+		return layoutTemplateCard(gtx, th, clk, card, card.ID == selectedID)
 	})
 }

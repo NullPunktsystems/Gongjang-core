@@ -1,8 +1,15 @@
 package startscreen
 
 import (
+	"image"
+	"image/color"
+	"strings"
+
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -10,12 +17,29 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
-	"strings"
 )
+
+func (h *Hub) layoutNewProjectCard(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	w := gtx.Constraints.Max.X
+	rad := gtx.Dp(unit.Dp(2))
+	macro := op.Record(gtx.Ops)
+	dims := h.inspectorList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+		return h.layoutNewProjectForm(gtx, th)
+	})
+	call := macro.Stop()
+
+	box := image.Rect(0, 0, w, dims.Size.Y)
+	rr := clip.UniformRRect(box, rad)
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
+	cStack := rr.Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	cStack.Pop()
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	return layout.Dimensions{Size: box.Max}
+}
 
 func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	for h.showPassBtn.Clicked(gtx) {
@@ -28,13 +52,19 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 			h.confirmEd.Mask = '•'
 		}
 	}
+	for h.templatePickerBtn.Clicked(gtx) {
+		if h.ActiveSection() == SectionTemplates {
+			h.SetActiveSection(SectionProjects)
+		} else {
+			h.SetActiveSection(SectionTemplates)
+		}
+	}
 
 	name := h.nameEd.Text()
 	encryptOn := h.encryptCheck.Value
 	pass := h.passEd.Text()
 	confirm := h.confirmEd.Text()
 	valErr := ValidateNewProject(name, encryptOn, pass, confirm)
-	canCreate := !h.busy.Load() && valErr == nil
 
 	submit := false
 	for h.createBtn.Clicked(gtx) {
@@ -58,23 +88,32 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 			submit = true
 		}
 	}
-	if submit && canCreate && h.cfg.OnCreateProject != nil {
-		req := CreateRequest{
-			Name:       strings.TrimSpace(name),
-			TemplateID: h.SelectedTemplateID(),
-			Encrypt:    encryptOn,
-			Password:   pass,
-		}
-		h.ClearSecrets()
-		if err := h.cfg.OnCreateProject(req); err != nil {
+	if submit && !h.busy.Load() {
+		if valErr != nil {
 			h.mu.Lock()
-			h.createErr = err.Error()
+			h.createErr = valErr.Error()
 			h.mu.Unlock()
-		} else {
-			h.mu.Lock()
-			h.createErr = ""
-			h.statusMsg = ""
-			h.mu.Unlock()
+			if strings.TrimSpace(name) == "" {
+				gtx.Execute(key.FocusCmd{Tag: &h.nameEd})
+			}
+		} else if h.cfg.OnCreateProject != nil {
+			req := CreateRequest{
+				Name:       strings.TrimSpace(name),
+				TemplateID: h.SelectedTemplateID(),
+				Encrypt:    encryptOn,
+				Password:   pass,
+			}
+			h.ClearSecrets()
+			if err := h.cfg.OnCreateProject(req); err != nil {
+				h.mu.Lock()
+				h.createErr = err.Error()
+				h.mu.Unlock()
+			} else {
+				h.mu.Lock()
+				h.createErr = ""
+				h.statusMsg = ""
+				h.mu.Unlock()
+			}
 		}
 	}
 
@@ -84,10 +123,14 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 	tmplID := h.selectedTemplateID
 	h.mu.Unlock()
 
-	tmplTitle := "Blank"
+	tmplTitle := "Blank Workspace"
+	tmplDesc := "Clean parametric canvas with default reference dimensions."
 	for _, c := range h.cfg.Templates {
 		if c.ID == tmplID {
 			tmplTitle = c.Title
+			if strings.TrimSpace(c.Description) != "" {
+				tmplDesc = c.Description
+			}
 			break
 		}
 	}
@@ -101,85 +144,57 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 		btnLbl = "Create Encrypted Vault"
 	}
 
+	barH := gtx.Dp(unit.Dp(46))
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "New Project", nil)
+			w := gtx.Constraints.Max.X
+			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(w, barH)}.Op())
+			return components.HRow(gtx, barH, unit.Dp(18),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, "New Project")
+					lbl.TextSize = unit.Sp(13.5)
+					lbl.Font.Weight = font.SemiBold
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextPrimary
+					return components.CenteredLabel(gtx, barH, layout.W, lbl)
+				}),
+			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(12), Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(18), Right: unit.Dp(18), Top: unit.Dp(18), Bottom: unit.Dp(20)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				form := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return formFieldLabel(gtx, th, "Project Name")
 					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialInput(gtx, th, &h.nameEd, "e.g. baseline-rev1", 32)
+						return industrialInput(gtx, th, &h.nameEd, "e.g. baseline-rev1", 36)
 					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						rowH := gtx.Dp(unit.Dp(24))
-						return components.HRow(gtx, rowH, 0,
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "Template")
-								lbl.TextSize = unit.Sp(12)
-								lbl.Color = th.Pal.TextSecondary
-								return components.CenteredLabel(gtx, rowH, layout.W, lbl)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Badge(gtx, th, tmplTitle, components.ToneNeutral)
-							}),
-						)
+						return formFieldLabel(gtx, th, "Starting Template")
 					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialCheckbox(gtx, th, &h.encryptCheck, "Encrypt with AES-256-GCM vault")
+						return h.layoutTemplatePicker(gtx, th, tmplTitle, tmplDesc)
 					}),
-				}
-
-				if encryptOn {
-					score, strengthLbl, strengthTone := PasswordStrength(pass)
-					form = append(form,
-						layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return industrialInput(gtx, th, &h.passEd, "Vault passphrase (8+ chars)", 32)
-								}),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return industrialButton(gtx, th, &h.showPassBtn, showLbl, false, false, 32)
-								}),
-							)
-						}),
-						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return industrialInput(gtx, th, &h.confirmEd, "Confirm passphrase", 32)
-						}),
-						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutStrengthBar(gtx, th, score, strengthLbl, strengthTone)
-						}),
-					)
-					if valErr != nil && strings.TrimSpace(name) != "" {
-						form = append(form,
-							layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return statusBanner(gtx, th, valErr.Error(), components.ToneCaution)
-							}),
-						)
-					}
+					layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return h.layoutVaultBox(gtx, th, encryptOn, pass, showLbl, name, valErr)
+					}),
 				}
 
 				if createErr != "" {
 					form = append(form,
-						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return statusBanner(gtx, th, createErr, components.ToneCritical)
 						}),
 					)
 				} else if statusMsg != "" {
 					form = append(form,
-						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return statusBanner(gtx, th, statusMsg, components.ToneAccent)
 						}),
@@ -187,11 +202,11 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 				}
 
 				form = append(form,
-					layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(18)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						bgtx := gtx
 						bgtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return industrialButton(bgtx, th, &h.createBtn, btnLbl, true, !canCreate, 34)
+						return industrialButton(bgtx, th, &h.createBtn, btnLbl, true, h.busy.Load(), 38)
 					}),
 				)
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, form...)
@@ -201,8 +216,131 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
+func (h *Hub) layoutTemplatePicker(gtx layout.Context, th *theme.Theme, title, desc string) layout.Dimensions {
+	w := gtx.Constraints.Max.X
+	rad := gtx.Dp(unit.Dp(2))
+	browsing := h.ActiveSection() == SectionTemplates
+	cue := "Browse"
+	if browsing {
+		cue = "Done"
+	}
+
+	return h.templatePickerBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		macro := op.Record(gtx.Ops)
+		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					rowH := gtx.Dp(unit.Dp(20))
+					return components.HRow(gtx, rowH, 0,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, title)
+							lbl.TextSize = unit.Sp(13)
+							lbl.Font.Weight = font.SemiBold
+							lbl.MaxLines = 1
+							lbl.Color = th.Pal.TextPrimary
+							return components.CenteredLabel(gtx, rowH, layout.W, lbl)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, cue)
+							lbl.TextSize = unit.Sp(12)
+							lbl.Font.Weight = font.Medium
+							lbl.MaxLines = 1
+							if browsing {
+								lbl.Color = th.Pal.AccentPrimary
+							} else {
+								lbl.Color = th.Pal.TextSecondary
+							}
+							return components.CenteredLabel(gtx, rowH, layout.E, lbl)
+						}),
+					)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(3)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, desc)
+					lbl.TextSize = unit.Sp(12)
+					lbl.MaxLines = 2
+					lbl.Color = th.Pal.TextMuted
+					return lbl.Layout(gtx)
+				}),
+			)
+		})
+		call := macro.Stop()
+
+		bg := th.Pal.BgElevated
+		border := th.Pal.BorderStrong
+		if browsing {
+			bg = th.Pal.BgSelection
+			border = th.Pal.AccentPrimary
+		} else if h.templatePickerBtn.Hovered() {
+			bg = th.Pal.BgHover
+		}
+		box := image.Rect(0, 0, w, dims.Size.Y)
+		rr := clip.UniformRRect(box, rad)
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: box.Max}
+	})
+}
+
+func (h *Hub) layoutVaultBox(gtx layout.Context, th *theme.Theme, encryptOn bool, pass, showLbl, name string, valErr error) layout.Dimensions {
+	w := gtx.Constraints.Max.X
+	rad := gtx.Dp(unit.Dp(2))
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		items := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return industrialCheckbox(gtx, th, &h.encryptCheck, "Encrypt with AES-256-GCM vault")
+			}),
+		}
+		if encryptOn {
+			score, strengthLbl, strengthTone := PasswordStrength(pass)
+			items = append(items,
+				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return industrialInput(gtx, th, &h.passEd, "Vault passphrase (8+ chars)", 34)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return industrialButton(gtx, th, &h.showPassBtn, showLbl, false, false, 34)
+						}),
+					)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return industrialInput(gtx, th, &h.confirmEd, "Confirm passphrase", 34)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layoutStrengthBar(gtx, th, score, strengthLbl, strengthTone)
+				}),
+			)
+			if valErr != nil && strings.TrimSpace(name) != "" {
+				items = append(items,
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return statusBanner(gtx, th, valErr.Error(), components.ToneCaution)
+					}),
+				)
+			}
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
+	})
+	call := macro.Stop()
+
+	box := image.Rect(0, 0, w, dims.Size.Y)
+	rr := clip.UniformRRect(box, rad)
+	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	call.Add(gtx.Ops)
+	return layout.Dimensions{Size: box.Max}
+}
+
 func (h *Hub) layoutStatusBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(24))
+	barH := gtx.Dp(unit.Dp(26))
 	totalW := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
@@ -218,6 +356,9 @@ func (h *Hub) layoutStatusBar(gtx layout.Context, th *theme.Theme) layout.Dimens
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.StatusCell(gtx, th, extLabel, color.NRGBA{})
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.StatusCell(gtx, th, "Local-only storage", color.NRGBA{})
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 		}),
@@ -227,109 +368,186 @@ func (h *Hub) layoutStatusBar(gtx layout.Context, th *theme.Theme) layout.Dimens
 	)
 }
 
-func layoutRailItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label, meta string, active bool, onClick func()) layout.Dimensions {
+func layoutHeaderTab(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, barH int, onClick func()) layout.Dimensions {
 	for clk.Clicked(gtx) {
 		if onClick != nil {
 			onClick()
 		}
 	}
-	h := gtx.Dp(unit.Dp(34))
-	w := gtx.Constraints.Max.X
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		rect := image.Rect(0, 0, w, h)
+		macro := op.Record(gtx.Ops)
+		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(13)
+			lbl.MaxLines = 1
+			if active {
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.TextPrimary
+			} else {
+				lbl.Font.Weight = font.Medium
+				lbl.Color = th.Pal.TextSecondary
+			}
+			return components.CenteredLabel(gtx, barH, layout.Center, lbl)
+		})
+		call := macro.Stop()
+
+		w := dims.Size.X
 		if active {
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(3, h)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect{Max: image.Pt(w, barH-1)}.Op())
+			barThick := max(2, gtx.Dp(unit.Dp(2)))
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
+				Min: image.Pt(0, barH-barThick),
+				Max: image.Pt(w, barH),
+			}.Op())
 		} else if clk.Hovered() {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(w, barH-1)}.Op())
 		}
-		return components.HRow(gtx, h, unit.Dp(12),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, label)
-				lbl.TextSize = unit.Sp(12.5)
-				lbl.MaxLines = 1
-				if active {
-					lbl.Font.Weight = font.SemiBold
-					lbl.Color = th.Pal.TextPrimary
-				} else {
-					lbl.Color = th.Pal.TextSecondary
-				}
-				return components.CenteredLabel(gtx, h, layout.W, lbl)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, meta)
-				lbl.TextSize = unit.Sp(12)
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextMuted
-				return components.CenteredLabel(gtx, h, layout.E, lbl)
-			}),
-		)
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(w, barH)}
 	})
 }
 
-func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, idx int, entry ProjectEntry, selected bool) layout.Dimensions {
-	rowH := gtx.Dp(unit.Dp(42))
+func layoutProjectRow(gtx layout.Context, th *theme.Theme, clk, moreClk *widget.Clickable, ptrTag *uint8, idx int, entry ProjectEntry, selected, showManage bool) layout.Dimensions {
+	rowH := gtx.Dp(unit.Dp(58))
+	w := gtx.Constraints.Max.X
+
+	return layout.Stack{}.Layout(gtx,
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			bg := th.Pal.BgPanel
+			if idx%2 == 1 {
+				bg = th.Pal.BgRowAlt
+			}
+			if selected {
+				bg = th.Pal.BgSelection
+			} else if clk.Hovered() || moreClk.Hovered() {
+				bg = th.Pal.BgHover
+			}
+			paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(w, rowH)}.Op())
+			if selected {
+				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(max(2, gtx.Dp(unit.Dp(2))), rowH)}.Op())
+			}
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(w, rowH)}.Op())
+
+			meta := FormatBytes(entry.SizeBytes)
+			if !entry.Modified.IsZero() {
+				meta = entry.Modified.Format("2006-01-02") + " · " + meta
+			}
+
+			cols := []layout.FlexChild{
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(16), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.HRow(gtx, rowH, 0,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											lbl := material.Body2(th.Mat, entry.Name)
+											lbl.TextSize = unit.Sp(13.5)
+											lbl.Font.Weight = font.SemiBold
+											lbl.MaxLines = 1
+											lbl.Color = th.Pal.TextPrimary
+											return lbl.Layout(gtx)
+										}),
+										layout.Rigid(layout.Spacer{Height: unit.Dp(3)}.Layout),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											lbl := material.Body2(th.Mat, ShortenPath(entry.Path, 58))
+											lbl.TextSize = unit.Sp(12)
+											lbl.MaxLines = 1
+											lbl.Color = th.Pal.TextMuted
+											return lbl.Layout(gtx)
+										}),
+									)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if !entry.Encrypted {
+										return layout.Dimensions{}
+									}
+									return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return components.Badge(gtx, th, "VAULT", components.ToneAccent)
+									})
+								}),
+								layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									lbl := material.Body2(th.Mat, meta)
+									lbl.TextSize = unit.Sp(12)
+									lbl.MaxLines = 1
+									lbl.Color = th.Pal.TextSecondary
+									return components.CenteredLabel(gtx, rowH, layout.E, lbl)
+								}),
+							)
+						})
+					})
+				}),
+			}
+
+			if showManage {
+				cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layoutRowMoreButton(gtx, th, moreClk, selected || clk.Hovered() || moreClk.Hovered())
+					})
+				}))
+			}
+
+			return components.HRow(gtx, rowH, 0, cols...)
+		}),
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			rect := clip.Rect{Max: image.Pt(w, rowH)}.Push(gtx.Ops)
+			pass := pointer.PassOp{}.Push(gtx.Ops)
+			event.Op(gtx.Ops, ptrTag)
+			pass.Pop()
+			rect.Pop()
+			return layout.Dimensions{Size: image.Pt(w, rowH)}
+		}),
+	)
+}
+
+func layoutRowMoreButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, emphasized bool) layout.Dimensions {
+	sz := gtx.Dp(unit.Dp(28))
+	rad := gtx.Dp(unit.Dp(2))
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		rect := image.Rect(0, 0, sz, sz)
+		rr := clip.UniformRRect(rect, rad)
+		if clk.Hovered() {
+			paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		} else if emphasized {
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		}
+		lbl := material.Body2(th.Mat, "···")
+		lbl.TextSize = unit.Sp(13)
+		lbl.Font.Weight = font.Bold
+		lbl.MaxLines = 1
+		if clk.Hovered() || emphasized {
+			lbl.Color = th.Pal.TextPrimary
+		} else {
+			lbl.Color = th.Pal.TextMuted
+		}
+		cgtx := gtx
+		cgtx.Constraints.Min = image.Pt(sz, sz)
+		cgtx.Constraints.Max = image.Pt(sz, sz)
+		return components.CenteredLabel(cgtx, sz, layout.Center, lbl)
+	})
+}
+
+func layoutContextMenuItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, danger bool) layout.Dimensions {
+	h := gtx.Dp(unit.Dp(32))
 	w := gtx.Constraints.Max.X
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := th.Pal.BgPanel
-		if idx%2 == 1 {
-			bg = th.Pal.BgRowAlt
+		if clk.Hovered() {
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{Max: image.Pt(w, h)}.Op())
 		}
-		if selected {
-			bg = th.Pal.BgSelection
-		} else if clk.Hovered() {
-			bg = th.Pal.BgHover
-		}
-		paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(w, rowH)}.Op())
-		if selected {
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, rowH)}.Op())
-		}
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(w, rowH)}.Op())
-
-		meta := FormatBytes(entry.SizeBytes)
-		if !entry.Modified.IsZero() {
-			meta = entry.Modified.Format("2006-01-02") + " · " + meta
-		}
-		cols := []layout.FlexChild{
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, entry.Name)
-						lbl.TextSize = unit.Sp(13)
-						lbl.Font.Weight = font.SemiBold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, ShortenPath(entry.Path, 56))
-						lbl.TextSize = unit.Sp(12)
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextMuted
-						return lbl.Layout(gtx)
-					}),
-				)
-			}),
-		}
-		if entry.Encrypted {
-			cols = append(cols,
-				layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.Badge(gtx, th, "VAULT", components.ToneAccent)
-				}),
-			)
-		}
-		cols = append(cols,
-			layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, meta)
-				lbl.TextSize = unit.Sp(12)
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextSecondary
-				return components.CenteredLabel(gtx, rowH, layout.E, lbl)
-			}),
-		)
-		return components.HRow(gtx, rowH, unit.Dp(12), cols...)
+		return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(12.5)
+			lbl.Font.Weight = font.Medium
+			lbl.MaxLines = 1
+			if danger {
+				lbl.Color = th.Pal.StatusCritical
+			} else {
+				lbl.Color = th.Pal.TextPrimary
+			}
+			return components.CenteredLabel(gtx, h, layout.W, lbl)
+		})
 	})
 }
 
@@ -337,31 +555,47 @@ func layoutTemplateCard(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 	w := gtx.Constraints.Max.X
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(10), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16), Top: unit.Dp(13), Bottom: unit.Dp(13)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					hdrH := gtx.Dp(unit.Dp(20))
+					hdrH := gtx.Dp(unit.Dp(22))
 					cols := []layout.FlexChild{
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, card.Title)
-							lbl.TextSize = unit.Sp(13)
+							lbl.TextSize = unit.Sp(13.5)
 							lbl.Font.Weight = font.SemiBold
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
 							return components.CenteredLabel(gtx, hdrH, layout.W, lbl)
 						}),
 					}
+					if selected {
+						cols = append(cols,
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, "SELECTED")
+								lbl.TextSize = unit.Sp(11)
+								lbl.Font.Weight = font.SemiBold
+								lbl.MaxLines = 1
+								lbl.Color = th.Pal.AccentPrimary
+								return components.CenteredLabel(gtx, hdrH, layout.E, lbl)
+							}),
+						)
+					}
 					if card.Tag != "" {
-						cols = append(cols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.Badge(gtx, th, card.Tag, components.ToneNeutral)
-						}))
+						cols = append(cols,
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Badge(gtx, th, card.Tag, components.ToneNeutral)
+							}),
+						)
 					}
 					return components.HRow(gtx, hdrH, 0, cols...)
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					lbl := material.Body2(th.Mat, card.Description)
-					lbl.TextSize = unit.Sp(12)
+					lbl.TextSize = unit.Sp(12.5)
 					lbl.Color = th.Pal.TextSecondary
 					return lbl.Layout(gtx)
 				}),
@@ -378,7 +612,7 @@ func layoutTemplateCard(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 		box := image.Rect(0, 0, w, dims.Size.Y)
 		paint.FillShape(gtx.Ops, bg, clip.Rect(box).Op())
 		if selected {
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, dims.Size.Y)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(max(2, gtx.Dp(unit.Dp(2))), dims.Size.Y)}.Op())
 		}
 		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, dims.Size.Y-1), Max: image.Pt(w, dims.Size.Y)}.Op())
 		call.Add(gtx.Ops)
@@ -397,16 +631,16 @@ func formFieldLabel(gtx layout.Context, th *theme.Theme, text string) layout.Dim
 
 func industrialCheckbox(gtx layout.Context, th *theme.Theme, b *widget.Bool, label string) layout.Dimensions {
 	rowH := gtx.Dp(unit.Dp(24))
-	boxSz := gtx.Dp(unit.Dp(15))
+	boxSz := gtx.Dp(unit.Dp(16))
 	return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return components.HRow(gtx, rowH, 0,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				rect := image.Rect(0, 0, boxSz, boxSz)
-				bg := th.Pal.BgCanvas
+				bg := th.Pal.BgElevated
 				border := th.Pal.BorderStrong
 				if b.Value {
-					bg = th.Pal.AccentPrimary
-					border = th.Pal.AccentPrimary
+					bg = th.Pal.BgSelection
+					border = th.Pal.BorderStrong
 				}
 				rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 				paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
@@ -418,11 +652,11 @@ func industrialCheckbox(gtx layout.Context, th *theme.Theme, b *widget.Bool, lab
 					p.MoveTo(f32.Pt(s*0.20, s*0.52))
 					p.LineTo(f32.Pt(s*0.42, s*0.74))
 					p.LineTo(f32.Pt(s*0.82, s*0.26))
-					paint.FillShape(gtx.Ops, th.Mat.ContrastFg, clip.Stroke{Path: p.End(), Width: 1.8}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.TextPrimary, clip.Stroke{Path: p.End(), Width: 1.8}.Op())
 				}
 				return layout.Dimensions{Size: rect.Max}
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, label)
 				lbl.TextSize = unit.Sp(12.5)
@@ -434,56 +668,60 @@ func industrialCheckbox(gtx layout.Context, th *theme.Theme, b *widget.Bool, lab
 	})
 }
 
-func drawVHairline(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	sz := image.Pt(1, gtx.Constraints.Max.Y)
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-	return layout.Dimensions{Size: sz}
-}
-
 func drawHHairline(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	sz := image.Pt(gtx.Constraints.Max.X, 1)
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
 	return layout.Dimensions{Size: sz}
 }
 
-func layoutEmptyRow(gtx layout.Context, th *theme.Theme, msg string) layout.Dimensions {
-	w := gtx.Constraints.Max.X
-	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		lbl := material.Body2(th.Mat, msg)
-		lbl.TextSize = unit.Sp(12.5)
-		lbl.Color = th.Pal.TextSecondary
-		return lbl.Layout(gtx)
+func layoutEmptyState(gtx layout.Context, th *theme.Theme, title, subtitle string) layout.Dimensions {
+	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: unit.Dp(24), Right: unit.Dp(24), Top: unit.Dp(32), Bottom: unit.Dp(32)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, title)
+					lbl.TextSize = unit.Sp(14.5)
+					lbl.Font.Weight = font.SemiBold
+					lbl.Color = th.Pal.TextPrimary
+					return lbl.Layout(gtx)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, subtitle)
+					lbl.TextSize = unit.Sp(12.5)
+					lbl.Color = th.Pal.TextSecondary
+					return lbl.Layout(gtx)
+				}),
+			)
+		})
 	})
-	call := macro.Stop()
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, dims.Size.Y)}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 }
 
 func industrialInput(gtx layout.Context, th *theme.Theme, ed *widget.Editor, hint string, heightDp int) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(heightDp))
 	w := gtx.Constraints.Max.X
 	bg := th.Pal.BgCanvas
-	border := th.Pal.BorderSubtle
+	border := th.Pal.BorderStrong
+	strokeW := float32(1)
 	if gtx.Focused(ed) {
 		border = th.Pal.AccentPrimary
+		strokeW = 1.5
 	}
 	rad := gtx.Dp(unit.Dp(2))
 	rect := image.Rect(0, 0, w, h)
 	rr := clip.UniformRRect(rect, rad)
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: strokeW}.Op())
 
 	egtx := gtx
 	egtx.Constraints.Min = image.Pt(w, 0)
 	egtx.Constraints.Max = image.Pt(w, h)
 	cStack := clip.Rect(rect).Push(gtx.Ops)
-	layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
+	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = 0
 			e := material.Editor(th.Mat, ed, hint)
-			e.TextSize = unit.Sp(12.5)
+			e.TextSize = unit.Sp(13)
 			e.Color = th.Pal.TextPrimary
 			e.HintColor = th.Pal.TextMuted
 			return e.Layout(gtx)
@@ -517,7 +755,45 @@ func industrialButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 		igtx := gtx
 		igtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, 0)
 		igtx.Constraints.Max.Y = h
-		dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+			lbl := material.Body2(th.Mat, label)
+			lbl.TextSize = unit.Sp(12.5)
+			lbl.Font.Weight = font.SemiBold
+			lbl.MaxLines = 1
+			lbl.Color = fg
+			return components.CenteredLabel(gtx, h, layout.Center, lbl)
+		})
+		call := macro.Stop()
+
+		w := max(dims.Size.X, gtx.Constraints.Min.X)
+		rect := image.Rect(0, 0, w, h)
+		rr := clip.UniformRRect(rect, rad)
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: rect.Max}
+	})
+}
+
+func dangerButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, disabled bool, heightDp int) layout.Dimensions {
+	h := gtx.Dp(unit.Dp(heightDp))
+	rad := gtx.Dp(unit.Dp(2))
+	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		bg, border, _, fg := components.IndustrialToneStyle(th, components.ToneCritical)
+		if clk.Hovered() && !disabled {
+			border = th.Pal.StatusCritical
+		}
+		if disabled {
+			bg = th.Pal.BgPanel
+			fg = th.Pal.TextMuted
+			border = th.Pal.BorderSubtle
+		}
+
+		macro := op.Record(gtx.Ops)
+		igtx := gtx
+		igtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, 0)
+		igtx.Constraints.Max.Y = h
+		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, label)
 			lbl.TextSize = unit.Sp(12.5)
 			lbl.Font.Weight = font.SemiBold
@@ -580,7 +856,7 @@ func statusBanner(gtx layout.Context, th *theme.Theme, text string, tone compone
 	bg, borderCol, accent, fg := components.IndustrialToneStyle(th, tone)
 	rad := gtx.Dp(unit.Dp(2))
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.Medium

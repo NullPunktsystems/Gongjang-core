@@ -207,3 +207,49 @@ func TestHeadlessLayoutHubAndLockModal(t *testing.T) {
 		}
 	}
 }
+
+func TestHubContextMenuRenameAndDeleteFlows(t *testing.T) {
+	hub := startscreen.New(startscreen.Config{
+		AppName:            "CAMBER",
+		FileExt:            ".camber",
+		Subtitle:           "Project Hub",
+		StorageDir:         "/home/engineer/.local/share/camber/projects",
+		OnOpenLocal:        func(startscreen.ProjectEntry) error { return nil },
+		OnRenameProject:    func(startscreen.ProjectEntry, string) error { return nil },
+		OnDuplicateProject: func(startscreen.ProjectEntry) error { return nil },
+		OnRevealProject:    func(startscreen.ProjectEntry) error { return nil },
+		OnDeleteProject:    func(startscreen.ProjectEntry) error { return nil },
+		HeaderRight: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+			return components.Badge(gtx, th, "ENTERPRISE", components.ToneAccent)
+		},
+	})
+	entries := []startscreen.ProjectEntry{
+		{Name: "Prototype A", Path: "/work/proto_a.camber", Modified: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), SizeBytes: 16384},
+	}
+	hub.SetProjects(entries)
+	th := theme.New()
+
+	hub.OpenContextMenu(entries[0], image.Pt(260, 180))
+	if !hub.IsContextMenuOpen() {
+		t.Fatal("expected context menu open")
+	}
+	if d := hub.Layout(testContext(1280, 800), th); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Fatalf("layout with context menu returned zero dims: %v", d.Size)
+	}
+	hub.CloseContextMenu()
+	if hub.IsContextMenuOpen() {
+		t.Fatal("expected context menu closed")
+	}
+
+	hub.OpenRenamePrompt(entries[0])
+	if d := hub.Layout(testContext(1280, 800), th); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Fatalf("layout with rename prompt returned zero dims: %v", d.Size)
+	}
+	hub.CloseRenamePrompt()
+
+	hub.OpenDeletePrompt(entries[0])
+	if d := hub.Layout(testContext(1280, 800), th); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Fatalf("layout with delete prompt returned zero dims: %v", d.Size)
+	}
+	hub.CloseDeletePrompt()
+}
