@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -38,6 +39,8 @@ const (
 	KeyClassOnlinePro     = "online_pro"
 	KeyClassOfflineMaster = "offline_master"
 
+	TierTrialPro   = "trial_pro"
+	TierTrialEnt   = "trial_ent"
 	TierPro        = "pro"
 	TierEnterprise = "enterprise"
 	TierEvalEnt    = "eval_ent"
@@ -45,9 +48,15 @@ const (
 	DefaultOnlineProKID     = "pro-online-2026-v1"
 	DefaultOfflineMasterKID = "master-offline-2026-v1"
 
-	// MaxOnlineProDuration caps online-minted Pro licenses to 375 days (365d + 10d grace)
+	// MaxOnlineProDuration caps online-minted Pro/Enterprise licenses to 375 days (365d + 10d grace)
 	// to bound blast radius if the online API signing key is ever compromised.
 	MaxOnlineProDuration = 375 * 24 * time.Hour
+
+	// MaxOnlineTrialProDuration caps online-minted 14-day Pro trials to 15 days (14d + 1d skew).
+	MaxOnlineTrialProDuration = 15 * 24 * time.Hour
+
+	// MaxOnlineTrialEntDuration caps online-minted 30-day Enterprise trials to 31 days (30d + 1d skew).
+	MaxOnlineTrialEntDuration = 31 * 24 * time.Hour
 
 	// IssuedAtClockSkewTolerance allows up to 24 hours of local clock lag behind issued_at.
 	IssuedAtClockSkewTolerance = 24 * time.Hour
@@ -165,6 +174,8 @@ type Payload struct {
 	ValidUntil            string  `json:"valid_until"`
 	PerpetualMaxBuildDate *string `json:"perpetual_max_build_date"`
 	ServerEnabled         bool    `json:"server_enabled"`
+	AccountID             string  `json:"account_id,omitempty"`
+	OrgID                 string  `json:"org_id,omitempty"`
 }
 
 // Status describes the full deterministic verification outcome for a license.
@@ -178,6 +189,51 @@ type Status struct {
 	KeyClass          string   `json:"key_class,omitempty"`
 	Source            string   `json:"source,omitempty"`
 	Message           string   `json:"message,omitempty"`
+}
+
+// IsTrial reports whether st carries a trial tier payload (trial_pro, trial_ent, or eval_ent).
+func (st Status) IsTrial() bool {
+	if st.Payload == nil {
+		return false
+	}
+	switch st.Payload.Tier {
+	case TierTrialPro, TierTrialEnt, TierEvalEnt:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsAccountBacked reports whether st is bound to a Nullpunkt account or organization.
+func (st Status) IsAccountBacked() bool {
+	if st.Payload == nil {
+		return false
+	}
+	return strings.TrimSpace(st.Payload.AccountID) != "" || strings.TrimSpace(st.Payload.OrgID) != ""
+}
+
+// RemainingDays returns the ceiling number of full days remaining until ValidUntil,
+// or 0 if the status is invalid, expired, or has an unparseable ValidUntil timestamp.
+func (st Status) RemainingDays(now time.Time) int {
+	if !st.Valid || !st.Unlocked || st.Code != CodeOK || st.Payload == nil {
+		return 0
+	}
+	validUntil, err := parseRFC3339Strict(st.Payload.ValidUntil)
+	if err != nil {
+		return 0
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	rem := validUntil.Sub(now)
+	if rem <= 0 {
+		return 0
+	}
+	days := int(math.Ceil(rem.Hours() / 24.0))
+	if days < 1 {
+		return 1
+	}
+	return days
 }
 
 // VerifyOptions provides injectable clock, build timestamp, keyring, and
@@ -523,23 +579,56 @@ func checkKeyScope(entry KeyEntry, p Payload, issuedAt, validUntil time.Time) st
 
 	switch entry.KeyClass {
 	case KeyClassOnlinePro:
-		if p.Tier != TierPro {
-			return fmt.Sprintf("online_pro key cannot sign tier %q (only %q allowed)", p.Tier, TierPro)
+		dur := validUntil.Sub(issuedAt)
+		switch p.Tier {
+		case TierPro:
+			if p.ServerEnabled {
+				return "online_pro key cannot sign server_enabled=true pro licenses"
+			}
+			if p.Seats != 1 {
+				return fmt.Sprintf("online_pro key cannot sign seats=%d for pro (exact seats=1 required)", p.Seats)
+			}
+			if dur > MaxOnlineProDuration {
+				return fmt.Sprintf("online_pro key validity (%s) exceeds 375-day maximum", dur)
+			}
+			return ""
+		case TierTrialPro:
+			if p.ServerEnabled {
+				return "online_pro key cannot sign server_enabled=true trial_pro licenses"
+			}
+			if p.Seats != 1 {
+				return fmt.Sprintf("online_pro key cannot sign seats=%d for trial_pro (exact seats=1 required)", p.Seats)
+			}
+			if dur > MaxOnlineTrialProDuration {
+				return fmt.Sprintf("online_pro key trial_pro validity (%s) exceeds 15-day maximum", dur)
+			}
+			return ""
+		case TierTrialEnt:
+			if p.Seats < 1 {
+				return fmt.Sprintf("invalid seat count %d (must be >= 1)", p.Seats)
+			}
+			if dur > MaxOnlineTrialEntDuration {
+				return fmt.Sprintf("online_pro key trial_ent validity (%s) exceeds 31-day maximum", dur)
+			}
+			return ""
+		case TierEnterprise:
+			if strings.TrimSpace(p.AccountID) == "" && strings.TrimSpace(p.OrgID) == "" {
+				return "online_pro key cannot sign non-account enterprise licenses (account_id or org_id required)"
+			}
+			if p.Seats < 1 {
+				return fmt.Sprintf("invalid seat count %d (must be >= 1)", p.Seats)
+			}
+			if dur > MaxOnlineProDuration {
+				return fmt.Sprintf("online_pro key enterprise validity (%s) exceeds 375-day maximum", dur)
+			}
+			return ""
+		default:
+			return fmt.Sprintf("online_pro key cannot sign tier %q", p.Tier)
 		}
-		if p.ServerEnabled {
-			return "online_pro key cannot sign server_enabled=true licenses"
-		}
-		if p.Seats != 1 {
-			return fmt.Sprintf("online_pro key cannot sign seats=%d (exact seats=1 required)", p.Seats)
-		}
-		if validUntil.Sub(issuedAt) > MaxOnlineProDuration {
-			return fmt.Sprintf("online_pro key validity (%s) exceeds 375-day maximum", validUntil.Sub(issuedAt))
-		}
-		return ""
 
 	case KeyClassOfflineMaster:
 		switch p.Tier {
-		case TierPro, TierEnterprise, TierEvalEnt:
+		case TierPro, TierEnterprise, TierEvalEnt, TierTrialPro, TierTrialEnt:
 		default:
 			return fmt.Sprintf("unknown license tier %q", p.Tier)
 		}

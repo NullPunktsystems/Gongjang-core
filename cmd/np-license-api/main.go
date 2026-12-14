@@ -27,8 +27,12 @@ import (
 const (
 	TokenPrefix = "NP-PRO-"
 
-	DefaultLoyalty18MonthlyPriceID = "pri_loyalty_18m_15eur_mo"
-	DefaultLoyalty36AnnualPriceID  = "pri_loyalty_36m_120eur_yr"
+	DefaultPriceProMonthlyID        = "pri_01m9p41smdn97fjscap0mat90e"
+	DefaultPriceProAnnualID         = "pri_01m9p41sra0npmaccy2ett0d3v"
+	DefaultLoyalty18MonthlyPriceID  = "pri_01m9p41sw3dr2syxd0mtv36sac"
+	DefaultPriceEnterpriseMonthlyID = "pri_01m9p41t3w8tf76m8tf5phphds"
+	DefaultDiscountStudentMonthlyID = "dsc_01m9v1hxnrpbks7ctk3q8qw70g"
+	DefaultDiscountStudentAnnualID  = "dsc_01m9v1hy2p18cgf4f8bfxnh0fv"
 )
 
 // GenerateMullvadToken mints a 128-bit CSPRNG accountless token formatted as
@@ -74,36 +78,58 @@ func GenerateLicenseID() (string, error) {
 
 // Config configures an np-license-api Server instance.
 type Config struct {
-	ListenAddr              string
-	DatabaseDSN             string
-	SigningKey              ed25519.PrivateKey
-	SigningKID              string
-	PaddleWebhookSecret     string
-	PaddleClient            PaddleClient
-	PaddleAPIBaseURL        string
-	PaddleAPIKey            string
-	Loyalty18MonthlyPriceID string
-	Loyalty36AnnualPriceID  string
-	AnnualPriceIDs          []string
-	CORSAllowedOrigins      []string
-	AllowLocalhostDev       bool
-	TrustProxy              bool
-	RefreshRatePerSec       float64
-	RefreshBurst            int
-	RecoverRatePerSec       float64
-	RecoverBurst            int
-	Now                     func() time.Time
-	Logger                  *slog.Logger
+	ListenAddr               string
+	DatabaseDSN              string
+	SigningKey               ed25519.PrivateKey
+	SigningKID               string
+	PaddleWebhookSecret      string
+	PaddleClient             PaddleClient
+	PaddleAPIBaseURL         string
+	PaddleAPIKey             string
+	PriceProMonthlyID        string
+	PriceProAnnualID         string
+	Loyalty18MonthlyPriceID  string
+	PriceEnterpriseMonthlyID string
+	DiscountStudentMonthlyID string
+	DiscountStudentAnnualID  string
+	AnnualPriceIDs           []string
+	PortalBaseURL            string
+	PublicAPIBaseURL         string
+	GitHubClientID           string
+	GitHubClientSecret       string
+	GitHubOAuthBaseURL       string
+	GitHubAPIBaseURL         string
+	GoogleClientID           string
+	GoogleClientSecret       string
+	GoogleOAuthBaseURL       string
+	GoogleTokenURL           string
+	GoogleUserInfoURL        string
+	OAuthHTTPClient          *http.Client
+	Mailer                   Mailer
+	BrevoAPIKey              string
+	MailFrom                 string
+	MailFromName             string
+	DevMailLog               bool
+	CORSAllowedOrigins       []string
+	AllowLocalhostDev        bool
+	TrustProxy               bool
+	RefreshRatePerSec        float64
+	RefreshBurst             int
+	RecoverRatePerSec        float64
+	RecoverBurst             int
+	Now                      func() time.Time
+	Logger                   *slog.Logger
 }
 
-// Server hosts the HTTP routes, SQLite WAL store, rate limiters, and async loyalty dispatcher.
+// Server hosts the HTTP routes, SQLite WAL store, rate limiters, mailer, and async loyalty dispatcher.
 type Server struct {
-	cfg              Config
-	store            *Store
-	paddle           PaddleClient
-	refreshLimiter   *IPRateLimiter
-	recoverLimiter   *IPRateLimiter
-	allowedOrigins   map[string]struct{}
+	cfg            Config
+	store          *Store
+	paddle         PaddleClient
+	mailer         Mailer
+	refreshLimiter *IPRateLimiter
+	recoverLimiter *IPRateLimiter
+	allowedOrigins map[string]struct{}
 	allowLocalhost bool
 	mux            *http.ServeMux
 	handler        http.Handler
@@ -126,11 +152,44 @@ func NewServer(cfg Config) (*Server, error) {
 	if strings.TrimSpace(cfg.DatabaseDSN) == "" {
 		cfg.DatabaseDSN = "np-license.db"
 	}
+	if strings.TrimSpace(cfg.PriceProMonthlyID) == "" {
+		cfg.PriceProMonthlyID = DefaultPriceProMonthlyID
+	}
+	if strings.TrimSpace(cfg.PriceProAnnualID) == "" {
+		cfg.PriceProAnnualID = DefaultPriceProAnnualID
+	}
 	if strings.TrimSpace(cfg.Loyalty18MonthlyPriceID) == "" {
 		cfg.Loyalty18MonthlyPriceID = DefaultLoyalty18MonthlyPriceID
 	}
-	if strings.TrimSpace(cfg.Loyalty36AnnualPriceID) == "" {
-		cfg.Loyalty36AnnualPriceID = DefaultLoyalty36AnnualPriceID
+	if strings.TrimSpace(cfg.PriceEnterpriseMonthlyID) == "" {
+		cfg.PriceEnterpriseMonthlyID = DefaultPriceEnterpriseMonthlyID
+	}
+	if strings.TrimSpace(cfg.DiscountStudentMonthlyID) == "" {
+		cfg.DiscountStudentMonthlyID = DefaultDiscountStudentMonthlyID
+	}
+	if strings.TrimSpace(cfg.DiscountStudentAnnualID) == "" {
+		cfg.DiscountStudentAnnualID = DefaultDiscountStudentAnnualID
+	}
+	if strings.TrimSpace(cfg.PortalBaseURL) == "" {
+		cfg.PortalBaseURL = "https://nullpunkt.xenoo.dev"
+	}
+	if strings.TrimSpace(cfg.PublicAPIBaseURL) == "" {
+		cfg.PublicAPIBaseURL = "https://api-sandbox.nullpunkt.xenoo.dev"
+	}
+	if strings.TrimSpace(cfg.GitHubOAuthBaseURL) == "" {
+		cfg.GitHubOAuthBaseURL = "https://github.com"
+	}
+	if strings.TrimSpace(cfg.GitHubAPIBaseURL) == "" {
+		cfg.GitHubAPIBaseURL = "https://api.github.com"
+	}
+	if strings.TrimSpace(cfg.GoogleOAuthBaseURL) == "" {
+		cfg.GoogleOAuthBaseURL = "https://accounts.google.com"
+	}
+	if strings.TrimSpace(cfg.GoogleTokenURL) == "" {
+		cfg.GoogleTokenURL = "https://oauth2.googleapis.com/token"
+	}
+	if strings.TrimSpace(cfg.GoogleUserInfoURL) == "" {
+		cfg.GoogleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
 	}
 	if cfg.RefreshRatePerSec <= 0 {
 		cfg.RefreshRatePerSec = 1.0
@@ -172,14 +231,20 @@ func NewServer(cfg Config) (*Server, error) {
 		}
 	}
 
+	mailer := cfg.Mailer
+	if mailer == nil {
+		mailer = NewBrevoMailer(cfg.BrevoAPIKey, cfg.MailFrom, cfg.MailFromName, cfg.DevMailLog, cfg.Logger)
+	}
+
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &Server{
-		cfg:              cfg,
-		store:            store,
-		paddle:           pc,
-		refreshLimiter:   NewIPRateLimiter(cfg.RefreshRatePerSec, cfg.RefreshBurst, cfg.Now),
-		recoverLimiter:   NewIPRateLimiter(cfg.RecoverRatePerSec, cfg.RecoverBurst, cfg.Now),
-		allowedOrigins:   origins,
+		cfg:            cfg,
+		store:          store,
+		paddle:         pc,
+		mailer:         mailer,
+		refreshLimiter: NewIPRateLimiter(cfg.RefreshRatePerSec, cfg.RefreshBurst, cfg.Now),
+		recoverLimiter: NewIPRateLimiter(cfg.RecoverRatePerSec, cfg.RecoverBurst, cfg.Now),
+		allowedOrigins: origins,
 		allowLocalhost: cfg.AllowLocalhostDev || len(cfg.CORSAllowedOrigins) == 0,
 		mux:            http.NewServeMux(),
 		bgCtx:          bgCtx,
@@ -269,11 +334,17 @@ func main() {
 		webhookSec   = flag.String("paddle-webhook-secret", os.Getenv("PADDLE_WEBHOOK_SECRET"), "Paddle webhook HMAC secret")
 		paddleKey    = flag.String("paddle-api-key", os.Getenv("PADDLE_API_KEY"), "Paddle Billing v2 API key")
 		paddleURL    = flag.String("paddle-base-url", envOrDefault("PADDLE_API_BASE_URL", "https://sandbox-api.paddle.com"), "Paddle Billing v2 base URL")
-		price18Mo    = flag.String("price-loyalty-18m", envOrDefault("PADDLE_PRICE_ID_LOYALTY_15_MO", DefaultLoyalty18MonthlyPriceID), "Paddle price ID for 18-month €15/mo loyalty tier")
-		price36Yr    = flag.String("price-loyalty-36m", envOrDefault("PADDLE_PRICE_ID_LOYALTY_120_YR", DefaultLoyalty36AnnualPriceID), "Paddle price ID for 36-month €120/yr loyalty tier")
-		corsList     = flag.String("cors-origins", envOrDefault("NP_CORS_ORIGINS", "https://nullpunkt.xenoo.dev"), "Comma-separated allowed CORS origins")
-		allowLocal   = flag.Bool("allow-localhost-cors", os.Getenv("NP_ALLOW_LOCALHOST_CORS") != "false", "Allow localhost/127.0.0.1 dev CORS origins")
-		trustProxy   = flag.Bool("trust-proxy", os.Getenv("NP_TRUST_PROXY") == "true", "Trust X-Real-IP / X-Forwarded-For from reverse proxy")
+		priceProMo    = flag.String("price-pro-mo", envOrDefault("PADDLE_PRICE_ID_PRO_MONTHLY", DefaultPriceProMonthlyID), "Paddle price ID for Pro monthly")
+		priceProYr    = flag.String("price-pro-yr", envOrDefault("PADDLE_PRICE_ID_PRO_ANNUAL", DefaultPriceProAnnualID), "Paddle price ID for Pro annual")
+		price18Mo     = flag.String("price-loyalty-18m", envOrDefault("PADDLE_PRICE_ID_LOYALTY_15_MO", DefaultLoyalty18MonthlyPriceID), "Paddle price ID for 18-month permanent 15 EUR/mo loyalty tier")
+		priceEntMo    = flag.String("price-enterprise-mo", envOrDefault("PADDLE_PRICE_ID_ENTERPRISE_MONTHLY", DefaultPriceEnterpriseMonthlyID), "Paddle price ID for Enterprise monthly per seat")
+		discStuMo     = flag.String("discount-student-mo", envOrDefault("PADDLE_DISCOUNT_ID_STUDENT_MONTHLY", DefaultDiscountStudentMonthlyID), "Paddle discount ID for 50% student monthly")
+		discStuYr     = flag.String("discount-student-yr", envOrDefault("PADDLE_DISCOUNT_ID_STUDENT_ANNUAL", DefaultDiscountStudentAnnualID), "Paddle discount ID for 50% student annual")
+		portalBaseURL = flag.String("portal-base-url", envOrDefault("NP_PORTAL_BASE_URL", "https://nullpunkt.xenoo.dev"), "Account portal base URL")
+		publicAPIURL  = flag.String("public-api-url", envOrDefault("NP_PUBLIC_API_BASE_URL", "https://api-sandbox.nullpunkt.xenoo.dev"), "Public API base URL for OAuth callbacks and email links")
+		corsList      = flag.String("cors-origins", envOrDefault("NP_CORS_ORIGINS", "https://nullpunkt.xenoo.dev"), "Comma-separated allowed CORS origins")
+		allowLocal    = flag.Bool("allow-localhost-cors", os.Getenv("NP_ALLOW_LOCALHOST_CORS") != "false", "Allow localhost/127.0.0.1 dev CORS origins")
+		trustProxy    = flag.Bool("trust-proxy", os.Getenv("NP_TRUST_PROXY") == "true", "Trust X-Real-IP / X-Forwarded-For from reverse proxy")
 	)
 	flag.Parse()
 
@@ -285,19 +356,33 @@ func main() {
 	}
 
 	srv, err := NewServer(Config{
-		ListenAddr:              *listenAddr,
-		DatabaseDSN:             *dbPath,
-		SigningKey:              privKey,
-		SigningKID:              *kid,
-		PaddleWebhookSecret:     *webhookSec,
-		PaddleAPIBaseURL:        *paddleURL,
-		PaddleAPIKey:            *paddleKey,
-		Loyalty18MonthlyPriceID: *price18Mo,
-		Loyalty36AnnualPriceID:  *price36Yr,
-		CORSAllowedOrigins:      strings.Split(*corsList, ","),
-		AllowLocalhostDev:       *allowLocal,
-		TrustProxy:              *trustProxy,
-		Logger:                  logger,
+		ListenAddr:               *listenAddr,
+		DatabaseDSN:              *dbPath,
+		SigningKey:               privKey,
+		SigningKID:               *kid,
+		PaddleWebhookSecret:      *webhookSec,
+		PaddleAPIBaseURL:         *paddleURL,
+		PaddleAPIKey:             *paddleKey,
+		PriceProMonthlyID:        *priceProMo,
+		PriceProAnnualID:         *priceProYr,
+		Loyalty18MonthlyPriceID:  *price18Mo,
+		PriceEnterpriseMonthlyID: *priceEntMo,
+		DiscountStudentMonthlyID: *discStuMo,
+		DiscountStudentAnnualID:  *discStuYr,
+		PortalBaseURL:            *portalBaseURL,
+		PublicAPIBaseURL:         *publicAPIURL,
+		GitHubClientID:           os.Getenv("GITHUB_CLIENT_ID"),
+		GitHubClientSecret:       os.Getenv("GITHUB_CLIENT_SECRET"),
+		GoogleClientID:           os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleClientSecret:       os.Getenv("GOOGLE_CLIENT_SECRET"),
+		BrevoAPIKey:              os.Getenv("BREVO_API_KEY"),
+		MailFrom:                 envOrDefault("NP_MAIL_FROM", defaultMailFrom),
+		MailFromName:             envOrDefault("NP_MAIL_FROM_NAME", defaultMailFromName),
+		DevMailLog:               os.Getenv("NP_DEV_MAIL_LOG") == "1" || strings.EqualFold(os.Getenv("NP_DEV_MAIL_LOG"), "true"),
+		CORSAllowedOrigins:       strings.Split(*corsList, ","),
+		AllowLocalhostDev:        *allowLocal,
+		TrustProxy:               *trustProxy,
+		Logger:                   logger,
 	})
 	if err != nil {
 		logger.Error("failed to initialize np-license-api server", "err", err)

@@ -99,6 +99,10 @@ func OpenStore(dsn string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("init sqlite schema: %w", err)
 	}
+	if err := initAccountSchema(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -110,11 +114,13 @@ func (s *Store) Close() error {
 }
 
 type CompletedTxnInput struct {
-	EventID, TxnID, PaddleSubID, PaddleCustomerID       string
-	Tier, BillingInterval, PurchaseDate, Currency       string
-	ManagementUpdateURL, ManagementCancelURL            string
-	AmountCents                                         int64
-	Now                                                 time.Time
+	EventID, TxnID, PaddleSubID, PaddleCustomerID string
+	UserID, OrgID                                 string
+	EnterpriseSeats                               int
+	Tier, BillingInterval, PurchaseDate, Currency string
+	ManagementUpdateURL, ManagementCancelURL      string
+	AmountCents                                   int64
+	Now                                           time.Time
 }
 
 type CompletedTxnOutcome struct {
@@ -129,7 +135,7 @@ type CompletedTxnOutcome struct {
 func (s *Store) ProcessCompletedTransaction(
 	ctx context.Context,
 	in CompletedTxnInput,
-	signFn func(validUntil string, perpetualMaxBuild *string) (string, error),
+	signFn func(validUntil string, perpetualMaxBuild *string, resolvedOrgID string) (string, error),
 ) (*CompletedTxnOutcome, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -185,7 +191,16 @@ func (s *Store) ProcessCompletedTransaction(
 		perpMaxBuild = &vCopy
 	}
 
-	signedNplic, err := signFn(validUntil, perpMaxBuild)
+	resolvedOrgID := strings.TrimSpace(in.OrgID)
+	if in.Tier == "enterprise" || in.EnterpriseSeats > 0 {
+		var orgErr error
+		resolvedOrgID, orgErr = upsertEnterpriseOrgTx(ctx, tx, resolvedOrgID, strings.TrimSpace(in.UserID), in.PaddleSubID, validUntil, "active", in.EnterpriseSeats, in.Now)
+		if orgErr != nil {
+			return nil, fmt.Errorf("upsert enterprise org: %w", orgErr)
+		}
+	}
+
+	signedNplic, err := signFn(validUntil, perpMaxBuild, resolvedOrgID)
 	if err != nil {
 		return nil, fmt.Errorf("sign license: %w", err)
 	}
@@ -193,6 +208,9 @@ func (s *Store) ProcessCompletedTransaction(
 	custID := firstNonEmpty(in.PaddleCustomerID, existingCust.String)
 	updURL := firstNonEmpty(in.ManagementUpdateURL, existingUpd.String)
 	cancURL := firstNonEmpty(in.ManagementCancelURL, existingCan.String)
+
+	userNull := sql.NullString{String: strings.TrimSpace(in.UserID), Valid: strings.TrimSpace(in.UserID) != ""}
+	orgNull := sql.NullString{String: resolvedOrgID, Valid: resolvedOrgID != ""}
 
 	if !isExisting {
 		plaintextToken, tokenSHA, tokenSuffix, err := GenerateMullvadToken()
@@ -204,11 +222,11 @@ func (s *Store) ProcessCompletedTransaction(
 				paddle_sub_id, paddle_customer_id, token_sha256, token_suffix, tier, billing_interval,
 				paid_months_total, perpetual_unlocked_at, status, valid_until, last_signed_nplic,
 				last_txn_id, last_purchase_date, last_amount_cents, currency,
-				management_update_url, management_cancel_url, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				management_update_url, management_cancel_url, updated_at, user_id, org_id
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			in.PaddleSubID, custID, tokenSHA, tokenSuffix, in.Tier, interval,
 			newMonths, perpUnlockedAt, validUntil, signedNplic,
-			in.TxnID, in.PurchaseDate, in.AmountCents, in.Currency, updURL, cancURL, nowStr,
+			in.TxnID, in.PurchaseDate, in.AmountCents, in.Currency, updURL, cancURL, nowStr, userNull, orgNull,
 		); err != nil {
 			return nil, fmt.Errorf("insert subscription: %w", err)
 		}
@@ -225,10 +243,11 @@ func (s *Store) ProcessCompletedTransaction(
 				paddle_customer_id = ?, tier = ?, billing_interval = ?, paid_months_total = ?,
 				perpetual_unlocked_at = ?, status = 'active', valid_until = ?, last_signed_nplic = ?,
 				last_txn_id = ?, last_purchase_date = ?, last_amount_cents = ?, currency = ?,
-				management_update_url = ?, management_cancel_url = ?, updated_at = ?
+				management_update_url = ?, management_cancel_url = ?, updated_at = ?,
+				user_id = COALESCE(?, user_id), org_id = COALESCE(?, org_id)
 			 WHERE paddle_sub_id = ?`,
 			custID, in.Tier, interval, newMonths, perpUnlockedAt, validUntil, signedNplic,
-			in.TxnID, in.PurchaseDate, in.AmountCents, in.Currency, updURL, cancURL, nowStr, in.PaddleSubID,
+			in.TxnID, in.PurchaseDate, in.AmountCents, in.Currency, updURL, cancURL, nowStr, userNull, orgNull, in.PaddleSubID,
 		); err != nil {
 			return nil, fmt.Errorf("update subscription: %w", err)
 		}
@@ -349,8 +368,8 @@ func (s *Store) ProcessApprovedAdjustment(ctx context.Context, in AdjustmentInpu
 	return &AdjustmentOutcome{Found: true, NewMonths: newMonths}, nil
 }
 
-// RecordSubscriptionUpdate syncs subscription status/URLs without resetting paid_months_total.
-func (s *Store) RecordSubscriptionUpdate(ctx context.Context, eventID, paddleSubID, status, updateURL, cancelURL string, now time.Time) error {
+// RecordSubscriptionUpdate syncs subscription status/URLs (and enterprise org seat_limit/status) without resetting paid_months_total.
+func (s *Store) RecordSubscriptionUpdate(ctx context.Context, eventID, paddleSubID, status, updateURL, cancelURL string, seatLimit int, now time.Time) error {
 	if paddleSubID == "" {
 		return nil
 	}
@@ -367,6 +386,13 @@ func (s *Store) RecordSubscriptionUpdate(ctx context.Context, eventID, paddleSub
 	nowStr := now.UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO processed_webhooks (event_id, txn_id, processed_at) VALUES (?, NULL, ?)`, eventID, nowStr); err != nil {
 		return err
+	}
+	if status != "" {
+		if seatLimit >= 4 {
+			_, _ = tx.ExecContext(ctx, `UPDATE organizations SET status = ?, seat_limit = ?, updated_at = ? WHERE paddle_sub_id = ?`, status, seatLimit, nowStr, paddleSubID)
+		} else {
+			_, _ = tx.ExecContext(ctx, `UPDATE organizations SET status = ?, updated_at = ? WHERE paddle_sub_id = ?`, status, nowStr, paddleSubID)
+		}
 	}
 	var curStatus string
 	var curUpd, curCanc sql.NullString

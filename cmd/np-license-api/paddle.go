@@ -141,6 +141,39 @@ type PaddleTransactionData struct {
 	CustomData map[string]any `json:"custom_data"`
 }
 
+// CustomString extracts a trimmed string value from CustomData.
+func (d *PaddleTransactionData) CustomString(key string) string {
+	if d == nil || d.CustomData == nil {
+		return ""
+	}
+	if v, ok := d.CustomData[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+// FirstItemQuantity returns the quantity of the first line item (defaulting to 1).
+func (d *PaddleTransactionData) FirstItemQuantity() int {
+	if d != nil && len(d.Items) > 0 && d.Items[0].Quantity > 0 {
+		return d.Items[0].Quantity
+	}
+	return 1
+}
+
+// HasPriceID reports whether any line item matches priceID.
+func (d *PaddleTransactionData) HasPriceID(priceID string) bool {
+	target := strings.TrimSpace(priceID)
+	if d == nil || target == "" {
+		return false
+	}
+	for _, it := range d.Items {
+		if strings.TrimSpace(it.Price.ID) == target {
+			return true
+		}
+	}
+	return false
+}
+
 // IsPaidStatus returns true ONLY when Paddle transaction status is "completed" or "paid".
 func (d *PaddleTransactionData) IsPaidStatus() bool {
 	st := strings.ToLower(strings.TrimSpace(d.Status))
@@ -255,6 +288,13 @@ func (a *PaddleAdjustmentData) IsApprovedRevocable() bool {
 type PaddleSubscriptionData struct {
 	ID             string `json:"id"`
 	Status         string `json:"status"`
+	Items          []struct {
+		Quantity int `json:"quantity"`
+		Price    struct {
+			ID string `json:"id"`
+		} `json:"price"`
+	} `json:"items"`
+	CustomData     map[string]any `json:"custom_data"`
 	ManagementURLs struct {
 		UpdatePaymentMethod string `json:"update_payment_method"`
 		Cancel              string `json:"cancel"`
@@ -262,11 +302,8 @@ type PaddleSubscriptionData struct {
 }
 
 // LoyaltyMilestoneTarget checks whether cumulative paid months crossed milestone 18
-// (€15.00/mo price ID) or milestone 36 (€120.00/yr price ID).
-func LoyaltyMilestoneTarget(prevMonths, newMonths int, price18Monthly, price36Annual string) (priceID string, milestone int, ok bool) {
-	if prevMonths < 36 && newMonths >= 36 && strings.TrimSpace(price36Annual) != "" {
-		return strings.TrimSpace(price36Annual), 36, true
-	}
+// (permanent 15.00 EUR/mo loyalty price ID).
+func LoyaltyMilestoneTarget(prevMonths, newMonths int, price18Monthly string) (priceID string, milestone int, ok bool) {
 	if prevMonths < 18 && newMonths >= 18 && strings.TrimSpace(price18Monthly) != "" {
 		return strings.TrimSpace(price18Monthly), 18, true
 	}

@@ -51,8 +51,9 @@ func (st Status) Allows(f Feature) bool {
 }
 
 // RequiresWatermark reports whether fabrication and drawing exports must carry
-// EvalWatermarkText. Watermarks apply in Public Free Evaluation Mode (any non-OK
-// license status) and during non-commercial Enterprise Evaluation trials (eval_ent).
+// EvalWatermarkText. Watermarks apply when unlicensed/expired (any non-OK
+// license status) and for legacy offline Enterprise Evaluation trials (eval_ent).
+// Active pro, enterprise, trial_pro, and trial_ent licenses are unlocked without watermarks.
 func (st Status) RequiresWatermark() bool {
 	if !st.Valid || !st.Unlocked || st.Code != CodeOK || st.Payload == nil {
 		return true

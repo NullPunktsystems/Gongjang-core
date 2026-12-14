@@ -100,6 +100,10 @@ func FormatEditionBadge(st Status) (label string, severity string) {
 	case CodeOK:
 		if st.Payload != nil {
 			switch st.Payload.Tier {
+			case TierTrialPro:
+				return "TRIAL", "neutral"
+			case TierTrialEnt:
+				return "ENT TRIAL", "neutral"
 			case TierPro:
 				if st.PerpetualFallback {
 					return "PRO · PERPETUAL", "neutral"

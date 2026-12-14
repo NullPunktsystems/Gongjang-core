@@ -23,6 +23,29 @@ const (
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	// Account auth & OAuth / magic link routes
+	s.mux.HandleFunc("GET /api/v1/auth/github/start", s.handleGitHubStart)
+	s.mux.HandleFunc("GET /api/v1/auth/github/callback", s.handleGitHubCallback)
+	s.mux.HandleFunc("GET /api/v1/auth/google/start", s.handleGoogleStart)
+	s.mux.HandleFunc("GET /api/v1/auth/google/callback", s.handleGoogleCallback)
+	s.mux.HandleFunc("POST /api/v1/auth/magic-link/request", s.handleMagicLinkRequest)
+	s.mux.HandleFunc("GET /api/v1/auth/magic-link/verify", s.handleMagicLinkVerify)
+	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	// Account portal, trials, student verification, and Enterprise seats
+	s.mux.HandleFunc("GET /api/v1/me", s.handleGetMe)
+	s.mux.HandleFunc("DELETE /api/v1/me", s.handleDeleteMe)
+	s.mux.HandleFunc("POST /api/v1/trial/start", s.handleStartTrial)
+	s.mux.HandleFunc("POST /api/v1/student/verify/request", s.handleStudentVerifyRequest)
+	s.mux.HandleFunc("GET /api/v1/student/verify/confirm", s.handleStudentVerifyConfirm)
+	s.mux.HandleFunc("GET /api/v1/org/seats", s.handleListOrgSeats)
+	s.mux.HandleFunc("POST /api/v1/org/seats", s.handleAddOrgSeat)
+	s.mux.HandleFunc("DELETE /api/v1/org/seats", s.handleDeleteOrgSeat)
+	s.mux.HandleFunc("DELETE /api/v1/org/seats/{id}", s.handleDeleteOrgSeat)
+	// Desktop PKCE loopback auth & refresh
+	s.mux.HandleFunc("POST /api/v1/desktop/authorize", s.handleDesktopAuthorize)
+	s.mux.HandleFunc("POST /api/v1/desktop/exchange", s.handleDesktopExchange)
+	s.mux.HandleFunc("POST /api/v1/desktop/refresh", s.handleDesktopRefresh)
+	// Legacy & Paddle Billing webhook routes (preserved for backwards compatibility)
 	s.mux.HandleFunc("POST /webhook/paddle", s.handlePaddleWebhook)
 	s.mux.HandleFunc("POST /api/v1/checkout/claim", s.handleCheckoutClaim)
 	s.mux.HandleFunc("POST /api/v1/license/refresh", s.handleLicenseRefresh)
@@ -37,9 +60,10 @@ func (s *Server) corsAndSecurityHeaders(next http.Handler) http.Handler {
 		h.Add("Vary", "Origin")
 
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
-		if origin != "" && s.isAllowedOrigin(origin) {
+		if origin != "" && origin != "*" && s.isAllowedOrigin(origin) {
 			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Access-Control-Allow-Credentials", "true")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
 			h.Set("Access-Control-Max-Age", "86400")
 		}
@@ -131,6 +155,13 @@ func (s *Server) handlePaddleWebhook(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed_subscription_data"})
 			return
 		}
+		seatLimit := 0
+		for _, it := range sub.Items {
+			if strings.TrimSpace(it.Price.ID) == s.cfg.PriceEnterpriseMonthlyID && it.Quantity > 0 {
+				seatLimit = it.Quantity
+				break
+			}
+		}
 		if err := s.store.RecordSubscriptionUpdate(
 			r.Context(),
 			strings.TrimSpace(env.EventID),
@@ -138,6 +169,7 @@ func (s *Server) handlePaddleWebhook(w http.ResponseWriter, r *http.Request) {
 			strings.ToLower(strings.TrimSpace(sub.Status)),
 			sub.ManagementURLs.UpdatePaymentMethod,
 			sub.ManagementURLs.Cancel,
+			seatLimit,
 			now,
 		); err != nil {
 			s.logger().Error("record subscription update failed", "err", err)
@@ -162,8 +194,22 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 		return
 	}
 
-	annualIDs := append([]string{s.cfg.Loyalty36AnnualPriceID}, s.cfg.AnnualPriceIDs...)
+	annualIDs := append([]string{s.cfg.PriceProAnnualID}, s.cfg.AnnualPriceIDs...)
 	interval := txn.ResolveBillingInterval(annualIDs...)
+	userID := txn.CustomString("user_id")
+	orgID := txn.CustomString("org_id")
+	tier := license.TierPro
+	seats := 1
+	isEnterprise := txn.HasPriceID(s.cfg.PriceEnterpriseMonthlyID) || orgID != ""
+	if isEnterprise {
+		tier = license.TierEnterprise
+		seats = max(4, txn.FirstItemQuantity())
+	}
+
+	entSeats := 0
+	if isEnterprise {
+		entSeats = seats
+	}
 	outcome, err := s.store.ProcessCompletedTransaction(
 		r.Context(),
 		CompletedTxnInput{
@@ -171,7 +217,10 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 			TxnID:               strings.TrimSpace(txn.ID),
 			PaddleSubID:         txn.EffectiveSubscriptionKey(),
 			PaddleCustomerID:    strings.TrimSpace(txn.CustomerID),
-			Tier:                license.TierPro,
+			UserID:              userID,
+			OrgID:               orgID,
+			EnterpriseSeats:     entSeats,
+			Tier:                tier,
 			BillingInterval:     interval,
 			PurchaseDate:        txn.ResolvePurchaseDate(env.OccurredAt, now),
 			AmountCents:         txn.ResolveAmountCents(),
@@ -180,7 +229,47 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 			ManagementCancelURL: txn.ManagementURLs.Cancel,
 			Now:                 now,
 		},
-		func(validUntil string, perpetualMaxBuild *string) (string, error) {
+		func(validUntil string, perpetualMaxBuild *string, resolvedOrgID string) (string, error) {
+			if isEnterprise {
+				licID, idErr := GenerateLicenseID()
+				if idErr != nil {
+					return "", idErr
+				}
+				raw, signErr := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
+					LicenseID:     licID,
+					Tier:          license.TierEnterprise,
+					Seats:         seats,
+					IssuedAt:      now.UTC().Format(time.RFC3339),
+					ValidUntil:    validUntil,
+					ServerEnabled: true,
+					AccountID:     userID,
+					OrgID:         resolvedOrgID,
+				})
+				if signErr != nil {
+					return "", signErr
+				}
+				return strings.TrimSpace(string(raw)), nil
+			}
+			if userID != "" {
+				licID, idErr := GenerateLicenseID()
+				if idErr != nil {
+					return "", idErr
+				}
+				raw, signErr := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
+					LicenseID:             licID,
+					Tier:                  license.TierPro,
+					Seats:                 1,
+					IssuedAt:              now.UTC().Format(time.RFC3339),
+					ValidUntil:            validUntil,
+					PerpetualMaxBuildDate: perpetualMaxBuild,
+					ServerEnabled:         false,
+					AccountID:             userID,
+				})
+				if signErr != nil {
+					return "", signErr
+				}
+				return strings.TrimSpace(string(raw)), nil
+			}
 			return s.signOnlineProLicense(now, validUntil, perpetualMaxBuild)
 		},
 	)
@@ -190,12 +279,11 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 		return
 	}
 
-	if !outcome.Duplicate && s.paddle != nil && !strings.HasPrefix(outcome.PaddleSubID, "txn:") {
+	if !outcome.Duplicate && !isEnterprise && s.paddle != nil && !strings.HasPrefix(outcome.PaddleSubID, "txn:") {
 		if priceID, milestone, ok := LoyaltyMilestoneTarget(
 			outcome.PrevMonths,
 			outcome.NewMonths,
 			s.cfg.Loyalty18MonthlyPriceID,
-			s.cfg.Loyalty36AnnualPriceID,
 		); ok {
 			s.dispatchLoyaltyPriceUpdate(outcome.PaddleSubID, priceID, milestone)
 		}

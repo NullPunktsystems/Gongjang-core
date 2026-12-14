@@ -84,7 +84,6 @@ func newTestHarness(t *testing.T) *testHarness {
 		PaddleWebhookSecret:     secret,
 		PaddleClient:            mp,
 		Loyalty18MonthlyPriceID: "pri_test_15eur_mo",
-		Loyalty36AnnualPriceID:  "pri_test_120eur_yr",
 		CORSAllowedOrigins:      []string{"https://nullpunkt.xenoo.dev"},
 		AllowLocalhostDev:       true,
 		RefreshRatePerSec:       100.0,
@@ -416,13 +415,9 @@ func TestLoyaltyMilestonesMonth18AndMonth36(t *testing.T) {
 		switch {
 		case month < 18 && len(updates) != 0:
 			t.Fatalf("month %d triggered premature loyalty PATCH: %+v", month, updates)
-		case month >= 18 && month < 36:
+		case month >= 18:
 			if len(updates) != 1 || updates[0].PriceID != "pri_test_15eur_mo" || updates[0].EffectiveFrom != "next_billing_period" || updates[0].MilestoneMonth != 18 {
 				t.Fatalf("month %d expected 1 loyalty PATCH (15eur/mo), got %+v", month, updates)
-			}
-		case month == 36:
-			if len(updates) != 2 || updates[1].PriceID != "pri_test_120eur_yr" || updates[1].EffectiveFrom != "next_billing_period" || updates[1].MilestoneMonth != 36 {
-				t.Fatalf("month 36 expected second loyalty PATCH (120eur/yr), got %+v", updates)
 			}
 		}
 		h.clock.Advance(30 * 24 * time.Hour)

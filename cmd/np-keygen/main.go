@@ -36,7 +36,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	signMode := fs.Bool("sign", false, "sign an offline .nplic license file")
 	privPath := fs.String("key", "", "path to Ed25519 private key file (-sign)")
 	kid := fs.String("kid", "", "key identifier (default: master-offline-2026-v1)")
-	tier := fs.String("tier", license.TierEnterprise, "license tier: pro | enterprise | eval_ent")
+	tier := fs.String("tier", license.TierEnterprise, "license tier: pro | enterprise | eval_ent | trial_pro | trial_ent")
 	seats := fs.Int("seats", 1, "concurrent/named seat limit (>= 1)")
 	days := fs.Int("days", 365, "validity duration in days (>= 1)")
 	serverEnabled := fs.Bool("server", false, "enable collaboration server (aperture-server / trace-server)")
@@ -196,9 +196,9 @@ func cmdSign(a signArgs, stdout io.Writer) error {
 
 	tier := strings.TrimSpace(a.tier)
 	switch tier {
-	case license.TierPro, license.TierEnterprise, license.TierEvalEnt:
+	case license.TierPro, license.TierEnterprise, license.TierEvalEnt, license.TierTrialPro, license.TierTrialEnt:
 	default:
-		return fmt.Errorf("invalid -tier %q (expected pro, enterprise, or eval_ent)", tier)
+		return fmt.Errorf("invalid -tier %q (expected pro, enterprise, eval_ent, trial_pro, or trial_ent)", tier)
 	}
 	if a.seats < 1 {
 		return fmt.Errorf("invalid -seats %d (must be >= 1)", a.seats)
