@@ -186,7 +186,10 @@ func formatValidityLine(st license.Status, now time.Time) string {
 		return fmt.Sprintf("Payment overdue: %d %s remaining in grace period", days, unitWord)
 	}
 	if st.IsInfinite() {
-		return "Infinite Access (auto-renewing)"
+		return "Lifetime (auto-renewing)"
+	}
+	if st.IsAccountBacked() && (st.Payload.Tier == license.TierPro || st.Payload.Tier == license.TierEnterprise) {
+		return "Active (auto-renewing)"
 	}
 	if st.PerpetualFallback && st.Payload.PerpetualMaxBuildDate != nil && *st.Payload.PerpetualMaxBuildDate != "" {
 		return "Perpetual builds through " + shortDate(*st.Payload.PerpetualMaxBuildDate)

@@ -533,6 +533,30 @@ func (s *Server) handleDesktopRefresh(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const maxOnlineNplicWindow = 30 * 24 * time.Hour
+
+func capOnlineNplicDates(validUntil string, perpetualMaxBuild *string, now time.Time) (string, *string) {
+	maxRolling := now.UTC().Add(maxOnlineNplicWindow)
+	cappedValid := validUntil
+	if parsed, err := time.Parse(time.RFC3339, validUntil); err == nil {
+		if parsed.After(maxRolling) {
+			cappedValid = maxRolling.Format(time.RFC3339)
+		}
+	} else {
+		cappedValid = maxRolling.Format(time.RFC3339)
+	}
+	cappedPerp := perpetualMaxBuild
+	if cappedPerp != nil && strings.TrimSpace(*cappedPerp) != "" {
+		if pTime, err := time.Parse(time.RFC3339, *cappedPerp); err == nil {
+			if cvTime, cvErr := time.Parse(time.RFC3339, cappedValid); cvErr == nil && pTime.After(cvTime) {
+				v := cappedValid
+				cappedPerp = &v
+			}
+		}
+	}
+	return cappedValid, cappedPerp
+}
+
 func (s *Server) mintEntitlementNplic(ent *UserEntitlement, now time.Time) (string, error) {
 	if ent == nil || ent.Status != "active" {
 		return "", errors.New("entitlement is not active")
@@ -557,14 +581,9 @@ func (s *Server) mintEntitlementNplic(ent *UserEntitlement, now time.Time) (stri
 		}
 		apps = []string{appID}
 	}
-	validUntil := ent.ValidUntil
-	perpMax := ent.PerpetualMaxBuildDate
-	maxRolling := now.UTC().Add(365 * 24 * time.Hour)
-	if parsed, pErr := time.Parse(time.RFC3339, validUntil); pErr == nil && parsed.After(maxRolling) {
-		validUntil = maxRolling.Format(time.RFC3339)
-	}
+	validUntil, perpMax := capOnlineNplicDates(ent.ValidUntil, ent.PerpetualMaxBuildDate, now)
 	if ent.Infinite {
-		validUntil = maxRolling.Format(time.RFC3339)
+		validUntil = now.UTC().Add(maxOnlineNplicWindow).Format(time.RFC3339)
 		v := validUntil
 		perpMax = &v
 	}

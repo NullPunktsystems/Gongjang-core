@@ -384,7 +384,7 @@ func TestPerpetualFallbackUnlockMonth11To12TimeTravel(t *testing.T) {
 	twoYearsAfterExpiry := cutoff.Add(730 * 24 * time.Hour)
 
 	stOld := license.VerifyBytes([]byte(r12.LicenseNplic), license.VerifyOptions{
-		Now: twoYearsAfterExpiry, BuildTime: cutoff.Add(-48 * time.Hour), Keyring: h.keyring,
+		Now: twoYearsAfterExpiry, BuildTime: cutoff.Add(-7 * 24 * time.Hour), Keyring: h.keyring,
 	})
 	if stOld.Code != license.CodeOK || !stOld.PerpetualFallback {
 		t.Fatalf("older build failed perpetual fallback after expiry: %+v", stOld)

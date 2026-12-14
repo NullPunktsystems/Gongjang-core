@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
@@ -288,6 +289,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 			Now:                 now,
 		},
 		func(validUntil string, perpetualMaxBuild *string, resolvedOrgID string) (string, error) {
+			signedValidUntil, signedPerp := capOnlineNplicDates(validUntil, perpetualMaxBuild, now)
 			if isEnterprise {
 				licID, idErr := GenerateLicenseID()
 				if idErr != nil {
@@ -298,7 +300,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 					Tier:          license.TierEnterprise,
 					Seats:         seats,
 					IssuedAt:      now.UTC().Format(time.RFC3339),
-					ValidUntil:    validUntil,
+					ValidUntil:    signedValidUntil,
 					ServerEnabled: true,
 					AccountID:     userID,
 					OrgID:         resolvedOrgID,
@@ -319,8 +321,8 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 					Tier:                  license.TierPro,
 					Seats:                 1,
 					IssuedAt:              now.UTC().Format(time.RFC3339),
-					ValidUntil:            validUntil,
-					PerpetualMaxBuildDate: perpetualMaxBuild,
+					ValidUntil:            signedValidUntil,
+					PerpetualMaxBuildDate: signedPerp,
 					ServerEnabled:         false,
 					AccountID:             userID,
 					Apps:                  []string{appID},
@@ -330,7 +332,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 				}
 				return strings.TrimSpace(string(raw)), nil
 			}
-			return s.signOnlineProLicense(now, validUntil, perpetualMaxBuild)
+			return s.signOnlineProLicense(now, signedValidUntil, signedPerp)
 		},
 	)
 	if err != nil {
@@ -550,8 +552,41 @@ func (s *Server) handleLicenseRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nplicOut := sub.LastSignedNplic
+	if sub.Status == "active" {
+		now := s.now()
+		signedValid, signedPerp := capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), now)
+		if sub.LastSignedNplic != "" {
+			if pub, ok := s.cfg.SigningKey.Public().(ed25519.PublicKey); ok {
+				st := license.VerifyBytes([]byte(sub.LastSignedNplic), license.VerifyOptions{
+					Now:       now,
+					BuildTime: now,
+					Keyring: license.Keyring{
+						s.cfg.SigningKID: {KID: s.cfg.SigningKID, PubKey: pub, KeyClass: license.KeyClassOnlinePro},
+					},
+				})
+				if st.Payload != nil {
+					pl := *st.Payload
+					pl.IssuedAt = now.UTC().Format(time.RFC3339)
+					pl.ValidUntil = signedValid
+					pl.PerpetualMaxBuildDate = signedPerp
+					if licID, idErr := GenerateLicenseID(); idErr == nil {
+						pl.LicenseID = licID
+					}
+					if raw, sErr := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, pl); sErr == nil {
+						nplicOut = strings.TrimSpace(string(raw))
+					}
+				}
+			}
+		} else if sub.Tier == license.TierPro {
+			if raw, sErr := s.signOnlineProLicense(now, signedValid, signedPerp); sErr == nil {
+				nplicOut = raw
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, licenseRefreshResponse{
-		LicenseNplic:          sub.LastSignedNplic,
+		LicenseNplic:          nplicOut,
 		PaidMonthsTotal:       sub.PaidMonthsTotal,
 		Tier:                  sub.Tier,
 		BillingInterval:       sub.BillingInterval,

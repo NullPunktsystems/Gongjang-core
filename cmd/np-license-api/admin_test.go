@@ -109,7 +109,7 @@ func TestAdminFailClosedAndGiftInfiniteLifecycle(t *testing.T) {
 		t.Fatalf("expected pending_gift=nil after ack, got %+v", meAckBody.PendingGift)
 	}
 
-	// 4. Founder self-grants Infinite Access -> survives +200d time travel on rolling 365d refresh.
+	// 4. Founder self-grants Infinite Access -> survives +200d time travel on rolling 30d refresh.
 	infRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/admin/users/"+adminUser.ID+"/gift", map[string]any{
 		"app_id":   license.BundleStandard,
 		"tier":     license.TierPro,
@@ -137,6 +137,16 @@ func TestAdminFailClosedAndGiftInfiniteLifecycle(t *testing.T) {
 	})
 	if stInf.Code != license.CodeOK || !stInf.IsInfinite() || stInf.Payload.PerpetualMaxBuildDate == nil {
 		t.Fatalf("founder infinite rolling .nplic failed: %+v", stInf)
+	}
+	infValid, err := time.Parse(time.RFC3339, stInf.Payload.ValidUntil)
+	if err != nil {
+		t.Fatalf("parse infinite ValidUntil: %v", err)
+	}
+	if infValid.After(future.Add(30*24*time.Hour + time.Minute)) {
+		t.Fatalf("infinite .nplic ValidUntil = %v exceeds 30d cap from %v", infValid, future)
+	}
+	if infPerp, err := time.Parse(time.RFC3339, *stInf.Payload.PerpetualMaxBuildDate); err != nil || infPerp.After(infValid) {
+		t.Fatalf("infinite PerpetualMaxBuildDate = %q must be <= ValidUntil %q", *stInf.Payload.PerpetualMaxBuildDate, stInf.Payload.ValidUntil)
 	}
 
 	// 5. Admin revokes guest entitlement + audit log records all actions (re-auth admin session after +200d advance).
@@ -195,5 +205,72 @@ func TestAdminFailClosedAndGiftInfiniteLifecycle(t *testing.T) {
 	}
 	if !foundFounder || !foundGuestTrial {
 		t.Fatalf("missing expected users in /admin/users: foundFounder=%v foundGuestTrial=%v", foundFounder, foundGuestTrial)
+	}
+}
+
+func TestAnnualSubscription30DayRollingNplicCap(t *testing.T) {
+	h, _ := newAccountHarness(t)
+	now := h.clock.Now()
+
+	user, _, err := h.srv.store.UpsertUserByEmail(context.Background(), "annual@example.com", "Annual", now)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if err := h.srv.store.UpsertAccountEntitlement(context.Background(), UserEntitlement{
+		AccountID:  user.ID,
+		AppID:      license.BundleStandard,
+		Tier:       license.TierPro,
+		Seats:      1,
+		Status:     "active",
+		ValidUntil: now.Add(365 * 24 * time.Hour).Format(time.RFC3339),
+	}, "sub_annual_1", now); err != nil {
+		t.Fatalf("upsert annual entitlement: %v", err)
+	}
+
+	sessTok, _ := h.srv.store.CreateSession(context.Background(), user.ID, "desktop_refresh", desktopRefreshTTL, now)
+	rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/desktop/refresh", nil, nil,
+		map[string]string{"Authorization": "Bearer " + sessTok})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("desktop refresh = %d, body=%s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		LicenseNplic string `json:"license_nplic"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode refresh response: %v", err)
+	}
+	st := license.VerifyBytes([]byte(body.LicenseNplic), license.VerifyOptions{
+		Now: now, BuildTime: now, Keyring: h.keyring,
+	})
+	if st.Code != license.CodeOK || st.Payload == nil {
+		t.Fatalf("annual .nplic verify failed: %+v", st)
+	}
+	nplicValid, err := time.Parse(time.RFC3339, st.Payload.ValidUntil)
+	if err != nil {
+		t.Fatalf("parse .nplic ValidUntil: %v", err)
+	}
+	if nplicValid.After(now.Add(30*24*time.Hour+time.Minute)) || nplicValid.Before(now.Add(29*24*time.Hour)) {
+		t.Fatalf("annual .nplic ValidUntil = %v, want ~30d from %v", nplicValid, now)
+	}
+
+	webSess, _ := h.srv.store.CreateSession(context.Background(), user.ID, "web", webSessionTTL, now)
+	meRR := doWithCookies(h.srv, http.MethodGet, "/api/v1/me", nil, []*http.Cookie{{Name: sessionCookieName, Value: webSess}}, nil)
+	if meRR.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/me = %d, body=%s", meRR.Code, meRR.Body.String())
+	}
+	var meBody struct {
+		Entitlement struct {
+			ValidUntil string `json:"valid_until"`
+		} `json:"entitlement"`
+	}
+	if err := json.Unmarshal(meRR.Body.Bytes(), &meBody); err != nil {
+		t.Fatalf("decode /api/v1/me response: %v", err)
+	}
+	entValid, err := time.Parse(time.RFC3339, meBody.Entitlement.ValidUntil)
+	if err != nil {
+		t.Fatalf("parse entitlement ValidUntil: %v", err)
+	}
+	if entValid.Before(now.Add(364 * 24 * time.Hour)) {
+		t.Fatalf("API entitlement valid_until = %v, want +365d preserved", entValid)
 	}
 }
