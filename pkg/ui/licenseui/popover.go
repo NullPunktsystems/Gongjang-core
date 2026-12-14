@@ -351,10 +351,6 @@ func (p *AccountPopover) handleRefresh(st license.Status) {
 }
 
 func (p *AccountPopover) handleManagePortal(st license.Status) {
-	if p.cfg.OnOpenURL == nil {
-		p.setFeedback("Browser launch handler is not configured.", true)
-		return
-	}
 	target := strings.TrimSpace(p.cfg.PortalAccountURL)
 	if st.Payload != nil && (st.Payload.Tier == license.TierEnterprise || st.Payload.Tier == license.TierTrialEnt) {
 		if seatsURL := strings.TrimSpace(p.cfg.PortalSeatsURL); seatsURL != "" {
@@ -368,7 +364,11 @@ func (p *AccountPopover) handleManagePortal(st license.Status) {
 		p.setFeedback("Portal URL is not configured.", true)
 		return
 	}
-	if err := p.cfg.OnOpenURL(target); err != nil {
+	openFn := p.cfg.OnOpenURL
+	if openFn == nil {
+		openFn = openBrowserURL
+	}
+	if err := openFn(target); err != nil {
 		p.setFeedback(err.Error(), true)
 		return
 	}

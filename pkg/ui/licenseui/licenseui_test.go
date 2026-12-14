@@ -459,3 +459,50 @@ func TestAccountPopoverActionsAndThemes(t *testing.T) {
 		t.Fatalf("expected Sign Out to invoke OnSignOut and close popover (signedOut=%v open=%v)", signedOut.Load(), pop.IsOpen())
 	}
 }
+
+func TestAccountPopoverNilOnOpenURLUsesDefaultBrowserFallback(t *testing.T) {
+	orig := openBrowserURL
+	var launched string
+	openBrowserURL = func(u string) error {
+		launched = u
+		return nil
+	}
+	defer func() { openBrowserURL = orig }()
+
+	proStatus := license.Status{
+		Code:     license.CodeOK,
+		Valid:    true,
+		Unlocked: true,
+		Payload: &license.Payload{
+			LicenseID: "LIC-PRO-FALLBACK",
+			Tier:      license.TierPro,
+			AccountID: "usr_fallback",
+		},
+	}
+
+	pop := NewAccountPopover(Config{
+		AppName:          "Workstation",
+		PortalAccountURL: "https://nullpunkt.xenoo.dev/account.html",
+		PortalSeatsURL:   "https://nullpunkt.xenoo.dev/account.html#seats",
+		Status:           func() license.Status { return proStatus },
+	})
+	pop.Open()
+	pop.handleManagePortal(proStatus)
+
+	if launched != "https://nullpunkt.xenoo.dev/account.html" {
+		t.Fatalf("expected nil OnOpenURL to fall back to default browser with portal URL, got %q", launched)
+	}
+	_, _, _, msg, isErr := pop.stateSnapshot()
+	if isErr || msg != "Opened account portal in browser." {
+		t.Fatalf("unexpected feedback after default browser launch: msg=%q isErr=%v", msg, isErr)
+	}
+
+	if _, err := validateBrowserURL("https://nullpunkt.xenoo.dev/account.html#seats"); err != nil {
+		t.Fatalf("expected valid https URL to pass validation: %v", err)
+	}
+	for _, bad := range []string{"file:///etc/passwd", "javascript:alert(1)", "ftp://example.com", "https://"} {
+		if _, err := validateBrowserURL(bad); err == nil {
+			t.Errorf("expected validateBrowserURL(%q) to fail", bad)
+		}
+	}
+}

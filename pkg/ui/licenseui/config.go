@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"net/url"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -50,6 +53,39 @@ var pickNplicFile = func() (string, error) {
 		"Nullpunkt License (*.nplic)",
 		"*.nplic",
 	)
+}
+
+// openBrowserURL is a package-level hook around defaultOpenBrowser so headless
+// unit tests can exercise the nil-OnOpenURL fallback without launching a browser.
+var openBrowserURL = defaultOpenBrowser
+
+func validateBrowserURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid portal URL: %w", err)
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", fmt.Errorf("unsupported portal URL scheme %q", u.Scheme)
+	}
+	return u.String(), nil
+}
+
+func defaultOpenBrowser(targetURL string) error {
+	clean, err := validateBrowserURL(targetURL)
+	if err != nil {
+		return err
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", clean)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", clean)
+	default:
+		cmd = exec.Command("xdg-open", clean)
+	}
+	return cmd.Start()
 }
 
 func currentStatus(cfg Config) license.Status {
