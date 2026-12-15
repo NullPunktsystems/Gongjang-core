@@ -115,6 +115,13 @@ type Renderer struct {
 	wireColor       [4]float32
 	selLineStart    int
 
+	edgeCacheValid     bool
+	edgeCacheVersion   uint64
+	edgeCacheFocusComp uint32
+	edgeCacheFocusSym  uint32
+	edgeCacheFocusOn   bool
+	edgeCache          []CADEdge
+
 	ptBVHValid    bool
 	ptBVHKey      ptBVHCacheKey
 	ptSceneBBox   math3d.BBox3
@@ -328,9 +335,29 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		colormapName:    opts.ColormapName,
 	}
 	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
-		geom := buildSceneGeometryWithMode(s, opts, effMode)
+		focusOn := isFocusActive(s)
+		var cachedEdges []CADEdge
+		if sceneVersion != 0 && r.edgeCacheValid &&
+			r.edgeCacheVersion == sceneVersion &&
+			r.edgeCacheFocusOn == focusOn &&
+			r.edgeCacheFocusComp == fComp &&
+			r.edgeCacheFocusSym == fSym {
+			cachedEdges = r.edgeCache
+		}
+		geom, extractedEdges := buildSceneGeometryWithEdges(s, opts, effMode, cachedEdges)
 		if err := r.uploadSceneLocked(&geom); err != nil {
 			return nil, err
+		}
+		if sceneVersion != 0 && extractedEdges != nil {
+			r.edgeCache = extractedEdges
+			r.edgeCacheVersion = sceneVersion
+			r.edgeCacheFocusOn = focusOn
+			r.edgeCacheFocusComp = fComp
+			r.edgeCacheFocusSym = fSym
+			r.edgeCacheValid = true
+		} else if sceneVersion == 0 || r.edgeCacheVersion != sceneVersion {
+			r.edgeCache = nil
+			r.edgeCacheValid = false
 		}
 		r.gridCenter = geom.gridCenter
 		r.wireColor = geom.wireColor

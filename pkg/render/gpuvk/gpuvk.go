@@ -188,9 +188,14 @@ func buildSceneGeometry(s *scene.Scene, opts swrast.Options) builtSceneGeometry 
 }
 
 func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode ViewportShadingMode) builtSceneGeometry {
+	geom, _ := buildSceneGeometryWithEdges(s, opts, viewMode, nil)
+	return geom
+}
+
+func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode ViewportShadingMode, cachedEdges []CADEdge) (builtSceneGeometry, []CADEdge) {
 	var out builtSceneGeometry
 	if s == nil {
-		return out
+		return out, cachedEdges
 	}
 
 	effMode := effectiveViewportShadingMode(opts.Shading, viewMode)
@@ -331,29 +336,33 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 		out.overlayLines = appendStreamlineLines(out.overlayLines, s.Streamlines, lut)
 	}
 
+	outEdges := cachedEdges
 	if effMode == ShadingCADWithEdges || effMode == ShadingWireframe {
 		edgeCol := cadHardEdgeColor(effMode, opts.DarkTheme)
-		emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
-		if !emptyPrimary {
-			out.overlayLines = appendCADHardEdgeLines(out.overlayLines, s.Primary, DefaultCADCreaseAngleDeg, edgeCol, cadEdgeOffsetM)
-		}
-		for _, hp := range s.HardwareParts {
-			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
-				continue
+		if outEdges == nil {
+			emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
+			if !emptyPrimary {
+				outEdges = append(outEdges, ExtractMeshCADHardEdges(s.Primary, DefaultCADCreaseAngleDeg)...)
 			}
-			hwComp := meshFirstCompID(hp.Mesh)
-			isFocusedHW := focusOn && isFocusedComp(s, hwComp)
-			if !emptyPrimary && !isFocusedHW && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
-				continue
+			for _, hp := range s.HardwareParts {
+				if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
+					continue
+				}
+				hwComp := meshFirstCompID(hp.Mesh)
+				isFocusedHW := focusOn && isFocusedComp(s, hwComp)
+				if !emptyPrimary && !isFocusedHW && !hp.External && !isAlwaysVisibleHardwareRole(hp.Role) {
+					continue
+				}
+				outEdges = append(outEdges, ExtractMeshCADHardEdges(hp.Mesh, DefaultCADCreaseAngleDeg)...)
 			}
-			out.overlayLines = appendCADHardEdgeLines(out.overlayLines, hp.Mesh, DefaultCADCreaseAngleDeg, edgeCol, cadEdgeOffsetM)
-		}
-		for _, mp := range s.MovingParts {
-			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
-				continue
+			for _, mp := range s.MovingParts {
+				if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
+					continue
+				}
+				outEdges = append(outEdges, ExtractMeshCADHardEdges(mp.Mesh, DefaultCADCreaseAngleDeg)...)
 			}
-			out.overlayLines = appendCADHardEdgeLines(out.overlayLines, mp.Mesh, DefaultCADCreaseAngleDeg, edgeCol, cadEdgeOffsetM)
 		}
+		out.overlayLines = appendCADEdgeVerts(out.overlayLines, outEdges, edgeCol, cadEdgeOffsetM)
 	}
 
 	for _, loop := range s.StationLoops {
@@ -382,7 +391,7 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 		}
 	}
 
-	return out
+	return out, outEdges
 }
 
 func decalSurfaceCode(surface string) int32 {
@@ -588,10 +597,8 @@ func trailingInstanceIndex(name string) int {
 	return val
 }
 
-// cadSolidPartColor returns a deterministic CATIA V5-inspired solid CAD color
-// per component role, instance index, and compID so assemblies are immediately distinguishable.
-func cadSolidPartColor(compID uint32, compName string) (r, g, b float32) {
-	palette := [8][3]float32{
+var (
+	cadSolidPalette = [8][3]float32{
 		{207.0 / 255.0, 213.0 / 255.0, 222.0 / 255.0}, // 0: #CFD5DE light machined aluminum
 		{91.0 / 255.0, 142.0 / 255.0, 201.0 / 255.0},  // 1: #5B8EC9 steel blue
 		{74.0 / 255.0, 158.0 / 255.0, 82.0 / 255.0},   // 2: #4A9E52 engineering green
@@ -601,14 +608,26 @@ func cadSolidPartColor(compID uint32, compName string) (r, g, b float32) {
 		{179.0 / 255.0, 139.0 / 255.0, 89.0 / 255.0},  // 6: #B38B59 warm bronze
 		{123.0 / 255.0, 122.0 / 255.0, 168.0 / 255.0}, // 7: #7B7AA8 muted violet-slate
 	}
-	graphite := [3]float32{92.0 / 255.0, 100.0 / 255.0, 112.0 / 255.0} // #5C6470 dark graphite
+	cadSolidGraphite  = [3]float32{92.0 / 255.0, 100.0 / 255.0, 112.0 / 255.0} // #5C6470 dark graphite
+	cadOrderCanard    = [8]int{6, 3, 5, 7, 1, 2, 4, 0}
+	cadOrderNacelle   = [8]int{3, 5, 4, 6, 7, 1, 2, 0}
+	cadOrderFuselage  = [8]int{0, 3, 5, 7, 1, 2, 4, 6}
+	cadOrderMainWing  = [8]int{1, 2, 5, 3, 4, 6, 7, 0}
+	cadOrderHStab     = [8]int{2, 5, 1, 3, 4, 6, 7, 0}
+	cadOrderVStab     = [8]int{4, 3, 6, 7, 5, 1, 2, 0}
+	cadOrderLERX      = [8]int{5, 1, 7, 2, 3, 4, 6, 0}
+	cadOrderRadome    = [8]int{7, 5, 3, 1, 2, 4, 6, 0}
+)
 
+// cadSolidPartColor returns a deterministic CATIA V5-inspired solid CAD color
+// per component role, instance index, and compID so assemblies are immediately distinguishable.
+func cadSolidPartColor(compID uint32, compName string) (r, g, b float32) {
 	low := strings.ToLower(strings.TrimSpace(compName))
 	role := livery.NormalizeComponentRole(compName)
 	inst := trailingInstanceIndex(low)
 
-	pickFrom := func(order []int, idx int) (float32, float32, float32) {
-		c := palette[order[idx%len(order)]]
+	pickFrom := func(order *[8]int, idx int) (float32, float32, float32) {
+		c := cadSolidPalette[order[idx%8]]
 		return c[0], c[1], c[2]
 	}
 
@@ -616,31 +635,31 @@ func cadSolidPartColor(compID uint32, compName string) (r, g, b float32) {
 	case strings.Contains(low, "nozzle") || strings.Contains(low, "exhaust") ||
 		strings.Contains(low, "tire") || strings.Contains(low, "wheel") ||
 		strings.Contains(low, "grip") || role == "aft_deck":
-		return graphite[0], graphite[1], graphite[2]
+		return cadSolidGraphite[0], cadSolidGraphite[1], cadSolidGraphite[2]
 	case strings.Contains(low, "canard"):
-		return pickFrom([]int{6, 3, 5, 7, 1, 2, 4, 0}, inst-1)
+		return pickFrom(&cadOrderCanard, inst-1)
 	case strings.Contains(low, "nacelle") || strings.Contains(low, "pod") ||
 		strings.Contains(low, "boom") || strings.Contains(low, "tank"):
-		return pickFrom([]int{3, 5, 4, 6, 7, 1, 2, 0}, inst-1)
+		return pickFrom(&cadOrderNacelle, inst-1)
 	case role == "fuselage":
 		offset := inst - 1
 		if offset == 0 && compID > 1 {
 			offset = int(compID - 1)
 		}
-		return pickFrom([]int{0, 3, 5, 7, 1, 2, 4, 6}, offset)
+		return pickFrom(&cadOrderFuselage, offset)
 	case role == "main_wing":
-		return pickFrom([]int{1, 2, 5, 3, 4, 6, 7, 0}, inst-1)
+		return pickFrom(&cadOrderMainWing, inst-1)
 	case role == "hstab":
-		return pickFrom([]int{2, 5, 1, 3, 4, 6, 7, 0}, inst-1)
+		return pickFrom(&cadOrderHStab, inst-1)
 	case role == "vstab" || role == "vtail":
-		return pickFrom([]int{4, 3, 6, 7, 5, 1, 2, 0}, inst-1)
+		return pickFrom(&cadOrderVStab, inst-1)
 	case role == "lerx":
-		return pickFrom([]int{5, 1, 7, 2, 3, 4, 6, 0}, inst-1)
+		return pickFrom(&cadOrderLERX, inst-1)
 	case role == "radome":
-		return pickFrom([]int{7, 5, 3, 1, 2, 4, 6, 0}, inst-1)
+		return pickFrom(&cadOrderRadome, inst-1)
 	default:
-		idx := int(compID % uint32(len(palette)))
-		c := palette[idx]
+		idx := int(compID % uint32(len(cadSolidPalette)))
+		c := cadSolidPalette[idx]
 		return c[0], c[1], c[2]
 	}
 }

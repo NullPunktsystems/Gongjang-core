@@ -105,3 +105,55 @@ func TestResNetAndEnsembleValidationGuards(t *testing.T) {
 	}
 }
 
+func TestLinearIntoFastMatchesGeneric(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewSource(12345))
+	dims := [][2]int{
+		{1, 1}, {3, 3}, {4, 4}, {5, 7}, {7, 5}, {8, 8},
+		{12, 64}, {64, 64}, {65, 67}, {128, 128}, {131, 16}, {256, 256},
+	}
+	for _, d := range dims {
+		inDim, outDim := d[0], d[1]
+		dp := initDense(inDim, outDim, rng, 1.0)
+		for i := range dp.B {
+			dp.B[i] = rng.NormFloat64() * 0.5
+		}
+		in := make([]float64, inDim)
+		for i := range in {
+			in[i] = rng.NormFloat64()
+		}
+		got := make([]float64, outDim)
+		want := make([]float64, outDim)
+		linearIntoFast(&dp, in, got)
+		linearIntoGeneric(&dp, in, want)
+		for o := 0; o < outDim; o++ {
+			if diff := math.Abs(got[o] - want[o]); diff > 1e-12 {
+				t.Fatalf("dim (%d,%d) out[%d]: got %.16g want %.16g (diff=%g)", inDim, outDim, o, got[o], want[o], diff)
+			}
+		}
+	}
+}
+
+func TestResNetPredictIntoMatchesPredict(t *testing.T) {
+	t.Parallel()
+	ens := NewResNetEnsemble(ResNetConfig{
+		InputNames:   []string{"x0", "x1", "x2", "x3"},
+		OutputNames:  []string{"y0", "y1", "y2"},
+		HiddenDim:    64,
+		NumBlocks:    2,
+		EnsembleSize: 5,
+		Seed:         7,
+	})
+	x := []float64{0.2, -0.5, 1.1, 0.3}
+	want := ens.Predict(x)
+	var dst ResNetPrediction
+	ens.PredictInto(x, &dst)
+	// Second call reuses existing slice capacity (zero alloc).
+	ens.PredictInto(x, &dst)
+	for i := range want.Mean {
+		if math.Abs(dst.Mean[i]-want.Mean[i]) > 1e-12 || math.Abs(dst.TotalStd[i]-want.TotalStd[i]) > 1e-12 {
+			t.Fatalf("PredictInto mismatch at %d: %+v vs %+v", i, dst, want)
+		}
+	}
+}
+

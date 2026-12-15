@@ -37,112 +37,6 @@ type MeshHLROptions struct {
 	MinEdgeLenM float64
 }
 
-type quantPt3 struct {
-	x, y, z int64
-}
-
-func quantize3(p math3d.Vec3) quantPt3 {
-	return quantPt3{
-		x: int64(math.Round(p.X * 1e4)),
-		y: int64(math.Round(p.Y * 1e4)),
-		z: int64(math.Round(p.Z * 1e4)),
-	}
-}
-
-func lessQuantPt3(a, b quantPt3) bool {
-	if a.x != b.x {
-		return a.x < b.x
-	}
-	if a.y != b.y {
-		return a.y < b.y
-	}
-	return a.z < b.z
-}
-
-type edgeKey3 struct {
-	a, b quantPt3
-}
-
-func makeEdgeKey3(p0, p1 math3d.Vec3) edgeKey3 {
-	q0, q1 := quantize3(p0), quantize3(p1)
-	if lessQuantPt3(q1, q0) {
-		return edgeKey3{a: q1, b: q0}
-	}
-	return edgeKey3{a: q0, b: q1}
-}
-
-type topoEdge struct {
-	a, b       math3d.Vec3
-	n0, n1     math3d.Vec3
-	extraNorms []math3d.Vec3
-	faceCount  int
-	minDot     float64
-}
-
-// buildMeshTopology welds triangle edges at 1e-4 m (0.1 mm) and precomputes
-// camera-independent face normals and minimum dihedral dot products once per mesh.
-func buildMeshTopology(tris []Tri3D) []topoEdge {
-	if len(tris) == 0 {
-		return nil
-	}
-
-	edgeMap := make(map[edgeKey3]int, len(tris)*2)
-	edges := make([]topoEdge, 0, len(tris)*2)
-
-	addEdge := func(p0, p1 math3d.Vec3, n math3d.Vec3) {
-		k := makeEdgeKey3(p0, p1)
-		if k.a == k.b {
-			return
-		}
-		if idx, ok := edgeMap[k]; ok {
-			te := &edges[idx]
-			switch te.faceCount {
-			case 1:
-				te.n1 = n
-				te.minDot = te.n0.Dot(n)
-			default:
-				if d := te.n0.Dot(n); d < te.minDot {
-					te.minDot = d
-				}
-				if d := te.n1.Dot(n); d < te.minDot {
-					te.minDot = d
-				}
-				for _, en := range te.extraNorms {
-					if d := en.Dot(n); d < te.minDot {
-						te.minDot = d
-					}
-				}
-				te.extraNorms = append(te.extraNorms, n)
-			}
-			te.faceCount++
-			return
-		}
-		edgeMap[k] = len(edges)
-		edges = append(edges, topoEdge{
-			a:         p0,
-			b:         p1,
-			n0:        n,
-			faceCount: 1,
-			minDot:    1.0,
-		})
-	}
-
-	for _, tr := range tris {
-		e1 := tr.B.Sub(tr.A)
-		e2 := tr.C.Sub(tr.A)
-		n := e1.Cross(e2)
-		nLen := math.Sqrt(n.Dot(n))
-		if nLen < 1e-12 || math.IsNaN(nLen) || math.IsInf(nLen, 0) {
-			continue
-		}
-		n = n.Scale(1.0 / nLen)
-		addEdge(tr.A, tr.B, n)
-		addEdge(tr.B, tr.C, n)
-		addEdge(tr.C, tr.A, n)
-	}
-	return edges
-}
-
 func extractFeatureEdgesFromTopology(
 	edges []topoEdge,
 	cam Camera,
@@ -396,8 +290,15 @@ func (g *screenGrid) isOccluded(p math3d.Vec3, cam Camera) bool {
 		return false
 	}
 	q, depth := cam.Project(p)
-	cx := clampCell(int((q.X - g.minU) * g.invCellW))
-	cy := clampCell(int((q.Y - g.minV) * g.invCellH))
+	return g.isOccludedProjected(p, q.X, q.Y, depth, cam.N)
+}
+
+func (g *screenGrid) isOccludedProjected(p math3d.Vec3, qx, qy, depth float64, camN math3d.Vec3) bool {
+	if len(g.tris) == 0 {
+		return false
+	}
+	cx := clampCell(int((qx - g.minU) * g.invCellW))
+	cy := clampCell(int((qy - g.minV) * g.invCellH))
 	cell := cy*hlrGridSize + cx
 	start, end := g.offsets[cell], g.offsets[cell+1]
 	if start == end {
@@ -407,8 +308,6 @@ func (g *screenGrid) isOccluded(p math3d.Vec3, cam Camera) bool {
 	const uvEps = 1e-6
 	bias := g.depthBias
 	depthThresh := depth + bias
-	qx, qy := q.X, q.Y
-	camN := cam.N
 	tris := g.tris
 	for _, idx := range g.cellTris[start:end] {
 		tr := &tris[idx]
@@ -506,9 +405,10 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 		mp.rawScratch = mp.rawScratch[:0]
 	}
 	raw := mp.rawScratch
+	camN := cam.N
 	for _, e := range edges {
-		q0, _ := cam.Project(e.A)
-		q1, _ := cam.Project(e.B)
+		q0, d0 := cam.Project(e.A)
+		q1, d1 := cam.Project(e.B)
 		segLen := q0.Dist(q1)
 		if !(segLen >= 1e-7) || math.IsInf(segLen, 0) {
 			continue
@@ -536,11 +436,13 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 		invN := 1.0 / float64(nSub)
 		dqx := q1.X - q0.X
 		dqy := q1.Y - q0.Y
+		dd := d1 - d0
 		for i := 0; i < nSub; i++ {
 			t0 := float64(i) * invN
 			t1 := float64(i+1) * invN
-			mid := e.A.Lerp(e.B, 0.5*(t0+t1))
-			hidden := mp.grid.isOccluded(mid, cam)
+			tm := 0.5 * (t0 + t1)
+			mid := e.A.Lerp(e.B, tm)
+			hidden := mp.grid.isOccludedProjected(mid, q0.X+tm*dqx, q0.Y+tm*dqy, d0+tm*dd, camN)
 			if hidden && !opts.IncludeHidden {
 				if hasCur {
 					raw = append(raw, cur)

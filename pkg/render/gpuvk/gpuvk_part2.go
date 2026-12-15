@@ -75,6 +75,80 @@ func appendPrimaryVerts(
 		smoothN = computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
 	}
 	cadMode := isCADViewportMode(viewMode)
+	usePBR := !isGhost && opts.Shading == swrast.ShadingMatte
+
+	// Pre-grow destination vertex buffer once to avoid repeated multi-MB doubling reallocations.
+	if isGhost || opts.Shading == swrast.ShadingXRay {
+		if need := len(dstTranslucent) + nTris*3; cap(dstTranslucent) < need {
+			grown := make([]gpuVertex, len(dstTranslucent), need)
+			copy(grown, dstTranslucent)
+			dstTranslucent = grown
+		}
+	} else if !focusOn {
+		if need := len(dstOpaque) + nTris*3; cap(dstOpaque) < need {
+			grown := make([]gpuVertex, len(dstOpaque), need)
+			copy(grown, dstOpaque)
+			dstOpaque = grown
+		}
+	}
+
+	// Cache per-component style metadata once per unique compID instead of recomputing
+	// string normalization and palette lookups on every triangle/vertex.
+	type compRenderStyle struct {
+		name          string
+		isSelected    bool
+		isFailing     bool
+		dimNonFocused bool
+		isCanopyGlass bool
+		roleClass     float32
+		cadR          float32
+		cadG          float32
+		cadB          float32
+	}
+	compStyles := make(map[uint32]compRenderStyle, max(len(compNames), 8))
+	var lastCompID uint32
+	var lastStyle compRenderStyle
+	hasLastComp := false
+	lookupCompStyle := func(compID uint32) compRenderStyle {
+		if hasLastComp && compID == lastCompID {
+			return lastStyle
+		}
+		if st, ok := compStyles[compID]; ok {
+			lastCompID = compID
+			lastStyle = st
+			hasLastComp = true
+			return st
+		}
+		var name string
+		if !isGhost && compNames != nil {
+			name = compNames[compID]
+		}
+		isSel := !isGhost && (sc.IsComponentSelected(compID) || (selectedComp != 0 && compID == selectedComp))
+		isFail := !isGhost && len(failingComps) > 0 && failingComps[compID]
+		dimNF := !isGhost && focusOn && !isFocusedComp(sc, compID)
+		isCanopy := usePBR && !dimNF && isCanopyComponent(name)
+		rc := decalRoleClass(name)
+		var cr, cg, cb float32
+		if usePBR && cadMode && !isCanopy {
+			cr, cg, cb = cadSolidPartColor(compID, name)
+		}
+		st := compRenderStyle{
+			name:          name,
+			isSelected:    isSel,
+			isFailing:     isFail,
+			dimNonFocused: dimNF,
+			isCanopyGlass: isCanopy,
+			roleClass:     rc,
+			cadR:          cr,
+			cadG:          cg,
+			cadB:          cb,
+		}
+		compStyles[compID] = st
+		lastCompID = compID
+		lastStyle = st
+		hasLastComp = true
+		return st
+	}
 
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
@@ -148,10 +222,10 @@ func appendPrimaryVerts(
 			alpha = 0.22
 		}
 
-		isSelected := !isGhost && (sc.IsComponentSelected(compID) || (selectedComp != 0 && compID == selectedComp))
-		isFailing := !isGhost && len(failingComps) > 0 && failingComps[compID]
-		dimNonFocused := !isGhost && focusOn && !isFocusedComp(sc, compID)
-		usePBR := !isGhost && opts.Shading == swrast.ShadingMatte
+		cst := lookupCompStyle(compID)
+		isSelected := cst.isSelected
+		isFailing := cst.isFailing
+		dimNonFocused := cst.dimNonFocused
 		if (usePBR || opts.Shading == swrast.ShadingColormap) && !isSelected && !isFailing {
 			rimStr = 0.0
 		}
@@ -167,11 +241,8 @@ func appendPrimaryVerts(
 			// Unmistakable crimson warning rim (#DC2626) for detached or unbuildable parts
 			rimR, rimG, rimB, rimStr = 220.0/255.0, 38.0/255.0, 38.0/255.0, 0.92
 		}
-		var compName string
-		if !isGhost && compNames != nil {
-			compName = compNames[compID]
-		}
-		isCanopyGlass := usePBR && !dimNonFocused && isCanopyComponent(compName)
+		compName := cst.name
+		isCanopyGlass := cst.isCanopyGlass
 		isCockpitInterior := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagCockpitInterior) != 0
 		isHingeGroove := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagHingeGroove) != 0
 		isControlSurf := usePBR && !isCanopyGlass && (panelID&scene.PanelFlagControlSurface) != 0
@@ -194,7 +265,7 @@ func appendPrimaryVerts(
 		}
 
 		toTranslucent := isGhost || opts.Shading == swrast.ShadingXRay || dimNonFocused || isCanopyGlass
-		roleClass := decalRoleClass(compName)
+		roleClass := cst.roleClass
 		for _, v := range verts {
 			cr, cg, cb := rBase, gBase, bBase
 			vAlpha := alpha
@@ -216,8 +287,6 @@ func appendPrimaryVerts(
 				vSp = 1.90
 				vScl = 0.0
 			} else if usePBR {
-				posV := math3d.Vec3{X: float64(v.px), Y: float64(v.py), Z: float64(v.pz)}
-				nrmV := math3d.Vec3{X: float64(v.nx), Y: float64(v.ny), Z: float64(v.nz)}
 				if isCockpitInterior {
 					// Matte anti-glare cockpit tub charcoal (explicit PanelFlagCockpitInterior only).
 					cr, cg, cb = 52.0/255.0, 58.0/255.0, 68.0/255.0
@@ -229,10 +298,12 @@ func appendPrimaryVerts(
 					vMet, vRough = 0.0, 0.78
 					vSp = roleClass
 				} else if cadMode {
-					cr, cg, cb = cadSolidPartColor(compID, compName)
+					cr, cg, cb = cst.cadR, cst.cadG, cst.cadB
 					vMet, vRough = 0.0, 0.50
 					vSp = roleClass
 				} else {
+					posV := math3d.Vec3{X: float64(v.px), Y: float64(v.py), Z: float64(v.pz)}
+					nrmV := math3d.Vec3{X: float64(v.nx), Y: float64(v.ny), Z: float64(v.nz)}
 					cr, cg, cb, vMet, vRough = sampleCrispSurfaceMaterial(
 						liv,
 						compName,
@@ -380,11 +451,27 @@ func appendMovingPartVerts(
 
 	nTris := m.TriangleCount()
 	nVerts := len(m.Positions) / 3
+	if need := len(dst) + nTris*3; cap(dst) < need {
+		grown := make([]gpuVertex, len(dst), need)
+		copy(grown, dst)
+		dst = grown
+	}
 	usePrecomputedN := len(m.SmoothNormals) == nTris*3
 	var smoothN [][3][3]float32
 	if !usePrecomputedN {
 		smoothN = computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
 	}
+	roleSpec := float32(0)
+	if useLiveryMat {
+		roleSpec = decalRoleClass(mp.Role)
+	}
+	baseR, baseG, baseB := rStyle/255.0, gStyle/255.0, bStyle/255.0
+	baseRimR, baseRimG, baseRimB := rimR/255.0, rimG/255.0, rimB/255.0
+	dimFocused := focusAlphaOverride > 0 && focusAlphaOverride < 0.99
+	var lastCompID uint32
+	var lastCompSel bool
+	hasLastComp := false
+
 	for t := 0; t < nTris; t++ {
 		vi0 := m.Indices[t*3]
 		vi1 := m.Indices[t*3+1]
@@ -408,14 +495,6 @@ func appendMovingPartVerts(
 			n1x, n1y, n1z = smoothN[t][1][0], smoothN[t][1][1], smoothN[t][1][2]
 			n2x, n2y, n2z = smoothN[t][2][0], smoothN[t][2][1], smoothN[t][2][2]
 		}
-		fnx := n0x + n1x + n2x
-		fny := n0y + n1y + n2y
-		fnz := n0z + n1z + n2z
-		if fl := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz))); fl > 1e-6 {
-			fnx, fny, fnz = fnx/fl, fny/fl, fnz/fl
-		} else {
-			fnx, fny, fnz = 0, 0, 1
-		}
 
 		var compID, panelID uint32
 		if t < len(m.ComponentID) {
@@ -424,11 +503,19 @@ func appendMovingPartVerts(
 		if t < len(m.PanelID) {
 			panelID = m.PanelID[t]
 		}
-		rB, gB, bB := rStyle/255.0, gStyle/255.0, bStyle/255.0
-		rr, rg, rb, rs := rimR/255.0, rimG/255.0, rimB/255.0, rimStr
+		rB, gB, bB := baseR, baseG, baseB
+		rr, rg, rb, rs := baseRimR, baseRimG, baseRimB, rimStr
 		metVal, roughVal := float32(-1.0), float32(0.42)
 		vSpec := specBoost
 		if useLiveryMat {
+			fnx := n0x + n1x + n2x
+			fny := n0y + n1y + n2y
+			fnz := n0z + n1z + n2z
+			if fl := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz))); fl > 1e-6 {
+				fnx, fny, fnz = fnx/fl, fny/fl, fnz/fl
+			} else {
+				fnx, fny, fnz = 0, 0, 1
+			}
 			cx := (p0x + p1x + p2x) * (1.0 / 3.0)
 			cy := (p0y + p1y + p2y) * (1.0 / 3.0)
 			cz := (p0z + p1z + p2z) * (1.0 / 3.0)
@@ -446,15 +533,26 @@ func appendMovingPartVerts(
 			bB = sb * 0.94
 			metVal = mVal
 			roughVal = rVal
-			vSpec = decalRoleClass(mp.Role)
+			vSpec = roleSpec
 			if !mp.Deflected {
 				rs = 0.0
 			}
 		}
-		if focusAlphaOverride > 0 && focusAlphaOverride < 0.99 {
+		if dimFocused {
 			rs = 0.0
-		} else if sc.IsComponentSelected(compID) {
-			rr, rg, rb, rs = 249.0/255.0, 115.0/255.0, 22.0/255.0, 1.05
+		} else {
+			var isSel bool
+			if hasLastComp && compID == lastCompID {
+				isSel = lastCompSel
+			} else {
+				isSel = sc.IsComponentSelected(compID)
+				lastCompID = compID
+				lastCompSel = isSel
+				hasLastComp = true
+			}
+			if isSel {
+				rr, rg, rb, rs = 249.0/255.0, 115.0/255.0, 22.0/255.0, 1.05
+			}
 		}
 		var pid uint32
 		if compID != 0 || panelID != 0 {

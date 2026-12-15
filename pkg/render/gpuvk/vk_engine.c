@@ -63,6 +63,10 @@ int vk_eng_ensure_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes, V
         // CPU-readback staging buffers MUST prefer HOST_CACHED system RAM so memcpy is 20x faster than uncached WC BAR reads.
         mt = vk_eng_find_mem_type(eng, req.memoryTypeBits,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    } else if (usage & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) {
+        // Prefer Resizable-BAR DEVICE_LOCAL + HOST_VISIBLE VRAM for fast GPU vertex fetches without PCIe round-trips.
+        mt = vk_eng_find_mem_type(eng, req.memoryTypeBits,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
     if (mt == UINT32_MAX) {
         mt = vk_eng_find_mem_type(eng, req.memoryTypeBits,
