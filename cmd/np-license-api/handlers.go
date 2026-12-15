@@ -19,7 +19,6 @@ import (
 const (
 	maxWebhookBodyBytes = 1 << 20 // 1 MiB
 	maxAPIBodyBytes     = 64 << 10 // 64 KiB
-	maxOnlineDaysWindow = 375 * 24 * time.Hour
 )
 
 func (s *Server) registerRoutes() {
@@ -31,17 +30,38 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/auth/google/callback", s.handleGoogleCallback)
 	s.mux.HandleFunc("POST /api/v1/auth/magic-link/request", s.handleMagicLinkRequest)
 	s.mux.HandleFunc("GET /api/v1/auth/magic-link/verify", s.handleMagicLinkVerify)
+	s.mux.HandleFunc("POST /api/v1/auth/handle-login", s.handleHandleLogin)
+	s.mux.HandleFunc("POST /api/v1/auth/setup/inspect", s.handleSetupInspect)
+	s.mux.HandleFunc("POST /api/v1/auth/setup/activate", s.handleSetupActivate)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	// Security: WebAuthn passkeys, TOTP, and recovery codes
+	s.mux.HandleFunc("GET /api/v1/auth/security", s.handleGetSecurity)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/register/begin", s.handlePasskeyRegisterBegin)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
+	s.mux.HandleFunc("DELETE /api/v1/auth/passkey/{id}", s.handleDeletePasskey)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/login/begin", s.handlePasskeyLoginBegin)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/login/finish", s.handlePasskeyLoginFinish)
+	s.mux.HandleFunc("POST /api/v1/auth/totp/setup", s.handleTOTPSetup)
+	s.mux.HandleFunc("POST /api/v1/auth/totp/confirm", s.handleTOTPConfirm)
+	s.mux.HandleFunc("POST /api/v1/auth/totp/verify", s.handleTOTPVerify)
+	s.mux.HandleFunc("DELETE /api/v1/auth/totp", s.handleDeleteTOTP)
+	s.mux.HandleFunc("POST /api/v1/auth/recovery/regenerate", s.handleRecoveryRegenerate)
+	s.mux.HandleFunc("POST /api/v1/auth/recovery/verify", s.handleRecoveryVerify)
 	// Account portal, trials, student verification, and Enterprise seats
 	s.mux.HandleFunc("GET /api/v1/me", s.handleGetMe)
 	s.mux.HandleFunc("DELETE /api/v1/me", s.handleDeleteMe)
 	s.mux.HandleFunc("POST /api/v1/trial/start", s.handleStartTrial)
 	s.mux.HandleFunc("POST /api/v1/student/verify/request", s.handleStudentVerifyRequest)
 	s.mux.HandleFunc("GET /api/v1/student/verify/confirm", s.handleStudentVerifyConfirm)
+	s.mux.HandleFunc("POST /api/v1/org/settings", s.handleUpdateOrgSettings)
 	s.mux.HandleFunc("GET /api/v1/org/seats", s.handleListOrgSeats)
 	s.mux.HandleFunc("POST /api/v1/org/seats", s.handleAddOrgSeat)
 	s.mux.HandleFunc("DELETE /api/v1/org/seats", s.handleDeleteOrgSeat)
 	s.mux.HandleFunc("DELETE /api/v1/org/seats/{id}", s.handleDeleteOrgSeat)
+	s.mux.HandleFunc("POST /api/v1/org/managed-seats", s.handleCreateManagedSeats)
+	s.mux.HandleFunc("POST /api/v1/org/seats/approve-all", s.handleApproveAllOrgSeats)
+	s.mux.HandleFunc("POST /api/v1/org/seats/{id}/approve", s.handleApproveOrgSeat)
+	s.mux.HandleFunc("POST /api/v1/org/seats/{id}/reset-access", s.handleResetOrgSeatAccess)
 	// Desktop PKCE loopback auth & refresh
 	s.mux.HandleFunc("POST /api/v1/desktop/authorize", s.handleDesktopAuthorize)
 	s.mux.HandleFunc("POST /api/v1/desktop/exchange", s.handleDesktopExchange)
@@ -70,7 +90,7 @@ func (s *Server) corsAndSecurityHeaders(next http.Handler) http.Handler {
 		if origin != "" && origin != "*" && s.isAllowedOrigin(origin) {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
 			h.Set("Access-Control-Max-Age", "86400")
 		}
@@ -114,7 +134,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request) bool {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf_fetch_site_rejected"})
 		return false
 	}
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodPost || r.Method == http.MethodPatch {
 		ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 		if (r.ContentLength != 0 || ct != "") && !strings.HasPrefix(ct, "application/json") {
 			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "json_content_type_required"})
@@ -289,7 +309,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 			Now:                 now,
 		},
 		func(validUntil string, perpetualMaxBuild *string, resolvedOrgID string) (string, error) {
-			signedValidUntil, signedPerp := capOnlineNplicDates(validUntil, perpetualMaxBuild, now)
+			signedValidUntil, signedPerp := capOnlineNplicDates(validUntil, perpetualMaxBuild, interval, false, now)
 			if isEnterprise {
 				licID, idErr := GenerateLicenseID()
 				if idErr != nil {
@@ -551,11 +571,15 @@ func (s *Server) handleLicenseRefresh(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if sub.Tier == license.TierEnterprise {
+		writeOrgAdminPortalOnly(w)
+		return
+	}
 
 	nplicOut := sub.LastSignedNplic
 	if sub.Status == "active" {
 		now := s.now()
-		signedValid, signedPerp := capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), now)
+		signedValid, signedPerp := capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), sub.BillingInterval, false, now)
 		if sub.LastSignedNplic != "" {
 			if pub, ok := s.cfg.SigningKey.Public().(ed25519.PublicKey); ok {
 				st := license.VerifyBytes([]byte(sub.LastSignedNplic), license.VerifyOptions{
@@ -567,6 +591,9 @@ func (s *Server) handleLicenseRefresh(w http.ResponseWriter, r *http.Request) {
 				})
 				if st.Payload != nil {
 					pl := *st.Payload
+					if pl.Infinite {
+						signedValid, signedPerp = capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), sub.BillingInterval, true, now)
+					}
 					pl.IssuedAt = now.UTC().Format(time.RFC3339)
 					pl.ValidUntil = signedValid
 					pl.PerpetualMaxBuildDate = signedPerp
@@ -655,11 +682,16 @@ func (s *Server) handleTokenRecover(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	out, err := s.store.RecoverToken(r.Context(), txnID, purchaseDate, amountCents, now, func(sub *Subscription) (string, error) {
 		validTime, parseErr := time.Parse(time.RFC3339, sub.ValidUntil)
-		if parseErr == nil && !validTime.Before(now) && validTime.Sub(now) <= maxOnlineDaysWindow {
-			return s.signOnlineProLicense(now, sub.ValidUntil, sub.PerpetualMaxBuildDate())
+		if parseErr == nil && !validTime.Before(now) {
+			signedValid, signedPerp := capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), sub.BillingInterval, false, now)
+			return s.signOnlineProLicense(now, signedValid, signedPerp)
 		}
 		return sub.LastSignedNplic, nil
 	})
+	if errors.Is(err, ErrForbidden) {
+		writeOrgAdminPortalOnly(w)
+		return
+	}
 	if errors.Is(err, ErrRecoveryMismatch) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "recovery_verification_failed"})
 		return

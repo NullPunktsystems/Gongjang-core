@@ -88,8 +88,8 @@ func (m *BrevoMailer) Send(ctx context.Context, msg MailMessage) error {
 		return errors.New("mailer not configured")
 	}
 	toEmail := strings.TrimSpace(msg.ToEmail)
-	if toEmail == "" {
-		return errors.New("recipient email is required")
+	if toEmail == "" || !strings.Contains(toEmail, "@") {
+		return errors.New("valid recipient email is required")
 	}
 
 	if m.DevMailLog {

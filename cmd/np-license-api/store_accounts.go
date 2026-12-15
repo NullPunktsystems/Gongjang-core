@@ -26,8 +26,16 @@ var (
 const accountSchemaSQL = `
 CREATE TABLE IF NOT EXISTS users (
 	id TEXT PRIMARY KEY,
-	email TEXT UNIQUE NOT NULL,
+	email TEXT UNIQUE,
+	login_handle TEXT UNIQUE,
 	name TEXT NOT NULL DEFAULT '',
+	password_hash TEXT NOT NULL DEFAULT '',
+	totp_secret TEXT NOT NULL DEFAULT '',
+	totp_pending_secret TEXT NOT NULL DEFAULT '',
+	totp_enabled INTEGER NOT NULL DEFAULT 0,
+	totp_enrolled_at TEXT NOT NULL DEFAULT '',
+	totp_last_step INTEGER NOT NULL DEFAULT 0,
+	account_status TEXT NOT NULL DEFAULT 'active' CHECK(account_status IN ('active','pending_setup','pending_approval','disabled')),
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL,
 	passkey_ready INTEGER NOT NULL DEFAULT 0
@@ -46,6 +54,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	token_hash TEXT UNIQUE NOT NULL,
 	kind TEXT NOT NULL CHECK(kind IN ('web','desktop_refresh')),
+	mfa_verified_at TEXT NOT NULL DEFAULT '',
+	mfa_method TEXT NOT NULL DEFAULT '',
 	expires_at TEXT NOT NULL,
 	created_at TEXT NOT NULL
 );
@@ -83,12 +93,15 @@ CREATE TABLE IF NOT EXISTS student_verify_tokens (
 CREATE TABLE IF NOT EXISTS organizations (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
+	slug TEXT,
 	owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
 	paddle_sub_id TEXT,
 	seat_limit INTEGER NOT NULL DEFAULT 4,
 	tier TEXT NOT NULL DEFAULT 'enterprise',
 	valid_until TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'active',
+	require_2fa INTEGER NOT NULL DEFAULT 0,
+	blind_approval INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
@@ -96,10 +109,12 @@ CREATE INDEX IF NOT EXISTS idx_organizations_paddle_sub_id ON organizations(padd
 CREATE TABLE IF NOT EXISTS org_seats (
 	id TEXT PRIMARY KEY,
 	org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-	email TEXT NOT NULL,
+	email TEXT,
+	login_handle TEXT UNIQUE,
+	seat_kind TEXT NOT NULL DEFAULT 'email' CHECK(seat_kind IN ('email','managed')),
 	user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
 	role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('admin','member')),
-	status TEXT NOT NULL DEFAULT 'invited' CHECK(status IN ('active','invited')),
+	status TEXT NOT NULL DEFAULT 'invited' CHECK(status IN ('active','invited','pending_setup','pending_approval')),
 	created_at TEXT NOT NULL,
 	UNIQUE(org_id, email)
 );
@@ -121,6 +136,7 @@ CREATE TABLE IF NOT EXISTS account_entitlements (
 	status TEXT NOT NULL,
 	paddle_sub_id TEXT,
 	paid_months_total INTEGER NOT NULL DEFAULT 0,
+	billing_interval TEXT NOT NULL DEFAULT '',
 	valid_until TEXT NOT NULL,
 	perpetual_max_build_date TEXT,
 	grace_until TEXT NOT NULL DEFAULT '',
@@ -172,7 +188,7 @@ func initAccountSchema(db *sql.DB) error {
 			}
 		}
 	}
-	for _, col := range []string{"grace_until", "grace_email_sent_at"} {
+	for _, col := range []string{"grace_until", "grace_email_sent_at", "billing_interval"} {
 		has, err := tableHasColumn(db, "account_entitlements", col)
 		if err != nil {
 			return err
@@ -192,7 +208,7 @@ func initAccountSchema(db *sql.DB) error {
 	}
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id)`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_subscriptions_org_id ON subscriptions(org_id)`)
-	return nil
+	return migrateV125Schema(db)
 }
 
 func tableHasColumn(db *sql.DB, table, col string) (bool, error) {
@@ -245,11 +261,19 @@ func normalizeEmail(raw string) string {
 
 // User represents a row in the users table.
 type User struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID                string `json:"id"`
+	Email             string `json:"email"`
+	LoginHandle       string `json:"login_handle"`
+	Name              string `json:"name"`
+	PasswordHash      string `json:"-"`
+	TOTPSecret        string `json:"-"`
+	TOTPPendingSecret string `json:"-"`
+	TOTPEnabled       bool   `json:"-"`
+	TOTPEnrolledAt    string `json:"-"`
+	TOTPLastStep      int64  `json:"-"`
+	AccountStatus     string `json:"account_status"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
 // TrialRecord represents a row in the trials table.
@@ -272,28 +296,35 @@ type StudentRecord struct {
 
 // OrgSeat represents a seat assignment in org_seats.
 type OrgSeat struct {
-	ID        string `json:"id"`
-	OrgID     string `json:"org_id,omitempty"`
-	Email     string `json:"email"`
-	UserID    string `json:"user_id,omitempty"`
-	Role      string `json:"role,omitempty"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
+	ID          string `json:"id"`
+	OrgID       string `json:"org_id,omitempty"`
+	Email       string `json:"email"`
+	LoginHandle string `json:"login_handle"`
+	SeatKind    string `json:"seat_kind"`
+	UserID      string `json:"user_id,omitempty"`
+	Role        string `json:"role,omitempty"`
+	Status      string `json:"status"`
+	MFAEnrolled bool   `json:"mfa_enrolled"`
+	CreatedAt   string `json:"created_at"`
 }
 
 // Organization represents a row in organizations plus seat stats.
 type Organization struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	OwnerUserID string    `json:"-"`
-	PaddleSubID string    `json:"-"`
-	Role        string    `json:"role"`
-	SeatLimit   int       `json:"seat_limit"`
-	SeatsUsed   int       `json:"seats_used"`
-	Tier        string    `json:"-"`
-	ValidUntil  string    `json:"-"`
-	Status      string    `json:"-"`
-	Seats       []OrgSeat `json:"seats,omitempty"`
+	ID                   string    `json:"id"`
+	Name                 string    `json:"name"`
+	Slug                 string    `json:"slug"`
+	OwnerUserID          string    `json:"-"`
+	PaddleSubID          string    `json:"-"`
+	Role                 string    `json:"role"`
+	SeatLimit            int       `json:"seat_limit"`
+	SeatsUsed            int       `json:"seats_used"`
+	Require2FA           bool      `json:"require_2fa"`
+	BlindApproval        bool      `json:"blind_approval"`
+	PendingApprovalCount int       `json:"pending_approval_count"`
+	Tier                 string    `json:"-"`
+	ValidUntil           string    `json:"-"`
+	Status               string    `json:"-"`
+	Seats                []OrgSeat `json:"seats,omitempty"`
 }
 
 // UserEntitlement summarizes a user's entitlement for an app or bundle across
@@ -309,6 +340,7 @@ type UserEntitlement struct {
 	ValidUntil            string   `json:"valid_until,omitempty"`
 	DaysRemaining         int      `json:"days_remaining"`
 	PaidMonthsTotal       int      `json:"paid_months_total"`
+	BillingInterval       string   `json:"billing_interval,omitempty"`
 	PerpetualMaxBuildDate *string  `json:"perpetual_max_build_date"`
 	ServerEnabled         bool     `json:"server_enabled"`
 	Seats                 int      `json:"seats"`
@@ -336,17 +368,17 @@ func (s *Store) UpsertUserByEmail(ctx context.Context, email, name string, now t
 	defer func() { _ = tx.Rollback() }()
 
 	var u User
-	err = tx.QueryRowContext(ctx, `SELECT id, email, name, created_at, updated_at FROM users WHERE email = ?`, email).
-		Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt, &u.UpdatedAt)
+	err = tx.QueryRowContext(ctx, `SELECT id, COALESCE(email,''), COALESCE(login_handle,''), name, COALESCE(NULLIF(account_status,''),'active'), created_at, updated_at FROM users WHERE email = ?`, email).
+		Scan(&u.ID, &u.Email, &u.LoginHandle, &u.Name, &u.AccountStatus, &u.CreatedAt, &u.UpdatedAt)
 	created := false
 	if errors.Is(err, sql.ErrNoRows) {
 		id, idErr := generatePrefixedID("usr_", 12)
 		if idErr != nil {
 			return nil, false, idErr
 		}
-		u = User{ID: id, Email: email, Name: strings.TrimSpace(name), CreatedAt: nowStr, UpdatedAt: nowStr}
+		u = User{ID: id, Email: email, Name: strings.TrimSpace(name), AccountStatus: "active", CreatedAt: nowStr, UpdatedAt: nowStr}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO users (id, email, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			`INSERT INTO users (id, email, name, account_status, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?)`,
 			u.ID, u.Email, u.Name, u.CreatedAt, u.UpdatedAt,
 		); err != nil {
 			return nil, false, fmt.Errorf("insert user: %w", err)
@@ -413,25 +445,23 @@ func (s *Store) UpsertOAuthUser(ctx context.Context, provider, providerUserID, e
 }
 
 func (s *Store) GetUserByID(ctx context.Context, userID string) (*User, error) {
-	var u User
-	err := s.db.QueryRowContext(ctx, `SELECT id, email, name, created_at, updated_at FROM users WHERE id = ?`, userID).
-		Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt, &u.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &u, nil
+	return scanUserRow(s.db.QueryRowContext(ctx, `SELECT `+selectUserCols+` FROM users WHERE id = ?`, userID))
 }
 
 func (s *Store) ListUserProviders(ctx context.Context, userID string) ([]string, error) {
+	var email, handle string
+	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(email,''), COALESCE(login_handle,'') FROM users WHERE id = ?`, userID).Scan(&email, &handle)
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT provider FROM oauth_identities WHERE user_id = ? ORDER BY provider`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := []string{"email"}
+	out := []string{}
+	if email != "" {
+		out = append(out, "email")
+	} else if handle != "" {
+		out = append(out, "managed")
+	}
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
@@ -650,8 +680,11 @@ func (s *Store) StartTrial(ctx context.Context, userID, tier string, now time.Ti
 }
 
 // EnsureAutoTrial starts a 14-day trial_pro on first login if the user has no trial,
-// no paid subscription, and no enterprise seat.
+// no paid subscription, no enterprise seat, and is not an Enterprise Org Admin.
 func (s *Store) EnsureAutoTrial(ctx context.Context, userID string, now time.Time) error {
+	if isOrgAdmin, err := s.IsEnterpriseOrgAdmin(ctx, userID); err == nil && isOrgAdmin {
+		return nil
+	}
 	ent, err := s.ResolveUserEntitlement(ctx, userID, now)
 	if err != nil {
 		return err

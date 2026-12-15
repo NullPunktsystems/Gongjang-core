@@ -59,8 +59,7 @@ type Hub struct {
 	cancelUnlockBtn   widget.Clickable
 	renameSaveBtn     widget.Clickable
 	renameCancelBtn   widget.Clickable
-	deleteConfirmBtn  widget.Clickable
-	deleteCancelBtn   widget.Clickable
+	deleteModal       components.ConfirmModal
 	ctxOutsideTag     uint8
 	ctxCardTag        uint8
 	ctxOpenBtn        widget.Clickable
@@ -271,7 +270,7 @@ func (h *Hub) CloseRenamePrompt() {
 	h.mu.Unlock()
 }
 
-// OpenDeletePrompt opens the inline Delete confirmation bar for entry.
+// OpenDeletePrompt opens the centered permanent Delete confirmation modal for entry.
 func (h *Hub) OpenDeletePrompt(entry ProjectEntry) {
 	cp := entry
 	h.mu.Lock()
@@ -287,12 +286,19 @@ func (h *Hub) OpenDeletePrompt(entry ProjectEntry) {
 	h.activeSection.Store(SectionProjects)
 }
 
-// CloseDeletePrompt dismisses the inline Delete confirmation bar.
+// CloseDeletePrompt dismisses the centered permanent Delete confirmation modal.
 func (h *Hub) CloseDeletePrompt() {
 	h.mu.Lock()
 	h.deleteTarget = nil
 	h.deleteErr = ""
 	h.mu.Unlock()
+}
+
+// IsDeletePromptOpen reports whether the centered permanent Delete confirmation modal is open.
+func (h *Hub) IsDeletePromptOpen() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.deleteTarget != nil
 }
 
 // OpenUnlockPrompt opens the inline Vault Unlock strip for an encrypted project.
@@ -402,6 +408,9 @@ func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			pass.Pop()
 			rect.Pop()
 			return h.layoutContextMenuOverlay(gtx, th)
+		}),
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return h.layoutDeleteModal(gtx, th)
 		}),
 	)
 }
@@ -714,7 +723,6 @@ func (h *Hub) layoutProjectsView(gtx layout.Context, th *theme.Theme) layout.Dim
 	}
 	unlockErr := h.unlockErr
 	renameErr := h.renameErr
-	deleteErr := h.deleteErr
 	actionErr := h.actionErr
 	filtered := FilterProjects(all, h.filterEd.Text())
 	h.ensureRowSlotsLocked(len(filtered))
@@ -725,15 +733,6 @@ func (h *Hub) layoutProjectsView(gtx layout.Context, th *theme.Theme) layout.Dim
 		rows = append(rows,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return h.layoutRenameStrip(gtx, th, *renameTarget, renameErr)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return drawHHairline(gtx, th)
-			}),
-		)
-	} else if deleteTarget != nil {
-		rows = append(rows,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return h.layoutDeleteStrip(gtx, th, *deleteTarget, deleteErr)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return drawHHairline(gtx, th)

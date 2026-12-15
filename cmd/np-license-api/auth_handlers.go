@@ -57,16 +57,69 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) authenticateWebSession(r *http.Request) (*User, string, error) {
+func (s *Server) authenticateWebSessionFull(r *http.Request) (*User, *SessionInfo, string, error) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || strings.TrimSpace(c.Value) == "" {
-		return nil, "", ErrNotFound
+		return nil, nil, "", ErrNotFound
 	}
-	u, err := s.store.LookupSessionUser(r.Context(), c.Value, "web", s.now())
+	u, sess, err := s.store.LookupSession(r.Context(), c.Value, "web", s.now())
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	return u, c.Value, nil
+	return u, sess, c.Value, nil
+}
+
+func (s *Server) authenticateWebSession(r *http.Request) (*User, string, error) {
+	u, _, tok, err := s.authenticateWebSessionFull(r)
+	return u, tok, err
+}
+
+func writeOrgAdminPortalOnly(w http.ResponseWriter) {
+	writeJSON(w, http.StatusForbidden, map[string]string{
+		"error":   "org_admin_portal_only",
+		"message": "Enterprise Org Admin accounts are Portal & Billing only (0 seats consumed, no .nplic). Create a managed seat (e.g. org:admin) to use desktop software.",
+	})
+}
+
+func (s *Server) checkDesktopAccountEligible(w http.ResponseWriter, r *http.Request, u *User) bool {
+	isOrgAdmin, err := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID)
+	if err != nil {
+		s.logger().Error("check org admin failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return false
+	}
+	if isOrgAdmin {
+		writeOrgAdminPortalOnly(w)
+		return false
+	}
+	switch u.AccountStatus {
+	case "", "active":
+	case "pending_approval":
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "seat_pending_approval"})
+		return false
+	default:
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "account_inactive"})
+		return false
+	}
+	req2FA, err := s.store.MemberOrgRequires2FA(r.Context(), u.ID)
+	if err != nil {
+		s.logger().Error("check org 2fa policy failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return false
+	}
+	if req2FA {
+		pkCount, err := s.store.CountUserWebAuthnCredentials(r.Context(), u.ID)
+		if err != nil {
+			s.logger().Error("count user passkeys failed", "user_id", u.ID, "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+			return false
+		}
+		if pkCount == 0 && !u.TOTPEnabled {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "mfa_enrollment_required", "policy_reason": "org_policy"})
+			return false
+		}
+	}
+	return true
 }
 
 // sanitizeNextURL validates redirect targets to prevent open redirects.
@@ -363,9 +416,15 @@ func (s *Server) handleDesktopAuthorize(w http.ResponseWriter, r *http.Request) 
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
+	}
+	if _, ok := s.enforceMFAPolicy(w, r, u, sess); !ok {
+		return
+	}
+	if !s.checkDesktopAccountEligible(w, r, u) {
 		return
 	}
 	var req desktopAuthorizeRequest
@@ -438,6 +497,9 @@ func (s *Server) handleDesktopExchange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "user_not_found"})
 		return
 	}
+	if !s.checkDesktopAccountEligible(w, r, u) {
+		return
+	}
 	reqAppID := strings.TrimSpace(req.AppID)
 	inStd := req.InStandardBundle || reqAppID == "" || reqAppID == license.BundleStandard
 	if inStd {
@@ -502,6 +564,9 @@ func (s *Server) handleDesktopRefresh(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_refresh_token"})
 		return
 	}
+	if !s.checkDesktopAccountEligible(w, r, u) {
+		return
+	}
 	reqAppID := strings.TrimSpace(scopeReq.AppID)
 	inStd := scopeReq.InStandardBundle || reqAppID == "" || reqAppID == license.BundleStandard
 	ent, err := s.store.ResolveUserEntitlementForApp(r.Context(), u.ID, reqAppID, inStd, now)
@@ -533,21 +598,48 @@ func (s *Server) handleDesktopRefresh(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-const maxOnlineNplicWindow = 30 * 24 * time.Hour
+const (
+	maxOnlineNplicWindow       = 30 * 24 * time.Hour
+	maxOnlineAnnualNplicWindow = license.MaxOnlineProDuration // 375d (365d + 10d grace)
+)
 
-func capOnlineNplicDates(validUntil string, perpetualMaxBuild *string, now time.Time) (string, *string) {
-	maxRolling := now.UTC().Add(maxOnlineNplicWindow)
-	cappedValid := validUntil
-	if parsed, err := time.Parse(time.RFC3339, validUntil); err == nil {
-		if parsed.After(maxRolling) {
-			cappedValid = maxRolling.Format(time.RFC3339)
+func isAnnualBillingInterval(interval string) bool {
+	switch strings.ToLower(strings.TrimSpace(interval)) {
+	case "year", "annual", "yearly":
+		return true
+	default:
+		return false
+	}
+}
+
+// capOnlineNplicDates enforces the online signing blast-radius cap:
+//   - Paid annual subscriptions receive their full paid year up to 375d (matching KeyClassOnlinePro).
+//   - Monthly subscriptions, online-infinite passes, and unknown/empty billing intervals fail closed to 30d.
+//   - PerpetualMaxBuildDate is always clamped to <= signed ValidUntil.
+func capOnlineNplicDates(validUntil string, perpetualMaxBuild *string, billingInterval string, isInfinite bool, now time.Time) (string, *string) {
+	nowUTC := now.UTC().Truncate(time.Second)
+	maxRolling := nowUTC.Add(maxOnlineNplicWindow)
+	if isInfinite {
+		v := maxRolling.Format(time.RFC3339)
+		vCopy := v
+		return v, &vCopy
+	}
+	cappedValid := maxRolling.Format(time.RFC3339)
+	if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(validUntil)); err == nil && parsed.Year() < 9999 {
+		window := maxOnlineNplicWindow
+		if isAnnualBillingInterval(billingInterval) {
+			window = maxOnlineAnnualNplicWindow
 		}
-	} else {
-		cappedValid = maxRolling.Format(time.RFC3339)
+		maxAllowed := nowUTC.Add(window)
+		if parsed.After(maxAllowed) {
+			cappedValid = maxAllowed.Format(time.RFC3339)
+		} else {
+			cappedValid = parsed.UTC().Format(time.RFC3339)
+		}
 	}
 	cappedPerp := perpetualMaxBuild
 	if cappedPerp != nil && strings.TrimSpace(*cappedPerp) != "" {
-		if pTime, err := time.Parse(time.RFC3339, *cappedPerp); err == nil {
+		if pTime, err := time.Parse(time.RFC3339, strings.TrimSpace(*cappedPerp)); err == nil {
 			if cvTime, cvErr := time.Parse(time.RFC3339, cappedValid); cvErr == nil && pTime.After(cvTime) {
 				v := cappedValid
 				cappedPerp = &v
@@ -581,12 +673,7 @@ func (s *Server) mintEntitlementNplic(ent *UserEntitlement, now time.Time) (stri
 		}
 		apps = []string{appID}
 	}
-	validUntil, perpMax := capOnlineNplicDates(ent.ValidUntil, ent.PerpetualMaxBuildDate, now)
-	if ent.Infinite {
-		validUntil = now.UTC().Add(maxOnlineNplicWindow).Format(time.RFC3339)
-		v := validUntil
-		perpMax = &v
-	}
+	validUntil, perpMax := capOnlineNplicDates(ent.ValidUntil, ent.PerpetualMaxBuildDate, ent.BillingInterval, ent.Infinite, now)
 	raw, err := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
 		LicenseID:             licID,
 		Tier:                  ent.Tier,

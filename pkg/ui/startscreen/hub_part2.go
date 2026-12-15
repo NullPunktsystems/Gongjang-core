@@ -792,48 +792,6 @@ func industrialButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable
 	})
 }
 
-func dangerButton(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, disabled bool, heightDp int) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(heightDp))
-	rad := gtx.Dp(unit.Dp(2))
-	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		hovered, _ := trackHover(gtx, clk)
-		bg, border, _, fg := components.IndustrialToneStyle(th, components.ToneCritical)
-		if hovered && !disabled {
-			border = th.Pal.StatusCritical
-		}
-		if disabled {
-			bg = th.Pal.BgPanel
-			fg = th.Pal.TextMuted
-			border = th.Pal.BorderSubtle
-		}
-
-		macro := op.Record(gtx.Ops)
-		igtx := gtx
-		igtx.Constraints.Min = image.Pt(gtx.Constraints.Min.X, 0)
-		igtx.Constraints.Max.Y = h
-		dims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, label)
-			lbl.TextSize = unit.Sp(12.5)
-			lbl.Font.Weight = font.SemiBold
-			lbl.MaxLines = 1
-			lbl.Color = fg
-			return components.CenteredLabel(gtx, h, layout.Center, lbl)
-		})
-		call := macro.Stop()
-
-		w := max(dims.Size.X, gtx.Constraints.Min.X)
-		rect := image.Rect(0, 0, w, h)
-		rr := clip.UniformRRect(rect, rad)
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		if !disabled {
-			addPointerCursor(gtx, rect)
-		}
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: rect.Max}
-	})
-}
-
 var (
 	hoverTrackMu     sync.Mutex
 	hoverActive      = map[weak.Pointer[widget.Clickable]]struct{}{}

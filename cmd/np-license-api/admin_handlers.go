@@ -20,18 +20,21 @@ func (s *Server) isAdminEmail(email string) bool {
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (*User, bool) {
-	if r.Method == http.MethodPost || r.Method == http.MethodDelete {
+	if r.Method == http.MethodPost || r.Method == http.MethodDelete || r.Method == http.MethodPatch {
 		if !s.checkCSRF(w, r) {
 			return nil, false
 		}
 	}
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
 		return nil, false
 	}
 	if !s.isAdminEmail(u.Email) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin_access_required"})
+		return nil, false
+	}
+	if _, ok := s.enforceMFAPolicy(w, r, u, sess); !ok {
 		return nil, false
 	}
 	return u, true
@@ -189,9 +192,12 @@ func (s *Server) handleAckGift(w http.ResponseWriter, r *http.Request) {
 		if !s.checkCSRF(w, r) {
 			return
 		}
-		u, _, err := s.authenticateWebSession(r)
+		u, sess, _, err := s.authenticateWebSessionFull(r)
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+			return
+		}
+		if _, ok := s.enforceMFANotPending(w, r, u, sess); !ok {
 			return
 		}
 		user = u
