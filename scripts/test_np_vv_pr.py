@@ -167,6 +167,27 @@ class Gate0PRWorkflowTests(unittest.TestCase):
         self.assertNotEqual(res2.returncode, 0, res2.stdout + res2.stderr)
         self.assertIn("BLOCKED_PR_MISSING_COMMIT_REASON", res2.stderr)
 
+    def test_non_gate0_direct_main_push_blocked_but_pr_tag_and_delete_allowed(self) -> None:
+        (self.repo / "README.md").write_text("# non-gate0 change\n", encoding="utf-8")
+        run_git(["add", "README.md"], self.repo)
+        run_git(["commit", "-m", "docs: non-gate0 update"], self.repo)
+        head = run_git(["rev-parse", "HEAD"], self.repo)
+        self._write_stamp(head)
+
+        res_main = self._run_pre_push(f"refs/heads/main {head} refs/heads/main {self.base_sha}\n")
+        self.assertNotEqual(res_main.returncode, 0, res_main.stdout + res_main.stderr)
+        self.assertIn("BLOCKED_DIRECT_MAIN_PUSH", res_main.stderr)
+
+        res_pr = self._run_pre_push(f"refs/heads/pr/docs-update {head} refs/heads/pr/docs-update {ZERO_SHA}\n")
+        self.assertEqual(res_pr.returncode, 0, res_pr.stdout + res_pr.stderr)
+
+        res_del = self._run_pre_push(f"(delete) {ZERO_SHA} refs/heads/feat/old {self.base_sha}\n")
+        self.assertEqual(res_del.returncode, 0, res_del.stdout + res_del.stderr)
+
+        run_git(["reset", "--hard", self.base_sha], self.repo)
+        res_tag = self._run_pre_push(f"refs/tags/v1.25.0 {self.base_sha} refs/tags/v1.25.0 {ZERO_SHA}\n")
+        self.assertEqual(res_tag.returncode, 0, res_tag.stdout + res_tag.stderr)
+
     def test_static_guards_and_self_protection(self) -> None:
         vv_lines = len(NP_VV.read_text(encoding="utf-8").splitlines())
         pr_lines = len(NP_PR.read_text(encoding="utf-8").splitlines())
