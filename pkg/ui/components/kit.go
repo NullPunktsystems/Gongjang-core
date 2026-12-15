@@ -476,6 +476,11 @@ const (
 	ButtonCompact                    // 22dp height, 8dp horizontal padding
 )
 
+// ButtonOpts configures optional Button behavior without breaking existing callers.
+type ButtonOpts struct {
+	Disabled bool
+}
+
 // Button renders the single canonical machined CAD button with ONE shared 2dp
 // corner radius, 1px hairline border, hover/pressed feedback, and CenteredLabel (>=12sp).
 func Button(
@@ -487,11 +492,18 @@ func Button(
 	size ButtonSize,
 	active bool,
 	onClick func(),
+	opts ...ButtonOpts,
 ) layout.Dimensions {
+	disabled := len(opts) > 0 && opts[0].Disabled
 	if clk != nil {
-		for clk.Clicked(gtx) {
-			if onClick != nil {
-				onClick()
+		if disabled {
+			for clk.Clicked(gtx) {
+			}
+		} else {
+			for clk.Clicked(gtx) {
+				if onClick != nil {
+					onClick()
+				}
 			}
 		}
 	}
@@ -504,85 +516,97 @@ func Button(
 	radius := gtx.Dp(unit.Dp(2))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
-		hovered, pressed := trackHover(gtx, clk)
+		var hovered, pressed bool
+		if !disabled {
+			hovered, pressed = trackHover(gtx, clk)
+		}
 
 		var bg, fg, border color.NRGBA
 		weight := font.SemiBold
 
-		switch variant {
-		case ButtonPrimary:
-			bg = th.Pal.AccentPrimary
-			fg = th.Mat.ContrastFg
-			border = th.Pal.AccentPrimary
-			if pressed {
-				bg = scaleNRGBA(bg, 0.85)
-				border = bg
-			} else if hovered {
-				if th.Dark {
-					bg = scaleNRGBA(bg, 1.08)
-					border = scaleNRGBA(th.Pal.AccentPrimary, 1.18)
-				} else {
-					bg = scaleNRGBA(bg, 0.90)
-					border = scaleNRGBA(th.Pal.AccentPrimary, 0.78)
-				}
+		if disabled {
+			fg = th.Pal.TextMuted
+			weight = font.Normal
+			border = th.Pal.BorderSubtle
+			if variant != ButtonGhost {
+				bg = th.Pal.BgPanel
 			}
-		case ButtonGhost:
-			fg = th.Pal.TextSecondary
-			if !active {
-				weight = font.Normal
-			}
-			switch {
-			case active:
-				bg = th.Pal.BgSelection
-				fg = th.Pal.TextPrimary
-				border = withAlpha(th.Pal.AccentPrimary, 140)
-				if hovered {
-					border = th.Pal.AccentPrimary
+		} else {
+			switch variant {
+			case ButtonPrimary:
+				bg = th.Pal.AccentPrimary
+				fg = th.Mat.ContrastFg
+				border = th.Pal.AccentPrimary
+				if pressed {
+					bg = scaleNRGBA(bg, 0.85)
+					border = bg
+				} else if hovered {
+					if th.Dark {
+						bg = scaleNRGBA(bg, 1.08)
+						border = scaleNRGBA(th.Pal.AccentPrimary, 1.18)
+					} else {
+						bg = scaleNRGBA(bg, 0.90)
+						border = scaleNRGBA(th.Pal.AccentPrimary, 0.78)
+					}
 				}
-			case pressed:
-				bg = th.Pal.BgSelection
-				fg = th.Pal.TextPrimary
-				border = hoverBorderLift(th)
-			case hovered:
-				bg = th.Pal.BgHover
+			case ButtonGhost:
+				fg = th.Pal.TextSecondary
+				if !active {
+					weight = font.Normal
+				}
+				switch {
+				case active:
+					bg = th.Pal.BgSelection
+					fg = th.Pal.TextPrimary
+					border = withAlpha(th.Pal.AccentPrimary, 140)
+					if hovered {
+						border = th.Pal.AccentPrimary
+					}
+				case pressed:
+					bg = th.Pal.BgSelection
+					fg = th.Pal.TextPrimary
+					border = hoverBorderLift(th)
+				case hovered:
+					bg = th.Pal.BgHover
+					fg = th.Pal.TextPrimary
+					border = th.Pal.BorderStrong
+				}
+			case ButtonDanger:
+				danger := th.Pal.StatusCritical
+				if danger.A == 0 {
+					danger = color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 0xFF}
+				}
+				bg = th.Pal.BgElevated
+				fg = danger
+				border = danger
+				if pressed {
+					bg = withAlpha(danger, 56)
+				} else if hovered {
+					bg = withAlpha(danger, 36)
+					if th.Dark {
+						border = scaleNRGBA(danger, 1.18)
+					} else {
+						border = scaleNRGBA(danger, 0.82)
+					}
+				}
+			default: // ButtonSecondary
+				bg = th.Pal.BgElevated
 				fg = th.Pal.TextPrimary
 				border = th.Pal.BorderStrong
-			}
-		case ButtonDanger:
-			danger := th.Pal.StatusCritical
-			if danger.A == 0 {
-				danger = color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 0xFF}
-			}
-			bg = th.Pal.BgElevated
-			fg = danger
-			border = danger
-			if pressed {
-				bg = withAlpha(danger, 56)
-			} else if hovered {
-				bg = withAlpha(danger, 36)
-				if th.Dark {
-					border = scaleNRGBA(danger, 1.18)
-				} else {
-					border = scaleNRGBA(danger, 0.82)
+				switch {
+				case active:
+					bg = th.Pal.BgSelection
+					border = withAlpha(th.Pal.AccentPrimary, 140)
+					if hovered {
+						border = th.Pal.AccentPrimary
+					}
+				case pressed:
+					bg = th.Pal.BgSelection
+					border = hoverBorderLift(th)
+				case hovered:
+					bg = th.Pal.BgHover
+					border = hoverBorderLift(th)
 				}
-			}
-		default: // ButtonSecondary
-			bg = th.Pal.BgElevated
-			fg = th.Pal.TextPrimary
-			border = th.Pal.BorderStrong
-			switch {
-			case active:
-				bg = th.Pal.BgSelection
-				border = withAlpha(th.Pal.AccentPrimary, 140)
-				if hovered {
-					border = th.Pal.AccentPrimary
-				}
-			case pressed:
-				bg = th.Pal.BgSelection
-				border = hoverBorderLift(th)
-			case hovered:
-				bg = th.Pal.BgHover
-				border = hoverBorderLift(th)
 			}
 		}
 
@@ -612,7 +636,7 @@ func Button(
 		if border.A > 0 {
 			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		}
-		if clk != nil {
+		if clk != nil && !disabled {
 			addPointerCursor(gtx, rect)
 		}
 		cl := clip.Rect(rect).Push(gtx.Ops)
@@ -624,7 +648,7 @@ func Button(
 		return layout.Dimensions{Size: rect.Max}
 	}
 
-	if clk == nil {
+	if clk == nil || disabled {
 		return draw(gtx)
 	}
 	return clk.Layout(gtx, draw)

@@ -249,9 +249,9 @@ func (p *AccountPopover) layoutCard(
 				return components.Divider(gtx, th)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.refreshBtn, refreshLabel, components.ButtonSecondary, components.ButtonStandard, refreshing, func() {
+				return components.Button(gtx, th, &p.refreshBtn, refreshLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
 					p.handleRefresh(st)
-				})
+				}, components.ButtonOpts{Disabled: refreshing})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !showManage {
@@ -265,9 +265,9 @@ func (p *AccountPopover) layoutCard(
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.loadOfflineBtn, loadLabel, components.ButtonSecondary, components.ButtonStandard, pickingFile, func() {
+					return components.Button(gtx, th, &p.loadOfflineBtn, loadLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
 						p.handleLoadOffline()
-					})
+					}, components.ButtonOpts{Disabled: pickingFile})
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

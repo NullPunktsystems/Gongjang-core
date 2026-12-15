@@ -658,6 +658,7 @@ func (p *IronBirdPanel) layoutIronBirdTab(gtx layout.Context, th *theme.Theme) l
 			rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
 			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, rr.Op(gtx.Ops))
 			cl := clip.Rect(rect).Push(gtx.Ops)
+			components.TrackEditorFocus(cgtx, &p.scriptEditor)
 			ed := material.Editor(th.Mat, &p.scriptEditor, "# Controller script (200-1000 Hz)...")
 			ed.TextSize = unit.Sp(12)
 			ed.Color = th.Pal.TextPrimary

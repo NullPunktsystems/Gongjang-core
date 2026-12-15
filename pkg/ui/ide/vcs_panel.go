@@ -214,6 +214,7 @@ func (p *VCSPanel) layoutHistory(gtx layout.Context, th *theme.Theme, data VCSPa
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(w, barH)}.Op())
 			return components.HRow(gtx, barH, unit.Dp(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					components.TrackEditorFocus(gtx, &p.msgEditor)
 					ed := material.Editor(th.Mat, &p.msgEditor, "Commit message...")
 					ed.TextSize = ideMinTextSp
 					ed.Color = th.Pal.TextPrimary

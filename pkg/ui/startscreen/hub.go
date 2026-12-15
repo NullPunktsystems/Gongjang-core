@@ -49,6 +49,7 @@ type Hub struct {
 	tabClicks         [2]widget.Clickable
 	templatePickerBtn widget.Clickable
 	refreshBtn        widget.Clickable
+	openFileBtn       widget.Clickable
 	themeBtn          widget.Clickable
 	blankBtn          widget.Clickable
 	createBtn         widget.Clickable
@@ -632,13 +633,26 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 			h.mu.Unlock()
 		}
 	}
+	for h.openFileBtn.Clicked(gtx) {
+		if h.cfg.OnOpenFile != nil {
+			h.cfg.OnOpenFile()
+		}
+	}
 
+	hasOpenFile := h.cfg.OnOpenFile != nil
 	filterW := gtx.Dp(unit.Dp(210))
-	if w < gtx.Dp(unit.Dp(580)) {
+	if hasOpenFile {
+		switch {
+		case w < gtx.Dp(unit.Dp(540)):
+			filterW = max(gtx.Dp(unit.Dp(90)), w/5)
+		case w < gtx.Dp(unit.Dp(660)):
+			filterW = max(gtx.Dp(unit.Dp(110)), w-gtx.Dp(unit.Dp(450)))
+		}
+	} else if w < gtx.Dp(unit.Dp(580)) {
 		filterW = max(gtx.Dp(unit.Dp(110)), w/4)
 	}
 
-	return components.HRow(gtx, barH, unit.Dp(12),
+	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layoutHeaderTab(gtx, th, &h.tabClicks[SectionProjects], fmt.Sprintf("Projects (%d)", projCount), active == SectionProjects, barH, func() {
 				h.SetActiveSection(SectionProjects)
@@ -659,11 +673,23 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 			egtx.Constraints.Max.X = filterW
 			return industrialInput(egtx, th, &h.filterEd, "Filter...", 30)
 		}),
+	}
+	if hasOpenFile {
+		children = append(children,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return industrialButton(gtx, th, &h.openFileBtn, "Open File...", false, false, 30)
+			}),
+		)
+	}
+	children = append(children,
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 30)
 		}),
 	)
+
+	return components.HRow(gtx, barH, unit.Dp(12), children...)
 }
 
 func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Dimensions {

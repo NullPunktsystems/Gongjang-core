@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"image"
+	"sync/atomic"
 
 	"gioui.org/font"
 	"gioui.org/io/pointer"
@@ -40,8 +41,9 @@ type Shell struct {
 	right  dockState
 	bottom dockState
 
-	modalOpen   bool
-	lastMetrics LayoutMetrics
+	modalOpen           bool
+	anyTextInputFocused atomic.Bool
+	lastMetrics         LayoutMetrics
 }
 
 // New constructs a Shell initialized from cfg with normalized dock bounds.
@@ -68,6 +70,15 @@ func New(cfg ShellConfig) *Shell {
 // IsModalOpen reports whether a modal overlay is currently active.
 func (s *Shell) IsModalOpen() bool {
 	return s.modalOpen
+}
+
+// AnyTextInputFocused reports whether any tracked text input held keyboard
+// focus during the most recent Layout pass.
+func (s *Shell) AnyTextInputFocused() bool {
+	if s == nil {
+		return false
+	}
+	return s.anyTextInputFocused.Load()
 }
 
 // OpenMenu returns the currently open top-level menu index, or -1 if none.
@@ -104,6 +115,11 @@ func (s *Shell) LastMetrics() LayoutMetrics {
 //  2. Dropdowns / Popovers (active menu dropdown + dismiss backdrop, popover)
 //  3. Modals (strictly above dropdowns and popovers; closes open menus)
 func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.Dimensions {
+	components.ResetTextInputFocus()
+	defer func() {
+		s.anyTextInputFocused.Store(components.AnyTextInputFocused())
+	}()
+
 	full := gtx.Constraints.Max
 	if th == nil || full.X <= 0 || full.Y <= 0 {
 		return layout.Dimensions{Size: image.Pt(max(0, full.X), max(0, full.Y))}
