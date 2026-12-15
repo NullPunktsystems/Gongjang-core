@@ -27,6 +27,17 @@ type ServerConfig struct {
 	// registered with Cacheable. Zero values take cache defaults.
 	CacheCapacity int
 	CacheTTL      time.Duration
+	// BeforeToolCall is an optional gate invoked before tools/call executes
+	// (e.g. license or authorization enforcement). Returning a non-nil *RPCError
+	// aborts the call with that protocol error.
+	BeforeToolCall func(ctx context.Context, toolName string, args json.RawMessage) *RPCError
+	// ProgressURIPrefix, when non-empty (e.g. "app://runs/"), causes async
+	// tools/call responses to include "progress_uri": prefix + run_id + "/summary".
+	ProgressURIPrefix string
+	// ValidateInputSchema enables automatic validation of tools/call arguments
+	// against the tool's declared InputSchema (required fields, string enums,
+	// and finite numeric values) before invoking the handler.
+	ValidateInputSchema bool
 }
 
 // ToolOption adjusts how the server runs a tool.
@@ -164,15 +175,18 @@ type Server struct {
 	cache        *Cache[*CallToolResult]
 	human        *HumanModePolicy
 
-	mu        sync.RWMutex
-	toolOpts  map[string]toolOptions
-	prompts   map[string]promptEntry
-	resources map[string]resourceEntry
-	templates []templateEntry
-	methods   map[string]MethodHandler
-	subs      map[string]bool
-	inFlight  map[inFlightKey]map[uint64]context.CancelFunc
-	notifyFn  func(Notification)
+	mu                  sync.RWMutex
+	toolOpts            map[string]toolOptions
+	prompts             map[string]promptEntry
+	resources           map[string]resourceEntry
+	templates           []templateEntry
+	methods             map[string]MethodHandler
+	subs                map[string]bool
+	inFlight            map[inFlightKey]map[uint64]context.CancelFunc
+	notifyFn            func(Notification)
+	beforeToolCall      func(ctx context.Context, toolName string, args json.RawMessage) *RPCError
+	progressURIPrefix   string
+	validateInputSchema bool
 
 	inFlightSeq atomic.Uint64
 	initialized atomic.Bool
@@ -199,9 +213,32 @@ func NewServer(cfg ServerConfig) *Server {
 		prompts:      make(map[string]promptEntry),
 		resources:    make(map[string]resourceEntry),
 		methods:      make(map[string]MethodHandler),
-		subs:         make(map[string]bool),
-		inFlight:     make(map[inFlightKey]map[uint64]context.CancelFunc),
+		subs:                make(map[string]bool),
+		inFlight:            make(map[inFlightKey]map[uint64]context.CancelFunc),
+		beforeToolCall:      cfg.BeforeToolCall,
+		progressURIPrefix:   cfg.ProgressURIPrefix,
+		validateInputSchema: cfg.ValidateInputSchema,
 	}
+}
+
+// SetBeforeToolCall sets or clears the optional pre-execution gate for tools/call.
+func (s *Server) SetBeforeToolCall(fn func(ctx context.Context, toolName string, args json.RawMessage) *RPCError) {
+	s.mu.Lock()
+	s.beforeToolCall = fn
+	s.mu.Unlock()
+}
+
+// SetServerInfo sets an extra serverInfo field returned by initialize.
+func (s *Server) SetServerInfo(key string, val any) {
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.serverInfo == nil {
+		s.serverInfo = make(map[string]any)
+	}
+	s.serverInfo[key] = val
+	s.mu.Unlock()
 }
 
 // Name returns the server name reported by initialize.
@@ -539,6 +576,21 @@ func (s *Server) HandleRaw(ctx context.Context, raw []byte) *Response {
 	return s.Dispatch(ctx, req)
 }
 
+// HandleRequest dispatches a parsed JSON-RPC 2.0 request or notification.
+// It is a nil-safe alias for Dispatch.
+func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
+	if req == nil {
+		return &Response{
+			JSONRPC: "2.0",
+			Error:   &RPCError{Code: CodeInvalidRequest, Message: "invalid JSON-RPC 2.0 request: nil request"},
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.Dispatch(ctx, req)
+}
+
 // Dispatch handles a parsed request and returns its response, or nil for a
 // notification. Requests can be cancelled with notifications/cancelled from
 // the same session.
@@ -681,10 +733,12 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 	if p.ProtocolVersion == ProtocolVersionCompat {
 		ver = ProtocolVersionCompat
 	}
+	s.mu.RLock()
 	info := make(map[string]any, len(s.serverInfo)+2)
 	for k, v := range s.serverInfo {
 		info[k] = v
 	}
+	s.mu.RUnlock()
 	info["name"] = s.name
 	info["version"] = s.version
 	out := map[string]any{

@@ -13,13 +13,14 @@ const (
 	ProtocolVersionCompat = "2024-11-05"
 )
 
-// JSON-RPC 2.0 error codes, plus the MCP resource-not-found code.
+// JSON-RPC 2.0 error codes, plus application and MCP resource-not-found codes.
 const (
 	CodeParseError       = -32700
 	CodeInvalidRequest   = -32600
 	CodeMethodNotFound   = -32601
 	CodeInvalidParams    = -32602
 	CodeInternalError    = -32603
+	CodeLicenseRequired  = -32001
 	CodeResourceNotFound = -32002
 )
 
