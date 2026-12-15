@@ -197,7 +197,7 @@ func (m *ConfirmModal) Layout(gtx layout.Context, th *theme.Theme, opts ConfirmM
 									}),
 									layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return Button(gtx, th, &m.confirmClk, confirmLbl, confirmVariant, ButtonStandard, opts.Busy, nil)
+										return Button(gtx, th, &m.confirmClk, confirmLbl, confirmVariant, ButtonStandard, false, nil, ButtonOpts{Disabled: opts.Busy})
 									}),
 								)
 							}),

@@ -69,7 +69,7 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										gtx.Constraints.Min.X = gtx.Constraints.Max.X
-										return components.Button(gtx, th, &e.btnStraighten, "Straighten", components.ButtonSecondary, components.ButtonCompact, len(sel) >= 3, func() {
+										return components.Button(gtx, th, &e.btnStraighten, "Straighten", components.ButtonSecondary, components.ButtonCompact, false, func() {
 											if len(sel) < 3 {
 												return
 											}
@@ -77,13 +77,13 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 											e.mutateStation(sIdx, "Straighten Vertices", func(s *Section) {
 												*s = straightenVerticesMirrored(*s, sel, e.xMirror, e.yMirror, vertCount)
 											})
-										})
+										}, components.ButtonOpts{Disabled: len(sel) < 3})
 									})
 								}),
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										gtx.Constraints.Min.X = gtx.Constraints.Max.X
-										return components.Button(gtx, th, &e.btnMergeVerts, "Merge (M)", components.ButtonSecondary, components.ButtonCompact, len(sel) >= 2, func() {
+										return components.Button(gtx, th, &e.btnMergeVerts, "Merge (M)", components.ButtonSecondary, components.ButtonCompact, false, func() {
 											if len(sel) < 2 {
 												return
 											}
@@ -91,7 +91,7 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 											e.mutateStation(sIdx, "Merge Vertices", func(s *Section) {
 												*s = mergeVerticesMirrored(*s, sel, e.xMirror, e.yMirror, vertCount)
 											})
-										})
+										}, components.ButtonOpts{Disabled: len(sel) < 2})
 									})
 								}),
 							)
@@ -106,9 +106,9 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 									if canDelete {
 										delVariant = components.ButtonDanger
 									}
-									return components.Button(gtx, th, &e.btnDelVerts, "Del Verts", delVariant, components.ButtonCompact, canDelete, func() {
+									return components.Button(gtx, th, &e.btnDelVerts, "Del Verts", delVariant, components.ButtonCompact, false, func() {
 										e.DeleteSelectedVertices()
-									})
+									}, components.ButtonOpts{Disabled: !canDelete})
 								})
 							}),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

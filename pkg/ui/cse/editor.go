@@ -401,7 +401,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &e.btnPaste, "Paste", components.ButtonSecondary, components.ButtonCompact, e.hasCopied, func() {
+						return components.Button(gtx, th, &e.btnPaste, "Paste", components.ButtonSecondary, components.ButtonCompact, false, func() {
 							if !e.hasCopied || len(e.sections) == 0 {
 								return
 							}
@@ -425,7 +425,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 									s.ContourYZ = nil
 								}
 							})
-						})
+						}, components.ButtonOpts{Disabled: !e.hasCopied})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
