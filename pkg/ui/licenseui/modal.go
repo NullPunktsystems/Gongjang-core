@@ -33,6 +33,9 @@ const privacyAssuranceCopy = "Zero usage telemetry · Zero cloud project storage
 type ActivationModal struct {
 	cfg Config
 
+	AllowFreeEvaluation bool
+	OnContinueFree      func()
+
 	mu           sync.Mutex
 	open         bool
 	blocking     bool
@@ -48,6 +51,7 @@ type ActivationModal struct {
 	closeClk        widget.Clickable
 	signInBtn       widget.Clickable
 	cancelSignInBtn widget.Clickable
+	continueFreeBtn widget.Clickable
 	manualViewBtn   widget.Clickable
 	backToSignInBtn widget.Clickable
 	loadFileBtn     widget.Clickable
@@ -59,7 +63,11 @@ type ActivationModal struct {
 
 // NewActivationModal constructs an ActivationModal bound to cfg.
 func NewActivationModal(cfg Config) *ActivationModal {
-	m := &ActivationModal{cfg: cfg}
+	m := &ActivationModal{
+		cfg:                 cfg,
+		AllowFreeEvaluation: cfg.AllowFreeEvaluation,
+		OnContinueFree:      cfg.OnContinueFree,
+	}
 	m.filePathEd.SingleLine = true
 	return m
 }
@@ -123,6 +131,32 @@ func (m *ActivationModal) setFeedback(msg string, isErr bool) {
 	m.mu.Unlock()
 }
 
+func (m *ActivationModal) allowFreeEval() bool {
+	return m.AllowFreeEvaluation || m.cfg.AllowFreeEvaluation
+}
+
+func (m *ActivationModal) continueFreeHandler() func() {
+	if m.OnContinueFree != nil {
+		return m.OnContinueFree
+	}
+	return m.cfg.OnContinueFree
+}
+
+func (m *ActivationModal) continueInFreeEvaluation() {
+	m.Close()
+	if cb := m.continueFreeHandler(); cb != nil {
+		cb()
+	}
+}
+
+func (m *ActivationModal) dismiss(allowFree bool) {
+	if allowFree {
+		m.continueInFreeEvaluation()
+		return
+	}
+	m.Close()
+}
+
 func modalBackdropColor(th *theme.Theme, blocking bool) color.NRGBA {
 	if blocking {
 		return th.Pal.BgCanvas
@@ -145,23 +179,26 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(120 * time.Millisecond)})
 	}
 
+	allowFree := m.allowFreeEval()
+	canDismiss := !blocking || allowFree
+
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 		if !ok {
 			break
 		}
-		if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !blocking {
-			m.Close()
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press && canDismiss {
+			m.dismiss(allowFree)
 			return layout.Dimensions{}
 		}
 	}
 
-	if m.backdropClk.Clicked(gtx) && !blocking {
-		m.Close()
+	if m.backdropClk.Clicked(gtx) && canDismiss {
+		m.dismiss(allowFree)
 		return layout.Dimensions{}
 	}
-	if m.closeClk.Clicked(gtx) && !blocking {
-		m.Close()
+	if m.closeClk.Clicked(gtx) && canDismiss {
+		m.dismiss(allowFree)
 		return layout.Dimensions{}
 	}
 	for m.cardClk.Clicked(gtx) {
@@ -191,7 +228,7 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 					cgtx.Constraints.Max.Y = availH
 				}
 				return m.cardClk.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-					return m.layoutCard(gtx, th, blocking, manualView, signingIn, pickingFile, feedback, feedbackErr)
+					return m.layoutCard(gtx, th, blocking, allowFree, manualView, signingIn, pickingFile, feedback, feedbackErr)
 				})
 			})
 		}),
@@ -201,7 +238,7 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 func (m *ActivationModal) layoutCard(
 	gtx layout.Context,
 	th *theme.Theme,
-	blocking, manualView, signingIn, pickingFile bool,
+	blocking, allowFree, manualView, signingIn, pickingFile bool,
 	feedback string,
 	feedbackErr bool,
 ) layout.Dimensions {
@@ -211,14 +248,14 @@ func (m *ActivationModal) layoutCard(
 	macro := op.Record(gtx.Ops)
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.layoutHeader(gtx, th, blocking, manualView)
+			return m.layoutHeader(gtx, th, blocking, allowFree, manualView)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.UniformInset(unit.Dp(28)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if manualView {
 					return m.layoutManualView(gtx, th, pickingFile, feedback, feedbackErr)
 				}
-				return m.layoutSignInView(gtx, th, st, signingIn, feedback, feedbackErr)
+				return m.layoutSignInView(gtx, th, st, allowFree, signingIn, feedback, feedbackErr)
 			})
 		}),
 	)
@@ -232,7 +269,7 @@ func (m *ActivationModal) layoutCard(
 	return layout.Dimensions{Size: rect.Max}
 }
 
-func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, blocking, manualView bool) layout.Dimensions {
+func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, blocking, allowFree, manualView bool) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(52))
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
@@ -259,11 +296,11 @@ func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, bloc
 				return components.CenteredLabel(gtx, h, layout.W, lbl)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if blocking {
+				if blocking && !allowFree {
 					return layout.Dimensions{}
 				}
 				return components.Button(gtx, th, &m.closeClk, "Esc  Close", components.ButtonGhost, components.ButtonCompact, false, func() {
-					m.Close()
+					m.dismiss(allowFree)
 				})
 			}),
 		)
@@ -274,6 +311,7 @@ func (m *ActivationModal) layoutSignInView(
 	gtx layout.Context,
 	th *theme.Theme,
 	st license.Status,
+	allowFree bool,
 	signingIn bool,
 	feedback string,
 	feedbackErr bool,
@@ -300,9 +338,9 @@ func (m *ActivationModal) layoutSignInView(
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					bgtx := gtx
 					bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(44))
-					return components.Button(bgtx, th, &m.signInBtn, signInLabel, components.ButtonPrimary, components.ButtonStandard, signingIn, func() {
+					return components.Button(bgtx, th, &m.signInBtn, signInLabel, components.ButtonPrimary, components.ButtonStandard, false, func() {
 						m.startSignIn()
-					})
+					}, components.ButtonOpts{Disabled: signingIn})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !signingIn {
@@ -317,6 +355,18 @@ func (m *ActivationModal) layoutSignInView(
 					})
 				}),
 			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !allowFree {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				bgtx := gtx
+				bgtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return components.Button(bgtx, th, &m.continueFreeBtn, "Continue in Free Evaluation", components.ButtonSecondary, components.ButtonStandard, false, func() {
+					m.continueInFreeEvaluation()
+				})
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return m.layoutFeedback(gtx, th, feedback, feedbackErr)
@@ -359,9 +409,9 @@ func (m *ActivationModal) layoutManualView(
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &m.loadFileBtn, fileLabel, components.ButtonPrimary, components.ButtonStandard, pickingFile, func() {
+			return components.Button(gtx, th, &m.loadFileBtn, fileLabel, components.ButtonPrimary, components.ButtonStandard, false, func() {
 				m.startFilePicker()
-			})
+			}, components.ButtonOpts{Disabled: pickingFile})
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

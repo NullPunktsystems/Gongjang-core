@@ -45,8 +45,10 @@ type Config struct {
 	OnImportFile     func(path string) (license.Status, string, error)
 	OnImportBytes    func(raw []byte) (license.Status, string, error)
 	OnReloadDisk     func() license.Status
-	OnOpenURL        func(url string) error
-	OnAckGift        func(ctx context.Context, giftID string) error
+	OnOpenURL           func(url string) error
+	OnAckGift           func(ctx context.Context, giftID string) error
+	AllowFreeEvaluation bool
+	OnContinueFree      func()
 }
 
 // pickNplicFile is a package-level hook around filedialog.PickOpenFile so
