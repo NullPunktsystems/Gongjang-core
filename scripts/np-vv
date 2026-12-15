@@ -34,11 +34,15 @@ LICENSE_PATH_PATTERNS = [
     re.compile(r"(^|/)cmd/(aperture|trace)-server(/|$)", re.I),
     re.compile(r"(^|/)pkg/server/(license|auth)[^/]*$", re.I),
     re.compile(r"(^|/)[^/]*(license|evalgate)[^/]*\.(go|js|ts|html|sh|py)$", re.I),
-    # Self-protection: Gate 0 guards itself, git hooks, and the BuildTimestamp build wrapper.
+    # Self-protection: Gate 0 guards itself, PR helper, git hooks, and flake.nix.
     re.compile(r"^scripts/np-vv$"),
+    re.compile(r"^scripts/np-pr$"),
     re.compile(r"^\.githooks/"),
     re.compile(r"^flake\.nix$"),
 ]
+
+PR_BRANCH_RE = re.compile(r"^refs/heads/(?:pr|release|feat|fix)/[A-Za-z0-9._/-]+$")
+ZERO_SHA = "0" * 40
 
 PLACEHOLDER_REASONS = {
     "test", "fix", "update", "wip", "todo", "none", "n/a", "ok", "yes",
@@ -120,9 +124,7 @@ REPO_PROFILES = {
 
 class TeeLogger:
     def __init__(self, buffered: bool = False) -> None:
-        self.buf = io.StringIO()
-        self.buffered = buffered
-        self._records: list[tuple[str, str]] = []
+        self.buf, self.buffered, self._records = io.StringIO(), buffered, []
 
     def info(self, msg: str) -> None:
         self.buf.write(msg + "\n")
@@ -150,11 +152,8 @@ class TeeLogger:
 
 
 def resolve_docs_dir(root: Path) -> Path | None:
-    env_dir = os.environ.get("NP_DOCS_DIR", "").strip()
-    if env_dir:
-        p = Path(env_dir).expanduser()
-        return p if p.is_dir() else None
-    # Handle both normal checkouts (<workspace>/<repo>) and worktrees (<workspace>/<repo>/.worktrees/<wt>).
+    if env_dir := os.environ.get("NP_DOCS_DIR", "").strip():
+        return p if (p := Path(env_dir).expanduser()).is_dir() else None
     for ancestor in (root.parent, root.parent.parent, root.parent.parent.parent):
         cand = ancestor / "Docs"
         if (cand / "swarm-board").is_dir() or (cand / ".git").exists():
@@ -175,19 +174,15 @@ def resolve_docs_sync_script(docs_dir: Path | None) -> Path | None:
 
 
 def resolve_detect_js() -> Path | None:
-    env_p = os.environ.get("NP_DETECT_JS", "").strip()
-    if env_p:
-        p = Path(env_p).expanduser()
-        return p if p.is_file() else None
+    if env_p := os.environ.get("NP_DETECT_JS", "").strip():
+        return p if (p := Path(env_p).expanduser()).is_file() else None
     cand = Path.home() / ".gemini" / "config" / "skills" / "unslop-anything" / "scripts" / "detect.js"
     return cand if cand.is_file() else None
 
 
 def resolve_bin(name: str, nix_glob: str, env_var: str = "", required: bool = True) -> str | None:
-    if env_var:
-        val = os.environ.get(env_var, "").strip()
-        if val and os.path.isfile(val) and os.access(val, os.X_OK):
-            return val
+    if env_var and (val := os.environ.get(env_var, "").strip()) and os.path.isfile(val) and os.access(val, os.X_OK):
+        return val
     if found := shutil.which(name):
         return found
     for cand in reversed(sorted(glob.glob(f"/nix/store/{nix_glob}/bin/{name}"))):
@@ -217,10 +212,8 @@ def redact_text(text: str, docs_dir: Path | None) -> str:
 
 def write_temp_gitleaks_cfg() -> str:
     fd, tmp_cfg = tempfile.mkstemp(prefix="np-vv-gitleaks-", suffix=".toml")
-    os.close(fd)
-    Path(tmp_cfg).write_text(GITLEAKS_CUSTOM_TOML, encoding="utf-8")
+    os.close(fd); Path(tmp_cfg).write_text(GITLEAKS_CUSTOM_TOML, encoding="utf-8")
     return tmp_cfg
-
 
 def gitleaks_scan_file(gitleaks_bin: str, path: Path) -> None:
     tmp_cfg = write_temp_gitleaks_cfg()
@@ -235,36 +228,29 @@ def gitleaks_scan_file(gitleaks_bin: str, path: Path) -> None:
     finally:
         Path(tmp_cfg).unlink(missing_ok=True)
 
-
 def detect_repo_slug(root: Path) -> str:
     if (go_mod := root / "go.mod").is_file():
         first = go_mod.read_text(encoding="utf-8", errors="replace").splitlines()[0].lower()
         for slug in ("gongjang-core", "aperture", "trace"):
-            if slug in first:
-                return slug
+            if slug in first: return slug
     name = root.name.lower()
     return next((slug for slug in REPO_PROFILES if slug in name), name)
-
 
 def git_out(args: list[str], cwd: Path) -> tuple[int, str]:
     p = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
     return p.returncode, p.stdout.strip()
 
-
 def git_blob_bytes(rel: str, cwd: Path) -> bytes | None:
     p = subprocess.run(["git", "show", f":{rel}"], cwd=str(cwd), capture_output=True)
     return p.stdout if p.returncode == 0 else None
-
 
 def is_license_critical(rel: str) -> bool:
     norm = rel.replace("\\", "/").lstrip("./")
     return any(rx.search(norm) for rx in LICENSE_PATH_PATTERNS)
 
-
 def is_valid_explanation(reason: str) -> bool:
     cleaned = re.sub(r"\s+", " ", reason.strip())
-    if len(cleaned) < 20:
-        return False
+    if len(cleaned) < 20: return False
     words = [w.lower().strip(".,;:!?()[]{}\"'") for w in cleaned.split() if w.strip()]
     return len(words) >= 3 and cleaned.lower() not in PLACEHOLDER_REASONS
 
@@ -301,12 +287,20 @@ def check_human_push_approval(head_short: str, log: TeeLogger) -> bool:
     return False
 
 
-def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reason_arg: str, gitleaks_bin: str, docs_dir: Path | None, log: TeeLogger) -> bool:
+def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reason_arg: str, gitleaks_bin: str, docs_dir: Path | None, log: TeeLogger, push_refs: list[tuple[str, str, str, str]] | None = None) -> bool:
     _, branch = git_out(["rev-parse", "--abbrev-ref", "HEAD"], root)
     _, head_short = git_out(["rev-parse", "--short=7", "HEAD"], root)
-    files: list[str] = []
-    stat = ""
-    commits: list[str] = []
+    files, stat, commits = [], "", []
+    push_refs = push_refs or []
+    non_delete_refs = [r for r in push_refs if r[1] != ZERO_SHA]
+    target_refs: list[str] = []
+    if mode == "pre-push":
+        if push_refs:
+            target_refs = [r[2] for r in non_delete_refs]
+        else:
+            rc_ref, full_ref = git_out(["rev-parse", "--symbolic-full-name", "HEAD"], root)
+            target_refs = [full_ref] if (rc_ref == 0 and full_ref) else ["HEAD"]
+    is_pr_branch_push = mode == "pre-push" and bool(target_refs) and all(PR_BRANCH_RE.match(ref) and ".." not in ref for ref in target_refs)
 
     if mode == "pre-commit":
         _, out = git_out(["diff", "--cached", "--name-only"], root)
@@ -314,26 +308,40 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
         if files:
             _, stat = git_out(["diff", "--cached", "--stat", "--", *files], root)
     else:
-        rev_range = ""
-        if git_out(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], root)[0] == 0:
-            rev_range = "@{u}..HEAD"
-        elif git_out(["rev-parse", "--verify", "origin/main"], root)[0] == 0:
-            rev_range = "origin/main..HEAD"
-        if rev_range:
-            _, log_out = git_out(["log", "--format=%H %s", rev_range], root)
-            fset: set[str] = set()
+        rev_ranges: list[str] = []
+        if mode == "pre-push" and push_refs:
+            for _lref, lsha, _rref, rsha in non_delete_refs:
+                if rsha != ZERO_SHA and git_out(["cat-file", "-e", f"{rsha}^{{commit}}"], root)[0] == 0:
+                    rev_ranges.append(f"{rsha}..{lsha}")
+                elif git_out(["rev-parse", "--verify", "origin/main"], root)[0] == 0:
+                    rev_ranges.append(f"origin/main..{lsha}")
+                elif git_out(["rev-parse", "--verify", "origin/master"], root)[0] == 0:
+                    rev_ranges.append(f"origin/master..{lsha}")
+                else:
+                    rev_ranges.append(lsha)
+        else:
+            if git_out(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], root)[0] == 0:
+                rev_ranges.append("@{u}..HEAD")
+            elif git_out(["rev-parse", "--verify", "origin/main"], root)[0] == 0:
+                rev_ranges.append("origin/main..HEAD")
+        seen_shas, fset = set(), set()
+        for rng in rev_ranges:
+            _, log_out = git_out(["log", "--format=%H %s", rng], root)
             for line in log_out.splitlines():
                 if not line.strip():
                     continue
                 sha = line.split()[0]
-                _, cf = git_out(["diff-tree", "--no-commit-id", "--name-only", "-r", sha], root)
+                if sha in seen_shas:
+                    continue
+                seen_shas.add(sha)
+                _, cf = git_out(["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha], root)
                 touched = [f for f in cf.splitlines() if f and is_license_critical(f)]
                 if touched:
                     commits.append(line.strip())
                     fset.update(touched)
-            files = sorted(fset)
-            if files:
-                _, stat = git_out(["diff", "--stat", rev_range, "--", *files], root)
+        files = sorted(fset)
+        if files and rev_ranges and ".." in rev_ranges[0]:
+            _, stat = git_out(["diff", "--stat", rev_ranges[0], "--", *files], root)
         if not files and mode == "full":
             _, out = git_out(["diff", "--cached", "--name-only"], root)
             files = sorted({f for f in out.splitlines() if f and is_license_critical(f)})
@@ -345,49 +353,53 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
         return True
 
     trailer_reason = ""
+    missing_reason_commits: list[str] = []
     for line in commits:
-        _, body = git_out(["log", "-1", "--format=%B", line.split()[0]], root)
-        for bl in body.splitlines():
-            m = re.match(r"^\s*License-Change-Reason\s*:\s*(.+?)\s*$", bl, re.I)
-            if m:
-                trailer_reason = m.group(1).strip()
-                break
+        sha = line.split()[0]
+        _, body = git_out(["log", "-1", "--format=%B", sha], root)
+        commit_reasons = [m.group(1).strip() for bl in body.splitlines() if (m := re.match(r"^\s*License-Change-Reason\s*:\s*(.+?)\s*$", bl, re.I))]
+        valid_r = next((r for r in commit_reasons if is_valid_explanation(r)), "")
+        if valid_r:
+            trailer_reason = valid_r
+        else:
+            missing_reason_commits.append(sha[:7])
+            if commit_reasons and not trailer_reason:
+                trailer_reason = commit_reasons[0]
 
     allow_flag = allow_arg or os.environ.get("NULLPUNKT_ALLOW_LICENSE_EDIT", "").strip() in ("1", "true", "yes", "YES")
     reason = reason_arg.strip() or os.environ.get("NULLPUNKT_LICENSE_PUSH_REASON", "").strip() or os.environ.get("NULLPUNKT_LICENSE_REASON", "").strip() or trailer_reason
 
     banner = "=" * 78
-    log.err(f"\n{banner}")
-    log.err(f"!!! WARNING: LICENSE OR GATE-INTEGRITY CODE MODIFIED ({repo} / {mode}) !!!")
-    log.err("Licensing, build-stamp guards, and V&V hooks are critical security boundaries.")
+    log.err(f"\n{banner}\n!!! WARNING: LICENSE OR GATE-INTEGRITY CODE MODIFIED ({repo} / {mode}) !!!\nLicensing, build-stamp guards, and V&V hooks are critical security boundaries.")
     for f in files:
         log.err(f"  - {f}")
     for c in commits:
         log.err(f"  commit: {c}")
-    if stat:
-        for sl in stat.splitlines():
-            log.err(f"  {sl}")
+    for sl in stat.splitlines():
+        log.err(f"  {sl}")
     log.err(f"{banner}\n")
 
-    outcome = "WARN_LOCAL_FULL_RUN"
-    passed = True
+    outcome, passed = "WARN_LOCAL_FULL_RUN", True
     if mode == "pre-commit":
         if not allow_flag or not is_valid_explanation(reason):
-            outcome = "BLOCKED_NO_CONFIRMATION_OR_REASON"
-            passed = False
+            outcome, passed = "BLOCKED_NO_CONFIRMATION_OR_REASON", False
         else:
             outcome = "APPROVED_WITH_FLAG_AND_REASON"
     elif mode == "pre-push":
-        if not is_valid_explanation(reason):
-            outcome = "BLOCKED_NO_EXPLANATION"
-            passed = False
+        if is_pr_branch_push:
+            if missing_reason_commits or not commits:
+                outcome, passed = "BLOCKED_PR_MISSING_COMMIT_REASON", False
+            else:
+                outcome = "APPROVED_PR_BRANCH"
+        elif not is_valid_explanation(reason):
+            outcome, passed = "BLOCKED_NO_EXPLANATION", False
         elif not check_human_push_approval(head_short, log):
-            outcome = "BLOCKED_NO_HEAD_BOUND_HUMAN_APPROVAL"
-            passed = False
+            outcome, passed = "BLOCKED_NO_HEAD_BOUND_HUMAN_APPROVAL", False
         else:
             outcome = "APPROVED_WITH_EXPLANATION_AND_HEAD_APPROVAL"
 
     out_file: Path | None = None
+    target_label = (", ".join(target_refs) + (" (PR branch)" if is_pr_branch_push else " (protected)")) if (mode == "pre-push" and target_refs) else ""
     vv_runs, skip_reason = resolve_vv_runs_dir(docs_dir)
     if vv_runs is None:
         log.info(f"[Gate 0/5] License audit archive: SKIP ({skip_reason})")
@@ -397,9 +409,10 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
         files_md = "\n".join(f"- `{f}`" for f in files)
         commits_md = "\n".join(f"- `{c}`" for c in commits) if commits else "- _(staged index)_"
         reason_clean = redact_text(reason, docs_dir) if reason else "(none provided)"
+        target_md = f"- **Target Ref(s):** {redact_text(target_label, docs_dir)}\n" if target_label else ""
         report = (
             f"# License / Gate-Integrity Change Guard Event: {repo} ({mode})\n\n"
-            f"- **Timestamp (UTC):** {iso_str}\n- **Repository:** `{repo}`\n- **Branch / HEAD:** `{redact_text(branch, docs_dir)}` (`{head_short}`)\n- **Hook Mode:** `{mode}`\n- **Outcome:** `{outcome}`\n- **Explanation:** {reason_clean}\n\n"
+            f"- **Timestamp (UTC):** {iso_str}\n- **Repository:** `{repo}`\n- **Branch / HEAD:** `{redact_text(branch, docs_dir)}` (`{head_short}`)\n{target_md}- **Hook Mode:** `{mode}`\n- **Outcome:** `{outcome}`\n- **Explanation:** {reason_clean}\n\n"
             f"## Touched Protected Files ({len(files)})\n\n{files_md}\n\n## Commits\n\n{commits_md}\n\n## Diff Stat\n\n```text\n{redact_text(stat, docs_dir) or '(none)'}\n```\n"
         )
         try:
@@ -416,7 +429,8 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
                 audit_log = vv_runs / "license-audit.md"
                 if not audit_log.is_file():
                     audit_log.write_text("# Nullpunkt License & Gate-Integrity Change Audit Log\n\n| Timestamp (UTC) | Repo | Mode | Outcome | Files | Explanation | Report |\n|---|---|---|---|---|---|---|\n", encoding="utf-8")
-                short_reason = reason_clean.replace("|", "/").replace("\n", " ")[:110]
+                expl_cell = f"Target Ref(s): {redact_text(target_label, docs_dir)}; {reason_clean}" if target_label else reason_clean
+                short_reason = expl_cell.replace("|", "/").replace("\n", " ")[:180]
                 with audit_log.open("a", encoding="utf-8") as fh:
                     fh.write(f"| {iso_str} | `{repo}` | `{mode}` | **{outcome}** | `{len(files)}` | {short_reason} | [{out_file.name}]({day_str}/{out_file.name}) |\n")
             except OSError as exc:
@@ -427,8 +441,10 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
             log.err(f"DOCUMENTED ATTEMPT IN ARCHIVE: {out_file}")
         if mode == "pre-commit":
             log.err('BLOCKED: Requires NULLPUNKT_ALLOW_LICENSE_EDIT=1 AND NULLPUNKT_LICENSE_REASON="Why (>=20 chars, >=3 words)"')
+        elif outcome == "BLOCKED_PR_MISSING_COMMIT_REASON":
+            log.err(f"BLOCKED ({outcome}): PR branch push requires valid License-Change-Reason: trailer (>=20 chars, >=3 words) on EVERY Gate-0 commit. Offending: {', '.join(missing_reason_commits) or 'none'}")
         else:
-            log.err(f'BLOCKED: Requires valid explanation AND HEAD-bound human approval (NULLPUNKT_HUMAN_LICENSE_APPROVAL={head_short} or interactive TTY)')
+            log.err(f"BLOCKED ({outcome}): Requires valid explanation AND HEAD-bound human approval (NULLPUNKT_HUMAN_LICENSE_APPROVAL={head_short} or interactive TTY)")
         return False
 
     suffix = f" (archived {out_file})" if out_file else ""
@@ -442,9 +458,7 @@ def gate1_lineguard(root: Path, log: TeeLogger) -> None:
     _, out = git_out(["ls-files", "-co", "--exclude-standard"], root)
     bad, checked = [], 0
     for rel in out.splitlines():
-        if not rel or rel.endswith(("_generated.go", ".pb.go", "_string.go")) or rel.startswith("pkg/evo/neural/weights/"):
-            continue
-        if any(p in skip_dirs for p in rel.split("/")) or Path(rel).suffix not in exts:
+        if not rel or rel.endswith(("_generated.go", ".pb.go", "_string.go")) or rel.startswith("pkg/evo/neural/weights/") or any(p in skip_dirs for p in rel.split("/")) or Path(rel).suffix not in exts:
             continue
         fp = root / rel
         if not fp.is_file():
@@ -550,16 +564,11 @@ def ensure_go_env(root: Path) -> None:
 
 
 def run_go(root: Path, args: list[str], log: TeeLogger, env_extra: dict | None = None) -> None:
-    env = dict(os.environ)
-    if env_extra:
-        env.update(env_extra)
+    env = {**os.environ, **(env_extra or {})}
     p = subprocess.run(["go", *args], cwd=str(root), env=env, capture_output=True, text=True)
-    if p.stdout:
-        log.raw(p.stdout)
-    if p.stderr:
-        log.raw(p.stderr)
-    if p.returncode != 0:
-        raise RuntimeError(f"go {' '.join(args)} failed (rc={p.returncode})")
+    if p.stdout: log.raw(p.stdout)
+    if p.stderr: log.raw(p.stderr)
+    if p.returncode != 0: raise RuntimeError(f"go {' '.join(args)} failed (rc={p.returncode})")
 
 
 def archive_vv_run(repo: str, mode: str, status: str, log_text: str, gitleaks_bin: str, docs_dir: Path | None) -> tuple[Path | None, str]:
@@ -591,8 +600,7 @@ def archive_vv_run(repo: str, mode: str, status: str, log_text: str, gitleaks_bi
 
 class StepTimer:
     def __init__(self) -> None:
-        self.t_total = time.perf_counter()
-        self.steps: list[tuple[str, int]] = []
+        self.t_total, self.steps = time.perf_counter(), []
 
     def record(self, label: str, t0: float) -> int:
         ms = int(round((time.perf_counter() - t0) * 1000.0))
@@ -610,14 +618,12 @@ class StepTimer:
             log.info(f"  {label:<44} {ms:>8} ms")
         log.info(f"  {'TOTAL (wall-clock)':<44} {self.total_ms():>8} ms")
 
-
 def changed_files_for_push(root: Path) -> list[str] | None:
     base = "@{u}" if git_out(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], root)[0] == 0 else ("origin/main" if git_out(["rev-parse", "--verify", "origin/main"], root)[0] == 0 else "")
     if not base:
         return None
     rc, out = git_out(["diff", "--name-only", f"{base}..HEAD"], root)
     return [f.strip() for f in out.splitlines() if f.strip()] if rc == 0 else None
-
 
 def changed_files_for_commit(root: Path) -> list[str] | None:
     rc, out = git_out(["diff", "--cached", "--name-only"], root)
@@ -626,24 +632,15 @@ def changed_files_for_commit(root: Path) -> list[str] | None:
     if staged := [f.strip() for f in out.splitlines() if f.strip()]:
         return staged
     rc2, wt = git_out(["status", "--porcelain"], root)
-    if rc2 != 0:
-        return None
-    dirty = [ln[3:].strip().split(" -> ")[-1] for ln in wt.splitlines() if len(ln) > 3]
-    return dirty or None
-
+    return ([ln[3:].strip().split(" -> ")[-1] for ln in wt.splitlines() if len(ln) > 3] or None) if rc2 == 0 else None
 
 def is_code_or_asset(rel: str) -> bool:
     norm = rel.replace("\\", "/").lstrip("./")
     return norm in CODE_ASSET_NAMES or Path(norm).suffix.lower() in CODE_ASSET_EXTS
 
-
 def impacts_external_oracles(files: list[str] | None, profile: dict) -> bool:
-    if files is None:
-        return True
     rx = profile.get("ext_path_re")
-    if rx is None:
-        return True
-    return any(rx.search(f.replace("\\", "/").lstrip("./")) for f in files)
+    return True if (files is None or rx is None) else any(rx.search(f.replace("\\", "/").lstrip("./")) for f in files)
 
 
 def gate5_fuzz_burst(root: Path, log: TeeLogger, timer: StepTimer | None = None) -> None:
@@ -671,34 +668,28 @@ def gate5_fuzz_burst(root: Path, log: TeeLogger, timer: StepTimer | None = None)
     log.info(f"[Gate 5/5] Fuzz burst: running {len(targets)} target(s) in parallel (workers={workers}, -fuzztime=2s, -parallel=2)...")
 
     def _run_one(pkg_dir: str, fn: str) -> tuple[str, int, TeeLogger, Exception | None]:
-        wlog = TeeLogger(buffered=True)
-        t_one = time.perf_counter()
-        err: Exception | None = None
+        wlog, t_one, err = TeeLogger(buffered=True), time.perf_counter(), None
         try:
             run_go(root, ["test", "-run=^$", f"-fuzz=^{fn}$", "-fuzztime=2s", "-parallel=2", pkg_dir], wlog)
         except Exception as exc:
             err = exc
-        ms_one = int(round((time.perf_counter() - t_one) * 1000.0))
-        return fn, ms_one, wlog, err
+        return fn, int(round((time.perf_counter() - t_one) * 1000.0)), wlog, err
 
     first_err: Exception | None = None
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = [pool.submit(_run_one, pkg_dir, fn) for pkg_dir, fn in targets]
-        for fut in futs:
+        for fut in [pool.submit(_run_one, pkg_dir, fn) for pkg_dir, fn in targets]:
             fn, ms_one, wlog, err = fut.result()
             wlog.flush_to(log)
             if timer:
                 timer.steps.append((f"Gate 5: Fuzz {fn}", ms_one))
             if err is not None:
                 log.err(f"[Gate 5/5] Fuzz {fn}: FAIL [{ms_one} ms]")
-                if first_err is None:
-                    first_err = err
+                first_err = first_err or err
             else:
                 log.info(f"[Gate 5/5] Fuzz {fn}: PASS [{ms_one} ms]")
     if first_err is not None:
         raise first_err
-    ms_all = int(round((time.perf_counter() - t_all) * 1000.0))
-    log.info(f"[Gate 5/5] Fuzz burst: PASS ({len(targets)} target(s) clean, parallel wall) [{ms_all} ms]")
+    log.info(f"[Gate 5/5] Fuzz burst: PASS ({len(targets)} target(s) clean, parallel wall) [{int(round((time.perf_counter() - t_all) * 1000.0))} ms]")
 
 
 def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger, timer: StepTimer | None = None) -> None:
@@ -835,7 +826,7 @@ def clear_verified_stamp(root: Path) -> None:
     head, _, _ = current_git_refs(root)
     stamp_path(root, head).unlink(missing_ok=True)
 
-def check_verified_stamp(root: Path, repo: str, log: TeeLogger) -> bool:
+def check_verified_stamp(root: Path, repo: str, log: TeeLogger, push_refs: list[tuple[str, str, str, str]] | None = None) -> bool:
     head, tree, up = current_git_refs(root)
     short = head[:7] if head else "UNKNOWN"
     for sp in (stamp_path(root, head), stamp_path(root)):
@@ -850,8 +841,8 @@ def check_verified_stamp(root: Path, repo: str, log: TeeLogger) -> bool:
             log.info(f"[pre-push] PASS: verified V&V stamp matched HEAD {short} (verified at {d.get('verified_at_utc', '?')}, {d.get('wall_ms', 0)} ms) - skipping duplicate test run")
             return True
     if head and up and head == up and git_out(["merge-base", "--is-ancestor", head, "origin/main"], root)[0] == 0:
-        refs = [] if sys.stdin.isatty() else [ln.split()[1] for ln in sys.stdin.read().splitlines() if len(ln.split()) >= 2]
-        if all(s == "0" * 40 or git_out(["merge-base", "--is-ancestor", f"{s}^{{commit}}", "origin/main"], root)[0] == 0 for s in refs):
+        refs = [lsha for _, lsha, _, _ in (push_refs or [])]
+        if all(s == ZERO_SHA or git_out(["merge-base", "--is-ancestor", f"{s}^{{commit}}", "origin/main"], root)[0] == 0 for s in refs):
             log.info(f"[pre-push] PASS: pushed ref(s) already verified on origin/main (HEAD {short}, 0 new commits)")
             return True
     log.err(f"BLOCKED: Full V&V verification has not passed for HEAD {short}. Run './scripts/np-vv verify' first (all tests + external oracles must pass before git push).")
@@ -859,6 +850,13 @@ def check_verified_stamp(root: Path, repo: str, log: TeeLogger) -> bool:
 
 
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "pr":
+        np_pr = Path(__file__).resolve().with_name("np-pr")
+        if not np_pr.is_file():
+            print(f"FAIL: missing sibling PR helper {np_pr}", file=sys.stderr)
+            return 1
+        os.execv(sys.executable, [sys.executable, str(np_pr), *sys.argv[2:]])
+
     parser = argparse.ArgumentParser(description="Nullpunkt unified fail-closed V&V wrapper")
     parser.add_argument("mode", nargs="?", default="pre-commit", choices=["pre-commit", "verify", "test", "pre-push", "full", "release"])
     for fl, val in [("--pre-commit", "pre-commit"), ("--verify", "verify"), ("--test", "verify"), ("--pre-push", "pre-push"), ("--full", "full"), ("--release", "release")]:
@@ -866,9 +864,11 @@ def main() -> int:
     parser.add_argument("--allow-license-edit", action="store_true")
     parser.add_argument("--license-reason", default="")
     args = parser.parse_args()
-    mode = args.mode_flag or args.mode
-    if mode == "test":
-        mode = "verify"
+    mode = "verify" if (args.mode_flag or args.mode) == "test" else (args.mode_flag or args.mode)
+
+    push_refs: list[tuple[str, str, str, str]] = []
+    if mode == "pre-push" and not sys.stdin.isatty():
+        push_refs = [(p[0], p[1], p[2], p[3]) for ln in sys.stdin.read().splitlines() if len(p := ln.split()) >= 4]
 
     rc, top = git_out(["rev-parse", "--show-toplevel"], Path.cwd())
     root = Path(top) if rc == 0 and top else Path.cwd()
@@ -878,19 +878,16 @@ def main() -> int:
         print(f"FAIL: unknown Nullpunkt repo '{repo}' at {root}", file=sys.stderr)
         return 1
 
-    log = TeeLogger()
-    docs_dir = resolve_docs_dir(root)
+    log, docs_dir = TeeLogger(), resolve_docs_dir(root)
     gitleaks_bin = resolve_bin("gitleaks", "*-gitleaks-*", "VV_GITLEAKS_BIN", required=True)
     node_bin = resolve_bin("node", "*-nodejs-*", "VV_NODE_BIN", required=False)
-
     log.info(f"=== Nullpunkt Unified V&V Gate: {repo} (mode={mode}) ===")
 
-    timer = StepTimer()
-    status = "pass"
+    timer, status = StepTimer(), "pass"
     writes_stamp = mode in ("verify", "full", "release") or (mode == "pre-push" and os.environ.get("NP_VV_RUN_ON_PUSH", "").strip() in ("1", "true", "yes", "YES"))
     try:
         t0 = time.perf_counter()
-        if not gate0_license_guard(root, repo, mode, args.allow_license_edit, args.license_reason, gitleaks_bin, docs_dir, log):
+        if not gate0_license_guard(root, repo, mode, args.allow_license_edit, args.license_reason, gitleaks_bin, docs_dir, log, push_refs):
             timer.record("Gate 0: License & gate-integrity guard", t0)
             if writes_stamp:
                 clear_verified_stamp(root)
@@ -900,7 +897,7 @@ def main() -> int:
 
         if mode == "pre-push" and not writes_stamp:
             t0 = time.perf_counter()
-            ok = check_verified_stamp(root, repo, log)
+            ok = check_verified_stamp(root, repo, log, push_refs)
             ms_st = timer.record("Gate 1-5: Verified V&V stamp check", t0)
             if not ok:
                 status = "fail"
@@ -937,33 +934,20 @@ def main() -> int:
             g4_timer, g5_timer = StepTimer(), StepTimer()
 
             def _catch(fn) -> Exception | None:
-                try:
-                    fn()
-                    return None
-                except Exception as exc:
-                    return exc
+                try: fn(); return None
+                except Exception as exc: return exc
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 f4 = pool.submit(_catch, lambda: exec_gate4(root, mode, profile, g4_log, g4_timer))
                 f5 = pool.submit(_catch, lambda: exec_gate5(root, repo, mode, profile, run_ext, run_fuzz, run_hygiene, g5_log, g5_timer))
                 err4, err5 = f4.result(), f5.result()
-
-            g4_log.flush_to(log)
-            timer.steps.extend(g4_timer.steps)
-            g5_log.flush_to(log)
-            timer.steps.extend(g5_timer.steps)
+            g4_log.flush_to(log); timer.steps.extend(g4_timer.steps)
+            g5_log.flush_to(log); timer.steps.extend(g5_timer.steps)
             if err4 or err5:
                 raise (err4 or err5)
         else:
-            for num, enabled, run_fn in [
-                (4, run_gate4, lambda: exec_gate4(root, mode, profile, log, timer)),
-                (5, run_gate5, lambda: exec_gate5(root, repo, mode, profile, run_ext, run_fuzz, run_hygiene, log, timer)),
-            ]:
-                if enabled:
-                    run_fn()
-                else:
-                    timer.steps.append((f"Gate {num}: SKIP (0 Go/asset files changed)", 0))
-                    log.info(f"[Gate {num}/5] SKIP (0 Go/asset files changed in diff) [0 ms]")
+            for num, enabled, run_fn in [(4, run_gate4, lambda: exec_gate4(root, mode, profile, log, timer)), (5, run_gate5, lambda: exec_gate5(root, repo, mode, profile, run_ext, run_fuzz, run_hygiene, log, timer))]:
+                run_fn() if enabled else (timer.steps.append((f"Gate {num}: SKIP (0 Go/asset files changed)", 0)), log.info(f"[Gate {num}/5] SKIP (0 Go/asset files changed in diff) [0 ms]"))
 
         if writes_stamp:
             sp = write_verified_stamp(root, repo, timer.total_ms())

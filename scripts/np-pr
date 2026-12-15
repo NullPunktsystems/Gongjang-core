@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Nullpunkt Automated Gate-0 PR Helper (Single Source of Truth).
+
+Invoked via `./scripts/np-vv pr ...` from Gongjang-core, Aperture, or Trace.
+Pushes a verified PR branch (`pr/*`, `release/*`, `feat/*`, `fix/*`) and opens
+or updates a GitHub Pull Request for human review in the GitHub web UI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PR_BRANCH_NAME_RE = re.compile(r"^(?:pr|release|feat|fix)/[A-Za-z0-9._/-]+$")
+REASON_RE = re.compile(r"^\s*License-Change-Reason\s*:\s*(.+?)\s*$", re.I)
+
+
+def run_cmd(cmd: list[str], cwd: Path, check: bool = False) -> subprocess.CompletedProcess[str]:
+    p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True)
+    if check and p.returncode != 0:
+        detail = (p.stderr or p.stdout).strip()
+        raise RuntimeError(f"command failed ({' '.join(cmd)}): {detail}")
+    return p
+
+
+def git_out(args: list[str], cwd: Path) -> tuple[int, str]:
+    p = run_cmd(["git", *args], cwd)
+    return p.returncode, p.stdout.strip()
+
+
+def load_np_vv_module() -> object:
+    vv_path = Path(__file__).resolve().with_name("np-vv")
+    if not vv_path.is_file():
+        raise RuntimeError(f"missing sibling np-vv at {vv_path}")
+    loader = importlib.machinery.SourceFileLoader("np_vv_mod", str(vv_path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"failed to load sibling np-vv at {vv_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def resolve_stamp_path(root: Path, head_sha: str) -> Path:
+    rc, gdir = git_out(["rev-parse", "--git-common-dir"], root)
+    p = Path(gdir) if rc == 0 and gdir else (root / ".git")
+    base = p if p.is_absolute() else (root / p)
+    return base / "np-vv-stamps" / f"{head_sha}.json"
+
+
+def read_valid_stamp(root: Path, head_sha: str, tree_sha: str) -> dict | None:
+    sp = resolve_stamp_path(root, head_sha)
+    if not sp.is_file():
+        return None
+    try:
+        data = json.loads(sp.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if data.get("status") == "PASS" and data.get("head_sha") == head_sha and data.get("tree_sha") == tree_sha:
+        return data
+    return None
+
+
+def ensure_verified_stamp(root: Path, head_sha: str, tree_sha: str) -> dict:
+    if stamp := read_valid_stamp(root, head_sha, tree_sha):
+        print(f"[np-pr] Verified np-vv stamp matched HEAD {head_sha[:7]} ({stamp.get('verified_at_utc', '?')}).", flush=True)
+        return stamp
+    vv_path = Path(__file__).resolve().with_name("np-vv")
+    print(f"[np-pr] Running '{vv_path.name} verify' to generate fresh stamp for HEAD {head_sha[:7]}...", flush=True)
+    proc = subprocess.run([sys.executable, str(vv_path), "verify"], cwd=str(root))
+    if proc.returncode != 0:
+        raise RuntimeError(f"np-vv verify failed (rc={proc.returncode}); refusing to push or open PR")
+    stamp = read_valid_stamp(root, head_sha, tree_sha)
+    if stamp is None:
+        raise RuntimeError(f"np-vv verify exited 0 but valid stamp for HEAD {head_sha[:7]} is missing")
+    return stamp
+
+
+def validate_pr_branch(name: str, root: Path) -> str:
+    cleaned = name.strip()
+    if cleaned.startswith("refs/heads/"):
+        cleaned = cleaned[len("refs/heads/"):]
+    if not PR_BRANCH_NAME_RE.match(cleaned) or ".." in cleaned:
+        raise RuntimeError(
+            f"invalid PR branch '{name}': must match ^(pr|release|feat|fix)/[A-Za-z0-9._/-]+$ "
+            "(direct PRs from main/master or arbitrary refs are forbidden)"
+        )
+    if git_out(["check-ref-format", "--branch", cleaned], root)[0] != 0:
+        raise RuntimeError(f"invalid git branch name: {cleaned!r}")
+    return cleaned
+
+
+def collect_gate0_audit(root: Path, base_ref: str, is_license_critical) -> tuple[list[str], list[tuple[str, str, list[str]]]]:
+    rc, log_out = git_out(["log", "--format=%H %s", f"{base_ref}..HEAD"], root)
+    if rc != 0:
+        return [], []
+    touched_files: set[str] = set()
+    gate0_commits: list[tuple[str, str, list[str]]] = []
+    for line in log_out.splitlines():
+        if not line.strip():
+            continue
+        sha, _, subj = line.partition(" ")
+        _, cf = git_out(["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha], root)
+        matched = [f for f in cf.splitlines() if f and is_license_critical(f)]
+        if not matched:
+            continue
+        touched_files.update(matched)
+        _, body = git_out(["log", "-1", "--format=%B", sha], root)
+        reasons = [m.group(1).strip() for bl in body.splitlines() if (m := REASON_RE.match(bl))]
+        gate0_commits.append((sha[:7], subj.strip(), reasons))
+    return sorted(touched_files), gate0_commits
+
+
+def build_pr_body(root: Path, base_ref: str, stamp: dict, is_license_critical) -> str:
+    _, oneline = git_out(["log", "--oneline", f"{base_ref}..HEAD"], root)
+    summary_lines = [f"- `{ln}`" for ln in oneline.splitlines() if ln.strip()]
+    g0_files, g0_commits = collect_gate0_audit(root, base_ref, is_license_critical)
+
+    lines = ["## Summary", "", *summary_lines, "", "## Gate-0 Audit", ""]
+    if not g0_files:
+        lines.append("No Gate-0 files modified.")
+    else:
+        lines.append(f"Modified Gate-0 files ({len(g0_files)}):")
+        lines.extend(f"- `{f}`" for f in g0_files)
+        lines.append("")
+        lines.append("Gate-0 commits & trailers:")
+        for short_sha, subj, reasons in g0_commits:
+            reason_txt = "; ".join(reasons) if reasons else "(missing)"
+            lines.append(f"- `{short_sha}` {subj} - `License-Change-Reason:` {reason_txt}")
+
+    lines.extend([
+        "",
+        "## Verification (np-vv)",
+        "",
+        f"- **Status:** `{stamp.get('status', 'UNKNOWN')}`",
+        f"- **HEAD SHA:** `{stamp.get('head_sha', '?')}`",
+        f"- **Verified At (UTC):** `{stamp.get('verified_at_utc', '?')}`",
+        f"- **Wall Time:** `{stamp.get('wall_ms', 0)} ms`",
+        "",
+        "> **Human review required: click Merge in GitHub to approve.**",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="np-vv pr",
+        description="Push a verified Gate-0 PR branch and open/update a GitHub Pull Request (human clicks Merge in web UI).",
+    )
+    parser.add_argument("--branch", default="", help="PR branch name (must start with pr/, release/, feat/, or fix/)")
+    parser.add_argument("--base", default="main", help="Base branch on origin (default: main)")
+    parser.add_argument("--title", default="", help="Pull request title (defaults to commit subject or repo/branch summary)")
+    parser.add_argument("--body-file", default="", help="Path to custom PR body markdown file")
+    parser.add_argument("--draft", action="store_true", help="Create the pull request as a draft")
+    args = parser.parse_args()
+
+    rc, top = git_out(["rev-parse", "--show-toplevel"], Path.cwd())
+    if rc != 0 or not top:
+        print("FAIL: not inside a git repository", file=sys.stderr)
+        return 1
+    root = Path(top)
+
+    if not shutil.which("gh"):
+        print("FAIL: GitHub CLI ('gh') is not installed or not in PATH", file=sys.stderr)
+        return 1
+    auth = run_cmd(["gh", "auth", "status"], root)
+    if auth.returncode != 0:
+        print(f"FAIL: 'gh auth status' failed; authenticate with 'gh auth login' first.\n{(auth.stderr or auth.stdout).strip()}", file=sys.stderr)
+        return 1
+
+    _, dirty = git_out(["status", "--porcelain"], root)
+    if dirty:
+        print("FAIL: working tree is dirty; commit or stash changes before creating a PR.", file=sys.stderr)
+        return 1
+
+    base_ref = f"origin/{args.base}"
+    if git_out(["rev-parse", "--verify", base_ref], root)[0] != 0:
+        fetch = run_cmd(["git", "fetch", "origin", args.base], root)
+        if fetch.returncode != 0 or git_out(["rev-parse", "--verify", base_ref], root)[0] != 0:
+            print(f"FAIL: base ref '{base_ref}' not found on origin", file=sys.stderr)
+            return 1
+
+    rc_cnt, cnt_str = git_out(["rev-list", "--count", f"{base_ref}..HEAD"], root)
+    commit_count = int(cnt_str) if (rc_cnt == 0 and cnt_str.isdigit()) else 0
+    if commit_count < 1:
+        print(f"FAIL: 0 commits ahead of {base_ref}; nothing to open a PR for.", file=sys.stderr)
+        return 1
+
+    _, head_sha = git_out(["rev-parse", "HEAD"], root)
+    _, tree_sha = git_out(["rev-parse", "HEAD^{tree}"], root)
+    _, cur_branch = git_out(["rev-parse", "--abbrev-ref", "HEAD"], root)
+
+    try:
+        if args.branch:
+            branch = validate_pr_branch(args.branch, root)
+        elif cur_branch != "HEAD" and PR_BRANCH_NAME_RE.match(cur_branch):
+            branch = validate_pr_branch(cur_branch, root)
+        else:
+            ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+            branch = validate_pr_branch(f"pr/{ts}-{head_sha[:7]}", root)
+
+        if cur_branch != branch:
+            run_cmd(["git", "branch", "-f", branch, "HEAD"], root, check=True)
+            print(f"[np-pr] Pointed branch '{branch}' -> {head_sha[:7]} (current checkout '{cur_branch}' untouched).", flush=True)
+
+        stamp = ensure_verified_stamp(root, head_sha, tree_sha)
+
+        print(f"[np-pr] Pushing refs/heads/{branch} to origin...", flush=True)
+        push = subprocess.run(["git", "push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}"], cwd=str(root))
+        if push.returncode != 0:
+            raise RuntimeError(f"git push to origin/{branch} failed (rc={push.returncode}); if the remote branch diverged, use a new branch name or reconcile manually")
+
+        vv_mod = load_np_vv_module()
+        repo_slug = getattr(vv_mod, "detect_repo_slug")(root)
+        is_lic = getattr(vv_mod, "is_license_critical")
+
+        title = args.title.strip()
+        if not title:
+            _, latest_subj = git_out(["log", "-1", "--format=%s", "HEAD"], root)
+            title = latest_subj if commit_count == 1 else f"{repo_slug}: {branch} ({commit_count} commits)"
+
+        tmp_body: str | None = None
+        if args.body_file:
+            body_path = Path(args.body_file).expanduser()
+            if not body_path.is_file():
+                raise RuntimeError(f"body file not found: {body_path}")
+        else:
+            fd, tmp_body = tempfile.mkstemp(prefix="np-pr-body-", suffix=".md")
+            os.close(fd)
+            body_path = Path(tmp_body)
+            body_path.write_text(build_pr_body(root, base_ref, stamp, is_lic), encoding="utf-8")
+
+        try:
+            existing = run_cmd(["gh", "pr", "list", "--head", branch, "--base", args.base, "--state", "open", "--json", "number,url"], root, check=True)
+            prs = json.loads(existing.stdout or "[]")
+            if prs:
+                pr_num = str(prs[0]["number"])
+                pr_url = str(prs[0]["url"])
+                run_cmd(["gh", "pr", "edit", pr_num, "--title", title, "--body-file", str(body_path)], root, check=True)
+                print(f"[np-pr] Updated existing PR #{pr_num}.", flush=True)
+            else:
+                create_cmd = ["gh", "pr", "create", "--base", args.base, "--head", branch, "--title", title, "--body-file", str(body_path)]
+                if args.draft:
+                    create_cmd.append("--draft")
+                created = run_cmd(create_cmd, root, check=True)
+                pr_url = next((ln.strip() for ln in reversed(created.stdout.splitlines()) if ln.strip().startswith("https://")), created.stdout.strip())
+                print("[np-pr] Created new PR.", flush=True)
+            print(f"PR URL: {pr_url}", flush=True)
+            return 0
+        finally:
+            if tmp_body:
+                Path(tmp_body).unlink(missing_ok=True)
+    except Exception as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
