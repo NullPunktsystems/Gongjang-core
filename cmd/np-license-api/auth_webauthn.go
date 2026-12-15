@@ -509,13 +509,17 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	}
 	now := s.now()
 	ch, err := s.store.ConsumeWebAuthnChallenge(r.Context(), req.ChallengeID, "register", now)
-	if errors.Is(err, ErrTokenInvalid) || ch.UserID != u.ID {
+	if errors.Is(err, ErrTokenInvalid) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_or_expired_challenge"})
 		return
 	}
 	if err != nil {
 		s.logger().Error("consume register challenge failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	if ch == nil || ch.UserID != u.ID {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_or_expired_challenge"})
 		return
 	}
 

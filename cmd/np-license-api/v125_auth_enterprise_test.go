@@ -730,4 +730,17 @@ func TestV125_ManagedSeatsBlindApprovalResetAccessAndImmutableSlug(t *testing.T)
 	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/desktop/refresh", nil, nil, map[string]string{"Authorization": "Bearer " + exResp.RefreshToken}); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("karl old desktop refresh after reset = %d, want 401", rr.Code)
 	}
+
+	// Email seats must NOT be reset via managed-seat reset-access (returns 404).
+	emailUser, _, _ := h.srv.store.UpsertUserByEmail(context.Background(), "eng@airbus.de", "Eng", now)
+	_ = emailUser
+	addEmailRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/org/seats", map[string]string{"email": "eng@airbus.de"}, adminCookies, orig)
+	if addEmailRR.Code != http.StatusCreated {
+		t.Fatalf("add email seat = %d body=%s", addEmailRR.Code, addEmailRR.Body.String())
+	}
+	var emailSeat OrgSeat
+	_ = json.Unmarshal(addEmailRR.Body.Bytes(), &emailSeat)
+	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/org/seats/"+emailSeat.ID+"/reset-access", map[string]any{}, adminCookies, orig); rr.Code != http.StatusNotFound {
+		t.Fatalf("reset-access on email seat = %d, want 404 (body=%s)", rr.Code, rr.Body.String())
+	}
 }

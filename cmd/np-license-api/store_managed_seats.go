@@ -506,7 +506,7 @@ func (s *Store) ResetOrgSeatAccess(
 
 	var userID, handle string
 	err = tx.QueryRowContext(ctx,
-		`SELECT COALESCE(user_id,''), COALESCE(login_handle,'') FROM org_seats WHERE org_id = ? AND id = ? AND role = 'member'`,
+		`SELECT COALESCE(user_id,''), COALESCE(login_handle,'') FROM org_seats WHERE org_id = ? AND id = ? AND role = 'member' AND seat_kind = 'managed'`,
 		orgID, strings.TrimSpace(seatID),
 	).Scan(&userID, &handle)
 	if errors.Is(err, sql.ErrNoRows) || userID == "" {
