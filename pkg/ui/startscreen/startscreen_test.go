@@ -461,3 +461,91 @@ func TestHubDeleteModalEscBackdropCancelAndConfirm(t *testing.T) {
 		}
 	}
 }
+
+func TestHubOpenFileHook(t *testing.T) {
+	t.Parallel()
+
+	clickAt := func(router *input.Router, pt f32.Point) {
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt},
+		)
+	}
+
+	renderAt := func(hub *startscreen.Hub, router *input.Router, th *theme.Theme, sz image.Point) layout.Dimensions {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(sz),
+		}
+		dims := hub.Layout(gtx, th)
+		router.Frame(&ops)
+		return dims
+	}
+
+	// 1. With OnOpenFile configured: renders cleanly across widths/themes and clicking invokes OnOpenFile.
+	{
+		var openCalls atomic.Int32
+		var refreshCalls atomic.Int32
+		hub := startscreen.New(startscreen.Config{
+			AppName: "CAMBER",
+			OnRefresh: func() []startscreen.ProjectEntry {
+				refreshCalls.Add(1)
+				return nil
+			},
+			OnOpenFile: func() {
+				openCalls.Add(1)
+			},
+		})
+
+		for _, dark := range []bool{true, false} {
+			th := theme.New()
+			if !dark {
+				th.ToggleTheme()
+			}
+			for _, sz := range []image.Point{{1280, 800}, {1024, 700}, {960, 640}, {720, 600}} {
+				var router input.Router
+				if d := renderAt(hub, &router, th, sz); d.Size != sz {
+					t.Fatalf("OnOpenFile layout(%v, dark=%v) dims = %v, want %v", sz, dark, d.Size, sz)
+				}
+			}
+		}
+
+		// Click "Open File..." in the browser header at 1024x700 (browser card x=[28,628], header y~[72,118]).
+		var router input.Router
+		th := theme.New()
+		sz := image.Pt(1024, 700)
+		renderAt(hub, &router, th, sz)
+		for x := float32(470); x <= 535 && openCalls.Load() == 0; x += 10 {
+			clickAt(&router, f32.Pt(x, 95))
+			renderAt(hub, &router, th, sz)
+		}
+		if openCalls.Load() != 1 {
+			t.Fatalf("expected OnOpenFile to be invoked once, got %d", openCalls.Load())
+		}
+		if refreshCalls.Load() != 0 {
+			t.Fatalf("expected 0 OnRefresh calls when clicking Open File..., got %d", refreshCalls.Load())
+		}
+	}
+
+	// 2. With OnOpenFile == nil: renders cleanly across widths/themes without error.
+	{
+		hub := startscreen.New(startscreen.Config{
+			AppName: "CAMBER",
+		})
+		for _, dark := range []bool{true, false} {
+			th := theme.New()
+			if !dark {
+				th.ToggleTheme()
+			}
+			for _, sz := range []image.Point{{1280, 800}, {1024, 700}, {960, 640}, {720, 600}} {
+				var router input.Router
+				if d := renderAt(hub, &router, th, sz); d.Size != sz {
+					t.Fatalf("nil OnOpenFile layout(%v, dark=%v) dims = %v, want %v", sz, dark, d.Size, sz)
+				}
+			}
+		}
+	}
+}

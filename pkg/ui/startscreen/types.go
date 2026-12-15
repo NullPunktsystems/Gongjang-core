@@ -84,6 +84,8 @@ type Config struct {
 	OnLock func(entry ProjectEntry, password string) error
 	// OnRefresh optionally reloads the project list when Refresh is clicked.
 	OnRefresh func() []ProjectEntry
+	// OnOpenFile optionally opens a file picker from the browser header.
+	OnOpenFile func()
 	// OnBlankWorkspace optionally opens a blank workspace from the title bar.
 	OnBlankWorkspace func() error
 	// OnThemeToggle optionally notifies the host after toggling Dark/Light theme.
