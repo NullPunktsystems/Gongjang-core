@@ -355,11 +355,12 @@ func (s *Server) handleMagicLinkRequest(w http.ResponseWriter, r *http.Request) 
 	}
 
 	verifyURL := strings.TrimRight(s.cfg.PublicAPIBaseURL, "/") + "/api/v1/auth/magic-link/verify?token=" + url.QueryEscape(plainToken) + "&next=" + url.QueryEscape(nextURL)
+	subject, textBody, htmlBody := buildMagicLinkEmail(verifyURL, s.cfg.PortalBaseURL)
 	if err := s.mailer.Send(r.Context(), MailMessage{
 		ToEmail:     email,
-		Subject:     "Sign in to Nullpunkt Systems",
-		TextContent: "Click the single-use link below to sign in to Nullpunkt Systems (expires in 15 minutes):\n\n" + verifyURL + "\n",
-		HTMLContent: `<p>Click the single-use link below to sign in to Nullpunkt Systems (expires in 15 minutes):</p><p><a href="` + verifyURL + `">Sign in to Nullpunkt Systems</a></p>`,
+		Subject:     subject,
+		TextContent: textBody,
+		HTMLContent: htmlBody,
 		ActionURL:   verifyURL,
 	}); err != nil {
 		s.logger().Error("send magic link email failed", "err", err)
