@@ -66,6 +66,9 @@ type ColumnStore struct {
 // Write serializes cs into a 64-byte header + raw IEEE-754 little-endian
 // float64 column chunks + JSON footer with CRC32C header check and SHA-256 payload digest.
 func Write(w io.Writer, cs *ColumnStore) error {
+	if w == nil {
+		return errors.New("colstore: nil writer")
+	}
 	if cs == nil {
 		return errors.New("colstore: nil ColumnStore")
 	}
@@ -160,6 +163,9 @@ func WriteColumnStore(w io.Writer, cs *ColumnStore) error {
 
 // Read parses and cryptographically verifies a binary columnar stream.
 func Read(r io.Reader) (*ColumnStore, error) {
+	if r == nil {
+		return nil, errors.New("colstore: nil reader")
+	}
 	all, err := io.ReadAll(io.LimitReader(r, maxColStoreBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("colstore: read stream: %w", err)

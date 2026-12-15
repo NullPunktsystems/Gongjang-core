@@ -45,54 +45,84 @@ type SIMPConfig struct {
 	OnProgress      func(iter, maxIter int, compliance float64)  `json:"-"`                // Optional per-iteration progress callback
 }
 
-// Normalized fills default values for zero/out-of-range fields.
-func (c SIMPConfig) Normalized() SIMPConfig {
-	if c.Nx < 6 {
+func isFiniteF64(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// SanitizeSIMPConfig clamps extreme, zero, negative, or non-finite topology
+// inputs into safe physical bounds before invoking the Q4 SIMP solver.
+func SanitizeSIMPConfig(c SIMPConfig) SIMPConfig {
+	if c.Nx <= 0 {
 		c.Nx = 24
+	} else if c.Nx < 2 {
+		c.Nx = 2
+	} else if c.Nx > 120 {
+		c.Nx = 120
 	}
-	if c.Ny < 4 {
+	if c.Ny <= 0 {
 		c.Ny = 10
+	} else if c.Ny < 2 {
+		c.Ny = 2
+	} else if c.Ny > 120 {
+		c.Ny = 120
 	}
-	if c.WidthM <= 0 {
+	if !isFiniteF64(c.WidthM) || c.WidthM <= 0 {
 		c.WidthM = 1.0
 	}
-	if c.HeightM <= 0 {
+	if !isFiniteF64(c.HeightM) || c.HeightM <= 0 {
 		c.HeightM = c.WidthM * float64(c.Ny) / float64(c.Nx)
 	}
-	if c.VolumeFrac <= 0.05 || c.VolumeFrac >= 0.98 {
+	if !isFiniteF64(c.VolumeFrac) || c.VolumeFrac == 0 {
 		c.VolumeFrac = 0.45
+	} else if c.VolumeFrac < 0.05 {
+		c.VolumeFrac = 0.05
+	} else if c.VolumeFrac > 0.98 {
+		c.VolumeFrac = 0.98
 	}
-	if c.Penal <= 0 {
+	if !isFiniteF64(c.Penal) || c.Penal <= 0 {
 		c.Penal = 3.0
+	} else if c.Penal < 1.0 {
+		c.Penal = 1.0
+	} else if c.Penal > 10.0 {
+		c.Penal = 10.0
 	}
-	if c.RMin <= 0 {
+	if !isFiniteF64(c.RMin) || c.RMin <= 0 {
 		c.RMin = 1.5
+	} else if c.RMin < 1.05 {
+		c.RMin = 1.05
 	}
 	if c.MaxIter < 1 {
 		c.MaxIter = 40
+	} else if c.MaxIter > 500 {
+		c.MaxIter = 500
 	}
-	if c.ConvTol <= 0 {
+	if !isFiniteF64(c.ConvTol) || c.ConvTol <= 0 {
 		c.ConvTol = 0.01
 	}
-	if c.E0 <= 0 {
+	if !isFiniteF64(c.E0) || c.E0 <= 0 {
 		c.E0 = 1.0
 	}
-	if c.Nu <= 0 || c.Nu >= 0.49 {
+	if !isFiniteF64(c.Nu) || c.Nu <= 0 || c.Nu >= 0.49 {
 		c.Nu = 0.30
 	}
 	if c.LoadCase == "" {
 		c.LoadCase = LoadCaseWingRib
 	}
-	if c.AppliedForceN <= 0 {
+	if !isFiniteF64(c.AppliedForceN) || c.AppliedForceN <= 0 {
 		c.AppliedForceN = 1.0
 	}
-	if c.GyroidFreq <= 0 {
+	if !isFiniteF64(c.GyroidFreq) || c.GyroidFreq <= 0 {
 		c.GyroidFreq = 4.0
 	}
-	if c.CutoutThreshold <= 0 || c.CutoutThreshold >= 1 {
+	if !isFiniteF64(c.CutoutThreshold) || c.CutoutThreshold <= 0 || c.CutoutThreshold >= 1 {
 		c.CutoutThreshold = 0.45
 	}
 	return c
+}
+
+// Normalized fills default values for zero/out-of-range or non-finite fields.
+func (c SIMPConfig) Normalized() SIMPConfig {
+	return SanitizeSIMPConfig(c)
 }
 
 // SIMPResult contains the converged density field, compliance history, mass reduction,
@@ -195,9 +225,13 @@ func buildSensitivityFilter(nx, ny int, rmin float64) ([][]filterNeighbor, []flo
 	return neighbors, weightSum
 }
 
-// RunSIMP executes deterministic 2D Q4 SIMP structural topology optimization.
+// RunSIMP executes deterministic 2D Q4 SIMP structural topology optimization
+// with sanitized inputs and finite-value output guarantees.
 func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
-	cfg = cfg.Normalized()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cfg = SanitizeSIMPConfig(cfg)
 	nx, ny := cfg.Nx, cfg.Ny
 	ne := nx * ny
 	ndof := 2 * (nx + 1) * (ny + 1)
@@ -310,13 +344,32 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 		gyroidMask = applyGyroidInfill(rho, nx, ny, cfg.GyroidFreq)
 	}
 
-	// Final volume fraction & mass reduction
+	// Final volume fraction & mass reduction with finite-value guards
+	for i, d := range rho {
+		if !isFiniteF64(d) || d < 0 {
+			rho[i] = 0
+		} else if d > 1 {
+			rho[i] = 1
+		}
+	}
 	volSum := 0.0
 	for _, v := range rho {
 		volSum += v
 	}
 	volFrac := volSum / float64(ne)
+	if !isFiniteF64(volFrac) || volFrac < 0 || volFrac > 1 {
+		volFrac = cfg.VolumeFrac
+	}
 	massRedPct := (1.0 - volFrac) * 100.0
+	if !isFiniteF64(massRedPct) {
+		massRedPct = (1.0 - cfg.VolumeFrac) * 100.0
+	}
+	if !isFiniteF64(initialComp) || initialComp < 0 {
+		initialComp = 0
+	}
+	if !isFiniteF64(finalComp) || finalComp < 0 {
+		finalComp = initialComp
+	}
 
 	// Extract closed 2D lightening-hole cutout contours in physical coordinates
 	contours := extractVoidContours(rho, nx, ny, cfg.WidthM, cfg.HeightM, cfg.CutoutThreshold)
