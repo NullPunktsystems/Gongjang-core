@@ -14,6 +14,9 @@ import (
 
 // ExportCSV writes a ColumnStore as an RFC 4180 CSV with "name [unit]" headers.
 func ExportCSV(w io.Writer, cs *ColumnStore) error {
+	if w == nil {
+		return errors.New("colstore: nil writer")
+	}
 	if cs == nil || len(cs.Columns) == 0 {
 		return errors.New("colstore: empty ColumnStore")
 	}
@@ -50,6 +53,9 @@ func ExportCSV(w io.Writer, cs *ColumnStore) error {
 
 // ExportJSON writes a ColumnStore as a structured JSON object with provenance and columns.
 func ExportJSON(w io.Writer, cs *ColumnStore) error {
+	if w == nil {
+		return errors.New("colstore: nil writer")
+	}
 	if cs == nil {
 		return errors.New("colstore: nil ColumnStore")
 	}
@@ -79,11 +85,14 @@ func ExportJSON(w io.Writer, cs *ColumnStore) error {
 // each column as a double-precision 1xN column vector (miMATRIX / mxDOUBLE_CLASS).
 // Pure Go, zero external dependencies.
 func ExportMATLABv5(w io.Writer, cs *ColumnStore) error {
+	if w == nil {
+		return errors.New("colstore: nil writer")
+	}
 	if cs == nil {
 		return errors.New("colstore: nil ColumnStore")
 	}
 	var hdr [128]byte
-	desc := "MATLAB 5.0 MAT-file, Platform: Gongjang-core, Created by github.com/NullPunktsystems/Gongjang-core"
+	desc := "MATLAB 5.0 MAT-file, Platform: Nullpunkt Systems, Created by Nullpunkt Systems"
 	copy(hdr[:116], desc)
 	for i := len(desc); i < 116; i++ {
 		hdr[i] = ' '

@@ -17,6 +17,7 @@ type ToolSpec struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	Annotations map[string]any  `json:"annotations,omitempty"`
 }
 
 // ToolHandler executes a registered MCP tool with JSON arguments.

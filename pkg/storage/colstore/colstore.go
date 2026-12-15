@@ -66,6 +66,9 @@ type ColumnStore struct {
 // Write serializes cs into a 64-byte header + raw IEEE-754 little-endian
 // float64 column chunks + JSON footer with CRC32C header check and SHA-256 payload digest.
 func Write(w io.Writer, cs *ColumnStore) error {
+	if w == nil {
+		return errors.New("colstore: nil writer")
+	}
 	if cs == nil {
 		return errors.New("colstore: nil ColumnStore")
 	}
@@ -160,6 +163,9 @@ func WriteColumnStore(w io.Writer, cs *ColumnStore) error {
 
 // Read parses and cryptographically verifies a binary columnar stream.
 func Read(r io.Reader) (*ColumnStore, error) {
+	if r == nil {
+		return nil, errors.New("colstore: nil reader")
+	}
 	all, err := io.ReadAll(io.LimitReader(r, maxColStoreBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("colstore: read stream: %w", err)
@@ -205,10 +211,18 @@ func Read(r io.Reader) (*ColumnStore, error) {
 	}
 
 	cols := make([]Column, len(footer.Columns))
+	prevEnd := uint64(colStoreHeaderSize)
+	var totalBytes uint64
+	payloadLen := uint64(len(dataBytes))
 	for i, cm := range footer.Columns {
-		if cm.Offset < colStoreHeaderSize || cm.Offset > footerOff || cm.Length > footerOff-cm.Offset || cm.Length%8 != 0 {
-			return nil, fmt.Errorf("colstore: invalid column %q bounds", cm.Name)
+		if cm.Offset < prevEnd || cm.Offset > footerOff || cm.Length > footerOff-cm.Offset || cm.Length%8 != 0 {
+			return nil, fmt.Errorf("colstore: invalid or overlapping column %q bounds", cm.Name)
 		}
+		if cm.Length > payloadLen-totalBytes {
+			return nil, fmt.Errorf("colstore: column %q exceeds payload size", cm.Name)
+		}
+		totalBytes += cm.Length
+		prevEnd = cm.Offset + cm.Length
 		n := int(cm.Length / 8)
 		vals := make([]float64, n)
 		chunk := all[cm.Offset : cm.Offset+cm.Length]
