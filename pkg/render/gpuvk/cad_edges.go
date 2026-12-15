@@ -437,14 +437,12 @@ func cadHardEdgeColor(mode ViewportShadingMode, darkTheme bool) [4]float32 {
 	return [4]float32{10.0 / 255.0, 13.0 / 255.0, 18.0 / 255.0, 0.96}
 }
 
-func appendCADHardEdgeLines(
+func appendCADEdgeVerts(
 	dst []lineVertex,
-	m *scene.MeshBuffer,
-	creaseAngleDeg float64,
+	edges []CADEdge,
 	col [4]float32,
 	offsetM float32,
 ) []lineVertex {
-	edges := ExtractMeshCADHardEdges(m, creaseAngleDeg)
 	if len(edges) == 0 {
 		return dst
 	}
@@ -470,4 +468,15 @@ func appendCADHardEdgeLines(
 		)
 	}
 	return dst
+}
+
+func appendCADHardEdgeLines(
+	dst []lineVertex,
+	m *scene.MeshBuffer,
+	creaseAngleDeg float64,
+	col [4]float32,
+	offsetM float32,
+) []lineVertex {
+	edges := ExtractMeshCADHardEdges(m, creaseAngleDeg)
+	return appendCADEdgeVerts(dst, edges, col, offsetM)
 }

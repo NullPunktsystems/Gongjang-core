@@ -41,34 +41,74 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 		qy   int32
 		qz   int32
 	}
+	type weldEntry struct {
+		key      weldKey
+		gidPlus1 int32
+	}
 	quantCoord := func(v float32) int32 {
 		fv := float64(v) * 10000.0
-		if math.IsNaN(fv) || math.IsInf(fv, 0) {
-			return 0
-		}
-		if fv > math.MaxInt32 {
-			return math.MaxInt32
-		}
-		if fv < math.MinInt32 {
+		if !(fv > -2e9 && fv < 2e9) {
+			if math.IsNaN(fv) || math.IsInf(fv, 0) {
+				return 0
+			}
+			if fv > math.MaxInt32 {
+				return math.MaxInt32
+			}
 			return math.MinInt32
 		}
 		return int32(math.Round(fv))
 	}
-	quant := func(comp uint32, x, y, z float32) weldKey {
-		return weldKey{
-			comp: comp,
-			qx:   quantCoord(x),
-			qy:   quantCoord(y),
-			qz:   quantCoord(z),
-		}
+	hashWeld := func(k weldKey) uint64 {
+		h := uint64(k.comp)*0x9E3779B185EBCA87 ^
+			uint64(uint32(k.qx))*0xC2B2AE3D27D4EB4F ^
+			uint64(uint32(k.qy))*0x165667B19E3779F9 ^
+			uint64(uint32(k.qz))*0x85EBCA77C2B2AE63
+		return h ^ (h >> 32)
 	}
 
 	faceNorm := make([][3]float32, nTris)
 	areaNorm := make([][3]float32, nTris)
 	triGIDs := make([][3]int32, nTris)
 
-	gidMap := make(map[weldKey]int32, nTris)
-	counts := make([]int32, 0, nTris)
+	tableSz := nextPow2(nTris * 2)
+	slots := make([]weldEntry, tableSz)
+	mask := uint64(tableSz - 1)
+	counts := make([]int32, 0, nTris/2+64)
+	internWeld := func(k weldKey) int32 {
+		p := hashWeld(k) & mask
+		for {
+			s := &slots[p]
+			if s.gidPlus1 == 0 {
+				gid := int32(len(counts))
+				s.key = k
+				s.gidPlus1 = gid + 1
+				counts = append(counts, 0)
+				if len(counts)*10 >= len(slots)*7 {
+					newSz := len(slots) * 2
+					newSlots := make([]weldEntry, newSz)
+					newMask := uint64(newSz - 1)
+					for i := range slots {
+						e := slots[i]
+						if e.gidPlus1 == 0 {
+							continue
+						}
+						np := hashWeld(e.key) & newMask
+						for newSlots[np].gidPlus1 != 0 {
+							np = (np + 1) & newMask
+						}
+						newSlots[np] = e
+					}
+					slots = newSlots
+					mask = newMask
+				}
+				return gid
+			}
+			if s.key == k {
+				return s.gidPlus1 - 1
+			}
+			p = (p + 1) & mask
+		}
+	}
 
 	nVerts := len(m.Positions) / 3
 	for t := 0; t < nTris; t++ {
@@ -103,18 +143,15 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 		if t < len(m.ComponentID) {
 			comp = m.ComponentID[t]
 		}
-		pts := [3][3]float32{{p0x, p0y, p0z}, {p1x, p1y, p1z}, {p2x, p2y, p2z}}
-		for k := 0; k < 3; k++ {
-			wk := quant(comp, pts[k][0], pts[k][1], pts[k][2])
-			gid, ok := gidMap[wk]
-			if !ok {
-				gid = int32(len(counts))
-				gidMap[wk] = gid
-				counts = append(counts, 0)
-			}
-			triGIDs[t][k] = gid
-			counts[gid]++
-		}
+		gid0 := internWeld(weldKey{comp: comp, qx: quantCoord(p0x), qy: quantCoord(p0y), qz: quantCoord(p0z)})
+		triGIDs[t][0] = gid0
+		counts[gid0]++
+		gid1 := internWeld(weldKey{comp: comp, qx: quantCoord(p1x), qy: quantCoord(p1y), qz: quantCoord(p1z)})
+		triGIDs[t][1] = gid1
+		counts[gid1]++
+		gid2 := internWeld(weldKey{comp: comp, qx: quantCoord(p2x), qy: quantCoord(p2y), qz: quantCoord(p2z)})
+		triGIDs[t][2] = gid2
+		counts[gid2]++
 	}
 
 	// Build flat CSR adjacency list: group -> incident triangle indices.

@@ -423,6 +423,10 @@ func resnetActDeriv(z float64, act string) float64 {
 }
 
 func linearInto(d *DenseParams, in, out []float64) {
+	linearIntoFast(d, in, out)
+}
+
+func linearIntoGeneric(d *DenseParams, in, out []float64) {
 	inDim := d.InDim
 	outDim := d.OutDim
 	if inDim <= 0 || outDim <= 0 {

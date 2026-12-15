@@ -14,8 +14,20 @@ import (
 //
 // and denormalizes back to physical SI/dBsm units via YMean, YStd.
 func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
+	var pred ResNetPrediction
+	e.PredictInto(x, &pred)
+	return pred
+}
+
+// PredictInto executes Predict writing results into dst (reusing existing slice
+// capacities when len >= outDim for zero-allocation hot-loop inference).
+func (e *ResNetEnsemble) PredictInto(x []float64, dst *ResNetPrediction) {
+	if dst == nil {
+		return
+	}
 	if e == nil || len(e.Checkpoint.Members) == 0 || len(e.Checkpoint.InputNames) == 0 || len(e.Checkpoint.OutputNames) == 0 || e.Checkpoint.HiddenDim <= 0 {
-		return ResNetPrediction{}
+		*dst = ResNetPrediction{}
+		return
 	}
 	ck := &e.Checkpoint
 	inDim := len(ck.InputNames)
@@ -123,11 +135,19 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 	}
 
 	invM := 1.0 / float64(mCount)
-	outSlab := make([]float64, 4*outDim)
-	mean := outSlab[0:outDim:outDim]
-	epiStd := outSlab[outDim : 2*outDim : 2*outDim]
-	aleaStd := outSlab[2*outDim : 3*outDim : 3*outDim]
-	totStd := outSlab[3*outDim : 4*outDim : 4*outDim]
+	var mean, epiStd, aleaStd, totStd []float64
+	if cap(dst.Mean) >= outDim && cap(dst.EpistemicStd) >= outDim && cap(dst.AleatoricStd) >= outDim && cap(dst.TotalStd) >= outDim {
+		mean = dst.Mean[:outDim]
+		epiStd = dst.EpistemicStd[:outDim]
+		aleaStd = dst.AleatoricStd[:outDim]
+		totStd = dst.TotalStd[:outDim]
+	} else {
+		outSlab := make([]float64, 4*outDim)
+		mean = outSlab[0:outDim:outDim]
+		epiStd = outSlab[outDim : 2*outDim : 2*outDim]
+		aleaStd = outSlab[2*outDim : 3*outDim : 3*outDim]
+		totStd = outSlab[3*outDim : 4*outDim : 4*outDim]
+	}
 
 	for d := 0; d < outDim; d++ {
 		muEns := muNormMean[d] * invM
@@ -147,12 +167,10 @@ func (e *ResNetEnsemble) Predict(x []float64) ResNetPrediction {
 
 	predictScratchPool.Put(sc)
 
-	return ResNetPrediction{
-		Mean:         mean,
-		EpistemicStd: epiStd,
-		AleatoricStd: aleaStd,
-		TotalStd:     totStd,
-	}
+	dst.Mean = mean
+	dst.EpistemicStd = epiStd
+	dst.AleatoricStd = aleaStd
+	dst.TotalStd = totStd
 }
 
 // ForwardWithGrad runs exact ensemble inference together with analytical
