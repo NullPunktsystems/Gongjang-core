@@ -75,6 +75,50 @@ func FormatPillLabelForApp(st license.Status, appID string, inStandardBundle boo
 	return label
 }
 
+// ShouldShowInEditor reports whether StatusPill should be shown in the main
+// Editor/Workbench top bar for st at timestamp now.
+// Normal active states (PRO, ENTERPRISE, infinite PRO/ENTERPRISE, active TRIAL,
+// OFFLINE .NPLIC) return false so the editor stays uncluttered and emits zero
+// idle redraws; FREE PLAN and actionable warning/degraded states (PAYMENT DUE /
+// 72h grace, expired, revoked, invalid, clock-skew, corrupt) return true.
+func ShouldShowInEditor(st license.Status, now time.Time) bool {
+	return ShouldShowInEditorForApp(st, "", false, now)
+}
+
+// ShouldShowInEditorForApp reports whether StatusPill should be shown in the
+// main Editor/Workbench top bar for st scoped to appID at timestamp now.
+func ShouldShowInEditorForApp(st license.Status, appID string, inStandardBundle bool, now time.Time) bool {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	_, tone := pillPresentation(st, appID, inStandardBundle, now)
+	return tone == pillToneWarning
+}
+
+// ShouldShowInEditor reports whether this StatusPill should be rendered in the
+// main Editor/Workbench top bar for st at timestamp now, honoring SetAppIdentity.
+func (p *StatusPill) ShouldShowInEditor(st license.Status, now time.Time) bool {
+	if p == nil {
+		return ShouldShowInEditor(st, now)
+	}
+	return ShouldShowInEditorForApp(st, p.appID, p.inStandardBundle, now)
+}
+
+// LayoutInEditor draws the StatusPill in the Editor/Workbench top bar only when
+// ShouldShowInEditor returns true. When hidden, it returns zero Dimensions
+// immediately without laying out the pill, painting golden shimmer, or
+// scheduling op.InvalidateCmd.
+func (p *StatusPill) LayoutInEditor(gtx layout.Context, th *theme.Theme, st license.Status, now time.Time) (layout.Dimensions, bool) {
+	if p == nil || th == nil {
+		return layout.Dimensions{}, false
+	}
+	if !p.ShouldShowInEditor(st, now) {
+		p.wasHovered = false
+		return layout.Dimensions{}, false
+	}
+	return p.Layout(gtx, th, st, now)
+}
+
 func pillPresentation(st license.Status, appID string, inStandardBundle bool, now time.Time) (string, pillTone) {
 	active := isActiveStatus(st)
 	if appID != "" {

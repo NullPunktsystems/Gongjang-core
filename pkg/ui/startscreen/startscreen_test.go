@@ -3,10 +3,15 @@ package startscreen_test
 import (
 	"errors"
 	"image"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -248,8 +253,202 @@ func TestHubContextMenuRenameAndDeleteFlows(t *testing.T) {
 	hub.CloseRenamePrompt()
 
 	hub.OpenDeletePrompt(entries[0])
+	if !hub.IsDeletePromptOpen() {
+		t.Fatal("expected IsDeletePromptOpen() == true")
+	}
 	if d := hub.Layout(testContext(1280, 800), th); d.Size.X <= 0 || d.Size.Y <= 0 {
 		t.Fatalf("layout with delete prompt returned zero dims: %v", d.Size)
 	}
 	hub.CloseDeletePrompt()
+	if hub.IsDeletePromptOpen() {
+		t.Fatal("expected IsDeletePromptOpen() == false after close")
+	}
+}
+
+func TestHubDeleteModalEscBackdropCancelAndConfirm(t *testing.T) {
+	t.Parallel()
+
+	target := startscreen.ProjectEntry{
+		Name:      "Prototype A",
+		Path:      "/work/projects/proto_a.camber",
+		Modified:  time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
+		SizeBytes: 16384,
+	}
+
+	clickAt := func(router *input.Router, pt f32.Point) {
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt},
+		)
+	}
+
+	renderHub := func(hub *startscreen.Hub, router *input.Router, th *theme.Theme) layout.Dimensions {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+		dims := hub.Layout(gtx, th)
+		router.Frame(&ops)
+		return dims
+	}
+
+	// 1. Esc dismisses without calling OnDeleteProject.
+	{
+		var deleteCalls atomic.Int32
+		hub := startscreen.New(startscreen.Config{
+			AppName: "CAMBER",
+			OnDeleteProject: func(startscreen.ProjectEntry) error {
+				deleteCalls.Add(1)
+				return nil
+			},
+		})
+		hub.SetProjects([]startscreen.ProjectEntry{target})
+		hub.OpenDeletePrompt(target)
+		if !hub.IsDeletePromptOpen() {
+			t.Fatal("expected delete modal open")
+		}
+		var router input.Router
+		th := theme.New()
+		renderHub(hub, &router, th)
+		router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+		renderHub(hub, &router, th)
+		if hub.IsDeletePromptOpen() {
+			t.Fatal("expected Esc to dismiss delete modal")
+		}
+		if deleteCalls.Load() != 0 {
+			t.Fatalf("expected 0 OnDeleteProject calls on Esc, got %d", deleteCalls.Load())
+		}
+	}
+
+	// 2. Click inside modal card does NOT dismiss; backdrop click DOES dismiss without deleting.
+	{
+		var deleteCalls atomic.Int32
+		hub := startscreen.New(startscreen.Config{
+			AppName: "CAMBER",
+			OnDeleteProject: func(startscreen.ProjectEntry) error {
+				deleteCalls.Add(1)
+				return nil
+			},
+		})
+		hub.SetProjects([]startscreen.ProjectEntry{target})
+		hub.OpenDeletePrompt(target)
+		var router input.Router
+		th := theme.New()
+		renderHub(hub, &router, th)
+
+		// Click inside centered modal card (640, 390).
+		clickAt(&router, f32.Pt(640, 390))
+		renderHub(hub, &router, th)
+		if !hub.IsDeletePromptOpen() {
+			t.Fatal("clicking inside delete modal card must NOT dismiss it")
+		}
+
+		// Click dimmed backdrop outside centered modal card (20, 20).
+		clickAt(&router, f32.Pt(20, 20))
+		renderHub(hub, &router, th)
+		if hub.IsDeletePromptOpen() {
+			t.Fatal("clicking dimmed backdrop must dismiss delete modal")
+		}
+		if deleteCalls.Load() != 0 {
+			t.Fatalf("expected 0 OnDeleteProject calls on backdrop click, got %d", deleteCalls.Load())
+		}
+	}
+
+	// 3. Cancel button dismisses without deleting; Delete button invokes OnDeleteProject once and closes.
+	{
+		var deleteCalls atomic.Int32
+		var deletedPath string
+		var refreshed atomic.Bool
+		hub := startscreen.New(startscreen.Config{
+			AppName: "CAMBER",
+			OnDeleteProject: func(e startscreen.ProjectEntry) error {
+				deleteCalls.Add(1)
+				deletedPath = e.Path
+				return nil
+			},
+			OnRefresh: func() []startscreen.ProjectEntry {
+				refreshed.Store(true)
+				return nil
+			},
+		})
+		hub.SetProjects([]startscreen.ProjectEntry{target})
+		hub.OpenDeletePrompt(target)
+		var router input.Router
+		th := theme.New()
+		renderHub(hub, &router, th)
+
+		// Click Cancel button at bottom-right of centered 460dp modal card.
+		// Card is x=[410,870], height ~160 -> y=[320,480]; button row ~y=450.
+		// Probe Cancel button row (x=760) to verify dismissal without deletion.
+		for y := float32(430); y <= 465 && hub.IsDeletePromptOpen(); y += 5 {
+			clickAt(&router, f32.Pt(755, y))
+			renderHub(hub, &router, th)
+		}
+		if hub.IsDeletePromptOpen() {
+			t.Fatal("expected Cancel button click to dismiss delete modal")
+		}
+		if deleteCalls.Load() != 0 {
+			t.Fatalf("expected 0 OnDeleteProject calls on Cancel, got %d", deleteCalls.Load())
+		}
+
+		// Re-open and click Delete button (rightmost button in card, ~x=825).
+		hub.OpenDeletePrompt(target)
+		renderHub(hub, &router, th)
+		for y := float32(430); y <= 465 && hub.IsDeletePromptOpen(); y += 5 {
+			clickAt(&router, f32.Pt(825, y))
+			renderHub(hub, &router, th)
+		}
+		if hub.IsDeletePromptOpen() {
+			t.Fatal("expected Delete button click to close modal on success")
+		}
+		if deleteCalls.Load() != 1 {
+			t.Fatalf("expected exactly 1 OnDeleteProject call, got %d", deleteCalls.Load())
+		}
+		if deletedPath != target.Path {
+			t.Fatalf("deletedPath = %q, want %q", deletedPath, target.Path)
+		}
+		if !refreshed.Load() {
+			t.Fatal("expected OnRefresh to run after successful delete")
+		}
+	}
+
+	// 4. Delete error keeps modal open and renders error banner.
+	{
+		var deleteCalls atomic.Int32
+		hub := startscreen.New(startscreen.Config{
+			AppName: "CAMBER",
+			OnDeleteProject: func(startscreen.ProjectEntry) error {
+				deleteCalls.Add(1)
+				return errors.New("permission denied")
+			},
+		})
+		hub.SetProjects([]startscreen.ProjectEntry{target})
+		hub.OpenDeletePrompt(target)
+		var router input.Router
+		th := theme.New()
+		renderHub(hub, &router, th)
+		for y := float32(430); y <= 465 && deleteCalls.Load() == 0; y += 5 {
+			clickAt(&router, f32.Pt(825, y))
+			renderHub(hub, &router, th)
+		}
+		if deleteCalls.Load() != 1 {
+			t.Fatalf("expected 1 failed OnDeleteProject call, got %d", deleteCalls.Load())
+		}
+		if !hub.IsDeletePromptOpen() {
+			t.Fatal("expected delete modal to remain open when OnDeleteProject returns error")
+		}
+		// Render one more frame with the error banner visible in both themes.
+		for _, dark := range []bool{true, false} {
+			tth := theme.New()
+			if !dark {
+				tth.ToggleTheme()
+			}
+			if d := renderHub(hub, &router, tth); d.Size != image.Pt(1280, 800) {
+				t.Fatalf("dark=%v error-state hub dims = %+v, want (1280,800)", dark, d.Size)
+			}
+		}
+	}
 }

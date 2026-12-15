@@ -127,87 +127,56 @@ func (h *Hub) layoutRenameStrip(gtx layout.Context, th *theme.Theme, target Proj
 	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
 }
 
-func (h *Hub) layoutDeleteStrip(gtx layout.Context, th *theme.Theme, target ProjectEntry, errMsg string) layout.Dimensions {
-	for {
-		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
-		if !ok {
-			break
-		}
-		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-			h.CloseDeletePrompt()
-			return layout.Dimensions{}
-		}
+func (h *Hub) layoutDeleteModal(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	h.mu.Lock()
+	var target *ProjectEntry
+	if h.deleteTarget != nil {
+		cp := *h.deleteTarget
+		target = &cp
 	}
-	for h.deleteCancelBtn.Clicked(gtx) {
-		h.CloseDeletePrompt()
+	errMsg := h.deleteErr
+	h.mu.Unlock()
+	if target == nil {
 		return layout.Dimensions{}
 	}
-	for h.deleteConfirmBtn.Clicked(gtx) {
-		if !h.busy.Load() && h.cfg.OnDeleteProject != nil {
-			if err := h.cfg.OnDeleteProject(target); err != nil {
-				h.mu.Lock()
-				h.deleteErr = err.Error()
-				h.mu.Unlock()
+
+	dims, action := h.deleteModal.Layout(gtx, th, components.ConfirmModalOpts{
+		HeaderTitle:  "Confirm Permanent Delete",
+		BadgeLabel:   "PERMANENT",
+		BadgeTone:    components.ToneCritical,
+		Title:        "Delete \"" + target.Name + "\" permanently?",
+		Body:         "This removes " + ShortenPath(target.Path, 52) + " from disk and cannot be undone.",
+		ErrorText:    errMsg,
+		ConfirmLabel: "Delete",
+		CancelLabel:  "Cancel",
+		Destructive:  true,
+		Busy:         h.busy.Load(),
+	})
+	switch action {
+	case components.ConfirmModalCanceled:
+		h.CloseDeletePrompt()
+		return layout.Dimensions{}
+	case components.ConfirmModalConfirmed:
+		if !h.busy.Load() {
+			if h.cfg.OnDeleteProject != nil {
+				if err := h.cfg.OnDeleteProject(*target); err != nil {
+					h.mu.Lock()
+					h.deleteErr = err.Error()
+					h.mu.Unlock()
+				} else {
+					h.CloseDeletePrompt()
+					if h.cfg.OnRefresh != nil {
+						h.SetProjects(h.cfg.OnRefresh())
+					}
+					return layout.Dimensions{}
+				}
 			} else {
 				h.CloseDeletePrompt()
-				if h.cfg.OnRefresh != nil {
-					h.SetProjects(h.cfg.OnRefresh())
-				}
 				return layout.Dimensions{}
 			}
 		}
 	}
-
-	w := gtx.Constraints.Max.X
-	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16), Top: unit.Dp(12), Bottom: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "Delete \""+target.Name+"\" permanently?")
-								lbl.TextSize = unit.Sp(13)
-								lbl.Font.Weight = font.SemiBold
-								lbl.Color = th.Pal.TextPrimary
-								return lbl.Layout(gtx)
-							}),
-							layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, "This removes "+ShortenPath(target.Path, 48)+" from disk and cannot be undone.")
-								lbl.TextSize = unit.Sp(12)
-								lbl.Color = th.Pal.TextSecondary
-								return lbl.Layout(gtx)
-							}),
-						)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialButton(gtx, th, &h.deleteCancelBtn, "Cancel", false, false, 32)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return dangerButton(gtx, th, &h.deleteConfirmBtn, "Delete", h.busy.Load(), 32)
-					}),
-				)
-			}),
-		}
-		if errMsg != "" {
-			children = append(children,
-				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return statusBanner(gtx, th, errMsg, components.ToneCritical)
-				}),
-			)
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
-	call := macro.Stop()
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, dims.Size.Y)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.StatusCritical, clip.Rect{Max: image.Pt(max(3, gtx.Dp(unit.Dp(3))), dims.Size.Y)}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
+	return dims
 }
 
 func (h *Hub) layoutUnlockStrip(gtx layout.Context, th *theme.Theme, target ProjectEntry, errMsg string) layout.Dimensions {
