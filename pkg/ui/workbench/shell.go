@@ -275,7 +275,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 
 	// Record HeaderRight (always kept if it fits).
 	var rightCall op.CallOp
-	rightW := 0
+	rightW, rightH := 0, 0
 	if frame.HeaderRight != nil {
 		m := op.Record(gtx.Ops)
 		rgtx := gtx
@@ -284,6 +284,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		rd := frame.HeaderRight(rgtx, th)
 		rightCall = m.Stop()
 		rightW = max(0, rd.Size.X)
+		rightH = max(0, rd.Size.Y)
 	}
 
 	// Budget remaining width for progressive-compression HeaderActions while
@@ -457,7 +458,8 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 			if !first {
 				curX += actionGap
 			}
-			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
+			offY := max(0, (h-rightH)/2)
+			off := op.Offset(image.Pt(curX, offY)).Push(gtx.Ops)
 			rightCall.Add(gtx.Ops)
 			off.Pop()
 		}

@@ -525,3 +525,55 @@ func TestWorkbenchSmokeDarkAndDaylightViewports(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderRightVerticallyCenteredInTabStrip(t *testing.T) {
+	t.Parallel()
+
+	th := theme.New()
+	sh := workbench.New(workbench.ShellConfig{})
+	var router input.Router
+	var ops op.Ops
+	var pillClk widget.Clickable
+	hits := 0
+
+	render := func() {
+		ops.Reset()
+		gtx := newTestContext(&ops, &router, 800, 400)
+		sh.Layout(gtx, th, workbench.Frame{
+			Tabs: []workbench.TabSpec{{ID: "main", Label: "Workspace"}},
+			HeaderRight: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+				return components.Button(gtx, th, &pillClk, "PRO", components.ButtonGhost, components.ButtonCompact, false, func() {
+					hits++
+				})
+			},
+			Center: noopSlot,
+		})
+		router.Frame(&ops)
+	}
+
+	ts := time.Millisecond
+	clickAt := func(x, y float32) {
+		ts += 10 * time.Millisecond
+		router.Queue(
+			pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(x, y), Time: ts},
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, PointerID: 1, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y), Time: ts + time.Millisecond},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, PointerID: 1, Buttons: 0, Position: f32.Pt(x, y), Time: ts + 2*time.Millisecond},
+		)
+		render()
+	}
+
+	// Register hit area: 30dp tab strip, 22dp ButtonCompact centered at y = 4..26.
+	render()
+
+	// Clicking y=1 (top margin above centered 22dp pill) must miss.
+	clickAt(780, 1)
+	if hits != 0 {
+		t.Fatalf("expected click at y=1 above centered HeaderRight to miss, got %d hits", hits)
+	}
+
+	// Clicking y=15 (vertical center of 30dp strip) must hit.
+	clickAt(780, 15)
+	if hits != 1 {
+		t.Fatalf("expected click at y=15 in centered HeaderRight to hit once, got %d", hits)
+	}
+}
