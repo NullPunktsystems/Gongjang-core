@@ -39,4 +39,19 @@ func TestSanitizeSIMPConfigAndFiniteOutputs(t *testing.T) {
 			t.Fatalf("invalid density[%d] = %g", i, d)
 		}
 	}
+
+	// Extreme RMin values must be capped (CVE-003)
+	for _, rmin := range []float64{170.0, 1e20} {
+		clamped := SanitizeSIMPConfig(SIMPConfig{Nx: 8, Ny: 4, RMin: rmin, MaxIter: 3})
+		if clamped.RMin > 12.0 || clamped.RMin < 1.05 {
+			t.Fatalf("RMin=%g was not safely capped: got %g", rmin, clamped.RMin)
+		}
+		r, err := RunSIMP(nil, clamped)
+		if err != nil {
+			t.Fatalf("RunSIMP with capped RMin=%g failed: %v", rmin, err)
+		}
+		if math.IsNaN(r.FinalCompliance) || math.IsInf(r.FinalCompliance, 0) {
+			t.Fatalf("non-finite compliance for RMin=%g: %g", rmin, r.FinalCompliance)
+		}
+	}
 }

@@ -211,10 +211,18 @@ func Read(r io.Reader) (*ColumnStore, error) {
 	}
 
 	cols := make([]Column, len(footer.Columns))
+	prevEnd := uint64(colStoreHeaderSize)
+	var totalBytes uint64
+	payloadLen := uint64(len(dataBytes))
 	for i, cm := range footer.Columns {
-		if cm.Offset < colStoreHeaderSize || cm.Offset > footerOff || cm.Length > footerOff-cm.Offset || cm.Length%8 != 0 {
-			return nil, fmt.Errorf("colstore: invalid column %q bounds", cm.Name)
+		if cm.Offset < prevEnd || cm.Offset > footerOff || cm.Length > footerOff-cm.Offset || cm.Length%8 != 0 {
+			return nil, fmt.Errorf("colstore: invalid or overlapping column %q bounds", cm.Name)
 		}
+		if cm.Length > payloadLen-totalBytes {
+			return nil, fmt.Errorf("colstore: column %q exceeds payload size", cm.Name)
+		}
+		totalBytes += cm.Length
+		prevEnd = cm.Offset + cm.Length
 		n := int(cm.Length / 8)
 		vals := make([]float64, n)
 		chunk := all[cm.Offset : cm.Offset+cm.Length]

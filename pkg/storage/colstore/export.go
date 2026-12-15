@@ -92,7 +92,7 @@ func ExportMATLABv5(w io.Writer, cs *ColumnStore) error {
 		return errors.New("colstore: nil ColumnStore")
 	}
 	var hdr [128]byte
-	desc := "MATLAB 5.0 MAT-file, Platform: Gongjang-core, Created by github.com/NullPunktsystems/Gongjang-core"
+	desc := "MATLAB 5.0 MAT-file, Platform: Nullpunkt Systems, Created by Nullpunkt Systems"
 	copy(hdr[:116], desc)
 	for i := len(desc); i < 116; i++ {
 		hdr[i] = ' '

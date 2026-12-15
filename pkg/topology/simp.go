@@ -90,6 +90,8 @@ func SanitizeSIMPConfig(c SIMPConfig) SIMPConfig {
 		c.RMin = 1.5
 	} else if c.RMin < 1.05 {
 		c.RMin = 1.05
+	} else if c.RMin > 12.0 {
+		c.RMin = 12.0
 	}
 	if c.MaxIter < 1 {
 		c.MaxIter = 40
@@ -321,6 +323,10 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 
 		// 4. Mesh-independent sensitivity filtering
 		for e := 0; e < ne; e++ {
+			if weightSum[e] <= 0 {
+				dcFilt[e] = dc[e]
+				continue
+			}
 			num := 0.0
 			for _, nb := range neighbors[e] {
 				num += nb.weight * rho[nb.idx] * dc[nb.idx]

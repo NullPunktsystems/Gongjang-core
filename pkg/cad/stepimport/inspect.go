@@ -3,9 +3,7 @@ package stepimport
 import (
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -114,7 +112,7 @@ func InspectSTEPBytes(data []byte) (*ImportSummary, error) {
 }
 
 // InspectSTEPFile reads and inspects a local .stp/.step/.p21 file with strict
-// path traversal, extension, and 16 MiB size caps.
+// path traversal, symlink, extension, and 16 MiB size caps.
 func InspectSTEPFile(path string) (*ImportSummary, error) {
 	if err := safeio.ValidateSafePath(path); err != nil {
 		return nil, fmt.Errorf("stepimport: invalid STEP path: %w", err)
@@ -123,33 +121,15 @@ func InspectSTEPFile(path string) (*ImportSummary, error) {
 	if !isAllowedSTEPExt(clean) {
 		return nil, fmt.Errorf("stepimport: unsupported STEP file extension %q (expected .step, .stp, or .p21)", filepath.Ext(clean))
 	}
-
-	info, err := os.Stat(clean)
-	if err != nil {
-		return nil, fmt.Errorf("stepimport: stat STEP file %q: %w", clean, err)
+	if err := safeio.RejectSymlinkAncestors(clean); err != nil {
+		return nil, fmt.Errorf("stepimport: symlink ancestor rejected for %q: %w", clean, err)
 	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("stepimport: STEP path %q is a directory", clean)
-	}
-	if info.Size() <= 0 {
-		return nil, fmt.Errorf("stepimport: STEP file %q is empty", clean)
-	}
-	if info.Size() > MaxSTEPBytes {
-		return nil, fmt.Errorf("stepimport: STEP file %q size %d exceeds %d byte limit", clean, info.Size(), MaxSTEPBytes)
-	}
-
-	f, err := os.Open(clean)
-	if err != nil {
-		return nil, fmt.Errorf("stepimport: open STEP file %q: %w", clean, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(f, MaxSTEPBytes+1))
+	data, err := safeio.ReadFileBounded(clean, MaxSTEPBytes)
 	if err != nil {
 		return nil, fmt.Errorf("stepimport: read STEP file %q: %w", clean, err)
 	}
-	if len(data) > MaxSTEPBytes {
-		return nil, fmt.Errorf("stepimport: STEP file %q exceeds %d byte limit", clean, MaxSTEPBytes)
+	if len(data) == 0 {
+		return nil, fmt.Errorf("stepimport: STEP file %q is empty", clean)
 	}
 	return InspectSTEPBytes(data)
 }

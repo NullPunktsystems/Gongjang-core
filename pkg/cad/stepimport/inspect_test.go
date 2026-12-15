@@ -42,4 +42,20 @@ END-ISO-10303-21;
 	if sum.PointCount != 2 || sum.DimensionsM[0] < 0.99 || sum.DimensionsM[1] < 0.49 || sum.DimensionsM[2] < 0.24 {
 		t.Fatalf("unexpected STEP summary: %+v", sum)
 	}
+
+	// Leaf symlink must be rejected
+	linkFile := filepath.Join(dir, "evil.step")
+	if err := os.Symlink(p, linkFile); err == nil {
+		if _, err := InspectSTEPFile(linkFile); err == nil {
+			t.Fatalf("expected symlink STEP file to be rejected")
+		}
+	}
+
+	// Symlink ancestor directory must be rejected
+	linkDir := filepath.Join(dir, "linkdir")
+	if err := os.Symlink(dir, linkDir); err == nil {
+		if _, err := InspectSTEPFile(filepath.Join(linkDir, "box.step")); err == nil {
+			t.Fatalf("expected symlink ancestor dir to be rejected")
+		}
+	}
 }

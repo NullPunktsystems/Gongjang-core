@@ -2,7 +2,11 @@ package colstore
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"hash/crc32"
 	"math"
 	"strings"
 	"testing"
@@ -78,5 +82,47 @@ func TestColumnStoreRoundTripAndExports(t *testing.T) {
 	raw := matBuf.Bytes()
 	if len(raw) <= 128 || string(raw[126:128]) != "IM" || binary.LittleEndian.Uint16(raw[124:126]) != 0x0100 {
 		t.Fatalf("invalid MATLAB v5 header (len=%d)", len(raw))
+	}
+	if strings.Contains(strings.ToLower(string(raw[:116])), "gongjang") {
+		t.Fatalf("MATLAB header leaked internal name: %q", string(raw[:116]))
+	}
+}
+
+func TestColumnStoreRejectsOverlappingColumns(t *testing.T) {
+	payload := make([]byte, 8000)
+	hash := sha256.Sum256(payload)
+	metas := make([]colMeta, 16)
+	for i := range metas {
+		metas[i] = colMeta{
+			Name:   "dup",
+			Offset: colStoreHeaderSize,
+			Length: uint64(len(payload)),
+		}
+	}
+	footerBytes, err := json.Marshal(colStoreFooter{
+		Schema:     "evil.v1",
+		RowCount:   1000,
+		Columns:    metas,
+		DataSHA256: hex.EncodeToString(hash[:]),
+	})
+	if err != nil {
+		t.Fatalf("marshal footer: %v", err)
+	}
+	var hdr [colStoreHeaderSize]byte
+	copy(hdr[0:8], MagicColStore[:])
+	binary.LittleEndian.PutUint32(hdr[8:12], 1)
+	binary.LittleEndian.PutUint64(hdr[16:24], uint64(colStoreHeaderSize+len(payload)))
+	binary.LittleEndian.PutUint64(hdr[24:32], uint64(len(footerBytes)))
+	binary.LittleEndian.PutUint64(hdr[32:40], 1000)
+	binary.LittleEndian.PutUint32(hdr[40:44], uint32(len(metas)))
+	binary.LittleEndian.PutUint32(hdr[60:64], crc32.Checksum(hdr[0:60], crc32cTable))
+
+	var stream bytes.Buffer
+	stream.Write(hdr[:])
+	stream.Write(payload)
+	stream.Write(footerBytes)
+
+	if _, err := Read(&stream); err == nil {
+		t.Fatal("expected overlapping column bounds error (CVE-001)")
 	}
 }
