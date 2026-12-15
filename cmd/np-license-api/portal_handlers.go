@@ -10,13 +10,111 @@ import (
 )
 
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
 		return
 	}
 	now := s.now()
+	pol := s.evaluateMFAPolicy(r.Context(), u, sess)
+	isOrgAdmin, _ := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID)
 	providers, _ := s.store.ListUserProviders(r.Context(), u.ID)
+
+	userObj := map[string]string{
+		"id":             u.ID,
+		"email":          u.Email,
+		"login_handle":   u.LoginHandle,
+		"name":           u.Name,
+		"account_status": u.AccountStatus,
+		"created_at":     u.CreatedAt,
+	}
+
+	// Fail closed when 2FA step-up is pending: zero secrets, zero .nplic, zero org/seat exposure.
+	if pol.MFAPending {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"user":         userObj,
+			"is_admin":     s.isAdminEmail(u.Email),
+			"portal_only":  isOrgAdmin,
+			"security":     pol,
+			"providers":    providers,
+			"entitlement":  map[string]any{"status": "mfa_pending", "tier": "", "license_nplic": ""},
+			"entitlements": []any{},
+			"organization": nil,
+		})
+		return
+	}
+
+	var orgResp *Organization
+	if org, orgErr := s.store.GetUserOrganization(r.Context(), u.ID); orgErr == nil && org != nil {
+		orgResp = org
+	}
+
+	// Fail closed when policy requires 2FA enrollment before accessing licenses or org seats.
+	if pol.MFAEnrollmentRequired {
+		if orgResp != nil {
+			orgCopy := *orgResp
+			orgCopy.Seats = nil
+			orgResp = &orgCopy
+		}
+		entStatus := "mfa_enrollment_required"
+		entTier := ""
+		if isOrgAdmin {
+			entStatus = "portal_only"
+			entTier = "org_admin"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"user":         userObj,
+			"is_admin":     s.isAdminEmail(u.Email),
+			"portal_only":  isOrgAdmin,
+			"security":     pol,
+			"providers":    providers,
+			"entitlement":  map[string]any{"status": entStatus, "tier": entTier, "license_nplic": ""},
+			"entitlements": []any{},
+			"organization": orgResp,
+		})
+		return
+	}
+
+	// Enterprise Org Admin accounts are strictly Portal & Billing only (0 seats consumed, no .nplic).
+	if isOrgAdmin {
+		orgID := ""
+		if orgResp != nil {
+			orgID = orgResp.ID
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"user":        userObj,
+			"is_admin":    s.isAdminEmail(u.Email),
+			"portal_only": true,
+			"security":    pol,
+			"providers":   providers,
+			"entitlement": map[string]any{
+				"app_id":        license.BundleStandard,
+				"tier":          "org_admin",
+				"status":        "portal_only",
+				"license_nplic": "",
+			},
+			"entitlements": []any{},
+			"payment_grace": map[string]any{
+				"active": false, "grace_until": "", "days_remaining": 0, "update_payment_url": "",
+			},
+			"student": map[string]any{
+				"verified": false, "uni_email": "", "expires_at": "",
+				"discount_ids": map[string]string{
+					"monthly": s.cfg.DiscountStudentMonthlyID,
+					"annual":  s.cfg.DiscountStudentAnnualID,
+				},
+			},
+			"organization": orgResp,
+			"paddle": map[string]any{
+				"custom_data": map[string]string{
+					"user_id": u.ID,
+					"org_id":  orgID,
+				},
+			},
+		})
+		return
+	}
+
 	reqAppID := strings.TrimSpace(r.URL.Query().Get("app_id"))
 	inStd := reqAppID == "" || reqAppID == license.BundleStandard
 	ent, err := s.store.ResolveUserEntitlementForApp(r.Context(), u.ID, reqAppID, inStd, now)
@@ -72,13 +170,9 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		studentResp["expires_at"] = stu.ExpiresAt
 	}
 
-	var orgResp any
 	orgID := ent.OrgID
-	if org, orgErr := s.store.GetUserOrganization(r.Context(), u.ID); orgErr == nil && org != nil {
-		orgResp = org
-		if orgID == "" {
-			orgID = org.ID
-		}
+	if orgResp != nil && orgID == "" {
+		orgID = orgResp.ID
 	}
 
 	graceResp := map[string]any{
@@ -108,13 +202,10 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": map[string]string{
-			"id":         u.ID,
-			"email":      u.Email,
-			"name":       u.Name,
-			"created_at": u.CreatedAt,
-		},
+		"user":         userObj,
 		"is_admin":     s.isAdminEmail(u.Email),
+		"portal_only":  false,
+		"security":     pol,
 		"pending_gift": pendingGift,
 		"providers":    providers,
 		"entitlement": map[string]any{
@@ -148,9 +239,12 @@ func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
+	}
+	if _, ok := s.enforceMFANotPending(w, r, u, sess); !ok {
 		return
 	}
 	if err := s.store.DeleteUser(r.Context(), u.ID); err != nil {
@@ -170,9 +264,16 @@ func (s *Server) handleStartTrial(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
+	}
+	if _, ok := s.enforceMFANotPending(w, r, u, sess); !ok {
+		return
+	}
+	if isOrgAdmin, _ := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID); isOrgAdmin {
+		writeOrgAdminPortalOnly(w)
 		return
 	}
 	var req startTrialRequest
@@ -231,9 +332,12 @@ func (s *Server) handleStudentVerifyRequest(w http.ResponseWriter, r *http.Reque
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
+	}
+	if _, ok := s.enforceMFANotPending(w, r, u, sess); !ok {
 		return
 	}
 	var req studentVerifyRequest
@@ -297,7 +401,7 @@ func (s *Server) handleStudentVerifyConfirm(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) requireOrgAdmin(w http.ResponseWriter, r *http.Request) (*User, *Organization, bool) {
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
 		return nil, nil, false
@@ -316,6 +420,9 @@ func (s *Server) requireOrgAdmin(w http.ResponseWriter, r *http.Request) (*User,
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin_role_required"})
 		return nil, nil, false
 	}
+	if _, ok := s.enforceMFAPolicy(w, r, u, sess); !ok {
+		return nil, nil, false
+	}
 	return u, org, true
 }
 
@@ -325,11 +432,15 @@ func (s *Server) handleListOrgSeats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"organization_id": org.ID,
-		"name":            org.Name,
-		"seat_limit":      org.SeatLimit,
-		"seats_used":      org.SeatsUsed,
-		"seats":           org.Seats,
+		"organization_id":        org.ID,
+		"name":                   org.Name,
+		"slug":                   org.Slug,
+		"require_2fa":            org.Require2FA,
+		"blind_approval":         org.BlindApproval,
+		"pending_approval_count": org.PendingApprovalCount,
+		"seat_limit":             org.SeatLimit,
+		"seats_used":             org.SeatsUsed,
+		"seats":                  org.Seats,
 	})
 }
 

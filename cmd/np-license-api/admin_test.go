@@ -16,7 +16,10 @@ func TestAdminFailClosedAndGiftInfiniteLifecycle(t *testing.T) {
 
 	adminUser, _, _ := h.srv.store.UpsertUserByEmail(context.Background(), "founder@xenoo.dev", "Founder", now)
 	normalUser, _, _ := h.srv.store.UpsertUserByEmail(context.Background(), "guest@example.com", "Guest", now)
-	adminSess, _ := h.srv.store.CreateSession(context.Background(), adminUser.ID, "web", webSessionTTL, now)
+	if err := h.srv.store.EnableTOTP(context.Background(), adminUser.ID, "JBSWY3DPEHPK3PXP", now.Unix()/totpPeriodSeconds, now); err != nil {
+		t.Fatalf("enable super-admin totp: %v", err)
+	}
+	adminSess, _ := h.srv.store.CreateSessionWithMFA(context.Background(), adminUser.ID, "web", webSessionTTL, "totp", now)
 	normalSess, _ := h.srv.store.CreateSession(context.Background(), normalUser.ID, "web", webSessionTTL, now)
 	normalRef, _ := h.srv.store.CreateSession(context.Background(), normalUser.ID, "desktop_refresh", desktopRefreshTTL, now)
 	founderRef, _ := h.srv.store.CreateSession(context.Background(), adminUser.ID, "desktop_refresh", desktopRefreshTTL, now)
@@ -150,7 +153,7 @@ func TestAdminFailClosedAndGiftInfiniteLifecycle(t *testing.T) {
 	}
 
 	// 5. Admin revokes guest entitlement + audit log records all actions (re-auth admin session after +200d advance).
-	adminSess2, _ := h.srv.store.CreateSession(context.Background(), adminUser.ID, "web", webSessionTTL, future)
+	adminSess2, _ := h.srv.store.CreateSessionWithMFA(context.Background(), adminUser.ID, "web", webSessionTTL, "totp", future)
 	adminCookies2 := []*http.Cookie{{Name: sessionCookieName, Value: adminSess2}}
 	revRR := doWithCookies(h.srv, http.MethodDelete, "/api/v1/admin/users/"+normalUser.ID+"/entitlement?app_id=bundle:standard", nil, adminCookies2, origHeaders)
 	if revRR.Code != http.StatusOK {

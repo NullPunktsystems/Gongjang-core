@@ -15,37 +15,74 @@ import (
 func (s *Store) GetUserOrganization(ctx context.Context, userID string) (*Organization, error) {
 	var org Organization
 	var ownerID, paddleSub sql.NullString
+	var req2FA, blind int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT o.id, o.name, o.owner_user_id, o.paddle_sub_id, o.seat_limit, o.tier, o.valid_until, o.status, os.role
+		SELECT o.id, o.name, COALESCE(o.slug,''), o.owner_user_id, o.paddle_sub_id, o.seat_limit,
+		       COALESCE(o.require_2fa,0), COALESCE(o.blind_approval,0), o.tier, o.valid_until, o.status, os.role
 		FROM organizations o
 		JOIN org_seats os ON os.org_id = o.id
 		WHERE os.user_id = ?
 		ORDER BY CASE os.role WHEN 'admin' THEN 0 ELSE 1 END, o.created_at ASC
 		LIMIT 1`, userID,
-	).Scan(&org.ID, &org.Name, &ownerID, &paddleSub, &org.SeatLimit, &org.Tier, &org.ValidUntil, &org.Status, &org.Role)
+	).Scan(&org.ID, &org.Name, &org.Slug, &ownerID, &paddleSub, &org.SeatLimit, &req2FA, &blind, &org.Tier, &org.ValidUntil, &org.Status, &org.Role)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+		// Fallback: user may be owner_user_id even without an org_seats row.
+		err = s.db.QueryRowContext(ctx, `
+			SELECT o.id, o.name, COALESCE(o.slug,''), o.owner_user_id, o.paddle_sub_id, o.seat_limit,
+			       COALESCE(o.require_2fa,0), COALESCE(o.blind_approval,0), o.tier, o.valid_until, o.status
+			FROM organizations o
+			WHERE o.owner_user_id = ?
+			ORDER BY o.created_at ASC
+			LIMIT 1`, userID,
+		).Scan(&org.ID, &org.Name, &org.Slug, &ownerID, &paddleSub, &org.SeatLimit, &req2FA, &blind, &org.Tier, &org.ValidUntil, &org.Status)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		if err != nil {
+			return nil, err
+		}
+		org.Role = "admin"
+	} else if err != nil {
 		return nil, err
 	}
 	org.OwnerUserID = ownerID.String
 	org.PaddleSubID = paddleSub.String
+	org.Require2FA = req2FA != 0
+	org.BlindApproval = blind != 0
 
 	seats, err := s.ListOrgSeats(ctx, org.ID)
 	if err != nil {
 		return nil, err
 	}
 	org.SeatsUsed = len(seats)
+	for _, st := range seats {
+		if st.Status == "pending_approval" {
+			org.PendingApprovalCount++
+		}
+	}
 	if org.Role == "admin" {
 		org.Seats = seats
 	}
 	return &org, nil
 }
 
+// ListOrgSeats returns paid member seats for orgID (strictly excluding admin rows).
 func (s *Store) ListOrgSeats(ctx context.Context, orgID string) ([]OrgSeat, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, org_id, email, COALESCE(user_id,''), role, status, created_at FROM org_seats WHERE org_id = ? ORDER BY created_at ASC`, orgID,
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT os.id, os.org_id, COALESCE(os.email,''), COALESCE(os.login_handle,''),
+		       COALESCE(os.seat_kind,'email'), COALESCE(os.user_id,''), os.role, os.status,
+		       CASE
+		         WHEN os.user_id IS NOT NULL AND os.user_id != '' AND (
+		           COALESCE(u.totp_enabled, 0) != 0 OR
+		           EXISTS (SELECT 1 FROM webauthn_credentials wc WHERE wc.user_id = os.user_id)
+		         ) THEN 1
+		         ELSE 0
+		       END AS mfa_enrolled,
+		       os.created_at
+		FROM org_seats os
+		LEFT JOIN users u ON u.id = os.user_id
+		WHERE os.org_id = ? AND os.role = 'member'
+		ORDER BY os.created_at ASC`, orgID,
 	)
 	if err != nil {
 		return nil, err
@@ -54,15 +91,17 @@ func (s *Store) ListOrgSeats(ctx context.Context, orgID string) ([]OrgSeat, erro
 	seats := []OrgSeat{}
 	for rows.Next() {
 		var seat OrgSeat
-		if err := rows.Scan(&seat.ID, &seat.OrgID, &seat.Email, &seat.UserID, &seat.Role, &seat.Status, &seat.CreatedAt); err != nil {
+		var mfaInt int
+		if err := rows.Scan(&seat.ID, &seat.OrgID, &seat.Email, &seat.LoginHandle, &seat.SeatKind, &seat.UserID, &seat.Role, &seat.Status, &mfaInt, &seat.CreatedAt); err != nil {
 			return nil, err
 		}
+		seat.MFAEnrolled = mfaInt != 0
 		seats = append(seats, seat)
 	}
 	return seats, rows.Err()
 }
 
-// AddOrgSeat adds a member seat to orgID if seats_used < seat_limit and caller is admin.
+// AddOrgSeat adds a member seat to orgID if member seats_used < seat_limit.
 func (s *Store) AddOrgSeat(ctx context.Context, orgID, email string, now time.Time) (*OrgSeat, error) {
 	email = normalizeEmail(email)
 	if email == "" || !strings.Contains(email, "@") {
@@ -81,7 +120,7 @@ func (s *Store) AddOrgSeat(ctx context.Context, orgID, email string, now time.Ti
 		}
 		return nil, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_seats WHERE org_id = ?`, orgID).Scan(&used); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM org_seats WHERE org_id = ? AND role = 'member'`, orgID).Scan(&used); err != nil {
 		return nil, err
 	}
 	if used >= seatLimit {
@@ -101,7 +140,7 @@ func (s *Store) AddOrgSeat(ctx context.Context, orgID, email string, now time.Ti
 	}
 	nowStr := now.UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO org_seats (id, org_id, email, user_id, role, status, created_at) VALUES (?, ?, ?, ?, 'member', ?, ?)`,
+		`INSERT INTO org_seats (id, org_id, email, seat_kind, user_id, role, status, created_at) VALUES (?, ?, ?, 'email', ?, 'member', ?, ?)`,
 		seatID, orgID, email, existingUserID, status, nowStr,
 	); err != nil {
 		return nil, fmt.Errorf("insert org seat: %w", err)
@@ -110,18 +149,30 @@ func (s *Store) AddOrgSeat(ctx context.Context, orgID, email string, now time.Ti
 		return nil, err
 	}
 	return &OrgSeat{
-		ID: seatID, OrgID: orgID, Email: email, UserID: existingUserID.String, Role: "member", Status: status, CreatedAt: nowStr,
+		ID: seatID, OrgID: orgID, Email: email, SeatKind: "email", UserID: existingUserID.String, Role: "member", Status: status, CreatedAt: nowStr,
 	}, nil
 }
 
-// RemoveOrgSeat removes a seat by seat ID or email inside orgID.
+// RemoveOrgSeat removes a member seat by seat ID or email inside orgID.
 func (s *Store) RemoveOrgSeat(ctx context.Context, orgID, seatID, email string) error {
-	var res sql.Result
-	var err error
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var targetUserID, seatKind string
 	if strings.TrimSpace(seatID) != "" {
-		res, err = s.db.ExecContext(ctx, `DELETE FROM org_seats WHERE org_id = ? AND id = ?`, orgID, strings.TrimSpace(seatID))
+		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(user_id,''), COALESCE(seat_kind,'email') FROM org_seats WHERE org_id = ? AND id = ? AND role = 'member'`, orgID, strings.TrimSpace(seatID)).Scan(&targetUserID, &seatKind)
 	} else {
-		res, err = s.db.ExecContext(ctx, `DELETE FROM org_seats WHERE org_id = ? AND LOWER(email) = ?`, orgID, normalizeEmail(email))
+		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(user_id,''), COALESCE(seat_kind,'email') FROM org_seats WHERE org_id = ? AND LOWER(email) = ? AND role = 'member'`, orgID, normalizeEmail(email)).Scan(&targetUserID, &seatKind)
+	}
+
+	var res sql.Result
+	if strings.TrimSpace(seatID) != "" {
+		res, err = tx.ExecContext(ctx, `DELETE FROM org_seats WHERE org_id = ? AND id = ? AND role = 'member'`, orgID, strings.TrimSpace(seatID))
+	} else {
+		res, err = tx.ExecContext(ctx, `DELETE FROM org_seats WHERE org_id = ? AND LOWER(email) = ? AND role = 'member'`, orgID, normalizeEmail(email))
 	}
 	if err != nil {
 		return err
@@ -129,7 +180,12 @@ func (s *Store) RemoveOrgSeat(ctx context.Context, orgID, seatID, email string) 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if seatKind == "managed" && targetUserID != "" {
+		_, _ = tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, targetUserID)
+		_, _ = tx.ExecContext(ctx, `DELETE FROM desktop_auth_codes WHERE user_id = ?`, targetUserID)
+		_, _ = tx.ExecContext(ctx, `UPDATE users SET account_status = 'disabled' WHERE id = ?`, targetUserID)
+	}
+	return tx.Commit()
 }
 
 // UpsertEnterpriseOrganization creates or updates an organization from a Paddle Enterprise webhook.
@@ -185,12 +241,16 @@ func upsertEnterpriseOrgTx(ctx context.Context, tx *sql.Tx, orgID, ownerUserID, 
 		if err != nil {
 			return "", err
 		}
+		slug, err := generatePrefixedID("org-", 3)
+		if err != nil {
+			return "", err
+		}
 		resolvedID = id
 		ownerNull := sql.NullString{String: ownerUserID, Valid: ownerUserID != ""}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO organizations (id, name, owner_user_id, paddle_sub_id, seat_limit, tier, valid_until, status, created_at, updated_at)
-			 VALUES (?, 'Enterprise Workspace', ?, ?, ?, 'enterprise', ?, ?, ?, ?)`,
-			resolvedID, ownerNull, paddleSubID, seatLimit, validUntil, status, nowStr, nowStr,
+			`INSERT INTO organizations (id, name, slug, owner_user_id, paddle_sub_id, seat_limit, tier, valid_until, status, created_at, updated_at)
+			 VALUES (?, 'Enterprise Workspace', ?, ?, ?, ?, 'enterprise', ?, ?, ?, ?)`,
+			resolvedID, slug, ownerNull, paddleSubID, seatLimit, validUntil, status, nowStr, nowStr,
 		); err != nil {
 			return "", fmt.Errorf("insert organization: %w", err)
 		}
@@ -203,14 +263,14 @@ func upsertEnterpriseOrgTx(ctx context.Context, tx *sql.Tx, orgID, ownerUserID, 
 		}
 	}
 
-	// Ensure owner has an admin seat.
+	// Ensure owner has an admin seat (portal-only; excluded from paid member seat counts).
 	if ownerUserID != "" {
 		var ownerEmail string
-		if tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, ownerUserID).Scan(&ownerEmail) == nil && ownerEmail != "" {
+		if tx.QueryRowContext(ctx, `SELECT COALESCE(email,'') FROM users WHERE id = ?`, ownerUserID).Scan(&ownerEmail) == nil && ownerEmail != "" {
 			seatID, _ := generatePrefixedID("seat_", 10)
 			_, _ = tx.ExecContext(ctx,
-				`INSERT OR IGNORE INTO org_seats (id, org_id, email, user_id, role, status, created_at)
-				 VALUES (?, ?, ?, ?, 'admin', 'active', ?)`,
+				`INSERT OR IGNORE INTO org_seats (id, org_id, email, seat_kind, user_id, role, status, created_at)
+				 VALUES (?, ?, ?, 'email', ?, 'admin', 'active', ?)`,
 				seatID, resolvedID, ownerEmail, ownerUserID, nowStr,
 			)
 		}
@@ -461,7 +521,7 @@ func (s *Store) ResolveUserEntitlementForApp(ctx context.Context, userID, appID 
 func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now time.Time) (*UserEntitlement, error) {
 	nowUTC := now.UTC()
 
-	// 1. Check active Enterprise organization seat.
+	// 1. Check active Enterprise organization member seat (strictly role = 'member' AND status = 'active').
 	var orgID, orgValidUntil, orgStatus, orgBillingInterval string
 	var seatLimit int
 	err := s.db.QueryRowContext(ctx, `
@@ -469,7 +529,7 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 		FROM organizations o
 		JOIN org_seats os ON os.org_id = o.id
 		LEFT JOIN subscriptions s ON s.paddle_sub_id = o.paddle_sub_id
-		WHERE os.user_id = ? AND o.status = 'active'
+		WHERE os.user_id = ? AND os.role = 'member' AND os.status = 'active' AND o.status = 'active'
 		ORDER BY o.valid_until DESC
 		LIMIT 1`, userID,
 	).Scan(&orgID, &seatLimit, &orgValidUntil, &orgStatus, &orgBillingInterval)
@@ -594,7 +654,7 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 	defer func() { _ = tx.Rollback() }()
 
 	var email string
-	_ = tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, userID).Scan(&email)
+	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(email,'') FROM users WHERE id = ?`, userID).Scan(&email)
 	if email != "" {
 		_, _ = tx.ExecContext(ctx, `DELETE FROM magic_link_tokens WHERE LOWER(email) = ?`, normalizeEmail(email))
 		_, _ = tx.ExecContext(ctx, `DELETE FROM org_seats WHERE user_id = ? OR LOWER(email) = ?`, userID, normalizeEmail(email))
@@ -726,7 +786,7 @@ func (s *Store) RecordPaymentFailure(
 
 	var userEmail string
 	if userID != "" {
-		_ = tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, userID).Scan(&userEmail)
+		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(email,'') FROM users WHERE id = ?`, userID).Scan(&userEmail)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

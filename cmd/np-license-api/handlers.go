@@ -30,17 +30,38 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/auth/google/callback", s.handleGoogleCallback)
 	s.mux.HandleFunc("POST /api/v1/auth/magic-link/request", s.handleMagicLinkRequest)
 	s.mux.HandleFunc("GET /api/v1/auth/magic-link/verify", s.handleMagicLinkVerify)
+	s.mux.HandleFunc("POST /api/v1/auth/handle-login", s.handleHandleLogin)
+	s.mux.HandleFunc("POST /api/v1/auth/setup/inspect", s.handleSetupInspect)
+	s.mux.HandleFunc("POST /api/v1/auth/setup/activate", s.handleSetupActivate)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	// Security: WebAuthn passkeys, TOTP, and recovery codes
+	s.mux.HandleFunc("GET /api/v1/auth/security", s.handleGetSecurity)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/register/begin", s.handlePasskeyRegisterBegin)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/register/finish", s.handlePasskeyRegisterFinish)
+	s.mux.HandleFunc("DELETE /api/v1/auth/passkey/{id}", s.handleDeletePasskey)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/login/begin", s.handlePasskeyLoginBegin)
+	s.mux.HandleFunc("POST /api/v1/auth/passkey/login/finish", s.handlePasskeyLoginFinish)
+	s.mux.HandleFunc("POST /api/v1/auth/totp/setup", s.handleTOTPSetup)
+	s.mux.HandleFunc("POST /api/v1/auth/totp/confirm", s.handleTOTPConfirm)
+	s.mux.HandleFunc("POST /api/v1/auth/totp/verify", s.handleTOTPVerify)
+	s.mux.HandleFunc("DELETE /api/v1/auth/totp", s.handleDeleteTOTP)
+	s.mux.HandleFunc("POST /api/v1/auth/recovery/regenerate", s.handleRecoveryRegenerate)
+	s.mux.HandleFunc("POST /api/v1/auth/recovery/verify", s.handleRecoveryVerify)
 	// Account portal, trials, student verification, and Enterprise seats
 	s.mux.HandleFunc("GET /api/v1/me", s.handleGetMe)
 	s.mux.HandleFunc("DELETE /api/v1/me", s.handleDeleteMe)
 	s.mux.HandleFunc("POST /api/v1/trial/start", s.handleStartTrial)
 	s.mux.HandleFunc("POST /api/v1/student/verify/request", s.handleStudentVerifyRequest)
 	s.mux.HandleFunc("GET /api/v1/student/verify/confirm", s.handleStudentVerifyConfirm)
+	s.mux.HandleFunc("POST /api/v1/org/settings", s.handleUpdateOrgSettings)
 	s.mux.HandleFunc("GET /api/v1/org/seats", s.handleListOrgSeats)
 	s.mux.HandleFunc("POST /api/v1/org/seats", s.handleAddOrgSeat)
 	s.mux.HandleFunc("DELETE /api/v1/org/seats", s.handleDeleteOrgSeat)
 	s.mux.HandleFunc("DELETE /api/v1/org/seats/{id}", s.handleDeleteOrgSeat)
+	s.mux.HandleFunc("POST /api/v1/org/managed-seats", s.handleCreateManagedSeats)
+	s.mux.HandleFunc("POST /api/v1/org/seats/approve-all", s.handleApproveAllOrgSeats)
+	s.mux.HandleFunc("POST /api/v1/org/seats/{id}/approve", s.handleApproveOrgSeat)
+	s.mux.HandleFunc("POST /api/v1/org/seats/{id}/reset-access", s.handleResetOrgSeatAccess)
 	// Desktop PKCE loopback auth & refresh
 	s.mux.HandleFunc("POST /api/v1/desktop/authorize", s.handleDesktopAuthorize)
 	s.mux.HandleFunc("POST /api/v1/desktop/exchange", s.handleDesktopExchange)
@@ -69,7 +90,7 @@ func (s *Server) corsAndSecurityHeaders(next http.Handler) http.Handler {
 		if origin != "" && origin != "*" && s.isAllowedOrigin(origin) {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
 			h.Set("Access-Control-Max-Age", "86400")
 		}
@@ -113,7 +134,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request) bool {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf_fetch_site_rejected"})
 		return false
 	}
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodPost || r.Method == http.MethodPatch {
 		ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 		if (r.ContentLength != 0 || ct != "") && !strings.HasPrefix(ct, "application/json") {
 			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "json_content_type_required"})

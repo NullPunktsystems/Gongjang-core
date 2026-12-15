@@ -42,6 +42,8 @@ type AuditLogRecord struct {
 type AdminUserSummary struct {
 	ID              string            `json:"id"`
 	Email           string            `json:"email"`
+	LoginHandle     string            `json:"login_handle,omitempty"`
+	AccountStatus   string            `json:"account_status,omitempty"`
 	Name            string            `json:"name"`
 	Providers       []string          `json:"providers"`
 	CreatedAt       string            `json:"created_at"`
@@ -319,10 +321,10 @@ func (s *Store) ListAdminUsers(ctx context.Context, query string, now time.Time)
 	var rows *sql.Rows
 	var err error
 	if q == "" {
-		rows, err = s.db.QueryContext(ctx, `SELECT id, email, name, created_at FROM users ORDER BY created_at DESC LIMIT 200`)
+		rows, err = s.db.QueryContext(ctx, `SELECT id, COALESCE(email,''), COALESCE(login_handle,''), name, COALESCE(NULLIF(account_status,''),'active'), created_at FROM users ORDER BY created_at DESC LIMIT 200`)
 	} else {
 		like := "%" + q + "%"
-		rows, err = s.db.QueryContext(ctx, `SELECT id, email, name, created_at FROM users WHERE LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR LOWER(id) LIKE ? ORDER BY created_at DESC LIMIT 200`, like, like, like)
+		rows, err = s.db.QueryContext(ctx, `SELECT id, COALESCE(email,''), COALESCE(login_handle,''), name, COALESCE(NULLIF(account_status,''),'active'), created_at FROM users WHERE LOWER(COALESCE(email,'')) LIKE ? OR LOWER(COALESCE(login_handle,'')) LIKE ? OR LOWER(name) LIKE ? OR LOWER(id) LIKE ? ORDER BY created_at DESC LIMIT 200`, like, like, like, like)
 	}
 	if err != nil {
 		return nil, err
@@ -330,7 +332,7 @@ func (s *Store) ListAdminUsers(ctx context.Context, query string, now time.Time)
 	var baseUsers []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.LoginHandle, &u.Name, &u.AccountStatus, &u.CreatedAt); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -359,6 +361,8 @@ func (s *Store) ListAdminUsers(ctx context.Context, query string, now time.Time)
 		out = append(out, AdminUserSummary{
 			ID:              u.ID,
 			Email:           u.Email,
+			LoginHandle:     u.LoginHandle,
+			AccountStatus:   u.AccountStatus,
 			Name:            u.Name,
 			Providers:       providers,
 			CreatedAt:       u.CreatedAt,

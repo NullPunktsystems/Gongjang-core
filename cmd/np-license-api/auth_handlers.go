@@ -57,16 +57,52 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) authenticateWebSession(r *http.Request) (*User, string, error) {
+func (s *Server) authenticateWebSessionFull(r *http.Request) (*User, *SessionInfo, string, error) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || strings.TrimSpace(c.Value) == "" {
-		return nil, "", ErrNotFound
+		return nil, nil, "", ErrNotFound
 	}
-	u, err := s.store.LookupSessionUser(r.Context(), c.Value, "web", s.now())
+	u, sess, err := s.store.LookupSession(r.Context(), c.Value, "web", s.now())
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	return u, c.Value, nil
+	return u, sess, c.Value, nil
+}
+
+func (s *Server) authenticateWebSession(r *http.Request) (*User, string, error) {
+	u, _, tok, err := s.authenticateWebSessionFull(r)
+	return u, tok, err
+}
+
+func writeOrgAdminPortalOnly(w http.ResponseWriter) {
+	writeJSON(w, http.StatusForbidden, map[string]string{
+		"error":   "org_admin_portal_only",
+		"message": "Enterprise Org Admin accounts are Portal & Billing only (0 seats consumed, no .nplic). Create a managed seat (e.g. org:admin) to use desktop software.",
+	})
+}
+
+func (s *Server) checkDesktopAccountEligible(w http.ResponseWriter, r *http.Request, u *User) bool {
+	if isOrgAdmin, err := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID); err == nil && isOrgAdmin {
+		writeOrgAdminPortalOnly(w)
+		return false
+	}
+	switch u.AccountStatus {
+	case "", "active":
+	case "pending_approval":
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "seat_pending_approval"})
+		return false
+	default:
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "account_inactive"})
+		return false
+	}
+	if req2FA, err := s.store.MemberOrgRequires2FA(r.Context(), u.ID); err == nil && req2FA {
+		pkCount, _ := s.store.CountUserWebAuthnCredentials(r.Context(), u.ID)
+		if pkCount == 0 && !u.TOTPEnabled {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "mfa_enrollment_required", "policy_reason": "org_policy"})
+			return false
+		}
+	}
+	return true
 }
 
 // sanitizeNextURL validates redirect targets to prevent open redirects.
@@ -363,9 +399,15 @@ func (s *Server) handleDesktopAuthorize(w http.ResponseWriter, r *http.Request) 
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	u, _, err := s.authenticateWebSession(r)
+	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
+	}
+	if _, ok := s.enforceMFAPolicy(w, r, u, sess); !ok {
+		return
+	}
+	if !s.checkDesktopAccountEligible(w, r, u) {
 		return
 	}
 	var req desktopAuthorizeRequest
@@ -438,6 +480,9 @@ func (s *Server) handleDesktopExchange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "user_not_found"})
 		return
 	}
+	if !s.checkDesktopAccountEligible(w, r, u) {
+		return
+	}
 	reqAppID := strings.TrimSpace(req.AppID)
 	inStd := req.InStandardBundle || reqAppID == "" || reqAppID == license.BundleStandard
 	if inStd {
@@ -500,6 +545,9 @@ func (s *Server) handleDesktopRefresh(w http.ResponseWriter, r *http.Request) {
 	u, err := s.store.LookupSessionUser(r.Context(), rawTok, "desktop_refresh", now)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_refresh_token"})
+		return
+	}
+	if !s.checkDesktopAccountEligible(w, r, u) {
 		return
 	}
 	reqAppID := strings.TrimSpace(scopeReq.AppID)

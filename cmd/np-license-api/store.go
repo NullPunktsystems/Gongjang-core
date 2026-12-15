@@ -254,7 +254,7 @@ func (s *Store) ProcessCompletedTransaction(
 		}
 	}
 
-	if strings.TrimSpace(in.UserID) != "" {
+	if strings.TrimSpace(in.UserID) != "" && in.Tier != "enterprise" {
 		appID := strings.TrimSpace(in.AppID)
 		if appID == "" {
 			appID = "bundle:standard"

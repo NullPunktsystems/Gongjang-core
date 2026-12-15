@@ -225,12 +225,15 @@ func TestDesktopPKCEAndEnterpriseSeatLifecycle(t *testing.T) {
 	h, _ := newAccountHarness(t)
 	now := h.clock.Now()
 
-	// Create admin user + session.
+	// Create admin user + MFA-verified session (v1.25 requires 2FA for Enterprise Org Admins).
 	admin, _, err := h.srv.store.UpsertUserByEmail(context.Background(), "admin@acme.de", "Admin", now)
 	if err != nil {
 		t.Fatalf("create admin: %v", err)
 	}
-	adminSess, _ := h.srv.store.CreateSession(context.Background(), admin.ID, "web", webSessionTTL, now)
+	if err := h.srv.store.EnableTOTP(context.Background(), admin.ID, "JBSWY3DPEHPK3PXP", now.Unix()/totpPeriodSeconds, now); err != nil {
+		t.Fatalf("enable admin totp: %v", err)
+	}
+	adminSess, _ := h.srv.store.CreateSessionWithMFA(context.Background(), admin.ID, "web", webSessionTTL, "totp", now)
 	adminCookies := []*http.Cookie{{Name: sessionCookieName, Value: adminSess}}
 
 	// Simulate Paddle Enterprise webhook (4 seats, custom_data.user_id = admin.ID).
