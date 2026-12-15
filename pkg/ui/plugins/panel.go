@@ -264,6 +264,7 @@ func (p *Panel) layoutToolbar(gtx layout.Context, th *theme.Theme, count int) la
 }
 
 func (p *Panel) layoutSearchBox(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	components.TrackEditorFocus(gtx, &p.searchEd)
 	ed := material.Editor(th.Mat, &p.searchEd, "Filter plugins by ID, name, or runtime...")
 	ed.Color = th.Pal.TextPrimary
 	ed.HintColor = th.Pal.TextMuted

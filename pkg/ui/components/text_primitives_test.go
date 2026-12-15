@@ -1,9 +1,13 @@
 package components_test
 
 import (
+	"image"
 	"testing"
 
+	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -49,5 +53,56 @@ func TestTextPrimitivesDarkAndDaylight(t *testing.T) {
 		if d.Size.X <= 0 || d.Size.Y <= 0 {
 			t.Fatalf("dark=%v ScrollList dims = %v, want positive", dark, d.Size)
 		}
+	}
+}
+
+func TestTextInputFocusTracker(t *testing.T) {
+	th := theme.New()
+	var router input.Router
+	var ops op.Ops
+	var ed widget.Editor
+	ed.SingleLine = true
+
+	newCtx := func() layout.Context {
+		ops.Reset()
+		return layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(320, 40)),
+		}
+	}
+
+	// Frame 1: mount editor and request keyboard focus.
+	components.ResetTextInputFocus()
+	gtx := newCtx()
+	if components.TrackEditorFocus(gtx, nil) {
+		t.Fatalf("TrackEditorFocus(nil) = true, want false")
+	}
+	components.TextInput(gtx, th, &ed, "Filter...")
+	gtx.Execute(key.FocusCmd{Tag: &ed})
+	router.Frame(&ops)
+	if components.AnyTextInputFocused() {
+		t.Fatalf("frame 1: AnyTextInputFocused() = true before focus settled, want false")
+	}
+
+	// Frame 2: editor is mounted and focused.
+	components.ResetTextInputFocus()
+	gtx = newCtx()
+	components.TextInput(gtx, th, &ed, "Filter...")
+	if !components.TrackEditorFocus(gtx, &ed) {
+		t.Fatalf("frame 2: TrackEditorFocus(&ed) = false, want true")
+	}
+	router.Frame(&ops)
+	if !components.AnyTextInputFocused() {
+		t.Fatalf("frame 2: AnyTextInputFocused() = false, want true")
+	}
+
+	// Frame 3: editor is unmounted; tracker must auto-clear to false.
+	components.ResetTextInputFocus()
+	gtx = newCtx()
+	router.Frame(&ops)
+	if components.AnyTextInputFocused() {
+		t.Fatalf("frame 3: AnyTextInputFocused() = true after unmount, want false")
 	}
 }

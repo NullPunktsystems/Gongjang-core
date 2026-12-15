@@ -296,6 +296,7 @@ func (p *ServerPanel) layoutVaultTab(gtx layout.Context, th *theme.Theme, data S
 
 			return components.HRow(gtx, barH, unit.Dp(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					components.TrackEditorFocus(gtx, &p.passEditor)
 					ed := material.Editor(th.Mat, &p.passEditor, "Vault passphrase...")
 					ed.TextSize = ideMinTextSp
 					ed.Color = th.Pal.TextPrimary

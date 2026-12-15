@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync/atomic"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -18,6 +19,30 @@ import (
 )
 
 const minTextSizeSp = unit.Sp(12)
+
+var anyTextInputFocused atomic.Bool
+
+// ResetTextInputFocus clears the per-frame text-input focus flag at the start
+// of a layout pass.
+func ResetTextInputFocus() {
+	anyTextInputFocused.Store(false)
+}
+
+// TrackEditorFocus reports whether ed currently holds keyboard focus and marks
+// the per-frame focus tracker when true.
+func TrackEditorFocus(gtx layout.Context, ed *widget.Editor) bool {
+	focused := ed != nil && gtx.Focused(ed)
+	if focused {
+		anyTextInputFocused.Store(true)
+	}
+	return focused
+}
+
+// AnyTextInputFocused reports whether any tracked widget.Editor was focused
+// during the current or most recent layout pass.
+func AnyTextInputFocused() bool {
+	return anyTextInputFocused.Load()
+}
 
 // LabelStyle configures a pure-widget industrial text label rendered via
 // widget.Label and th.Mat.Shaper without importing gioui.org/widget/material.
@@ -154,7 +179,7 @@ func TextInput(gtx layout.Context, th *theme.Theme, ed *widget.Editor, hint stri
 		minH = gtx.Dp(opt.HeightDp)
 	}
 
-	focused := ed != nil && gtx.Focused(ed)
+	focused := TrackEditorFocus(gtx, ed)
 	borderCol := th.Pal.BorderStrong
 	if focused {
 		borderCol = th.Pal.AccentPrimary
