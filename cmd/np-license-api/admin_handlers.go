@@ -2,8 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
-	"html"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -105,22 +103,16 @@ func (s *Server) handleAdminGrantGift(w http.ResponseWriter, r *http.Request) {
 	if req.SendEmail && s.mailer != nil {
 		if targetUser, uErr := s.store.GetUserByID(r.Context(), targetID); uErr == nil && targetUser != nil && targetUser.Email != "" {
 			portalURL := strings.TrimRight(s.cfg.PortalBaseURL, "/") + "/account.html"
-			summary := fmt.Sprintf("+%d days %s", gift.DurationDays, strings.ToUpper(gift.Tier))
-			if gift.Infinite {
-				summary = "Infinite " + strings.ToUpper(gift.Tier) + " Access"
-			}
-			bodyText := "You have received a Nullpunkt license gift (" + summary + ").\n\n"
-			if gift.Message != "" {
-				bodyText += "Message: " + gift.Message + "\n\n"
-			}
-			bodyText += "Sign in or refresh your desktop app to activate: " + portalURL + "\n"
-			_ = s.mailer.Send(r.Context(), MailMessage{
+			subject, textBody, htmlBody := buildLicenseGiftEmail(gift.Tier, gift.DurationDays, gift.Infinite, gift.Message, portalURL, s.cfg.PortalBaseURL)
+			if mailErr := s.mailer.Send(r.Context(), MailMessage{
 				ToEmail:     targetUser.Email,
-				Subject:     "You received a Nullpunkt license gift (" + summary + ")",
-				TextContent: bodyText,
-				HTMLContent: `<p>You have received a Nullpunkt license gift (<strong>` + html.EscapeString(summary) + `</strong>).</p><p>` + html.EscapeString(gift.Message) + `</p><p><a href="` + html.EscapeString(portalURL) + `">Open Account Portal</a></p>`,
+				Subject:     subject,
+				TextContent: textBody,
+				HTMLContent: htmlBody,
 				ActionURL:   portalURL,
-			})
+			}); mailErr != nil {
+				s.logger().Warn("license gift email failed", "err", mailErr)
+			}
 		}
 	}
 

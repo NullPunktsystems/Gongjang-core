@@ -155,14 +155,19 @@ func (m *BrevoMailer) SendPaymentGraceEmail(ctx context.Context, toEmail, update
 }
 
 func sendPaymentGraceEmail(ctx context.Context, m Mailer, toEmail, updatePaymentURL, graceUntil string) error {
+	return sendPaymentGraceEmailWithPortal(ctx, m, toEmail, updatePaymentURL, graceUntil, "")
+}
+
+func sendPaymentGraceEmailWithPortal(ctx context.Context, m Mailer, toEmail, updatePaymentURL, graceUntil, portalBaseURL string) error {
 	if m == nil {
 		return errors.New("mailer not configured")
 	}
+	subject, textBody, htmlBody := buildPaymentGraceEmail(updatePaymentURL, graceUntil, portalBaseURL)
 	return m.Send(ctx, MailMessage{
 		ToEmail:     toEmail,
-		Subject:     "Action required: update your Nullpunkt payment method (3-day grace period)",
-		TextContent: "Your recent Nullpunkt subscription payment failed. Your workstation remains fully unlocked during a 3-day grace period until " + graceUntil + ".\n\nPlease update your payment method here:\n" + updatePaymentURL + "\n",
-		HTMLContent: `<p>Your recent Nullpunkt subscription payment failed. Your workstation remains fully unlocked during a 3-day grace period until <strong>` + graceUntil + `</strong>.</p><p><a href="` + updatePaymentURL + `">Update Payment Method</a></p>`,
+		Subject:     subject,
+		TextContent: textBody,
+		HTMLContent: htmlBody,
 		ActionURL:   updatePaymentURL,
 	})
 }

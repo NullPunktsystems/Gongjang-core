@@ -384,11 +384,12 @@ func (s *Server) handleStudentVerifyRequest(w http.ResponseWriter, r *http.Reque
 	}
 
 	confirmURL := strings.TrimRight(s.cfg.PublicAPIBaseURL, "/") + "/api/v1/student/verify/confirm?token=" + url.QueryEscape(token)
+	subject, textBody, htmlBody := buildStudentVerifyEmail(institution, confirmURL, s.cfg.PortalBaseURL)
 	if err := s.mailer.Send(r.Context(), MailMessage{
 		ToEmail:     uniEmail,
-		Subject:     "Confirm your Nullpunkt student discount (" + institution + ")",
-		TextContent: "Click the link below to confirm your 50% Nullpunkt student discount for " + institution + ":\n\n" + confirmURL + "\n",
-		HTMLContent: `<p>Click the link below to confirm your 50% Nullpunkt student discount for ` + institution + `:</p><p><a href="` + confirmURL + `">Confirm student status</a></p>`,
+		Subject:     subject,
+		TextContent: textBody,
+		HTMLContent: htmlBody,
 		ActionURL:   confirmURL,
 	}); err != nil {
 		s.logger().Error("send student verify mail failed", "err", err)
@@ -492,13 +493,16 @@ func (s *Server) handleAddOrgSeat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	portalURL := strings.TrimRight(s.cfg.PortalBaseURL, "/") + "/account.html"
-	_ = s.mailer.Send(r.Context(), MailMessage{
+	subject, textBody, htmlBody := buildEnterpriseSeatEmail(org.Name, portalURL, s.cfg.PortalBaseURL)
+	if mailErr := s.mailer.Send(r.Context(), MailMessage{
 		ToEmail:     seat.Email,
-		Subject:     "You have been assigned a Nullpunkt Enterprise seat",
-		TextContent: "You have been assigned an Enterprise seat in " + org.Name + ". Sign in at " + portalURL + " to download your .nplic license.\n",
-		HTMLContent: `<p>You have been assigned an Enterprise seat in ` + org.Name + `.</p><p><a href="` + portalURL + `">Sign in to Nullpunkt Account Portal</a></p>`,
+		Subject:     subject,
+		TextContent: textBody,
+		HTMLContent: htmlBody,
 		ActionURL:   portalURL,
-	})
+	}); mailErr != nil {
+		s.logger().Warn("enterprise seat invite email failed", "err", mailErr)
+	}
 
 	writeJSON(w, http.StatusCreated, seat)
 }

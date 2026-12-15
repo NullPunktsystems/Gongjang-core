@@ -433,7 +433,7 @@ func (s *Server) handlePaymentFailure(w http.ResponseWriter, r *http.Request, ev
 	}
 	if !out.Duplicate && out.Found && out.ShouldSendEmail && out.UserEmail != "" && s.mailer != nil {
 		link := firstNonEmpty(out.UpdatePaymentURL, strings.TrimRight(s.cfg.PortalBaseURL, "/")+"/account.html")
-		if mailErr := sendPaymentGraceEmail(r.Context(), s.mailer, out.UserEmail, link, out.GraceUntil); mailErr != nil {
+		if mailErr := sendPaymentGraceEmailWithPortal(r.Context(), s.mailer, out.UserEmail, link, out.GraceUntil, s.cfg.PortalBaseURL); mailErr != nil {
 			s.logger().Warn("payment grace email failed", "err", mailErr)
 		}
 	}
