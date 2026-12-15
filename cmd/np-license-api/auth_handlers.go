@@ -533,21 +533,48 @@ func (s *Server) handleDesktopRefresh(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-const maxOnlineNplicWindow = 30 * 24 * time.Hour
+const (
+	maxOnlineNplicWindow       = 30 * 24 * time.Hour
+	maxOnlineAnnualNplicWindow = license.MaxOnlineProDuration // 375d (365d + 10d grace)
+)
 
-func capOnlineNplicDates(validUntil string, perpetualMaxBuild *string, now time.Time) (string, *string) {
-	maxRolling := now.UTC().Add(maxOnlineNplicWindow)
-	cappedValid := validUntil
-	if parsed, err := time.Parse(time.RFC3339, validUntil); err == nil {
-		if parsed.After(maxRolling) {
-			cappedValid = maxRolling.Format(time.RFC3339)
+func isAnnualBillingInterval(interval string) bool {
+	switch strings.ToLower(strings.TrimSpace(interval)) {
+	case "year", "annual", "yearly":
+		return true
+	default:
+		return false
+	}
+}
+
+// capOnlineNplicDates enforces the online signing blast-radius cap:
+//   - Paid annual subscriptions receive their full paid year up to 375d (matching KeyClassOnlinePro).
+//   - Monthly subscriptions, online-infinite passes, and unknown/empty billing intervals fail closed to 30d.
+//   - PerpetualMaxBuildDate is always clamped to <= signed ValidUntil.
+func capOnlineNplicDates(validUntil string, perpetualMaxBuild *string, billingInterval string, isInfinite bool, now time.Time) (string, *string) {
+	nowUTC := now.UTC().Truncate(time.Second)
+	maxRolling := nowUTC.Add(maxOnlineNplicWindow)
+	if isInfinite {
+		v := maxRolling.Format(time.RFC3339)
+		vCopy := v
+		return v, &vCopy
+	}
+	cappedValid := maxRolling.Format(time.RFC3339)
+	if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(validUntil)); err == nil && parsed.Year() < 9999 {
+		window := maxOnlineNplicWindow
+		if isAnnualBillingInterval(billingInterval) {
+			window = maxOnlineAnnualNplicWindow
 		}
-	} else {
-		cappedValid = maxRolling.Format(time.RFC3339)
+		maxAllowed := nowUTC.Add(window)
+		if parsed.After(maxAllowed) {
+			cappedValid = maxAllowed.Format(time.RFC3339)
+		} else {
+			cappedValid = parsed.UTC().Format(time.RFC3339)
+		}
 	}
 	cappedPerp := perpetualMaxBuild
 	if cappedPerp != nil && strings.TrimSpace(*cappedPerp) != "" {
-		if pTime, err := time.Parse(time.RFC3339, *cappedPerp); err == nil {
+		if pTime, err := time.Parse(time.RFC3339, strings.TrimSpace(*cappedPerp)); err == nil {
 			if cvTime, cvErr := time.Parse(time.RFC3339, cappedValid); cvErr == nil && pTime.After(cvTime) {
 				v := cappedValid
 				cappedPerp = &v
@@ -581,12 +608,7 @@ func (s *Server) mintEntitlementNplic(ent *UserEntitlement, now time.Time) (stri
 		}
 		apps = []string{appID}
 	}
-	validUntil, perpMax := capOnlineNplicDates(ent.ValidUntil, ent.PerpetualMaxBuildDate, now)
-	if ent.Infinite {
-		validUntil = now.UTC().Add(maxOnlineNplicWindow).Format(time.RFC3339)
-		v := validUntil
-		perpMax = &v
-	}
+	validUntil, perpMax := capOnlineNplicDates(ent.ValidUntil, ent.PerpetualMaxBuildDate, ent.BillingInterval, ent.Infinite, now)
 	raw, err := license.Sign(s.cfg.SigningKey, s.cfg.SigningKID, license.Payload{
 		LicenseID:             licID,
 		Tier:                  ent.Tier,

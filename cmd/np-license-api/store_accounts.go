@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS account_entitlements (
 	status TEXT NOT NULL,
 	paddle_sub_id TEXT,
 	paid_months_total INTEGER NOT NULL DEFAULT 0,
+	billing_interval TEXT NOT NULL DEFAULT '',
 	valid_until TEXT NOT NULL,
 	perpetual_max_build_date TEXT,
 	grace_until TEXT NOT NULL DEFAULT '',
@@ -172,7 +173,7 @@ func initAccountSchema(db *sql.DB) error {
 			}
 		}
 	}
-	for _, col := range []string{"grace_until", "grace_email_sent_at"} {
+	for _, col := range []string{"grace_until", "grace_email_sent_at", "billing_interval"} {
 		has, err := tableHasColumn(db, "account_entitlements", col)
 		if err != nil {
 			return err
@@ -309,6 +310,7 @@ type UserEntitlement struct {
 	ValidUntil            string   `json:"valid_until,omitempty"`
 	DaysRemaining         int      `json:"days_remaining"`
 	PaidMonthsTotal       int      `json:"paid_months_total"`
+	BillingInterval       string   `json:"billing_interval,omitempty"`
 	PerpetualMaxBuildDate *string  `json:"perpetual_max_build_date"`
 	ServerEnabled         bool     `json:"server_enabled"`
 	Seats                 int      `json:"seats"`

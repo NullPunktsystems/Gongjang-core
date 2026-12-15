@@ -19,7 +19,6 @@ import (
 const (
 	maxWebhookBodyBytes = 1 << 20 // 1 MiB
 	maxAPIBodyBytes     = 64 << 10 // 64 KiB
-	maxOnlineDaysWindow = 375 * 24 * time.Hour
 )
 
 func (s *Server) registerRoutes() {
@@ -289,7 +288,7 @@ func (s *Server) handlePaddleTransactionCompleted(w http.ResponseWriter, r *http
 			Now:                 now,
 		},
 		func(validUntil string, perpetualMaxBuild *string, resolvedOrgID string) (string, error) {
-			signedValidUntil, signedPerp := capOnlineNplicDates(validUntil, perpetualMaxBuild, now)
+			signedValidUntil, signedPerp := capOnlineNplicDates(validUntil, perpetualMaxBuild, interval, false, now)
 			if isEnterprise {
 				licID, idErr := GenerateLicenseID()
 				if idErr != nil {
@@ -555,7 +554,7 @@ func (s *Server) handleLicenseRefresh(w http.ResponseWriter, r *http.Request) {
 	nplicOut := sub.LastSignedNplic
 	if sub.Status == "active" {
 		now := s.now()
-		signedValid, signedPerp := capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), now)
+		signedValid, signedPerp := capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), sub.BillingInterval, false, now)
 		if sub.LastSignedNplic != "" {
 			if pub, ok := s.cfg.SigningKey.Public().(ed25519.PublicKey); ok {
 				st := license.VerifyBytes([]byte(sub.LastSignedNplic), license.VerifyOptions{
@@ -567,6 +566,9 @@ func (s *Server) handleLicenseRefresh(w http.ResponseWriter, r *http.Request) {
 				})
 				if st.Payload != nil {
 					pl := *st.Payload
+					if pl.Infinite {
+						signedValid, signedPerp = capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), sub.BillingInterval, true, now)
+					}
 					pl.IssuedAt = now.UTC().Format(time.RFC3339)
 					pl.ValidUntil = signedValid
 					pl.PerpetualMaxBuildDate = signedPerp
@@ -655,8 +657,9 @@ func (s *Server) handleTokenRecover(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	out, err := s.store.RecoverToken(r.Context(), txnID, purchaseDate, amountCents, now, func(sub *Subscription) (string, error) {
 		validTime, parseErr := time.Parse(time.RFC3339, sub.ValidUntil)
-		if parseErr == nil && !validTime.Before(now) && validTime.Sub(now) <= maxOnlineDaysWindow {
-			return s.signOnlineProLicense(now, sub.ValidUntil, sub.PerpetualMaxBuildDate())
+		if parseErr == nil && !validTime.Before(now) {
+			signedValid, signedPerp := capOnlineNplicDates(sub.ValidUntil, sub.PerpetualMaxBuildDate(), sub.BillingInterval, false, now)
+			return s.signOnlineProLicense(now, signedValid, signedPerp)
 		}
 		return sub.LastSignedNplic, nil
 	})

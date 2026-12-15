@@ -266,6 +266,7 @@ func (s *Store) ProcessCompletedTransaction(
 			Status:                "active",
 			ValidUntil:            validUntil,
 			PaidMonthsTotal:       newMonths,
+			BillingInterval:       interval,
 			PerpetualMaxBuildDate: perpMaxBuild,
 			ServerEnabled:         in.Tier == "enterprise",
 			Seats:                 seats,

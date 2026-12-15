@@ -264,19 +264,21 @@ func upsertAccountEntitlementTx(ctx context.Context, tx *sql.Tx, ent UserEntitle
 	if status == "" {
 		status = "active"
 	}
+	billingInterval := strings.ToLower(strings.TrimSpace(ent.BillingInterval))
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO account_entitlements (
 			id, user_id, org_id, app_id, tier, status, paddle_sub_id,
-			paid_months_total, valid_until, perpetual_max_build_date,
+			paid_months_total, billing_interval, valid_until, perpetual_max_build_date,
 			grace_until, grace_email_sent_at,
 			seats, server_enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?)
 		ON CONFLICT(user_id, app_id) DO UPDATE SET
 			org_id = COALESCE(excluded.org_id, account_entitlements.org_id),
 			tier = excluded.tier,
 			status = excluded.status,
 			paddle_sub_id = COALESCE(excluded.paddle_sub_id, account_entitlements.paddle_sub_id),
 			paid_months_total = excluded.paid_months_total,
+			billing_interval = excluded.billing_interval,
 			valid_until = excluded.valid_until,
 			perpetual_max_build_date = excluded.perpetual_max_build_date,
 			grace_until = '',
@@ -285,7 +287,7 @@ func upsertAccountEntitlementTx(ctx context.Context, tx *sql.Tx, ent UserEntitle
 			server_enabled = excluded.server_enabled,
 			updated_at = excluded.updated_at`,
 		id, userID, orgNull, appID, ent.Tier, status, subNull,
-		ent.PaidMonthsTotal, ent.ValidUntil, perpNull,
+		ent.PaidMonthsTotal, billingInterval, ent.ValidUntil, perpNull,
 		seats, srvInt, nowStr, nowStr,
 	)
 	return err
@@ -313,6 +315,7 @@ func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now tim
 	// Load explicit account_entitlements rows first.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT COALESCE(ae.org_id,''), ae.app_id, ae.tier, ae.status, ae.paid_months_total,
+		       COALESCE(NULLIF(ae.billing_interval,''), s.billing_interval, ''),
 		       ae.valid_until, COALESCE(ae.perpetual_max_build_date,''),
 		       COALESCE(ae.grace_until,''), COALESCE(s.management_update_url,''),
 		       ae.infinite, ae.seats, ae.server_enabled
@@ -325,9 +328,9 @@ func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now tim
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var orgID, appID, tier, status, validUntil, perpStr, graceUntil, updURL string
+		var orgID, appID, tier, status, billingInterval, validUntil, perpStr, graceUntil, updURL string
 		var paidMonths, infInt, seats, srvInt int
-		if err := rows.Scan(&orgID, &appID, &tier, &status, &paidMonths, &validUntil, &perpStr, &graceUntil, &updURL, &infInt, &seats, &srvInt); err != nil {
+		if err := rows.Scan(&orgID, &appID, &tier, &status, &paidMonths, &billingInterval, &validUntil, &perpStr, &graceUntil, &updURL, &infInt, &seats, &srvInt); err != nil {
 			return nil, err
 		}
 		isInf := infInt != 0
@@ -376,6 +379,7 @@ func (s *Store) ListUserEntitlements(ctx context.Context, userID string, now tim
 			ValidUntil:            validUntil,
 			DaysRemaining:         daysRem,
 			PaidMonthsTotal:       paidMonths,
+			BillingInterval:       billingInterval,
 			PerpetualMaxBuildDate: perp,
 			ServerEnabled:         srvInt != 0,
 			Seats:                 max(1, seats),
@@ -458,43 +462,45 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 	nowUTC := now.UTC()
 
 	// 1. Check active Enterprise organization seat.
-	var orgID, orgValidUntil, orgStatus string
+	var orgID, orgValidUntil, orgStatus, orgBillingInterval string
 	var seatLimit int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT o.id, o.seat_limit, o.valid_until, o.status
+		SELECT o.id, o.seat_limit, o.valid_until, o.status, COALESCE(s.billing_interval,'')
 		FROM organizations o
 		JOIN org_seats os ON os.org_id = o.id
+		LEFT JOIN subscriptions s ON s.paddle_sub_id = o.paddle_sub_id
 		WHERE os.user_id = ? AND o.status = 'active'
 		ORDER BY o.valid_until DESC
 		LIMIT 1`, userID,
-	).Scan(&orgID, &seatLimit, &orgValidUntil, &orgStatus)
+	).Scan(&orgID, &seatLimit, &orgValidUntil, &orgStatus, &orgBillingInterval)
 	if err == nil && orgID != "" {
 		if exp, pErr := time.Parse(time.RFC3339, orgValidUntil); pErr == nil && !nowUTC.After(exp) {
 			return &UserEntitlement{
-				AppID:         license.BundleStandard,
-				Apps:          []string{license.BundleStandard},
-				Tier:          license.TierEnterprise,
-				Status:        "active",
-				ValidUntil:    orgValidUntil,
-				DaysRemaining: ceilDaysRemaining(nowUTC, exp),
-				ServerEnabled: true,
-				Seats:         max(1, seatLimit),
-				AccountID:     userID,
-				OrgID:         orgID,
+				AppID:           license.BundleStandard,
+				Apps:            []string{license.BundleStandard},
+				Tier:            license.TierEnterprise,
+				Status:          "active",
+				ValidUntil:      orgValidUntil,
+				DaysRemaining:   ceilDaysRemaining(nowUTC, exp),
+				BillingInterval: orgBillingInterval,
+				ServerEnabled:   true,
+				Seats:           max(1, seatLimit),
+				AccountID:       userID,
+				OrgID:           orgID,
 			}, nil
 		}
 	}
 
 	// 2. Check individual Pro subscription linked to user_id (standard bundle).
-	var subTier, subStatus, subValidUntil, subGraceUntil, subUpdURL string
+	var subTier, subStatus, subBillingInterval, subValidUntil, subGraceUntil, subUpdURL string
 	var paidMonths int
 	err = s.db.QueryRowContext(ctx, `
-		SELECT tier, status, valid_until, COALESCE(grace_until,''), COALESCE(management_update_url,''), paid_months_total
+		SELECT tier, status, COALESCE(billing_interval,''), valid_until, COALESCE(grace_until,''), COALESCE(management_update_url,''), paid_months_total
 		FROM subscriptions
 		WHERE user_id = ? AND status != 'revoked'
 		ORDER BY valid_until DESC
 		LIMIT 1`, userID,
-	).Scan(&subTier, &subStatus, &subValidUntil, &subGraceUntil, &subUpdURL, &paidMonths)
+	).Scan(&subTier, &subStatus, &subBillingInterval, &subValidUntil, &subGraceUntil, &subUpdURL, &paidMonths)
 	if err == nil && subValidUntil != "" {
 		var perp *string
 		if paidMonths >= 12 {
@@ -514,6 +520,7 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 					ValidUntil:            subValidUntil,
 					DaysRemaining:         ceilDaysRemaining(nowUTC, gExp),
 					PaidMonthsTotal:       paidMonths,
+					BillingInterval:       subBillingInterval,
 					PerpetualMaxBuildDate: perp,
 					ServerEnabled:         subTier == license.TierEnterprise,
 					Seats:                 1,
@@ -529,6 +536,7 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 				ValidUntil:            subValidUntil,
 				DaysRemaining:         ceilDaysRemaining(nowUTC, exp),
 				PaidMonthsTotal:       paidMonths,
+				BillingInterval:       subBillingInterval,
 				PerpetualMaxBuildDate: perp,
 				ServerEnabled:         subTier == license.TierEnterprise,
 				Seats:                 1,
