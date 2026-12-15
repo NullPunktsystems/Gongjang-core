@@ -430,15 +430,24 @@ func TestHubDeleteModalEscBackdropCancelAndConfirm(t *testing.T) {
 		var router input.Router
 		th := theme.New()
 		renderHub(hub, &router, th)
+		var confirmDims layout.Dimensions
+		var confirmWakeup bool
 		for y := float32(430); y <= 465 && deleteCalls.Load() == 0; y += 5 {
 			clickAt(&router, f32.Pt(825, y))
-			renderHub(hub, &router, th)
+			confirmDims = renderHub(hub, &router, th)
+			_, confirmWakeup = router.WakeupTime()
 		}
 		if deleteCalls.Load() != 1 {
 			t.Fatalf("expected 1 failed OnDeleteProject call, got %d", deleteCalls.Load())
 		}
 		if !hub.IsDeletePromptOpen() {
 			t.Fatal("expected delete modal to remain open when OnDeleteProject returns error")
+		}
+		if confirmDims.Size != image.Pt(1280, 800) {
+			t.Fatalf("error-state confirm frame dims = %+v, want (1280,800)", confirmDims.Size)
+		}
+		if !confirmWakeup {
+			t.Fatal("error-state confirm frame must schedule redraw to paint error banner")
 		}
 		// Render one more frame with the error banner visible in both themes.
 		for _, dark := range []bool{true, false} {

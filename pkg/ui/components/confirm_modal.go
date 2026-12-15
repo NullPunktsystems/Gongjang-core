@@ -85,9 +85,11 @@ func (m *ConfirmModal) Layout(gtx layout.Context, th *theme.Theme, opts ConfirmM
 	for m.cancelClk.Clicked(gtx) {
 		return layout.Dimensions{}, ConfirmModalCanceled
 	}
+	action := ConfirmModalNone
 	for m.confirmClk.Clicked(gtx) {
 		if !opts.Busy {
-			return layout.Dimensions{}, ConfirmModalConfirmed
+			action = ConfirmModalConfirmed
+			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
 
@@ -218,7 +220,7 @@ func (m *ConfirmModal) Layout(gtx layout.Context, th *theme.Theme, opts ConfirmM
 			return layout.Dimensions{Size: box.Max}
 		}),
 	)
-	return dims, ConfirmModalNone
+	return dims, action
 }
 
 func layoutConfirmErrorBanner(gtx layout.Context, th *theme.Theme, msg string) layout.Dimensions {

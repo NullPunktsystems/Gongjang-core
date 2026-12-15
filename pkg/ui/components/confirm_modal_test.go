@@ -122,9 +122,15 @@ func TestConfirmModalInteractions(t *testing.T) {
 		}
 
 		m.confirmClk.Click()
-		_, act = renderFrame(&m, &router, th, opts)
+		dims, act := renderFrame(&m, &router, th, opts)
 		if act != ConfirmModalConfirmed {
 			t.Fatalf("Confirm button action = %v, want Confirmed", act)
+		}
+		if dims.Size != image.Pt(1280, 800) {
+			t.Fatalf("Confirm click returned dims %+v, want (1280,800) so modal stays painted on error/busy transition", dims.Size)
+		}
+		if _, ok := router.WakeupTime(); !ok {
+			t.Fatal("Confirm click must schedule an immediate redraw via op.InvalidateCmd")
 		}
 	}
 }
