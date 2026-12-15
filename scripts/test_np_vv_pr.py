@@ -167,6 +167,27 @@ class Gate0PRWorkflowTests(unittest.TestCase):
         self.assertNotEqual(res2.returncode, 0, res2.stdout + res2.stderr)
         self.assertIn("BLOCKED_PR_MISSING_COMMIT_REASON", res2.stderr)
 
+    def test_non_gate0_direct_main_push_blocked_but_pr_tag_and_delete_allowed(self) -> None:
+        (self.repo / "README.md").write_text("# non-gate0 change\n", encoding="utf-8")
+        run_git(["add", "README.md"], self.repo)
+        run_git(["commit", "-m", "docs: non-gate0 update"], self.repo)
+        head = run_git(["rev-parse", "HEAD"], self.repo)
+        self._write_stamp(head)
+
+        res_main = self._run_pre_push(f"refs/heads/main {head} refs/heads/main {self.base_sha}\n")
+        self.assertNotEqual(res_main.returncode, 0, res_main.stdout + res_main.stderr)
+        self.assertIn("BLOCKED_DIRECT_MAIN_PUSH", res_main.stderr)
+
+        res_pr = self._run_pre_push(f"refs/heads/pr/docs-update {head} refs/heads/pr/docs-update {ZERO_SHA}\n")
+        self.assertEqual(res_pr.returncode, 0, res_pr.stdout + res_pr.stderr)
+
+        res_del = self._run_pre_push(f"(delete) {ZERO_SHA} refs/heads/feat/old {self.base_sha}\n")
+        self.assertEqual(res_del.returncode, 0, res_del.stdout + res_del.stderr)
+
+        run_git(["reset", "--hard", self.base_sha], self.repo)
+        res_tag = self._run_pre_push(f"refs/tags/v1.25.0 {self.base_sha} refs/tags/v1.25.0 {ZERO_SHA}\n")
+        self.assertEqual(res_tag.returncode, 0, res_tag.stdout + res_tag.stderr)
+
     def test_static_guards_and_self_protection(self) -> None:
         vv_lines = len(NP_VV.read_text(encoding="utf-8").splitlines())
         pr_lines = len(NP_PR.read_text(encoding="utf-8").splitlines())
@@ -190,11 +211,141 @@ class Gate0PRWorkflowTests(unittest.TestCase):
         spec.loader.exec_module(mod)
         self.assertTrue(mod.is_license_critical("scripts/np-pr"), "scripts/np-pr must be Gate-0 protected")
 
+    def _install_fake_gh(self, responses: list[tuple[int, str]]) -> dict[str, str]:
+        bin_dir = self.tmp / "fake-bin"
+        bin_dir.mkdir(exist_ok=True)
+        resp_file = self.tmp / "gh-responses.json"
+        idx_file = self.tmp / "gh-idx.txt"
+        resp_file.write_text(json.dumps(responses), encoding="utf-8")
+        idx_file.write_text("0", encoding="utf-8")
+        gh_shim = bin_dir / "gh"
+        gh_shim.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, pathlib, sys\n"
+            f"rf = pathlib.Path({str(resp_file)!r})\n"
+            f"ixf = pathlib.Path({str(idx_file)!r})\n"
+            "resps = json.loads(rf.read_text(encoding='utf-8'))\n"
+            "idx = int(ixf.read_text(encoding='utf-8'))\n"
+            "ixf.write_text(str(idx + 1), encoding='utf-8')\n"
+            "rc, out = resps[min(idx, len(resps) - 1)]\n"
+            "sys.stdout.write(out)\n"
+            "sys.exit(rc)\n",
+            encoding="utf-8",
+        )
+        gh_shim.chmod(0o755)
+        env = dict(os.environ)
+        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        return env
+
+    def test_pr_wait_open_open_merged_with_sync(self) -> None:
+        run_git(["checkout", "-b", "feat/wait-sync"], self.repo)
+        (self.repo / "wait.txt").write_text("merged\n", encoding="utf-8")
+        run_git(["add", "wait.txt"], self.repo)
+        run_git(["commit", "-m", "feat: wait sync test"], self.repo)
+        merged_sha = run_git(["rev-parse", "HEAD"], self.repo)
+        run_git(["push", "-u", "origin", "feat/wait-sync"], self.repo)
+        # Simulate GitHub merging PR #42 into origin/main while leaving remote PR branch present.
+        run_git(["push", "origin", f"{merged_sha}:refs/heads/main"], self.repo)
+
+        base_payload = {
+            "number": 42,
+            "headRefName": "feat/wait-sync",
+            "baseRefName": "main",
+            "url": "https://github.com/NullPunktsystems/Gongjang-core/pull/42",
+            "mergedAt": None,
+            "mergeCommit": None,
+        }
+        open_json = json.dumps({**base_payload, "state": "OPEN"})
+        merged_json = json.dumps({
+            **base_payload,
+            "state": "MERGED",
+            "mergedAt": "2026-01-01T00:00:00Z",
+            "mergeCommit": {"oid": merged_sha},
+        })
+        env = self._install_fake_gh([(0, open_json), (0, open_json), (0, merged_json)])
+        res = subprocess.run(
+            [sys.executable, str(NP_PR), "wait", "42", "--interval", "0.02", "--sync"],
+            cwd=str(self.repo),
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(res.stdout.count("Waiting for PR #42"), 1, res.stdout)
+        self.assertIn("PR #42 MERGED", res.stdout)
+        self.assertEqual(run_git(["rev-parse", "--abbrev-ref", "HEAD"], self.repo), "main")
+        self.assertEqual(run_git(["rev-parse", "main"], self.repo), merged_sha)
+        local_check = subprocess.run(["git", "show-ref", "--verify", "--quiet", "refs/heads/feat/wait-sync"], cwd=str(self.repo))
+        self.assertNotEqual(local_check.returncode, 0, "merged local PR branch should be deleted")
+        remote_check = run_git(["ls-remote", "--heads", "origin", "refs/heads/feat/wait-sync"], self.repo)
+        self.assertEqual(remote_check, "", f"merged remote PR branch should be deleted, got: {remote_check}")
+
+    def test_pr_wait_open_closed_exits_2_without_modifying_branches(self) -> None:
+        run_git(["checkout", "-b", "feat/wait-closed"], self.repo)
+        (self.repo / "closed.txt").write_text("closed\n", encoding="utf-8")
+        run_git(["add", "closed.txt"], self.repo)
+        run_git(["commit", "-m", "feat: wait closed test"], self.repo)
+        run_git(["push", "-u", "origin", "feat/wait-closed"], self.repo)
+
+        base_payload = {
+            "number": 43,
+            "headRefName": "feat/wait-closed",
+            "baseRefName": "main",
+            "url": "https://github.com/NullPunktsystems/Gongjang-core/pull/43",
+            "mergedAt": None,
+            "mergeCommit": None,
+        }
+        env = self._install_fake_gh([
+            (0, json.dumps({**base_payload, "state": "OPEN"})),
+            (0, json.dumps({**base_payload, "state": "CLOSED"})),
+        ])
+        res = subprocess.run(
+            [sys.executable, str(NP_PR), "wait", "43", "--interval", "0.02", "--sync"],
+            cwd=str(self.repo),
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("PR #43 CLOSED without merge", res.stdout)
+        self.assertEqual(run_git(["rev-parse", "--abbrev-ref", "HEAD"], self.repo), "feat/wait-closed")
+        self.assertEqual(run_git(["rev-parse", "main"], self.repo), self.base_sha)
+        self.assertNotEqual(run_git(["ls-remote", "--heads", "origin", "refs/heads/feat/wait-closed"], self.repo), "")
+
+    def test_pr_wait_timeout_exits_3(self) -> None:
+        open_json = json.dumps({
+            "number": 44,
+            "state": "OPEN",
+            "headRefName": "feat/wait-timeout",
+            "baseRefName": "main",
+            "url": "https://github.com/NullPunktsystems/Gongjang-core/pull/44",
+            "mergedAt": None,
+            "mergeCommit": None,
+        })
+        env = self._install_fake_gh([(0, open_json)])
+        res = subprocess.run(
+            [sys.executable, str(NP_PR), "wait", "44", "--interval", "0.05", "--timeout", "0.15"],
+            cwd=str(self.repo),
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
+        self.assertEqual(res.stdout.count("Waiting for PR #44"), 1, res.stdout)
+        self.assertIn("Timed out after 0.15s waiting for PR #44", res.stdout)
+
     def test_pr_help_delegation_direct_and_thin_launcher(self) -> None:
         res = subprocess.run([sys.executable, str(NP_VV), "pr", "--help"], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("np-vv pr", res.stdout)
         self.assertIn("--branch", res.stdout)
+        self.assertIn("--wait", res.stdout)
+
+        res_wait = subprocess.run([sys.executable, str(NP_VV), "pr", "wait", "--help"], capture_output=True, text=True)
+        self.assertEqual(res_wait.returncode, 0, res_wait.stderr)
+        self.assertIn("np-vv pr wait", res_wait.stdout)
+        self.assertIn("--interval", res_wait.stdout)
+        self.assertIn("--sync", res_wait.stdout)
 
         # Find sibling Aperture thin launcher dynamically (works in normal checkouts and worktrees).
         thin_launcher: Path | None = None
@@ -211,6 +362,12 @@ class Gate0PRWorkflowTests(unittest.TestCase):
             self.assertEqual(res_ap.returncode, 0, res_ap.stderr)
             self.assertIn("np-vv pr", res_ap.stdout)
             self.assertIn("--branch", res_ap.stdout)
+
+            res_ap_wait = subprocess.run([sys.executable, str(thin_launcher), "pr", "wait", "--help"], capture_output=True, text=True, env=env)
+            self.assertEqual(res_ap_wait.returncode, 0, res_ap_wait.stderr)
+            self.assertIn("np-vv pr wait", res_ap_wait.stdout)
+            self.assertIn("--interval", res_ap_wait.stdout)
+            self.assertIn("--sync", res_ap_wait.stdout)
 
 
 if __name__ == "__main__":

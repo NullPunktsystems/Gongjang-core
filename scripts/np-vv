@@ -349,6 +349,9 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
                 _, stat = git_out(["diff", "--cached", "--stat", "--", *files], root)
 
     if not files:
+        if direct_main := [ref for ref in target_refs if ref in {"refs/heads/main", "refs/heads/master"}]:
+            log.err(f"BLOCKED_DIRECT_MAIN_PUSH: Direct push to {', '.join(direct_main)} is blocked (PR-only policy). Run './scripts/np-vv pr' to open a Pull Request and merge via GitHub.")
+            return False
         log.info(f"[Gate 0/5] License & gate-integrity guard ({mode}): clean")
         return True
 
