@@ -19,10 +19,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PR_BRANCH_NAME_RE = re.compile(r"^(?:pr|release|feat|fix)/[A-Za-z0-9._/-]+$")
 REASON_RE = re.compile(r"^\s*License-Change-Reason\s*:\s*(.+?)\s*$", re.I)
+PR_VIEW_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,baseRefName,url"
 
 
 def run_cmd(cmd: list[str], cwd: Path, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -153,16 +155,137 @@ def build_pr_body(root: Path, base_ref: str, stamp: dict, is_license_critical) -
     return "\n".join(lines)
 
 
+def _add_wait_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--interval", type=float, default=10.0, help="Poll interval in seconds (default: 10)")
+    p.add_argument("--timeout", type=float, default=0.0, help="Max wait seconds (0 = wait indefinitely)")
+    p.add_argument("--sync", action=argparse.BooleanOptionalAction, default=True, help="Auto-sync base branch and delete merged PR branch (default: on)")
+
+
+def _fetch_pr_view(root: Path, ref: str) -> tuple[dict | None, str]:
+    p = run_cmd(["gh", "pr", "view", ref, "--json", PR_VIEW_FIELDS], root)
+    if p.returncode != 0:
+        return None, (p.stderr or p.stdout).strip() or f"gh pr view exited {p.returncode}"
+    try:
+        data = json.loads(p.stdout)
+    except Exception as exc:
+        return None, f"invalid JSON from gh pr view: {exc}"
+    return (data, "") if isinstance(data, dict) else (None, "unexpected JSON payload from gh pr view")
+
+
+def sync_after_merge(root: Path, head_branch: str, base_branch: str) -> None:
+    fetch = run_cmd(["git", "fetch", "--prune", "origin"], root)
+    if fetch.returncode != 0:
+        print(f"[np-pr] Warning: git fetch --prune origin failed: {(fetch.stderr or fetch.stdout).strip()}", flush=True)
+    _, dirty = git_out(["status", "--porcelain"], root)
+    _, cur_branch = git_out(["rev-parse", "--abbrev-ref", "HEAD"], root)
+    if dirty:
+        print("[np-pr] Warning: working tree is dirty; skipping local checkout/fast-forward sync.", flush=True)
+    elif cur_branch == base_branch:
+        ff = run_cmd(["git", "merge", "--ff-only", f"origin/{base_branch}"], root)
+        if ff.returncode != 0:
+            print(f"[np-pr] Warning: fast-forward {base_branch} failed: {(ff.stderr or ff.stdout).strip()}", flush=True)
+    elif head_branch and cur_branch == head_branch:
+        co = run_cmd(["git", "checkout", base_branch], root)
+        if co.returncode == 0:
+            cur_branch = base_branch
+            ff = run_cmd(["git", "merge", "--ff-only", f"origin/{base_branch}"], root)
+            if ff.returncode != 0:
+                print(f"[np-pr] Warning: fast-forward {base_branch} failed: {(ff.stderr or ff.stdout).strip()}", flush=True)
+        else:
+            print(f"[np-pr] Warning: git checkout {base_branch} failed: {(co.stderr or co.stdout).strip()}", flush=True)
+    else:
+        ff = run_cmd(["git", "fetch", "origin", f"{base_branch}:{base_branch}"], root)
+        if ff.returncode != 0:
+            print(f"[np-pr] Warning: could not fast-forward {base_branch} while on '{cur_branch}': {(ff.stderr or ff.stdout).strip()}", flush=True)
+    if head_branch and head_branch != base_branch:
+        if git_out(["show-ref", "--verify", "--quiet", f"refs/heads/{head_branch}"], root)[0] == 0:
+            if cur_branch == head_branch:
+                print(f"[np-pr] Warning: still on '{head_branch}'; skipping local branch deletion.", flush=True)
+            elif run_cmd(["git", "branch", "-d", head_branch], root).returncode != 0:
+                del_f = run_cmd(["git", "branch", "-D", head_branch], root)
+                if del_f.returncode != 0:
+                    print(f"[np-pr] Warning: failed to delete local branch '{head_branch}': {(del_f.stderr or del_f.stdout).strip()}", flush=True)
+        rc_ls, ls_out = git_out(["ls-remote", "--heads", "origin", f"refs/heads/{head_branch}"], root)
+        if rc_ls == 0 and ls_out.strip():
+            del_r = run_cmd(["git", "push", "origin", "--delete", head_branch], root)
+            if del_r.returncode != 0:
+                print(f"[np-pr] Warning: failed to delete remote branch '{head_branch}': {(del_r.stderr or del_r.stdout).strip()}", flush=True)
+
+
+def wait_for_pr(root: Path, ref: str, interval: float = 10.0, timeout: float = 0.0, sync: bool = True) -> int:
+    if interval <= 0:
+        print("FAIL: --interval must be > 0", file=sys.stderr)
+        return 1
+    if timeout < 0:
+        print("FAIL: --timeout must be >= 0", file=sys.stderr)
+        return 1
+    if not shutil.which("gh"):
+        print("FAIL: GitHub CLI ('gh') is not installed or not in PATH", file=sys.stderr)
+        return 1
+    started = time.monotonic()
+    data, err = _fetch_pr_view(root, ref)
+    if data is None:
+        print(f"FAIL: gh pr view {ref} failed: {err}", file=sys.stderr)
+        return 1
+    num, url, state = data.get("number", ref), str(data.get("url") or ref), str(data.get("state") or "").upper()
+    if state not in ("MERGED", "CLOSED"):
+        print(f"[np-pr] Waiting for PR #{num} ({url}) to be merged...", flush=True)
+    while True:
+        if state == "MERGED":
+            merge_sha = str((data.get("mergeCommit") or {}).get("oid") or "")
+            short_sha = merge_sha[:7] if merge_sha else "?"
+            head_branch = str(data.get("headRefName") or "")
+            base_branch = str(data.get("baseRefName") or "main")
+            print(f"[np-pr] PR #{num} MERGED (commit {short_sha}, branch {head_branch} -> {base_branch}).", flush=True)
+            if sync:
+                sync_after_merge(root, head_branch, base_branch)
+            return 0
+        if state == "CLOSED":
+            print(f"[np-pr] PR #{num} CLOSED without merge ({url}).", flush=True)
+            return 2
+        if timeout > 0:
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                print(f"[np-pr] Timed out after {timeout:g}s waiting for PR #{num} ({url}).", flush=True)
+                return 3
+            sleep_s = min(interval, remaining)
+        else:
+            sleep_s = interval
+        time.sleep(sleep_s)
+        nxt, _ = _fetch_pr_view(root, ref)
+        if nxt is not None:
+            data = nxt
+            num = data.get("number", num)
+            url = str(data.get("url") or url)
+            state = str(data.get("state") or "").upper()
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "wait":
+        wp = argparse.ArgumentParser(
+            prog="np-vv pr wait",
+            description="Wait for a GitHub Pull Request to be merged by a human and optionally sync local/remote branches.",
+        )
+        wp.add_argument("ref", help="PR number or URL")
+        _add_wait_args(wp)
+        wargs = wp.parse_args(sys.argv[2:])
+        rc, top = git_out(["rev-parse", "--show-toplevel"], Path.cwd())
+        if rc != 0 or not top:
+            print("FAIL: not inside a git repository", file=sys.stderr)
+            return 1
+        return wait_for_pr(Path(top), wargs.ref, interval=wargs.interval, timeout=wargs.timeout, sync=wargs.sync)
+
     parser = argparse.ArgumentParser(
         prog="np-vv pr",
-        description="Push a verified Gate-0 PR branch and open/update a GitHub Pull Request (human clicks Merge in web UI).",
+        description="Push a verified Gate-0 PR branch and open/update a GitHub Pull Request (or run 'np-vv pr wait <ref>').",
     )
     parser.add_argument("--branch", default="", help="PR branch name (must start with pr/, release/, feat/, or fix/)")
     parser.add_argument("--base", default="main", help="Base branch on origin (default: main)")
     parser.add_argument("--title", default="", help="Pull request title (defaults to commit subject or repo/branch summary)")
     parser.add_argument("--body-file", default="", help="Path to custom PR body markdown file")
     parser.add_argument("--draft", action="store_true", help="Create the pull request as a draft")
+    parser.add_argument("--wait", action="store_true", help="Wait for PR merge after creating/updating")
+    _add_wait_args(parser)
     args = parser.parse_args()
 
     rc, top = git_out(["rev-parse", "--show-toplevel"], Path.cwd())
@@ -257,10 +380,12 @@ def main() -> int:
                 pr_url = next((ln.strip() for ln in reversed(created.stdout.splitlines()) if ln.strip().startswith("https://")), created.stdout.strip())
                 print("[np-pr] Created new PR.", flush=True)
             print(f"PR URL: {pr_url}", flush=True)
-            return 0
         finally:
             if tmp_body:
                 Path(tmp_body).unlink(missing_ok=True)
+        if args.wait:
+            return wait_for_pr(root, pr_url, interval=args.interval, timeout=args.timeout, sync=args.sync)
+        return 0
     except Exception as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
