@@ -14,9 +14,11 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -101,7 +103,8 @@ type Preview3D struct {
 	dragging         bool
 	lastPos          f32.Point
 
-	cache *frameLRU
+	cache    *frameLRU
+	specList widget.List
 }
 
 // NewPreview3D returns a preview with the default orbit hint caption.
@@ -253,4 +256,101 @@ func (p *Preview3D) Layout(gtx layout.Context, th *theme.Theme) layout.Dimension
 
 	area.Pop()
 	return layout.Dimensions{Size: size}
+}
+
+// SpecRow is one label/value row rendered beneath a 3D catalog preview.
+type SpecRow struct {
+	Label string
+	Value string
+}
+
+// LayoutSpecCard renders a complete industrial catalog preview card: title,
+// interactive orbitable 3D preview well, tabular specification rows, and a
+// single primary Signal Orange CTA button (Law 1).
+func (p *Preview3D) LayoutSpecCard(
+	gtx layout.Context,
+	th *theme.Theme,
+	title string,
+	rows []SpecRow,
+	ctaLabel string,
+	ctaClick *widget.Clickable,
+	onCTA func(),
+) layout.Dimensions {
+	paneW := gtx.Constraints.Max.X
+	paneH := gtx.Constraints.Max.Y
+	if paneW < 120 || paneH < 120 {
+		return layout.Dimensions{Size: image.Pt(paneW, paneH)}
+	}
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(paneW, paneH)}.Op())
+
+	pgtx := gtx
+	pgtx.Constraints = layout.Exact(image.Pt(paneW, paneH))
+
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(pgtx, func(gtx layout.Context) layout.Dimensions {
+		innerW := gtx.Constraints.Max.X
+		prevH := clampInt(gtx.Dp(unit.Dp(182)), gtx.Dp(unit.Dp(110)), max(gtx.Dp(unit.Dp(110)), gtx.Constraints.Max.Y-gtx.Dp(unit.Dp(180))))
+
+		children := make([]layout.FlexChild, 0, len(rows)+4)
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := components.Label(th, title)
+				lbl.TextSize = unit.Sp(13)
+				lbl.Font.Weight = font.SemiBold
+				lbl.Color = th.Pal.TextPrimary
+				lbl.MaxLines = 1
+				return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return lbl.Layout(gtx, th)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				vgtx := gtx
+				vgtx.Constraints = layout.Exact(image.Pt(innerW, prevH))
+				return p.Layout(vgtx, th)
+			}),
+		)
+		if len(rows) > 0 {
+			specRows := rows
+			p.specList.Axis = layout.Vertical
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return p.specList.Layout(gtx, len(specRows), func(gtx layout.Context, i int) layout.Dimensions {
+						return layoutSpecRow(gtx, th, specRows[i].Label, specRows[i].Value)
+					})
+				})
+			}))
+		}
+		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(innerW, gtx.Constraints.Max.Y)}
+		}))
+		if ctaLabel != "" && ctaClick != nil {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				bgtx := gtx
+				bgtx.Constraints.Min.X = innerW
+				bgtx.Constraints.Max.X = innerW
+				return components.Button(bgtx, th, ctaClick, ctaLabel, components.ButtonPrimary, components.ButtonStandard, false, onCTA)
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+func layoutSpecRow(gtx layout.Context, th *theme.Theme, label, value string) layout.Dimensions {
+	rowH := gtx.Dp(unit.Dp(20))
+	rgtx := gtx
+	rgtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, rowH))
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := components.Label(th, label)
+			lbl.Color = th.Pal.TextMuted
+			lbl.MaxLines = 1
+			return components.CenteredText(gtx, th, rowH, layout.W, lbl)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			val := components.Label(th, value)
+			val.Color = th.Pal.TextPrimary
+			val.Font.Weight = font.Medium
+			val.MaxLines = 1
+			return components.CenteredText(gtx, th, rowH, layout.E, val)
+		}),
+	)
 }

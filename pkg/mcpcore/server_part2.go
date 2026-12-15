@@ -22,12 +22,28 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *RP
 	if err := json.Unmarshal(params, &p); err != nil || p.Name == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "tools/call requires a tool name"}
 	}
-	if !s.tools.Has(p.Name) {
-		return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
-	}
 	args := p.Arguments
 	if t := bytes.TrimSpace(args); len(t) == 0 || string(t) == "null" {
 		args = json.RawMessage("{}")
+	}
+	s.mu.RLock()
+	before := s.beforeToolCall
+	validate := s.validateInputSchema
+	progressPrefix := s.progressURIPrefix
+	s.mu.RUnlock()
+	if before != nil {
+		if rpcErr := before(ctx, p.Name, args); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
+	spec, ok := s.tools.Spec(p.Name)
+	if !ok {
+		return nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
+	}
+	if validate {
+		if err := ValidateToolArgsJSON(spec.InputSchema, args); err != nil {
+			return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()}), nil
+		}
 	}
 	if !s.human.Allowed(p.Name, HumanModeRequested(args)) {
 		return ErrorResult(s.human.DisabledError(s.name)), nil
@@ -54,11 +70,15 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *RP
 			}
 			return ErrorResult(de), nil
 		}
-		return mustText(map[string]any{
+		payload := map[string]any{
 			"status": rec.Status,
 			"job_id": rec.JobID,
 			"run_id": rec.RunID,
-		}), nil
+		}
+		if progressPrefix != "" {
+			payload["progress_uri"] = progressPrefix + rec.RunID + "/summary"
+		}
+		return mustText(payload), nil
 	}
 
 	var key string

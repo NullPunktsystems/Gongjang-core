@@ -12,10 +12,10 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -158,12 +158,12 @@ func recordLabel(gtx layout.Context, th *theme.Theme, s string, size unit.Sp, we
 	mgtx := gtx
 	mgtx.Constraints.Min = image.Point{}
 	mgtx.Constraints.Max = maxSize
-	lbl := material.Body2(th.Mat, s)
+	lbl := components.Label(th, s)
 	lbl.TextSize = size
 	lbl.Font.Weight = weight
 	lbl.Color = col
 	lbl.MaxLines = 1
-	dims := lbl.Layout(mgtx)
+	dims := lbl.Layout(mgtx, th)
 	return macro.Stop(), dims
 }
 
