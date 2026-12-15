@@ -557,7 +557,7 @@ func (s *Store) ResolveUserEntitlement(ctx context.Context, userID string, now t
 	err = s.db.QueryRowContext(ctx, `
 		SELECT tier, status, COALESCE(billing_interval,''), valid_until, COALESCE(grace_until,''), COALESCE(management_update_url,''), paid_months_total
 		FROM subscriptions
-		WHERE user_id = ? AND status != 'revoked'
+		WHERE user_id = ? AND status != 'revoked' AND tier != 'enterprise'
 		ORDER BY valid_until DESC
 		LIMIT 1`, userID,
 	).Scan(&subTier, &subStatus, &subBillingInterval, &subValidUntil, &subGraceUntil, &subUpdURL, &paidMonths)

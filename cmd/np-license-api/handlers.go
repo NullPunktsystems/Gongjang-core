@@ -571,6 +571,10 @@ func (s *Server) handleLicenseRefresh(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if sub.Tier == license.TierEnterprise {
+		writeOrgAdminPortalOnly(w)
+		return
+	}
 
 	nplicOut := sub.LastSignedNplic
 	if sub.Status == "active" {
@@ -684,6 +688,10 @@ func (s *Server) handleTokenRecover(w http.ResponseWriter, r *http.Request) {
 		}
 		return sub.LastSignedNplic, nil
 	})
+	if errors.Is(err, ErrForbidden) {
+		writeOrgAdminPortalOnly(w)
+		return
+	}
 	if errors.Is(err, ErrRecoveryMismatch) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "recovery_verification_failed"})
 		return

@@ -364,11 +364,12 @@ func (s *Store) ActivateSetupToken(ctx context.Context, plainToken, passwordHash
 	err = tx.QueryRowContext(ctx, `
 		SELECT t.seat_id, t.user_id, COALESCE(u.login_handle,''), COALESCE(o.require_2fa,0), COALESCE(o.blind_approval,0), t.expires_at, t.used_at
 		FROM seat_setup_tokens t
+		JOIN org_seats os ON os.id = t.seat_id
 		JOIN users u ON u.id = t.user_id
 		JOIN organizations o ON o.id = t.org_id
-		WHERE t.token_hash = ?`, hash,
+		WHERE t.token_hash = ? AND os.seat_kind = 'managed' AND (u.email IS NULL OR u.email = '')`, hash,
 	).Scan(&seatID, &userID, &handle, &req2FA, &blind, &expStr, &usedAt)
-	if errors.Is(err, sql.ErrNoRows) || (usedAt.Valid && usedAt.String != "") {
+	if errors.Is(err, sql.ErrNoRows) || (usedAt.Valid && usedAt.String != "") || handle == "" {
 		return nil, ErrTokenInvalid
 	}
 	if err != nil {
@@ -435,7 +436,7 @@ func (s *Store) ApproveOrgSeat(ctx context.Context, orgID, seatID string, now ti
 
 	var userID, status string
 	err = tx.QueryRowContext(ctx,
-		`SELECT COALESCE(user_id,''), status FROM org_seats WHERE org_id = ? AND id = ? AND role = 'member'`,
+		`SELECT COALESCE(user_id,''), status FROM org_seats WHERE org_id = ? AND id = ? AND role = 'member' AND seat_kind = 'managed'`,
 		orgID, strings.TrimSpace(seatID),
 	).Scan(&userID, &status)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -470,13 +471,13 @@ func (s *Store) ApproveAllOrgSeats(ctx context.Context, orgID string, now time.T
 	nowStr := now.UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE users SET account_status = 'active', updated_at = ?
-		WHERE id IN (SELECT user_id FROM org_seats WHERE org_id = ? AND role = 'member' AND status = 'pending_approval' AND user_id IS NOT NULL)`,
+		WHERE id IN (SELECT user_id FROM org_seats WHERE org_id = ? AND role = 'member' AND seat_kind = 'managed' AND status = 'pending_approval' AND user_id IS NOT NULL)`,
 		nowStr, orgID,
 	); err != nil {
 		return 0, err
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE org_seats SET status = 'active' WHERE org_id = ? AND role = 'member' AND status = 'pending_approval'`,
+		`UPDATE org_seats SET status = 'active' WHERE org_id = ? AND role = 'member' AND seat_kind = 'managed' AND status = 'pending_approval'`,
 		orgID,
 	)
 	if err != nil {
@@ -509,7 +510,7 @@ func (s *Store) ResetOrgSeatAccess(
 		`SELECT COALESCE(user_id,''), COALESCE(login_handle,'') FROM org_seats WHERE org_id = ? AND id = ? AND role = 'member' AND seat_kind = 'managed'`,
 		orgID, strings.TrimSpace(seatID),
 	).Scan(&userID, &handle)
-	if errors.Is(err, sql.ErrNoRows) || userID == "" {
+	if errors.Is(err, sql.ErrNoRows) || userID == "" || handle == "" {
 		return nil, ErrNotFound
 	}
 	if err != nil {

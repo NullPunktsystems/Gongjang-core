@@ -39,11 +39,23 @@ type MFAPolicy struct {
 	PolicyReason           string `json:"policy_reason"`
 }
 
-func (s *Server) evaluateMFAPolicy(ctx context.Context, u *User, sess *SessionInfo) MFAPolicy {
-	passkeyCount, _ := s.store.CountUserWebAuthnCredentials(ctx, u.ID)
-	recoveryRem, _ := s.store.CountUnusedRecoveryCodes(ctx, u.ID)
-	isOrgAdmin, _ := s.store.IsEnterpriseOrgAdmin(ctx, u.ID)
-	memberOrgReq2FA, _ := s.store.MemberOrgRequires2FA(ctx, u.ID)
+func (s *Server) evaluateMFAPolicy(ctx context.Context, u *User, sess *SessionInfo) (MFAPolicy, error) {
+	passkeyCount, err := s.store.CountUserWebAuthnCredentials(ctx, u.ID)
+	if err != nil {
+		return MFAPolicy{}, err
+	}
+	recoveryRem, err := s.store.CountUnusedRecoveryCodes(ctx, u.ID)
+	if err != nil {
+		return MFAPolicy{}, err
+	}
+	isOrgAdmin, err := s.store.IsEnterpriseOrgAdmin(ctx, u.ID)
+	if err != nil {
+		return MFAPolicy{}, err
+	}
+	memberOrgReq2FA, err := s.store.MemberOrgRequires2FA(ctx, u.ID)
+	if err != nil {
+		return MFAPolicy{}, err
+	}
 
 	enrolled := passkeyCount > 0 || u.TOTPEnabled
 	verified := sess != nil && strings.TrimSpace(sess.MFAVerifiedAt) != ""
@@ -70,12 +82,17 @@ func (s *Server) evaluateMFAPolicy(ctx context.Context, u *User, sess *SessionIn
 		MFARequiredByPolicy:    requiredByPolicy,
 		MFAEnrollmentRequired:  requiredByPolicy && !enrolled,
 		PolicyReason:           reason,
-	}
+	}, nil
 }
 
 // enforceMFANotPending blocks sessions that have enrolled 2FA but have not completed step-up verification.
 func (s *Server) enforceMFANotPending(w http.ResponseWriter, r *http.Request, u *User, sess *SessionInfo) (MFAPolicy, bool) {
-	pol := s.evaluateMFAPolicy(r.Context(), u, sess)
+	pol, err := s.evaluateMFAPolicy(r.Context(), u, sess)
+	if err != nil {
+		s.logger().Error("evaluate mfa policy failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return MFAPolicy{}, false
+	}
 	if pol.MFAPending {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mfa_verification_required"})
 		return pol, false
@@ -85,7 +102,12 @@ func (s *Server) enforceMFANotPending(w http.ResponseWriter, r *http.Request, u 
 
 // enforceMFAPolicy blocks both unverified MFA sessions and policy-required unenrolled users.
 func (s *Server) enforceMFAPolicy(w http.ResponseWriter, r *http.Request, u *User, sess *SessionInfo) (MFAPolicy, bool) {
-	pol := s.evaluateMFAPolicy(r.Context(), u, sess)
+	pol, err := s.evaluateMFAPolicy(r.Context(), u, sess)
+	if err != nil {
+		s.logger().Error("evaluate mfa policy failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return MFAPolicy{}, false
+	}
 	if pol.MFAPending {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "mfa_verification_required"})
 		return pol, false
@@ -213,7 +235,12 @@ func (s *Server) handleGetSecurity(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
 		return
 	}
-	pol := s.evaluateMFAPolicy(r.Context(), u, sess)
+	pol, err := s.evaluateMFAPolicy(r.Context(), u, sess)
+	if err != nil {
+		s.logger().Error("evaluate mfa policy failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
 	creds, err := s.store.ListUserWebAuthnCredentials(r.Context(), u.ID)
 	if err != nil {
 		s.logger().Error("list passkeys failed", "err", err)
@@ -392,11 +419,11 @@ func (s *Server) handleDeleteTOTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if pol.MFARequiredByPolicy && pol.PasskeyCount == 0 {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot_remove_last_required_mfa"})
-		return
-	}
-	if err := s.store.DisableTOTP(r.Context(), u.ID, s.now()); err != nil {
+	if err := s.store.DisableTOTP(r.Context(), u.ID, pol.MFARequiredByPolicy, s.now()); err != nil {
+		if errors.Is(err, ErrCannotRemoveMFA) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot_remove_last_required_mfa"})
+			return
+		}
 		s.logger().Error("disable totp failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return

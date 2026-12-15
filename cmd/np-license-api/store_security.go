@@ -576,22 +576,48 @@ func (s *Store) GetWebAuthnCredentialByCredID(ctx context.Context, credID string
 }
 
 func (s *Store) UpdateWebAuthnSignCount(ctx context.Context, id string, newSignCount uint32, now time.Time) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE webauthn_credentials SET sign_count = ?, last_used_at = ? WHERE id = ?`,
-		int64(newSignCount), now.UTC().Format(time.RFC3339), id,
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE webauthn_credentials
+		 SET sign_count = ?, last_used_at = ?
+		 WHERE id = ? AND ((sign_count = 0 AND ? = 0) OR sign_count < ?)`,
+		int64(newSignCount), now.UTC().Format(time.RFC3339), id, int64(newSignCount), int64(newSignCount),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return errWebAuthnCloned
+	}
+	return nil
 }
 
-func (s *Store) DeleteWebAuthnCredential(ctx context.Context, userID, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?`, strings.TrimSpace(id), userID)
+func (s *Store) DeleteWebAuthnCredential(ctx context.Context, userID, id string, mfaRequiredByPolicy bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if mfaRequiredByPolicy {
+		var pkCount, totpEnabled int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?`, userID).Scan(&pkCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(totp_enabled,0) FROM users WHERE id = ?`, userID).Scan(&totpEnabled); err != nil {
+			return err
+		}
+		if pkCount <= 1 && totpEnabled == 0 {
+			return ErrCannotRemoveMFA
+		}
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?`, strings.TrimSpace(id), userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 // --- TOTP & Recovery Codes Store Methods ---
@@ -625,12 +651,29 @@ func (s *Store) UpdateTOTPLastStep(ctx context.Context, userID string, step int6
 	return n == 1, nil
 }
 
-func (s *Store) DisableTOTP(ctx context.Context, userID string, now time.Time) error {
-	_, err := s.db.ExecContext(ctx,
+func (s *Store) DisableTOTP(ctx context.Context, userID string, mfaRequiredByPolicy bool, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if mfaRequiredByPolicy {
+		var pkCount int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?`, userID).Scan(&pkCount); err != nil {
+			return err
+		}
+		if pkCount == 0 {
+			return ErrCannotRemoveMFA
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET totp_secret = '', totp_pending_secret = '', totp_enabled = 0, totp_enrolled_at = '', totp_last_step = 0, updated_at = ? WHERE id = ?`,
 		now.UTC().Format(time.RFC3339), userID,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CountUnusedRecoveryCodes(ctx context.Context, userID string) (int, error) {

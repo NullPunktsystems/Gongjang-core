@@ -200,9 +200,12 @@ func (s *Store) ProcessCompletedTransaction(
 		}
 	}
 
-	signedNplic, err := signFn(validUntil, perpMaxBuild, resolvedOrgID)
-	if err != nil {
-		return nil, fmt.Errorf("sign license: %w", err)
+	var signedNplic string
+	if in.Tier != "enterprise" {
+		signedNplic, err = signFn(validUntil, perpMaxBuild, resolvedOrgID)
+		if err != nil {
+			return nil, fmt.Errorf("sign license: %w", err)
+		}
 	}
 
 	custID := firstNonEmpty(in.PaddleCustomerID, existingCust.String)
@@ -230,12 +233,14 @@ func (s *Store) ProcessCompletedTransaction(
 		); err != nil {
 			return nil, fmt.Errorf("insert subscription: %w", err)
 		}
-		expiresAt := in.Now.UTC().Add(claimTTL).Format(time.RFC3339)
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO checkout_claims (txn_id, plaintext_token_once, signed_nplic, claimed_at, expires_at) VALUES (?, ?, ?, NULL, ?)`,
-			in.TxnID, plaintextToken, signedNplic, expiresAt,
-		); err != nil {
-			return nil, fmt.Errorf("insert checkout_claims: %w", err)
+		if in.Tier != "enterprise" {
+			expiresAt := in.Now.UTC().Add(claimTTL).Format(time.RFC3339)
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO checkout_claims (txn_id, plaintext_token_once, signed_nplic, claimed_at, expires_at) VALUES (?, ?, ?, NULL, ?)`,
+				in.TxnID, plaintextToken, signedNplic, expiresAt,
+			); err != nil {
+				return nil, fmt.Errorf("insert checkout_claims: %w", err)
+			}
 		}
 	} else {
 		if _, err := tx.ExecContext(ctx,
@@ -603,6 +608,9 @@ func (s *Store) RecoverToken(
 	}
 	if sub.Status == "revoked" {
 		return nil, ErrRecoveryMismatch
+	}
+	if sub.Tier == "enterprise" {
+		return nil, ErrForbidden
 	}
 
 	newPlaintext, newSHA, newSuffix, err := GenerateMullvadToken()

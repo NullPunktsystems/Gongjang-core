@@ -121,6 +121,9 @@ type handleLoginRequest struct {
 }
 
 func (s *Server) handleHandleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	if !s.checkRateLimit(w, r, s.recoverLimiter) {
 		return
 	}
@@ -168,7 +171,12 @@ func (s *Server) handleHandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setSessionCookie(w, r, sessTok)
 
-	pol := s.evaluateMFAPolicy(r.Context(), u, &SessionInfo{})
+	pol, err := s.evaluateMFAPolicy(r.Context(), u, &SessionInfo{})
+	if err != nil {
+		s.logger().Error("evaluate mfa policy on handle login failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
 	methods := []string{}
 	if pol.PasskeyCount > 0 {
 		methods = append(methods, "passkey")
@@ -222,6 +230,9 @@ type setupActivateRequest struct {
 }
 
 func (s *Server) handleSetupActivate(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	if !s.checkRateLimit(w, r, s.recoverLimiter) {
 		return
 	}

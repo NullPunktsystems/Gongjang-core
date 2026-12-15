@@ -82,7 +82,13 @@ func writeOrgAdminPortalOnly(w http.ResponseWriter) {
 }
 
 func (s *Server) checkDesktopAccountEligible(w http.ResponseWriter, r *http.Request, u *User) bool {
-	if isOrgAdmin, err := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID); err == nil && isOrgAdmin {
+	isOrgAdmin, err := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID)
+	if err != nil {
+		s.logger().Error("check org admin failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return false
+	}
+	if isOrgAdmin {
 		writeOrgAdminPortalOnly(w)
 		return false
 	}
@@ -95,8 +101,19 @@ func (s *Server) checkDesktopAccountEligible(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "account_inactive"})
 		return false
 	}
-	if req2FA, err := s.store.MemberOrgRequires2FA(r.Context(), u.ID); err == nil && req2FA {
-		pkCount, _ := s.store.CountUserWebAuthnCredentials(r.Context(), u.ID)
+	req2FA, err := s.store.MemberOrgRequires2FA(r.Context(), u.ID)
+	if err != nil {
+		s.logger().Error("check org 2fa policy failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return false
+	}
+	if req2FA {
+		pkCount, err := s.store.CountUserWebAuthnCredentials(r.Context(), u.ID)
+		if err != nil {
+			s.logger().Error("count user passkeys failed", "user_id", u.ID, "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+			return false
+		}
 		if pkCount == 0 && !u.TOTPEnabled {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "mfa_enrollment_required", "policy_reason": "org_policy"})
 			return false

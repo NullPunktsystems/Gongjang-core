@@ -16,8 +16,18 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	pol := s.evaluateMFAPolicy(r.Context(), u, sess)
-	isOrgAdmin, _ := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID)
+	pol, err := s.evaluateMFAPolicy(r.Context(), u, sess)
+	if err != nil {
+		s.logger().Error("evaluate mfa policy failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	isOrgAdmin, err := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID)
+	if err != nil {
+		s.logger().Error("check org admin failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
 	providers, _ := s.store.ListUserProviders(r.Context(), u.ID)
 
 	userObj := map[string]string{
@@ -269,10 +279,20 @@ func (s *Server) handleStartTrial(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
 		return
 	}
-	if _, ok := s.enforceMFANotPending(w, r, u, sess); !ok {
+	if _, ok := s.enforceMFAPolicy(w, r, u, sess); !ok {
 		return
 	}
-	if isOrgAdmin, _ := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID); isOrgAdmin {
+	if u.AccountStatus != "" && u.AccountStatus != "active" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "account_inactive"})
+		return
+	}
+	isOrgAdmin, err := s.store.IsEnterpriseOrgAdmin(r.Context(), u.ID)
+	if err != nil {
+		s.logger().Error("check org admin failed", "user_id", u.ID, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	if isOrgAdmin {
 		writeOrgAdminPortalOnly(w)
 		return
 	}

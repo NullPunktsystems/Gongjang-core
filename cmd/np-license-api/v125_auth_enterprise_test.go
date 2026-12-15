@@ -268,6 +268,11 @@ func TestV125_OrgAdminPortalOnlyAndSeatQuota(t *testing.T) {
 		t.Fatalf("expected 0/4 seats used by org admin, got %d/%d", me.Organization.SeatsUsed, me.Organization.SeatLimit)
 	}
 
+	// Org Admin MUST be blocked from legacy checkout/claim (no .nplic or claim minted for enterprise).
+	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/checkout/claim", map[string]string{"txn_id": "txn_v125_ent"}, nil, orig); rr.Code != http.StatusNotFound {
+		t.Fatalf("enterprise checkout/claim must return 404, got %d body=%s", rr.Code, rr.Body.String())
+	}
+
 	// Org Admin MUST be blocked from trial/start and desktop auth/exchange/refresh with 403 org_admin_portal_only.
 	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/trial/start", map[string]string{"tier": "trial_pro"}, adminCookies, orig); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "org_admin_portal_only") {
 		t.Fatalf("org admin trial/start = %d body=%s", rr.Code, rr.Body.String())
@@ -667,7 +672,21 @@ func TestV125_ManagedSeatsBlindApprovalResetAccessAndImmutableSlug(t *testing.T)
 	}
 	karlCookies := loginRR.Result().Cookies()
 
-	// Desktop authorize blocked until Karl enrolls 2FA.
+	// Desktop authorize AND trial/start blocked until Karl enrolls 2FA.
+	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/trial/start", map[string]string{"tier": "trial_pro"}, karlCookies, orig); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "mfa_enrollment_required") {
+		t.Fatalf("karl trial/start before 2FA = %d body=%s", rr.Code, rr.Body.String())
+	}
+	// Cross-origin Login CSRF must be rejected on handle-login, setup/activate, and passkey/login/finish.
+	evilOrig := map[string]string{"Origin": "https://evil.example"}
+	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/auth/handle-login", map[string]string{"handle": "airbus:karl.mueller", "password": "x"}, nil, evilOrig); rr.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin handle-login = %d, want 403", rr.Code)
+	}
+	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/auth/setup/activate", map[string]string{"token": "x", "password": "LongEnoughPassword!"}, nil, evilOrig); rr.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin setup/activate = %d, want 403", rr.Code)
+	}
+	if rr := doWithCookies(h.srv, http.MethodPost, "/api/v1/auth/passkey/login/finish", map[string]string{"challenge_id": "x"}, nil, evilOrig); rr.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin passkey/login/finish = %d, want 403", rr.Code)
+	}
 	verifier := "karl_pkce_verifier_0123456789abcdef_0123456789abcdef"
 	vSum := sha256.Sum256([]byte(verifier))
 	chal := base64.RawURLEncoding.EncodeToString(vSum[:])

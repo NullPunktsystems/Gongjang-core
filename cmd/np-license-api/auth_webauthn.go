@@ -628,11 +628,11 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing_passkey_id"})
 		return
 	}
-	if pol.MFARequiredByPolicy && pol.PasskeyCount <= 1 && !pol.TOTPEnabled {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot_remove_last_required_mfa"})
-		return
-	}
-	if err := s.store.DeleteWebAuthnCredential(r.Context(), u.ID, id); err != nil {
+	if err := s.store.DeleteWebAuthnCredential(r.Context(), u.ID, id, pol.MFARequiredByPolicy); err != nil {
+		if errors.Is(err, ErrCannotRemoveMFA) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "cannot_remove_last_required_mfa"})
+			return
+		}
 		if errors.Is(err, ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "passkey_not_found"})
 			return
@@ -730,6 +730,9 @@ type passkeyLoginFinishRequest struct {
 }
 
 func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	if !s.checkRateLimit(w, r, s.recoverLimiter) {
 		return
 	}
@@ -786,13 +789,11 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_passkey_assertion"})
 		return
 	}
-	if cred.SignCount > 0 || newSignCount > 0 {
-		if newSignCount <= cred.SignCount {
+	if err := s.store.UpdateWebAuthnSignCount(r.Context(), cred.ID, newSignCount, now); err != nil {
+		if errors.Is(err, errWebAuthnCloned) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "cloned_authenticator_detected"})
 			return
 		}
-	}
-	if err := s.store.UpdateWebAuthnSignCount(r.Context(), cred.ID, newSignCount, now); err != nil {
 		s.logger().Error("update webauthn sign count failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
