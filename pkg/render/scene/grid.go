@@ -41,6 +41,58 @@ func DefaultGridConfig() GridConfig {
 	}
 }
 
+// DaylightGridConfig returns a calibrated 1 m / 5 m Technical Daylight vellum ground grid.
+func DaylightGridConfig() GridConfig {
+	return GridConfig{
+		HalfExtent: 20.0,
+		MinorStep:  1.0,
+		MajorEvery: 5,
+		MinorColor: color.RGBA{R: 186, G: 182, B: 172, A: 195},
+		MajorColor: color.RGBA{R: 138, G: 133, B: 123, A: 230},
+		AxisXColor: color.RGBA{R: 201, G: 42, B: 42, A: 255},
+		AxisYColor: color.RGBA{R: 22, G: 163, B: 74, A: 255},
+	}
+}
+
+// AdaptiveGridConfig returns a camera-distance-scaled (1 cm to 10 m decade steps)
+// and theme-aware ground grid configuration.
+func AdaptiveGridConfig(camDistance float64, dark bool) GridConfig {
+	cfg := DaylightGridConfig()
+	if dark {
+		cfg = DefaultGridConfig()
+	}
+	if !(camDistance > 0) || math.IsNaN(camDistance) || math.IsInf(camDistance, 0) {
+		camDistance = 14.0
+	}
+	switch {
+	case camDistance < 0.5:
+		cfg.MinorStep = 0.01
+		cfg.MajorEvery = 10
+		cfg.HalfExtent = 0.5
+	case camDistance < 5.0:
+		cfg.MinorStep = 0.1
+		cfg.MajorEvery = 10
+		cfg.HalfExtent = 5.0
+	case camDistance < 50.0:
+		cfg.MinorStep = 1.0
+		cfg.MajorEvery = 5
+		cfg.HalfExtent = 25.0
+	default:
+		cfg.MinorStep = 10.0
+		cfg.MajorEvery = 5
+		cfg.HalfExtent = 250.0
+	}
+	return cfg
+}
+
+// BuildAdaptiveGrid generates a camera-distance-adaptive, theme-aware XY ground grid
+// centered at origin.
+func BuildAdaptiveGrid(origin math3d.Vec3, camDistance float64, dark bool) []LineSegment {
+	cfg := AdaptiveGridConfig(camDistance, dark)
+	cfg.Origin = origin
+	return BuildCalibratedGrid(cfg)
+}
+
 // BuildCalibratedGrid generates deterministic XY ground-plane grid lines centered at cfg.Origin.
 func BuildCalibratedGrid(cfg GridConfig) []LineSegment {
 	if cfg.HalfExtent <= 0 || math.IsNaN(cfg.HalfExtent) {

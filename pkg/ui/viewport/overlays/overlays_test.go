@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -115,5 +117,85 @@ func TestOverlayHUDHeadlessLayout(t *testing.T) {
 	dims = hud.Layout(gtx, th, st, 1280, 720)
 	if dims.Size.X != 1280 || dims.Size.Y != 720 {
 		t.Fatalf("daylight expected 1280x720 dims, got %v", dims.Size)
+	}
+}
+
+func TestViewCubeRepeatClickOppositeFlipAndDragOrbit(t *testing.T) {
+	t.Parallel()
+
+	if OppositePreset(camera.PresetTop) != camera.PresetBottom {
+		t.Fatalf("OppositePreset(TOP) != BOT")
+	}
+	if OppositePreset(camera.PresetLeft) != camera.PresetRight {
+		t.Fatalf("OppositePreset(PORT) != STBD")
+	}
+	if OppositePreset(camera.PresetFront) != camera.PresetRear {
+		t.Fatalf("OppositePreset(FRONT) != AFT")
+	}
+
+	th := theme.New()
+	var vc ViewCube
+	var router input.Router
+	cam := camera.DefaultIso()
+	cam.Snap(camera.PresetTop)
+
+	if !CameraMatchesPreset(cam, camera.PresetTop) {
+		t.Fatalf("expected snapped top camera to match PresetTop")
+	}
+
+	var snapped []camera.Preset
+	var orbited bool
+	cb := ViewCubeCallbacks{
+		OnSnapPreset: func(p camera.Preset) { snapped = append(snapped, p) },
+		OnOrbit: func(dYaw, dPitch float64) {
+			if dYaw != 0 || dPitch != 0 {
+				orbited = true
+			}
+		},
+	}
+
+	frame := func(evs ...pointer.Event) {
+		for _, e := range evs {
+			router.Queue(e)
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 720)),
+		}
+		vc.Layout(gtx, th, cam, 1280, 720, cb)
+		router.Frame(&ops)
+	}
+
+	// ViewCube sits at ox = 1280 - 164 - 10 = 1106, oy = 10.
+	faces, _ := ProjectViewCubeFaces(cam, 164, 74)
+	if len(faces) == 0 {
+		t.Fatal("expected visible TOP face")
+	}
+	topPt := f32.Pt(1106+faces[0].Center.X, 10+faces[0].Center.Y)
+
+	frame()
+	// Repeat-clicking the already-active TOP face flips to BOT.
+	frame(
+		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: topPt},
+		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: topPt},
+	)
+	if len(snapped) != 1 || snapped[0] != camera.PresetBottom {
+		t.Fatalf("repeat-click TOP snapped=%v, want [bottom]", snapped)
+	}
+
+	// Dragging on the ViewCube invokes OnOrbit without snapping.
+	frame(
+		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: topPt},
+		pointer.Event{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(topPt.X+25, topPt.Y+15)},
+		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: f32.Pt(topPt.X+25, topPt.Y+15)},
+	)
+	if !orbited {
+		t.Fatalf("expected ViewCube drag to invoke OnOrbit")
+	}
+	if len(snapped) != 1 {
+		t.Fatalf("drag must not trigger face snap, got snapped=%v", snapped)
 	}
 }

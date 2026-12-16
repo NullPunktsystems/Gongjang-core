@@ -60,12 +60,17 @@ type CanvasCallbacks struct {
 	OnCustomEnd func(commit bool)
 	// OnClick is invoked when a primary press+release moves less than ClickThresholdPx.
 	OnClick func(pos f32.Point, mods key.Modifiers, now time.Time)
+	// OnSecondaryClick is invoked when a secondary (right-button) press+release
+	// moves less than ClickThresholdPx (e.g. to open a context menu).
+	OnSecondaryClick func(pos f32.Point, mods key.Modifiers, now time.Time)
 	// OnOrbit is invoked on orbit drag deltas in pixels.
 	OnOrbit func(dx, dy float64)
 	// OnPan is invoked on pan drag deltas in pixels.
 	OnPan func(dx, dy float64)
 	// OnScroll is invoked on wheel/trackpad scroll with the computed zoom factor.
 	OnScroll func(scrollY float32, zoomFactor float64)
+	// OnScrollAt is invoked on wheel/trackpad scroll with cursor position and zoom factor.
+	OnScrollAt func(pos f32.Point, scrollY float32, zoomFactor float64)
 	// OnHover is invoked on pointer move when no drag is active.
 	OnHover func(pos f32.Point, now time.Time)
 	// OnLeave is invoked when the pointer leaves the canvas.
@@ -83,12 +88,13 @@ type CanvasController struct {
 	// MarqueeOnShift enables Shift+Primary drag marquee selection when true.
 	MarqueeOnShift bool
 
-	drag     DragKind
-	pressPos f32.Point
-	lastPos  f32.Point
-	moved    bool
-	marquee  MarqueeState
-	tag      int
+	drag        DragKind
+	pressButton pointer.Buttons
+	pressPos    f32.Point
+	lastPos     f32.Point
+	moved       bool
+	marquee     MarqueeState
+	tag         int
 }
 
 // Drag returns the currently active drag mode.
@@ -113,6 +119,7 @@ func (c *CanvasController) Cancel() {
 		return
 	}
 	c.drag = DragNone
+	c.pressButton = 0
 	c.moved = false
 	c.marquee = MarqueeState{}
 }
@@ -143,6 +150,7 @@ func (c *CanvasController) HandleEvents(gtx layout.Context, bounds image.Rectang
 		case pointer.Press:
 			c.pressPos = pe.Position
 			c.lastPos = pe.Position
+			c.pressButton = pe.Buttons
 			c.moved = false
 			if pe.Buttons.Contain(pointer.ButtonPrimary) {
 				if cb.OnPress != nil && cb.OnPress(pe.Position, pe.Modifiers, pe.Buttons, gtx.Now) {
@@ -191,6 +199,7 @@ func (c *CanvasController) HandleEvents(gtx layout.Context, bounds image.Rectang
 
 		case pointer.Release:
 			prevDrag := c.drag
+			prevButtons := c.pressButton
 			wasMoved := c.moved
 			mq := c.marquee
 			c.Cancel()
@@ -209,6 +218,10 @@ func (c *CanvasController) HandleEvents(gtx layout.Context, bounds image.Rectang
 				if !wasMoved && cb.OnClick != nil {
 					cb.OnClick(pe.Position, pe.Modifiers, gtx.Now)
 				}
+			case DragPan:
+				if !wasMoved && prevButtons.Contain(pointer.ButtonSecondary) && cb.OnSecondaryClick != nil {
+					cb.OnSecondaryClick(pe.Position, pe.Modifiers, gtx.Now)
+				}
 			}
 
 		case pointer.Cancel:
@@ -219,8 +232,14 @@ func (c *CanvasController) HandleEvents(gtx layout.Context, bounds image.Rectang
 			}
 
 		case pointer.Scroll:
-			if pe.Scroll.Y != 0 && cb.OnScroll != nil {
-				cb.OnScroll(pe.Scroll.Y, ViewportScrollZoomFactor(pe.Scroll.Y))
+			if pe.Scroll.Y != 0 {
+				factor := ViewportScrollZoomFactor(pe.Scroll.Y)
+				if cb.OnScrollAt != nil {
+					cb.OnScrollAt(pe.Position, pe.Scroll.Y, factor)
+				}
+				if cb.OnScroll != nil {
+					cb.OnScroll(pe.Scroll.Y, factor)
+				}
 			}
 
 		case pointer.Move:

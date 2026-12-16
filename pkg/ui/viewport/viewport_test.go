@@ -162,103 +162,6 @@ func TestGeometryHelpers(t *testing.T) {
 	}
 }
 
-func TestProjectViewCubeFacesAndHitTest(t *testing.T) {
-	const boxW, boxH = 156, 74
-
-	faces, _ := ProjectViewCubeFaces(topCamera(), boxW, boxH, nil)
-	if len(faces) != 1 || faces[0].Preset != camera.PresetTop || faces[0].Name != "TOP" {
-		t.Fatalf("top view must show exactly TOP, got %+v", faces)
-	}
-
-	faces, _ = ProjectViewCubeFaces(camera.DefaultIso(), boxW, boxH, nil)
-	if len(faces) != 3 {
-		t.Fatalf("iso view must show 3 faces, got %d", len(faces))
-	}
-	for i := 1; i < len(faces); i++ {
-		if faces[i].Depth < faces[i-1].Depth {
-			t.Fatalf("faces must be sorted back-to-front")
-		}
-	}
-	var top ViewCubeFace
-	for _, f := range faces {
-		if f.Preset == camera.PresetTop {
-			top = f
-		}
-	}
-	if top.Name == "" {
-		t.Fatalf("TOP must be visible in the upper iso view")
-	}
-	if hit, ok := HitTestViewCubeFace(faces, top.Center); !ok || hit.Preset != camera.PresetTop {
-		t.Errorf("TOP center hit %+v ok=%v", hit, ok)
-	}
-	if _, ok := HitTestViewCubeFace(faces, f32.Pt(boxW-2, 2)); ok {
-		t.Errorf("triad corner must not hit a face")
-	}
-
-	labels := map[camera.Preset]string{camera.PresetLeft: "PORT", camera.PresetRight: "STBD", camera.PresetTop: "TOP", camera.PresetFront: "FRONT", camera.PresetRear: "AFT", camera.PresetBottom: "BOT"}
-	faces, _ = ProjectViewCubeFaces(camera.DefaultIso(), boxW, boxH, labels)
-	for _, f := range faces {
-		if f.Name != labels[f.Preset] {
-			t.Errorf("label override: %s -> %q", f.Preset, f.Name)
-		}
-	}
-}
-
-func TestDrawViewCubeClickSnapsPreset(t *testing.T) {
-	const boxW, boxH = 156, 74
-	th := theme.New()
-	cam := camera.DefaultIso()
-	var router input.Router
-	var st ViewCubeState
-	var snapped []camera.Preset
-	frame := func(events ...event.Event) {
-		router.Queue(events...)
-		var ops op.Ops
-		DrawViewCube(gtxFor(&ops, router.Source(), boxW, boxH), th, &st, cam, func(p camera.Preset) {
-			snapped = append(snapped, p)
-		})
-		router.Frame(&ops)
-	}
-
-	faces, _ := ProjectViewCubeFaces(cam, boxW, boxH, nil)
-	var topCenter f32.Point
-	for _, f := range faces {
-		if f.Preset == camera.PresetTop {
-			topCenter = f.Center
-		}
-	}
-
-	frame()
-	frame(pointer.Event{Kind: pointer.Move, Position: topCenter})
-	frame()
-	if st.HoveredFace() != "TOP" {
-		t.Fatalf("hovered face = %q, want TOP", st.HoveredFace())
-	}
-	frame(
-		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: topCenter},
-		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: topCenter},
-	)
-	if len(snapped) != 1 || snapped[0] != camera.PresetTop {
-		t.Fatalf("snapped = %v, want [top]", snapped)
-	}
-
-	// Press on a face, release on empty plate: no snap.
-	frame(
-		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: topCenter},
-		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: f32.Pt(boxW-3, 3)},
-	)
-	if len(snapped) != 1 {
-		t.Fatalf("release off-face must not snap, got %v", snapped)
-	}
-
-	frame(pointer.Event{Kind: pointer.Move, Position: f32.Pt(-50, -50)})
-	st.ForcedHover = "front"
-	frame()
-	if st.HoveredFace() != "front" {
-		t.Errorf("forced hover = %q", st.HoveredFace())
-	}
-}
-
 func TestGizmoMoveHitTest(t *testing.T) {
 	cam := camera.DefaultIso()
 	g := ResolveGizmoGeometry(GizmoSpec{AxisLen: 2}, cam, testW, testH)
@@ -384,16 +287,6 @@ func TestDrawSmokeAllModesAndThemes(t *testing.T) {
 				DrawGizmo(gtxFor(&ops, input.Source{}, sz[0], sz[1]), th, g, cam, sz[0], sz[1], GizmoHitAxisX, GizmoHitNone)
 			}
 		}
-		for _, sz := range [][2]int{{10, 10}, {40, 30}, {156, 74}, {600, 600}} {
-			var ops op.Ops
-			var st ViewCubeState
-			st.ForcedHover = "TOP"
-			if d := DrawViewCube(gtxFor(&ops, input.Source{}, sz[0], sz[1]), th, &st, cam, nil); d.Size != image.Pt(sz[0], sz[1]) {
-				t.Fatalf("viewcube size %v, want %v", d.Size, sz)
-			}
-		}
-		var ops op.Ops
-		DrawViewCube(gtxFor(&ops, input.Source{}, 156, 74), th, nil, cam, nil)
 	}
 }
 

@@ -25,6 +25,9 @@ type FocusTarget struct {
 	SymCompID uint32
 	ItemID    string
 	Label     string
+	// Aspect is the viewport width/height aspect ratio used by FitBBoxAspect.
+	// Values <= 0.05 default to 1.0.
+	Aspect float64
 }
 
 // FocusSnapshot is an immutable snapshot of a FocusController's state.
@@ -115,6 +118,13 @@ func (f *FocusController) Animating() bool {
 	return f.animating
 }
 
+// FocusWithAspect begins a smooth easeOutCubic glide from curCam to frame
+// target using FitBBoxAspect for the given viewport width/height aspect ratio.
+func (f *FocusController) FocusWithAspect(curCam camera.State, target FocusTarget, aspect float64, now time.Time) bool {
+	target.Aspect = aspect
+	return f.Focus(curCam, target, now)
+}
+
 // Focus begins a smooth easeOutCubic glide from curCam to frame target while
 // dimming non-focused geometry to FocusDimTargetAlpha.
 func (f *FocusController) Focus(curCam camera.State, target FocusTarget, now time.Time) bool {
@@ -125,11 +135,12 @@ func (f *FocusController) Focus(curCam camera.State, target FocusTarget, now tim
 	if math.IsNaN(diag) || math.IsInf(diag, 0) {
 		return false
 	}
-	dist := math.Max(1.1, diag*1.45)
+	aspect := target.Aspect
+	if !(aspect > 0.05) || math.IsInf(aspect, 0) {
+		aspect = 1.0
+	}
 	targetCam := curCam
-	targetCam.Target = target.BBox.Center()
-	targetCam.Distance = dist
-	targetCam.OrthoHalfH = math.Max(0.6, diag*0.65)
+	targetCam.FitBBoxAspect(target.BBox, aspect)
 
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -232,3 +232,102 @@ func TestCameraNaNInfAndInvalidFOVGuards(t *testing.T) {
 		t.Fatalf("WorldPerPixel returned invalid value: %v", wpp)
 	}
 }
+
+func TestFitBBoxAspect28DegFOV(t *testing.T) {
+	t.Parallel()
+
+	bb := math3d.BBox3{
+		Min: math3d.Vec3{X: -2, Y: -1, Z: -0.5},
+		Max: math3d.Vec3{X: 4, Y: 3, Z: 1.5},
+	}
+	corners := [8]math3d.Vec3{
+		{X: bb.Min.X, Y: bb.Min.Y, Z: bb.Min.Z},
+		{X: bb.Max.X, Y: bb.Min.Y, Z: bb.Min.Z},
+		{X: bb.Max.X, Y: bb.Max.Y, Z: bb.Min.Z},
+		{X: bb.Min.X, Y: bb.Max.Y, Z: bb.Min.Z},
+		{X: bb.Min.X, Y: bb.Min.Y, Z: bb.Max.Z},
+		{X: bb.Max.X, Y: bb.Min.Y, Z: bb.Max.Z},
+		{X: bb.Max.X, Y: bb.Max.Y, Z: bb.Max.Z},
+		{X: bb.Min.X, Y: bb.Max.Y, Z: bb.Max.Z},
+	}
+
+	for _, aspect := range []float64{16.0 / 9.0, 1.0, 0.55} {
+		cam := DefaultIso()
+		cam.FOVDeg = 28.0
+		cam.FitBBoxAspect(bb, aspect)
+
+		vp := cam.ViewProj(aspect)
+		for i, c := range corners {
+			cx, cy, cz, cw := vp.TransformPoint(float32(c.X), float32(c.Y), float32(c.Z))
+			if cw <= 0 {
+				t.Fatalf("aspect=%.2f corner %d behind camera (cw=%v)", aspect, i, cw)
+			}
+			ndcX := math.Abs(float64(cx / cw))
+			ndcY := math.Abs(float64(cy / cw))
+			ndcZ := float64(cz / cw)
+			if ndcX > 0.98 || ndcY > 0.98 || ndcZ <= 0 || ndcZ >= 1 {
+				t.Fatalf("aspect=%.2f corner %d outside padded frustum: ndc=(%.3f, %.3f, %.3f)", aspect, i, ndcX, ndcY, ndcZ)
+			}
+		}
+	}
+}
+
+func TestZoomAtCursorWorldPointInvariance(t *testing.T) {
+	t.Parallel()
+
+	const aspect = 16.0 / 9.0
+	const ndcX, ndcY = 0.45, -0.35
+
+	projectNDC := func(cam State, pt math3d.Vec3) (float64, float64) {
+		vp := cam.ViewProj(aspect)
+		cx, cy, _, cw := vp.TransformPoint(float32(pt.X), float32(pt.Y), float32(pt.Z))
+		return float64(cx / cw), float64(cy / cw)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		proj   Projection
+		factor float64
+	}{
+		{"persp_in", Perspective, 0.72},
+		{"persp_out", Perspective, 1.35},
+		{"ortho_in", Orthographic, 0.72},
+		{"ortho_out", Orthographic, 1.35},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cam := DefaultIso()
+			cam.Proj = tc.proj
+			r, u, _ := cam.Basis()
+			var worldPt math3d.Vec3
+			if tc.proj == Orthographic {
+				worldPt = cam.Target.Add(r.Scale(ndcX * aspect * cam.OrthoHalfH)).Add(u.Scale(ndcY * cam.OrthoHalfH))
+			} else {
+				hh := cam.Distance * math.Tan(cam.FOVDeg*math.Pi/360.0)
+				worldPt = cam.Target.Add(r.Scale(ndcX * aspect * hh)).Add(u.Scale(ndcY * hh))
+			}
+
+			bx, by := projectNDC(cam, worldPt)
+			if math.Abs(bx-ndcX) > 1e-4 || math.Abs(by-ndcY) > 1e-4 {
+				t.Fatalf("pre-zoom NDC mismatch: got (%.5f, %.5f) want (%.5f, %.5f)", bx, by, ndcX, ndcY)
+			}
+
+			cam.ZoomAtCursor(ndcX, ndcY, tc.factor, aspect)
+
+			ax, ay := projectNDC(cam, worldPt)
+			if math.Abs(ax-ndcX) > 1e-4 || math.Abs(ay-ndcY) > 1e-4 {
+				t.Fatalf("post-zoom NDC drifted: got (%.5f, %.5f) want (%.5f, %.5f)", ax, ay, ndcX, ndcY)
+			}
+		})
+	}
+
+	// NaN/Inf/invalid guards must not mutate camera.
+	cam := DefaultIso()
+	orig := cam
+	cam.ZoomAtCursor(math.NaN(), 0, 0.8, aspect)
+	cam.ZoomAtCursor(0, math.Inf(1), 0.8, aspect)
+	cam.ZoomAtCursor(0, 0, -0.5, aspect)
+	if cam != orig {
+		t.Fatalf("invalid ZoomAtCursor inputs mutated camera: got %+v want %+v", cam, orig)
+	}
+}

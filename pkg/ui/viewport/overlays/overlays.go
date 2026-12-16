@@ -50,10 +50,11 @@ type SectionCutState struct {
 
 // GizmoReadout holds the active 3D transform gizmo mode readout.
 type GizmoReadout struct {
-	Active    bool
-	Mode      string // "TRANSLATE", "ROTATE", "SCALE"
-	Space     string // "WORLD", "LOCAL"
-	SnapLabel string // e.g. "0.05 m" or "15 deg"
+	Active     bool
+	Mode       string // "TRANSLATE", "ROTATE", "SCALE"
+	Space      string // "WORLD", "LOCAL"
+	SnapLabel  string // e.g. "0.05 m" or "15 deg"
+	DeltaLabel string // live drag delta, e.g. "+15.0 deg", "+0.45 m", "x1.25"
 }
 
 // FrameStats holds real-time viewport rendering performance telemetry.
@@ -267,6 +268,9 @@ func (h *OverlayHUD) drawGizmoReadout(gtx layout.Context, th *theme.Theme, gz Gi
 	txt := fmt.Sprintf("GIZMO %s · %s", mode, space)
 	if gz.SnapLabel != "" {
 		txt += " · SNAP " + gz.SnapLabel
+	}
+	if gz.DeltaLabel != "" {
+		txt += " · " + gz.DeltaLabel
 	}
 	drawMachinedPlate(gtx, th, gtx.Dp(unit.Dp(10)), plateY, txt)
 }
