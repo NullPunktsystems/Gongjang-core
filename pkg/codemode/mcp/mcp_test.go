@@ -495,3 +495,51 @@ func TestServeStdioAndHTTPHandler(t *testing.T) {
 		t.Fatalf("POST notif status = %d, want 202", notifResp.StatusCode)
 	}
 }
+
+func TestCodeModeEnablePlanTool(t *testing.T) {
+	reg := makeTestRegistry(t)
+	srv := codemodemcp.NewServer(reg, codemodemcp.ServerConfig{
+		AppName:        "plan-engine",
+		Version:        "1.0.0",
+		Mode:           codemodemcp.ModeCodeMode,
+		EnablePlanTool: true,
+	})
+
+	_, listEnv := rpcCall(t, srv, 1, "tools/list", nil)
+	if listEnv.Error != nil {
+		t.Fatalf("tools/list error: %+v", listEnv.Error)
+	}
+	var list struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(listEnv.Result, &list); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+	if len(list.Tools) != 4 || list.Tools[3].Name != "plan" {
+		t.Fatalf("expected 4 tools ending with plan, got %+v", list.Tools)
+	}
+
+	_, planEnv := rpcCall(t, srv, 2, "tools/call", map[string]any{
+		"name": "plan",
+		"arguments": map[string]any{
+			"stop_on_error": true,
+			"steps": []map[string]any{
+				{"id": "s1", "tool": "math.seed", "args": map[string]any{"base": 4}},
+				{"id": "s2", "tool": "math.scale", "args": map[string]any{"factor": 5}, "bindings": map[string]string{"value": "$s1.value"}},
+				{"id": "s3", "tool": "math.offset", "args": map[string]any{"delta": 2}, "bindings": map[string]string{"value": "$s2.value"}},
+			},
+		},
+	})
+	if planEnv.Error != nil {
+		t.Fatalf("plan RPC error: %+v", planEnv.Error)
+	}
+	var call callResultEnvelope
+	if err := json.Unmarshal(planEnv.Result, &call); err != nil {
+		t.Fatalf("unmarshal plan result: %v", err)
+	}
+	if call.IsError || !strings.Contains(call.Content[0].Text, `"final":22`) {
+		t.Fatalf("unexpected plan call result: %+v", call)
+	}
+}
