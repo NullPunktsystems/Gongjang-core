@@ -98,7 +98,7 @@ func (s *Shell) layoutStatusBar(gtx layout.Context, th *theme.Theme, items []Sta
 		w    int
 		call op.CallOp
 	}
-	edgePad := gtx.Dp(unit.Dp(12))
+	edgePad := gtx.Dp(unit.Dp(14))
 	rightRecs := make([]cellRec, 0, len(rightItems)*2)
 	rightTotalW := 0
 	for i, it := range rightItems {

@@ -45,7 +45,8 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	margin := gtx.Dp(unit.Dp(12))
 	gap := gtx.Dp(unit.Dp(8))
 	splitPx := max(6, gtx.Dp(unit.Dp(6)))
-	railW := gtx.Dp(unit.Dp(44))
+	railW := gtx.Dp(unit.Dp(42))
+	railPad := gtx.Dp(unit.Dp(5))
 
 	showLeft := s.left.open && frame.Left != nil
 	showRight := s.right.open && frame.Right != nil
@@ -80,27 +81,28 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	sheetTop := margin
 	sheetH := max(0, totalH-margin*2)
 
-	// 3A. Left Floating Tool Rail (44dp vertical shrink-wrapped pill).
+	// 3A. Left Floating Tool Rail (42dp vertical shrink-wrapped pill with 5dp concentric padding).
 	if frame.LeftRailSlot != nil && sheetH > 0 {
+		innerW := max(1, railW-railPad*2)
 		// Measure with Max.Y=0 first so widgets like SchemaToolRail shrink-wrap to
 		// their natural content height instead of stretching across the full viewport.
 		m := op.Record(gtx.Ops)
 		rgtx := gtx
-		rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(railW, 0)}
+		rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(innerW, 0)}
 		rd := frame.LeftRailSlot(rgtx, th)
 		call := m.Stop()
 		if rd.Size.Y <= 0 {
 			m = op.Record(gtx.Ops)
 			rgtx = gtx
-			rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(railW, sheetH)}
+			rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(innerW, max(1, sheetH-railPad*2))}
 			rd = frame.LeftRailSlot(rgtx, th)
 			call = m.Stop()
 		}
 		if rd.Size.Y > 0 {
-			railH := min(rd.Size.Y+gtx.Dp(unit.Dp(16)), sheetH)
+			railH := min(rd.Size.Y+railPad*2, sheetH)
 			railY := max(margin, (totalH-railH)/2)
-			offX := max(0, (railW-rd.Size.X)/2)
-			offY := max(0, (railH-rd.Size.Y)/2)
+			offX := max(railPad, (railW-rd.Size.X)/2)
+			offY := max(railPad, (railH-rd.Size.Y)/2)
 			s.layoutFloatingPill(gtx, th, image.Pt(margin, railY), image.Pt(railW, railH), backdropOp, backdropSize, func(gtx layout.Context) layout.Dimensions {
 				off := op.Offset(image.Pt(offX, offY)).Push(gtx.Ops)
 				call.Add(gtx.Ops)
@@ -196,11 +198,12 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	}
 
 	if (frame.BottomCenterSlot != nil || frame.BottomSecondarySlot != nil) && availCenterW > 0 {
-		padX := gtx.Dp(unit.Dp(6))
+		padX := gtx.Dp(unit.Dp(4))
 		padY := gtx.Dp(unit.Dp(4))
+		pillMinH := gtx.Dp(unit.Dp(34))
 		type botPill struct {
-			w, h int
-			call op.CallOp
+			w, h, innerH int
+			call         op.CallOp
 		}
 		var pills []botPill
 		for _, slot := range []SlotFunc{frame.BottomCenterSlot, frame.BottomSecondarySlot} {
@@ -209,28 +212,25 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 			}
 			m := op.Record(gtx.Ops)
 			bgtx := gtx
-			bgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(max(0, availCenterW-padX*2), gtx.Dp(unit.Dp(44)))}
+			bgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(max(0, availCenterW-padX*2), max(1, pillMinH-padY*2))}
 			bd := slot(bgtx, th)
 			call := m.Stop()
 			if bd.Size.X > 0 && bd.Size.Y > 0 {
 				pills = append(pills, botPill{
-					w:    min(bd.Size.X+padX*2, availCenterW),
-					h:    bd.Size.Y + padY*2,
-					call: call,
+					w:      min(bd.Size.X+padX*2, availCenterW),
+					h:      max(pillMinH, bd.Size.Y+padY*2),
+					innerH: bd.Size.Y,
+					call:   call,
 				})
 			}
 		}
 		if len(pills) > 0 {
 			groupW := 0
-			maxH := 0
 			for i, p := range pills {
 				if i > 0 {
 					groupW += gap
 				}
 				groupW += p.w
-				if p.h > maxH {
-					maxH = p.h
-				}
 			}
 			curX := clampInt((totalW-groupW)/2, availLeftX, max(availLeftX, availRightX-groupW))
 			for _, p := range pills {
@@ -240,8 +240,9 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 				pw := min(p.w, availRightX-curX)
 				pillY := max(margin, bottomClearY-p.h)
 				call := p.call
+				innerOffY := max(padY, (p.h-p.innerH)/2)
 				s.layoutFloatingPill(gtx, th, image.Pt(curX, pillY), image.Pt(pw, p.h), backdropOp, backdropSize, func(gtx layout.Context) layout.Dimensions {
-					off := op.Offset(image.Pt(padX, padY)).Push(gtx.Ops)
+					off := op.Offset(image.Pt(padX, innerOffY)).Push(gtx.Ops)
 					call.Add(gtx.Ops)
 					off.Pop()
 					return layout.Dimensions{Size: image.Pt(pw, p.h)}
@@ -267,8 +268,8 @@ func (s *Shell) layoutFloatingTopBar(
 	if availW <= 0 {
 		return
 	}
-	pillH := gtx.Dp(unit.Dp(36))
-	slotPadX := gtx.Dp(unit.Dp(6))
+	pillH := gtx.Dp(unit.Dp(34))
+	slotPadX := gtx.Dp(unit.Dp(4))
 	slotPadY := gtx.Dp(unit.Dp(4))
 
 	// Measure optional TopLeftSlot & TopRightSlot.
@@ -454,6 +455,9 @@ func (s *Shell) layoutFloatingTopBar(
 				rr := clip.UniformRRect(pillRect, innerRad)
 				if isActive {
 					paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
+					topEdge := clip.Rect{Min: image.Pt(pillRect.Min.X, pillRect.Min.Y), Max: image.Pt(pillRect.Max.X, pillRect.Min.Y+1)}.Push(gtx.Ops)
+					paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+					topEdge.Pop()
 				} else if hovered {
 					paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 				}

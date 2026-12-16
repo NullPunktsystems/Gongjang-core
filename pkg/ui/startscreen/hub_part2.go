@@ -715,7 +715,7 @@ func roundedInput(gtx layout.Context, th *theme.Theme, ed *widget.Editor, hint s
 	rr := clip.UniformRRect(rect, rad)
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 	if gtx.Focused(ed) {
-		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.5}.Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	}
 
 	egtx := gtx

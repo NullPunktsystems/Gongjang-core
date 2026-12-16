@@ -101,15 +101,15 @@ func TestFloatingOverlayFullBleedAndBackdropOrder(t *testing.T) {
 		if m.Center.Dx() != 1440 || m.Center.Dy() != 900-26-22 {
 			t.Fatalf("dark=%v: Center must be full-bleed 1440x852, got %v", dark, m.Center)
 		}
-		// LeftDock must sit right of LeftRailSlot (12dp margin + 44dp rail + 8dp gap = 64dp).
-		if m.LeftDock.Min.X != 64 {
-			t.Fatalf("dark=%v: LeftDock.Min.X = %d, want 64 (offset right of LeftRailSlot)", dark, m.LeftDock.Min.X)
+		// LeftDock must sit right of LeftRailSlot (12dp margin + 42dp rail + 8dp gap = 62dp).
+		if m.LeftDock.Min.X != 62 {
+			t.Fatalf("dark=%v: LeftDock.Min.X = %d, want 62 (offset right of LeftRailSlot)", dark, m.LeftDock.Min.X)
 		}
 		if m.RightDock.Max.X != 1440-12 {
 			t.Fatalf("dark=%v: RightDock.Max.X = %d, want %d", dark, m.RightDock.Max.X, 1440-12)
 		}
-		if m.TabStrip.Dy() != 36 {
-			t.Fatalf("dark=%v: floating workspace pill height = %d, want 36", dark, m.TabStrip.Dy())
+		if m.TabStrip.Dy() != 34 {
+			t.Fatalf("dark=%v: floating workspace pill height = %d, want 34", dark, m.TabStrip.Dy())
 		}
 		if m.TabStrip.Min.X < m.LeftDock.Max.X || m.TabStrip.Max.X > m.RightDock.Min.X {
 			t.Fatalf("dark=%v: floating workspace pill %v overlaps docks left=%v right=%v",

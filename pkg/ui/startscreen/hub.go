@@ -704,7 +704,7 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 }
 
 func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(32))
+	barH := gtx.Dp(unit.Dp(38))
 	w := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
 
@@ -717,23 +717,26 @@ func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Di
 		rightTxt = "Select a template for New Project"
 	}
 
-	return components.HRow(gtx, barH, unit.Dp(16),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, leftTxt)
-			lbl.TextSize = unit.Sp(11.5)
-			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextMuted
-			return components.CenteredLabel(gtx, barH, layout.W, lbl)
-		}),
-		layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, rightTxt)
-			lbl.TextSize = unit.Sp(11.5)
-			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextMuted
-			return components.CenteredLabel(gtx, barH, layout.E, lbl)
-		}),
-	)
+	return layout.Inset{Left: unit.Dp(14), Right: unit.Dp(14), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		innerH := max(1, barH-gtx.Dp(unit.Dp(4)))
+		return components.HRow(gtx, innerH, 0,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, leftTxt)
+				lbl.TextSize = unit.Sp(11.5)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextMuted
+				return components.CenteredLabel(gtx, innerH, layout.W, lbl)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, rightTxt)
+				lbl.TextSize = unit.Sp(11.5)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextMuted
+				return components.CenteredLabel(gtx, innerH, layout.E, lbl)
+			}),
+		)
+	})
 }
 
 func (h *Hub) layoutProjectsView(gtx layout.Context, th *theme.Theme) layout.Dimensions {
