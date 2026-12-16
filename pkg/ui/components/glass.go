@@ -16,8 +16,9 @@ import (
 
 // GlassOpts configures a canonical iOS-26 Liquid Glass surface.
 type GlassOpts struct {
-	Radius           unit.Dp       // Defaults to th.RadiusCard (14dp) when <= 0
+	Radius           unit.Dp       // Defaults to th.RadiusCard (12dp) when <= 0
 	Elevated         bool          // Uses th.Pal.GlassFillElevated instead of GlassFill
+	Clear            bool          // Apple HIG Clear Liquid Glass (~55% opacity) for floating HUD pills over 3D canvas
 	FillOverride     color.NRGBA   // Optional tint override when A > 0
 	BackdropOp       paint.ImageOp // Optional pre-blurred viewport backdrop (0ms idle upload)
 	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp spans
@@ -27,10 +28,62 @@ type GlassOpts struct {
 	Hovered          bool          // Subtle specular brightness/rim lift
 }
 
-// GlassSurface renders a translucent iOS-26 Liquid Glass container with soft
-// feathered drop shadow, stadium-safe rounded clip, optional cached frosted
-// viewport backdrop, translucent glass fill, top-lit 1px specular rim, and
-// inner top highlight sheen. Zero idle redraws.
+// TonalCard renders a borderless rounded inner grouping sub-card using
+// th.Pal.BgCardInset and th.RadiusCard (12dp) with zero outline strokes.
+// When pad is zero, a default 12dp uniform inset is applied.
+func TonalCard(gtx layout.Context, th *theme.Theme, pad layout.Inset, body layout.Widget) layout.Dimensions {
+	if pad == (layout.Inset{}) {
+		pad = layout.UniformInset(unit.Dp(12))
+	}
+	layoutBody := func(gtx layout.Context) layout.Dimensions {
+		if body == nil {
+			return pad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			})
+		}
+		return pad.Layout(gtx, body)
+	}
+	if th == nil {
+		return layoutBody(gtx)
+	}
+
+	macro := op.Record(gtx.Ops)
+	dims := layoutBody(gtx)
+	call := macro.Stop()
+
+	w := max(dims.Size.X, gtx.Constraints.Min.X)
+	h := max(dims.Size.Y, gtx.Constraints.Min.Y)
+	if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
+		w = gtx.Constraints.Max.X
+	}
+	if gtx.Constraints.Max.Y > 0 && h > gtx.Constraints.Max.Y {
+		h = gtx.Constraints.Max.Y
+	}
+	if w <= 0 || h <= 0 {
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(max(0, w), max(0, h)), Baseline: dims.Baseline}
+	}
+
+	rect := image.Rect(0, 0, w, h)
+	r := themeRadiusPx(gtx, th.RadiusCard, unit.Dp(12), w, h)
+	rr := clip.UniformRRect(rect, r)
+	bg := th.Pal.BgCardInset
+	if bg.A == 0 {
+		bg = th.Pal.BgControl
+	}
+	if bg.A > 0 {
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	}
+	cl := rr.Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	cl.Pop()
+	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
+}
+
+// GlassSurface renders a smoked iOS-26 Liquid Glass floating surface with a
+// wide 3-layer feathered drop shadow, stadium-safe rounded clip, optional
+// cached frosted viewport backdrop, translucent smoked graphite fill, soft
+// 14dp multi-band top light sheen, and smooth tapered specular rim. Zero idle redraws.
 func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layout.Widget) layout.Dimensions {
 	layoutBody := func(gtx layout.Context) layout.Dimensions {
 		if body == nil {
@@ -65,18 +118,18 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	if radDp <= 0 {
 		radDp = th.RadiusCard
 		if radDp <= 0 {
-			radDp = unit.Dp(14)
+			radDp = unit.Dp(12)
 		}
 	}
 	r := clampRadiusPx(gtx.Dp(radDp), w, h)
 	rect := image.Rect(0, 0, w, h)
 
-	// 1. Soft 2-layer feathered outer drop shadow.
+	// 1. Wide soft 3-layer feathered outer drop shadow.
 	if !opts.NoShadow && th.Pal.GlassShadow.A > 0 {
 		drawGlassShadow(gtx, th.Pal.GlassShadow, rect, r)
 	}
 
-	// 2. Rounded clip for backdrop, translucent fill, and inner sheen.
+	// 2. Rounded clip for backdrop, translucent fill, inner sheen, and child body.
 	rr := clip.UniformRRect(rect, r)
 	rrClip := rr.Push(gtx.Ops)
 
@@ -93,20 +146,20 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 		off.Pop()
 	}
 
-	// 4. Translucent glass fill with subtle hover specular lift.
+	// 4. Translucent smoked glass fill with subtle hover specular lift.
 	fill := glassFillColor(th, opts)
 	if fill.A > 0 {
 		paint.FillShape(gtx.Ops, fill, clip.Rect(rect).Op())
 	}
 
-	// 5a. 1px inner top highlight sheen inside the rounded clip.
-	drawGlassInnerSheen(gtx.Ops, th, rect, r, opts.Hovered)
+	// 5a. Soft multi-band inner top sheen fading over top 14dp.
+	drawGlassTopSheen(gtx, th, rect, opts.Hovered)
 
 	// 6. Clipped child body.
 	call.Add(gtx.Ops)
 	rrClip.Pop()
 
-	// 5b. Top-lit 1px specular rim stroke (top arc, side rim, bottom rim).
+	// 5b. Smooth tapered specular rim (top arc -> upper taper -> side -> bottom).
 	drawGlassRim(gtx.Ops, th, rect, r, opts.Hovered)
 
 	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
@@ -147,6 +200,10 @@ func glassFillColor(th *theme.Theme, opts GlassOpts) color.NRGBA {
 			fill = th.Pal.BgPanel
 		}
 	}
+	if opts.Clear && opts.FillOverride.A == 0 {
+		// Apple HIG Clear variant: lighter ~55% opacity so blurred 3D backdrop refracts clearly.
+		fill.A = uint8(int(fill.A) * 76 / 100)
+	}
 	if opts.Hovered {
 		fill = liftGlassFill(fill, th.Dark)
 	}
@@ -159,14 +216,14 @@ func liftGlassFill(c color.NRGBA, dark bool) color.NRGBA {
 			R: addClampedU8(c.R, 14),
 			G: addClampedU8(c.G, 14),
 			B: addClampedU8(c.B, 18),
-			A: addClampedU8(c.A, 10),
+			A: addClampedU8(c.A, 12),
 		}
 	}
 	return color.NRGBA{
-		R: addClampedU8(c.R, 8),
-		G: addClampedU8(c.G, 8),
-		B: addClampedU8(c.B, 8),
-		A: addClampedU8(c.A, 14),
+		R: addClampedU8(c.R, 6),
+		G: addClampedU8(c.G, 6),
+		B: addClampedU8(c.B, 6),
+		A: addClampedU8(c.A, 12),
 	}
 }
 
@@ -187,50 +244,84 @@ func addClampedU8(v, delta uint8) uint8 {
 }
 
 func drawGlassShadow(gtx layout.Context, shadow color.NRGBA, rect image.Rectangle, r int) {
-	dp1 := max(1, gtx.Dp(unit.Dp(1)))
-	dp2 := max(2, gtx.Dp(unit.Dp(2)))
-	dp4 := max(3, gtx.Dp(unit.Dp(4)))
+	s1 := max(1, gtx.Dp(unit.Dp(1)))
+	s3 := max(3, gtx.Dp(unit.Dp(3)))
+	s6 := max(6, gtx.Dp(unit.Dp(6)))
+	d2 := max(2, gtx.Dp(unit.Dp(2)))
+	d5 := max(5, gtx.Dp(unit.Dp(5)))
+	d10 := max(10, gtx.Dp(unit.Dp(10)))
 
-	outer := image.Rect(rect.Min.X-dp2, rect.Min.Y-dp1, rect.Max.X+dp2, rect.Max.Y+dp4)
-	outerCol := shadow
-	outerCol.A = uint8(int(shadow.A) * 42 / 100)
-	if outerCol.A > 0 {
-		paint.FillShape(gtx.Ops, outerCol, clip.UniformRRect(outer, r+dp2).Op(gtx.Ops))
+	// Layer 1: Wide ambient shadow (6dp spread, 10dp vertical drop).
+	l1 := image.Rect(rect.Min.X-s6, rect.Min.Y-s1, rect.Max.X+s6, rect.Max.Y+d10)
+	c1 := shadow
+	c1.A = uint8(int(shadow.A) * 20 / 100)
+	if c1.A > 0 {
+		paint.FillShape(gtx.Ops, c1, clip.UniformRRect(l1, r+s6).Op(gtx.Ops))
 	}
 
-	inner := image.Rect(rect.Min.X-dp1, rect.Min.Y, rect.Max.X+dp1, rect.Max.Y+dp2)
-	innerCol := shadow
-	innerCol.A = uint8(int(shadow.A) * 72 / 100)
-	if innerCol.A > 0 {
-		paint.FillShape(gtx.Ops, innerCol, clip.UniformRRect(inner, r+dp1).Op(gtx.Ops))
+	// Layer 2: Mid feathered shadow (3dp spread, 5dp vertical drop).
+	l2 := image.Rect(rect.Min.X-s3, rect.Min.Y, rect.Max.X+s3, rect.Max.Y+d5)
+	c2 := shadow
+	c2.A = uint8(int(shadow.A) * 38 / 100)
+	if c2.A > 0 {
+		paint.FillShape(gtx.Ops, c2, clip.UniformRRect(l2, r+s3).Op(gtx.Ops))
+	}
+
+	// Layer 3: Contact shadow (1dp spread, 2dp vertical drop).
+	l3 := image.Rect(rect.Min.X-s1, rect.Min.Y, rect.Max.X+s1, rect.Max.Y+d2)
+	c3 := shadow
+	c3.A = uint8(int(shadow.A) * 62 / 100)
+	if c3.A > 0 {
+		paint.FillShape(gtx.Ops, c3, clip.UniformRRect(l3, r+s1).Op(gtx.Ops))
 	}
 }
 
-func drawGlassInnerSheen(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int, hovered bool) {
+// drawGlassTopSheen paints a soft multi-band light wash fading smoothly from
+// GlassInnerHighlight down to 0 over the top 14dp inside the rounded clip.
+func drawGlassTopSheen(gtx layout.Context, th *theme.Theme, rect image.Rectangle, hovered bool) {
 	sheen := th.Pal.GlassInnerHighlight
-	if sheen.A == 0 || rect.Dx() < 4 || rect.Dy() < 4 {
+	if sheen.A == 0 || rect.Dx() < 4 || rect.Dy() < 6 {
 		return
 	}
 	if hovered {
-		sheen = liftRimAlpha(sheen, 12)
+		sheen = liftRimAlpha(sheen, 10)
 	}
-	inner := image.Rect(rect.Min.X+1, rect.Min.Y+1, rect.Max.X-1, rect.Max.Y-1)
-	innerR := max(0, r-1)
-	topH := max(2, min(inner.Dy()/3, innerR+2))
-	st := clip.Rect{
-		Min: image.Pt(rect.Min.X, rect.Min.Y),
-		Max: image.Pt(rect.Max.X, rect.Min.Y+1+topH),
-	}.Push(ops)
-	paint.FillShape(ops, sheen, clip.Stroke{
-		Path:  clip.UniformRRect(inner, innerR).Path(ops),
-		Width: 1,
-	}.Op())
-	st.Pop()
+	sheenH := min(rect.Dy()/2, max(4, gtx.Dp(unit.Dp(14))))
+	const steps = 6
+	for i := 0; i < steps; i++ {
+		y0 := rect.Min.Y + (i*sheenH)/steps
+		y1 := rect.Min.Y + ((i+1)*sheenH)/steps
+		if y1 <= y0 {
+			continue
+		}
+		// Quadratic falloff from top edge to zero at bottom of sheenH.
+		rem := float64(steps-i) / float64(steps)
+		a := uint8(float64(sheen.A) * rem * rem)
+		if a == 0 {
+			continue
+		}
+		col := sheen
+		col.A = a
+		band := image.Rect(rect.Min.X, y0, rect.Max.X, y1)
+		paint.FillShape(gtx.Ops, col, clip.Rect(band).Op())
+	}
 }
 
-// drawGlassRim strokes a top-lit 3-zone 1px specular rim around rect:
-// brighter top arc (GlassRimTop), subtle side rim (GlassRimSide), and subtle
-// bottom rim (GlassRimBottom).
+func lerpNRGBA(a, b color.NRGBA, t float64) color.NRGBA {
+	lerp := func(x, y uint8) uint8 {
+		return uint8(float64(x) + (float64(y)-float64(x))*t + 0.5)
+	}
+	return color.NRGBA{
+		R: lerp(a.R, b.R),
+		G: lerp(a.G, b.G),
+		B: lerp(a.B, b.B),
+		A: lerp(a.A, b.A),
+	}
+}
+
+// drawGlassRim strokes a smooth tapered 1px specular rim around rect:
+// bright top arc (GlassRimTop) -> soft mid-upper taper -> faint side rim
+// (GlassRimSide) -> ultra-subtle bottom rim (GlassRimBottom).
 func drawGlassRim(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int, hovered bool) {
 	if th == nil || rect.Empty() {
 		return
@@ -239,51 +330,38 @@ func drawGlassRim(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int, hov
 	rimSide := th.Pal.GlassRimSide
 	rimBottom := th.Pal.GlassRimBottom
 	if rimTop.A == 0 && rimSide.A == 0 && rimBottom.A == 0 {
-		col := th.Pal.BorderSubtle
-		if hovered {
-			col = hoverBorderLift(th)
-		}
-		if col.A > 0 {
-			rr := clip.UniformRRect(rect, r)
-			paint.FillShape(ops, col, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
-		}
 		return
 	}
 	if hovered {
-		rimTop = liftRimAlpha(rimTop, 24)
-		rimSide = liftRimAlpha(rimSide, 14)
+		rimTop = liftRimAlpha(rimTop, 20)
+		rimSide = liftRimAlpha(rimSide, 10)
 	}
+	rimMid := lerpNRGBA(rimTop, rimSide, 0.55)
 
 	h := rect.Dy()
-	band := max(2, min(h/3, r+2))
-	topEnd := rect.Min.Y + band
-	botStart := max(topEnd, rect.Max.Y-band)
+	topBand := max(2, min(h/4, max(2, r/2+2)))
+	taperBand := max(2, min(h/4, max(3, r/2+3)))
+	botBand := max(2, min(h/4, max(2, r/2+2)))
 
-	if rimTop.A > 0 {
+	y1 := min(rect.Max.Y, rect.Min.Y+topBand)
+	y2 := min(rect.Max.Y, y1+taperBand)
+	y3 := max(y2, rect.Max.Y-botBand)
+
+	strokeBand := func(minY, maxY int, col color.NRGBA) {
+		if col.A == 0 || maxY <= minY {
+			return
+		}
 		st := clip.Rect{
-			Min: image.Pt(rect.Min.X-1, rect.Min.Y-1),
-			Max: image.Pt(rect.Max.X+1, topEnd),
+			Min: image.Pt(rect.Min.X-1, minY),
+			Max: image.Pt(rect.Max.X+1, maxY),
 		}.Push(ops)
 		rr := clip.UniformRRect(rect, r)
-		paint.FillShape(ops, rimTop, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
+		paint.FillShape(ops, col, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
 		st.Pop()
 	}
-	if rimSide.A > 0 && botStart > topEnd {
-		st := clip.Rect{
-			Min: image.Pt(rect.Min.X-1, topEnd),
-			Max: image.Pt(rect.Max.X+1, botStart),
-		}.Push(ops)
-		rr := clip.UniformRRect(rect, r)
-		paint.FillShape(ops, rimSide, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
-		st.Pop()
-	}
-	if rimBottom.A > 0 && rect.Max.Y > botStart {
-		st := clip.Rect{
-			Min: image.Pt(rect.Min.X-1, botStart),
-			Max: image.Pt(rect.Max.X+1, rect.Max.Y+1),
-		}.Push(ops)
-		rr := clip.UniformRRect(rect, r)
-		paint.FillShape(ops, rimBottom, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
-		st.Pop()
-	}
+
+	strokeBand(rect.Min.Y-1, y1, rimTop)
+	strokeBand(y1, y2, rimMid)
+	strokeBand(y2, y3, rimSide)
+	strokeBand(y3, rect.Max.Y+1, rimBottom)
 }

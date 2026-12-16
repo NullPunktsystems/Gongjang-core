@@ -29,16 +29,13 @@ func CategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, 
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered, _ := trackHover(gtx, clk)
-		bg := th.Pal.BgCategory
-		border := th.Pal.BorderSubtle
-		if hovered {
-			bg = th.Pal.BgHover
-			border = th.Pal.BorderStrong
-		}
 		rect := image.Rect(0, 0, w, h)
-		paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
-		paint.FillShape(gtx.Ops, border, clip.Rect{Max: image.Pt(w, 1)}.Op())
-		paint.FillShape(gtx.Ops, border, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
+		if hovered {
+			inX := min(gtx.Dp(unit.Dp(4)), max(0, w/8))
+			pillRect := image.Rect(inX, 1, max(inX, w-inX), max(1, h-1))
+			pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.UniformRRect(pillRect, pillR).Op(gtx.Ops))
+		}
 		if clk != nil {
 			addPointerCursor(gtx, rect)
 		}
@@ -49,7 +46,7 @@ func CategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, 
 		triSz := gtx.Dp(unit.Dp(8))
 		HRow(rgtx, h, unit.Dp(10),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				drawDisclosureTriangle(gtx.Ops, float32(triW)*0.4, float32(triSz)*0.5, float32(triSz), expanded, th.Pal.TextSecondary)
+				drawDisclosureTriangle(gtx.Ops, float32(triW)*0.4, float32(triSz)*0.5, float32(triSz), expanded, th.Pal.TextMuted)
 				return layout.Dimensions{Size: image.Pt(triW, triSz)}
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -57,7 +54,10 @@ func CategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, 
 				lbl.TextSize = unit.Sp(12)
 				lbl.Font.Weight = font.SemiBold
 				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextPrimary
+				lbl.Color = th.Pal.TextSecondary
+				if hovered {
+					lbl.Color = th.Pal.TextPrimary
+				}
 				return CenteredLabel(gtx, h, layout.W, lbl)
 			}),
 		)
@@ -76,23 +76,13 @@ func PropCategoryHeader(gtx layout.Context, th *theme.Theme, clk *widget.Clickab
 	return CategoryHeader(gtx, th, clk, title, expanded, onToggle)
 }
 
-// propRowFrame draws a standard 2-column (48% | 52%) PropertyGrid row with a
-// subtle horizontal bottom hairline only.
+// propRowFrame draws a borderless 2-column (48% | 52%) PropertyGrid row
+// with generous breathing room and zero 1px horizontal wireframe dividers.
 func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even bool, valueWidget func(gtx layout.Context) layout.Dimensions) layout.Dimensions {
+	_ = even
 	w := gtx.Constraints.Max.X
-	bg := th.Pal.BgPanel
-	if even {
-		bg = th.Pal.BgRowAlt
-	}
-	paint.FillShape(gtx.Ops, bg, clip.Rect{Max: image.Pt(w, h)}.Op())
-
 	labelW := int(float32(w) * 0.48)
-	valW := max(0, w-labelW-1)
-
-	paint.FillShape(gtx.Ops, withAlpha(th.Pal.BorderSubtle, 150), clip.Rect{
-		Min: image.Pt(0, h-1),
-		Max: image.Pt(w, h),
-	}.Op())
+	valW := max(0, w-labelW)
 
 	// Left cell (Property name)
 	leftClip := clip.Rect{Max: image.Pt(labelW, h)}.Push(gtx.Ops)
@@ -109,7 +99,7 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 
 	// Right cell (Value editor)
 	if valW > 0 {
-		off := op.Offset(image.Pt(labelW+1, 0)).Push(gtx.Ops)
+		off := op.Offset(image.Pt(labelW, 0)).Push(gtx.Ops)
 		rightClip := clip.Rect{Max: image.Pt(valW, h)}.Push(gtx.Ops)
 		vgtx := gtx
 		vgtx.Constraints = layout.Exact(image.Pt(valW, h))
@@ -121,10 +111,10 @@ func propRowFrame(gtx layout.Context, th *theme.Theme, h int, label string, even
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// PropRowText renders a 26dp 2-column read-only telemetry row with a muted
-// label, tabular monospace value, and subtle horizontal bottom hairline only.
+// PropRowText renders a 32dp borderless 2-column read-only telemetry row with
+// muted label and tabular monospace value.
 func PropRowText(gtx layout.Context, th *theme.Theme, label, value string, even bool) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(26))
+	h := gtx.Dp(unit.Dp(32))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, value)
@@ -145,7 +135,7 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 			}
 		}
 	}
-	sz := gtx.Dp(unit.Dp(20))
+	sz := gtx.Dp(unit.Dp(22))
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered, pressed := trackHover(gtx, clk)
 		bg := th.Pal.BgControl
@@ -154,7 +144,11 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 		}
 		switch {
 		case pressed:
-			bg = th.Pal.BgSelection
+			if th.Pal.BgActive.A > 0 {
+				bg = th.Pal.BgActive
+			} else {
+				bg = th.Pal.BgSelection
+			}
 		case hovered:
 			bg = th.Pal.BgHover
 		}
@@ -162,7 +156,6 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 		r := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), sz, sz)
 		rr := clip.UniformRRect(rect, r)
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		drawGlassRim(gtx.Ops, th, rect, r, hovered || pressed)
 		if clk != nil {
 			addPointerCursor(gtx, rect)
 		}
@@ -182,11 +175,11 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 	return clk.Layout(gtx, draw)
 }
 
-// PropRowStepper renders a 26dp 2-column editable Property | [Value] [-] [+] row
-// with a recessed Tier 3 value box and precision stepper buttons.
+// PropRowStepper renders a 32dp borderless 2-column editable Property | Value [-] [+] row
+// with a rounded tonal value pill and borderless stepper buttons.
 func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, even bool, minusClk, plusClk *widget.Clickable, onMinus, onPlus func()) layout.Dimensions {
-	h := gtx.Dp(unit.Dp(26))
-	fieldH := gtx.Dp(unit.Dp(20))
+	h := gtx.Dp(unit.Dp(32))
+	fieldH := gtx.Dp(unit.Dp(24))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -205,7 +198,6 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 							bg = th.Pal.BgElevated
 						}
 						paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-						drawGlassRim(gtx.Ops, th, rect, fieldR, false)
 						fgtx := gtx
 						fgtx.Constraints = layout.Exact(rect.Max)
 						cl := rr.Push(gtx.Ops)
@@ -236,7 +228,7 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 	})
 }
 
-// PropRowToggle renders a 26dp 2-column Property | [x] On / [ ] Off checkbox row.
+// PropRowToggle renders a 32dp borderless 2-column Property | On / Off toggle row.
 func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool, even bool, clk *widget.Clickable, onToggle func()) layout.Dimensions {
 	if clk != nil {
 		for clk.Clicked(gtx) {
@@ -245,21 +237,23 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 			}
 		}
 	}
-	h := gtx.Dp(unit.Dp(26))
+	h := gtx.Dp(unit.Dp(32))
 	boxSz := gtx.Dp(unit.Dp(16))
 
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		drawCell := func(gtx layout.Context) layout.Dimensions {
 			hovered, pressed := trackHover(gtx, clk)
 			cellRect := image.Rect(0, 0, gtx.Constraints.Max.X, h)
-			boxBorder := th.Pal.BorderStrong
+			cellR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), cellRect.Dx(), cellRect.Dy())
+			cellRR := clip.UniformRRect(cellRect, cellR)
 			if pressed {
-				paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(cellRect).Op())
-				boxBorder = hoverBorderLift(th)
+				bg := th.Pal.BgActive
+				if bg.A == 0 {
+					bg = th.Pal.BgSelection
+				}
+				paint.FillShape(gtx.Ops, bg, cellRR.Op(gtx.Ops))
 			} else if hovered {
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(cellRect).Op())
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(cellRect).Path(), Width: 1}.Op())
-				boxBorder = hoverBorderLift(th)
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, cellRR.Op(gtx.Ops))
 			}
 			if clk != nil {
 				addPointerCursor(gtx, cellRect)
@@ -273,9 +267,8 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 							boxR := clampRadiusPx(gtx.Dp(unit.Dp(5)), boxSz, boxSz)
 							boxRR := clip.UniformRRect(rect, boxR)
 							if value {
-								paint.FillShape(gtx.Ops, th.Pal.BgSelection, boxRR.Op(gtx.Ops))
-								paint.FillShape(gtx.Ops, withAlpha(th.Pal.AccentPrimary, 160), clip.Stroke{Path: boxRR.Path(gtx.Ops), Width: 1}.Op())
-								drawVectorCheck(gtx.Ops, 0, 0, float32(boxSz), th.Pal.TextPrimary)
+								paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, boxRR.Op(gtx.Ops))
+								drawVectorCheck(gtx.Ops, 0, 0, float32(boxSz), th.Mat.ContrastFg)
 							} else {
 								boxBg := th.Pal.BgControl
 								if boxBg.A == 0 {
@@ -285,7 +278,6 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 									boxBg = th.Pal.BgHover
 								}
 								paint.FillShape(gtx.Ops, boxBg, boxRR.Op(gtx.Ops))
-								paint.FillShape(gtx.Ops, boxBorder, clip.Stroke{Path: boxRR.Path(gtx.Ops), Width: 1}.Op())
 							}
 							return layout.Dimensions{Size: rect.Max}
 						}),
@@ -364,13 +356,6 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 	}
 	cl := clip.Rect{Max: image.Pt(w, h)}.Push(gtx.Ops)
 	call.Add(gtx.Ops)
-	// Subtle 1px right divider
-	if w > 0 {
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-			Min: image.Pt(w-1, 4),
-			Max: image.Pt(w, h-4),
-		}.Op())
-	}
 	cl.Pop()
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }

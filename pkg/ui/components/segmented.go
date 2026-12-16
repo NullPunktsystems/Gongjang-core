@@ -2,6 +2,7 @@ package components
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -98,13 +99,16 @@ func segmentedControlPtrs(
 		padX = unit.Dp(8)
 	}
 
-	trackBg := th.Pal.BgControl
-	if trackBg.A == 0 {
-		trackBg = th.Pal.BgHeader
+	trackBg := color.NRGBA{R: 0, G: 0, B: 0, A: 90}
+	if !th.Dark {
+		trackBg = th.Pal.BgCardInset
+		if trackBg.A == 0 {
+			trackBg = th.Pal.BgControl
+		}
 	}
-	activeBg := th.Pal.GlassFillElevated
+	activeBg := th.Pal.BgActive
 	if activeBg.A == 0 {
-		activeBg = th.Pal.BgElevated
+		activeBg = th.Pal.GlassFillElevated
 	}
 
 	macro := op.Record(gtx.Ops)
@@ -173,9 +177,11 @@ func segmentedControlPtrs(
 						fill = liftGlassFill(fill, th.Dark)
 					}
 					paint.FillShape(gtx.Ops, fill, segRR.Op(gtx.Ops))
-					drawGlassRim(gtx.Ops, th, segRect, segR, hovered)
+					cl := segRR.Push(gtx.Ops)
+					drawGlassTopSheen(gtx, th, segRect, hovered)
+					cl.Pop()
 				case pressed:
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, segRR.Op(gtx.Ops))
+					paint.FillShape(gtx.Ops, activeBg, segRR.Op(gtx.Ops))
 				case hovered:
 					paint.FillShape(gtx.Ops, th.Pal.BgHover, segRR.Op(gtx.Ops))
 				}
@@ -209,10 +215,5 @@ func segmentedControlPtrs(
 	outerClip := rr.Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	outerClip.Pop()
-	trackBorder := th.Pal.GlassRimSide
-	if trackBorder.A == 0 {
-		trackBorder = th.Pal.BorderSubtle
-	}
-	paint.FillShape(gtx.Ops, trackBorder, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	return layout.Dimensions{Size: rect.Max}
 }

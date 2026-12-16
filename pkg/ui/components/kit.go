@@ -87,13 +87,10 @@ func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg col
 	}
 }
 
-// Card renders a floating iOS-26 Liquid Glass card container with rounded
-// corners, specular rim, and an optional crisp bold section title.
+// Card renders a borderless iOS-26 tonal grouping card with rounded corners
+// (th.RadiusCard = 12dp) and an optional crisp bold section title.
 func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget) layout.Dimensions {
-	return GlassSurface(gtx, th, GlassOpts{
-		Radius:  th.RadiusCard,
-		Padding: layout.UniformInset(unit.Dp(12)),
-	}, func(gtx layout.Context) layout.Dimensions {
+	return TonalCard(gtx, th, layout.UniformInset(unit.Dp(12)), func(gtx layout.Context) layout.Dimensions {
 		if title == "" {
 			return body(gtx)
 		}
@@ -111,10 +108,15 @@ func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget)
 	})
 }
 
-// Badge renders a rounded capsule status tag with a crisp 1px rim and
-// high-contrast label (>=12sp).
+// Badge renders a borderless rounded capsule status tag with soft tonal fill
+// and high-contrast label (>=12sp).
 func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.Dimensions {
-	bg, border, _, fg := IndustrialToneStyle(th, tone)
+	bg, fg := ToneColors(th, tone)
+	if tone == ToneNeutral || tone == ToneNominal || tone == TonePurple {
+		if th.Pal.BgControl.A > 0 {
+			bg = th.Pal.BgControl
+		}
+	}
 	h := gtx.Dp(unit.Dp(20))
 
 	macro := op.Record(gtx.Ops)
@@ -134,7 +136,6 @@ func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.D
 	r := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), rect.Dx(), rect.Dy())
 	rr := clip.UniformRRect(rect, r)
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return dims
 }
@@ -227,14 +228,13 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
-	r := themeRadiusPx(gtx, th.RadiusButton, unit.Dp(10), rect.Dx(), rect.Dy())
+	r := themeRadiusPx(gtx, th.RadiusCard, unit.Dp(12), rect.Dx(), rect.Dy())
 	rr := clip.UniformRRect(rect, r)
-	bg := th.Pal.GlassFill
+	bg := th.Pal.BgCardInset
 	if bg.A == 0 {
-		bg = th.Pal.BgPanel
+		bg = th.Pal.BgControl
 	}
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	drawGlassRim(gtx.Ops, th, rect, r, false)
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }
@@ -478,23 +478,34 @@ func Button(
 			hovered, pressed = trackHover(gtx, clk)
 		}
 
-		var bg, fg, border color.NRGBA
-		useSpecularRim := false
+		var bg, fg color.NRGBA
+		showTopSheen := false
 		weight := font.SemiBold
+
+		activeBg := th.Pal.BgActive
+		if activeBg.A == 0 {
+			activeBg = th.Pal.BgSelection
+		}
+		ctrlBg := th.Pal.BgControl
+		if ctrlBg.A == 0 {
+			ctrlBg = th.Pal.BgElevated
+		}
 
 		if disabled {
 			fg = th.Pal.TextMuted
 			weight = font.Normal
-			border = th.Pal.BorderSubtle
 			if variant != ButtonGhost {
-				bg = th.Pal.BgPanel
+				bg = th.Pal.BgCardInset
+				if bg.A == 0 {
+					bg = th.Pal.BgPanel
+				}
 			}
 		} else {
 			switch variant {
 			case ButtonPrimary:
 				bg = th.Pal.AccentPrimary
 				fg = th.Mat.ContrastFg
-				useSpecularRim = true
+				showTopSheen = true
 				if pressed {
 					bg = scaleNRGBA(bg, 0.85)
 				} else if hovered {
@@ -511,56 +522,33 @@ func Button(
 				}
 				switch {
 				case active:
-					bg = th.Pal.BgSelection
+					bg = activeBg
 					fg = th.Pal.TextPrimary
-					border = withAlpha(th.Pal.AccentPrimary, 140)
-					if hovered {
-						border = th.Pal.AccentPrimary
-					}
 				case pressed:
-					bg = th.Pal.BgSelection
+					bg = activeBg
 					fg = th.Pal.TextPrimary
-					useSpecularRim = true
 				case hovered:
 					bg = th.Pal.BgHover
 					fg = th.Pal.TextPrimary
-					useSpecularRim = true
 				}
 			case ButtonDanger:
 				danger := th.Pal.StatusCritical
 				if danger.A == 0 {
 					danger = color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 0xFF}
 				}
-				bg = th.Pal.BgControl
-				if bg.A == 0 {
-					bg = th.Pal.BgElevated
-				}
+				bg = withAlpha(danger, 28)
 				fg = danger
-				border = withAlpha(danger, 170)
 				if pressed {
-					bg = withAlpha(danger, 56)
-					border = danger
+					bg = withAlpha(danger, 64)
 				} else if hovered {
-					bg = withAlpha(danger, 36)
-					border = danger
+					bg = withAlpha(danger, 44)
 				}
-			default: // ButtonSecondary
-				bg = th.Pal.BgControl
-				if bg.A == 0 {
-					bg = th.Pal.BgElevated
-				}
+			default: // ButtonSecondary: borderless tonal fill
+				bg = ctrlBg
 				fg = th.Pal.TextPrimary
-				useSpecularRim = true
 				switch {
-				case active:
-					bg = th.Pal.BgSelection
-					border = withAlpha(th.Pal.AccentPrimary, 140)
-					useSpecularRim = false
-					if hovered {
-						border = th.Pal.AccentPrimary
-					}
-				case pressed:
-					bg = th.Pal.BgSelection
+				case active, pressed:
+					bg = activeBg
 				case hovered:
 					bg = th.Pal.BgHover
 				}
@@ -591,13 +579,10 @@ func Button(
 		if bg.A > 0 {
 			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		}
-		if useSpecularRim {
+		if showTopSheen {
 			cl := rr.Push(gtx.Ops)
-			drawGlassInnerSheen(gtx.Ops, th, rect, radius, hovered)
+			drawGlassTopSheen(gtx, th, rect, hovered)
 			cl.Pop()
-			drawGlassRim(gtx.Ops, th, rect, radius, hovered)
-		} else if border.A > 0 {
-			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		}
 		if clk != nil && !disabled {
 			addPointerCursor(gtx, rect)

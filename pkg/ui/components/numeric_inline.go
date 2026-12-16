@@ -2,6 +2,7 @@ package components
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"strings"
 	"sync"
@@ -182,11 +183,6 @@ func flyoutSliderRowInteractive(
 
 	h := gtx.Dp(unit.Dp(52))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, withAlpha(th.Pal.BorderSubtle, 110), clip.Rect{
-		Min: image.Pt(0, h-1),
-		Max: image.Pt(w, h),
-	}.Op())
 
 	rgtx := gtx
 	rgtx.Constraints = layout.Exact(image.Pt(w, h))
@@ -204,13 +200,7 @@ func flyoutSliderRowInteractive(
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							if st == nil {
-								valLbl := Label(th, "["+value+"]")
-								valLbl.TextSize = unit.Sp(12)
-								valLbl.Font.Typeface = font.Typeface("monospace")
-								valLbl.Font.Weight = font.SemiBold
-								valLbl.MaxLines = 1
-								valLbl.Color = th.Pal.TextPrimary
-								return valLbl.Layout(gtx, th)
+								return drawTonalReadoutPill(gtx, th, value, false, false)
 							}
 							vDims, committed, nextVal := layoutInlineReadout(gtx, th, st, value, minV, maxV)
 							if committed {
@@ -229,8 +219,8 @@ func flyoutSliderRowInteractive(
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				fullW := gtx.Constraints.Max.X
 				trackH := gtx.Constraints.Max.Y
-				barH := max(4, gtx.Dp(unit.Dp(4)))
-				thumbSz := max(14, gtx.Dp(unit.Dp(14)))
+				barH := max(5, gtx.Dp(unit.Dp(5)))
+				thumbSz := max(15, gtx.Dp(unit.Dp(15)))
 				rightInset := thumbSz/2 + gtx.Dp(unit.Dp(6))
 				trackW := fullW - rightInset
 				if trackW < thumbSz+4 || trackH < 6 {
@@ -257,9 +247,12 @@ func flyoutSliderRowInteractive(
 
 				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
 				trackR := barH / 2
-				trackBg := th.Pal.BgControl
-				if trackBg.A == 0 {
-					trackBg = th.Pal.BorderSubtle
+				trackBg := color.NRGBA{R: 255, G: 255, B: 255, A: 36}
+				if !th.Dark {
+					trackBg = th.Pal.BgControl
+					if trackBg.A == 0 {
+						trackBg = th.Pal.BorderSubtle
+					}
 				}
 				paint.FillShape(gtx.Ops, trackBg, clip.UniformRRect(trackRect, trackR).Op(gtx.Ops))
 
@@ -267,10 +260,7 @@ func flyoutSliderRowInteractive(
 				fillEnd := min(trackW, thumbX+thumbSz/2)
 				dragging := fl != nil && fl.Dragging()
 				trackHovered := st != nil && st.trackHovered
-				fillCol := withAlpha(th.Pal.AccentPrimary, 210)
-				if dragging || trackHovered {
-					fillCol = th.Pal.AccentPrimary
-				}
+				fillCol := th.Pal.AccentPrimary
 				if fillEnd > 0 {
 					fillRect := image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)
 					fillR := min(trackR, fillRect.Dx()/2)
@@ -279,32 +269,30 @@ func flyoutSliderRowInteractive(
 
 				thumbRect := image.Rect(thumbX, midY-thumbSz/2, thumbX+thumbSz, midY-thumbSz/2+thumbSz)
 				if th.Pal.GlassShadow.A > 0 {
-					shRect := image.Rect(thumbRect.Min.X, thumbRect.Min.Y+1, thumbRect.Max.X, thumbRect.Max.Y+2)
-					shCol := th.Pal.GlassShadow
-					shCol.A = uint8(int(shCol.A) * 65 / 100)
-					paint.FillShape(gtx.Ops, shCol, clip.Ellipse(shRect).Op(gtx.Ops))
+					sh1 := image.Rect(thumbRect.Min.X-1, thumbRect.Min.Y+1, thumbRect.Max.X+1, thumbRect.Max.Y+3)
+					shCol1 := th.Pal.GlassShadow
+					shCol1.A = uint8(int(shCol1.A) * 38 / 100)
+					paint.FillShape(gtx.Ops, shCol1, clip.Ellipse(sh1).Op(gtx.Ops))
+
+					sh2 := image.Rect(thumbRect.Min.X, thumbRect.Min.Y+1, thumbRect.Max.X, thumbRect.Max.Y+2)
+					shCol2 := th.Pal.GlassShadow
+					shCol2.A = uint8(int(shCol2.A) * 65 / 100)
+					paint.FillShape(gtx.Ops, shCol2, clip.Ellipse(sh2).Op(gtx.Ops))
 				}
-				thumbCol := th.Pal.TextPrimary
-				thumbBorder := th.Pal.GlassRimTop
-				if !th.Dark {
-					thumbCol = th.Pal.BgPanel
-					thumbCol.A = 0xFF
-					thumbBorder = th.Pal.BorderStrong
-				} else if thumbBorder.A == 0 {
-					thumbBorder = th.Pal.BorderStrong
-				}
+				thumbCol := color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
 				if dragging {
 					thumbCol = th.Pal.AccentPrimary
-					thumbBorder = th.Pal.AccentPrimary
-				} else if trackHovered {
-					thumbBorder = hoverBorderLift(th)
-				}
-				strokeW := float32(1)
-				if !th.Dark {
-					strokeW = 1.25
 				}
 				paint.FillShape(gtx.Ops, thumbCol, clip.Ellipse(thumbRect).Op(gtx.Ops))
-				paint.FillShape(gtx.Ops, thumbBorder, clip.Stroke{Path: clip.Ellipse(thumbRect).Path(gtx.Ops), Width: strokeW}.Op())
+				if !th.Dark {
+					thumbBorder := th.Pal.BorderStrong
+					if dragging {
+						thumbBorder = th.Pal.AccentPrimary
+					} else if trackHovered {
+						thumbBorder = hoverBorderLift(th)
+					}
+					paint.FillShape(gtx.Ops, thumbBorder, clip.Stroke{Path: clip.Ellipse(thumbRect).Path(gtx.Ops), Width: 1.25}.Op())
+				}
 
 				if fl != nil {
 					fgtx := gtx
@@ -439,42 +427,46 @@ func layoutInlineReadout(
 
 	return st.valClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		hovered, pressed := trackHover(gtx, &st.valClick)
-		macro := op.Record(gtx.Ops)
-		igtx := gtx
-		igtx.Constraints.Min = image.Point{}
-		idims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(1), Bottom: unit.Dp(1)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-			valLbl := Label(th, "["+displayVal+"]")
-			valLbl.TextSize = unit.Sp(12)
-			valLbl.Font.Typeface = font.Typeface("monospace")
-			valLbl.Font.Weight = font.SemiBold
-			valLbl.MaxLines = 1
-			valLbl.Color = th.Pal.TextPrimary
-			return valLbl.Layout(gtx, th)
-		})
-		call := macro.Stop()
-
-		rect := image.Rect(0, 0, idims.Size.X, idims.Size.Y)
-		inR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), rect.Dx(), rect.Dy())
-		rr := clip.UniformRRect(rect, inR)
-		bg := th.Pal.BgControl
-		if bg.A == 0 {
-			bg = th.Pal.BgElevated
-		}
-		switch {
-		case pressed:
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-		case hovered:
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
-			drawGlassRim(gtx.Ops, th, rect, inR, true)
-		default:
-			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-			drawGlassRim(gtx.Ops, th, rect, inR, false)
-		}
-		addPointerCursor(gtx, rect)
-		call.Add(gtx.Ops)
+		idims := drawTonalReadoutPill(gtx, th, displayVal, hovered, pressed)
+		addPointerCursor(gtx, image.Rect(0, 0, idims.Size.X, idims.Size.Y))
 		return idims
 	}), false, 0
+}
+
+func drawTonalReadoutPill(gtx layout.Context, th *theme.Theme, displayVal string, hovered, pressed bool) layout.Dimensions {
+	macro := op.Record(gtx.Ops)
+	igtx := gtx
+	igtx.Constraints.Min = image.Point{}
+	idims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+		valLbl := Label(th, displayVal)
+		valLbl.TextSize = unit.Sp(12)
+		valLbl.Font.Typeface = font.Typeface("monospace")
+		valLbl.Font.Weight = font.SemiBold
+		valLbl.MaxLines = 1
+		valLbl.Color = th.Pal.TextPrimary
+		return valLbl.Layout(gtx, th)
+	})
+	call := macro.Stop()
+
+	rect := image.Rect(0, 0, idims.Size.X, idims.Size.Y)
+	inR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), rect.Dx(), rect.Dy())
+	rr := clip.UniformRRect(rect, inR)
+	bg := th.Pal.BgControl
+	if bg.A == 0 {
+		bg = th.Pal.BgElevated
+	}
+	if pressed {
+		if th.Pal.BgActive.A > 0 {
+			bg = th.Pal.BgActive
+		} else {
+			bg = th.Pal.BgSelection
+		}
+	} else if hovered {
+		bg = th.Pal.BgHover
+	}
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	call.Add(gtx.Ops)
+	return idims
 }
 
 func layoutActiveNumericEditor(
@@ -563,10 +555,10 @@ func layoutActiveNumericEditor(
 		edBg = th.Pal.BgElevated
 	}
 	paint.FillShape(gtx.Ops, edBg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.5}.Op())
 
 	cl := rr.Push(gtx.Ops)
-	layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
+	layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
 		textMacro := op.Record(gtx.Ops)
 		paint.ColorOp{Color: th.Pal.TextPrimary}.Add(gtx.Ops)
 		textMat := textMacro.Stop()

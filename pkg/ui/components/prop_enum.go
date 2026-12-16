@@ -102,8 +102,8 @@ func PropRowStepperEditable(
 		st.mu.Unlock()
 	}
 
-	h := gtx.Dp(unit.Dp(26))
-	fieldH := gtx.Dp(unit.Dp(20))
+	h := gtx.Dp(unit.Dp(32))
+	fieldH := gtx.Dp(unit.Dp(24))
 	fieldR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), fieldH*4, fieldH)
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -179,15 +179,15 @@ func PropRowStepperEditable(
 								bg = th.Pal.BgElevated
 							}
 							if pressed {
-								paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
-								paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+								if th.Pal.BgActive.A > 0 {
+									bg = th.Pal.BgActive
+								} else {
+									bg = th.Pal.BgSelection
+								}
 							} else if hovered {
-								paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
-								drawGlassRim(gtx.Ops, th, rect, r, true)
-							} else {
-								paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-								drawGlassRim(gtx.Ops, th, rect, r, false)
+								bg = th.Pal.BgHover
 							}
+							paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 							addPointerCursor(gtx, rect)
 
 							passCl := clip.Rect(rect).Push(gtx.Ops)
@@ -236,7 +236,6 @@ func drawStaticStepperBox(gtx layout.Context, th *theme.Theme, fw, fieldH, field
 		bg = th.Pal.BgElevated
 	}
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	drawGlassRim(gtx.Ops, th, rect, r, false)
 	fgtx := gtx
 	fgtx.Constraints = layout.Exact(rect.Max)
 	cl := rr.Push(gtx.Ops)
@@ -320,8 +319,8 @@ func PropRowEnum(
 		}
 	}
 
-	h := gtx.Dp(unit.Dp(26))
-	fieldH := gtx.Dp(unit.Dp(20))
+	h := gtx.Dp(unit.Dp(32))
+	fieldH := gtx.Dp(unit.Dp(24))
 
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -340,14 +339,19 @@ func PropRowEnum(
 						bg = th.Pal.BgElevated
 					}
 					if state.Open || pressed {
-						paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						if th.Pal.BgActive.A > 0 {
+							bg = th.Pal.BgActive
+						} else {
+							bg = th.Pal.BgSelection
+						}
+						paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+						if state.Open {
+							paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.5}.Op())
+						}
 					} else if hovered {
 						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
-						drawGlassRim(gtx.Ops, th, rect, fieldR, true)
 					} else {
 						paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-						drawGlassRim(gtx.Ops, th, rect, fieldR, false)
 					}
 					addPointerCursor(gtx, rect)
 

@@ -2,6 +2,7 @@ package components
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -61,13 +62,16 @@ func SubTabStrip(
 		overflowState.Close()
 	}
 
-	activeBg := th.Pal.GlassFillElevated
+	activeBg := th.Pal.BgActive
 	if activeBg.A == 0 {
-		activeBg = th.Pal.BgElevated
+		activeBg = th.Pal.GlassFillElevated
 	}
-	trackBg := th.Pal.BgControl
-	if trackBg.A == 0 {
-		trackBg = th.Pal.BgHeader
+	trackBg := color.NRGBA{R: 0, G: 0, B: 0, A: 90}
+	if !th.Dark {
+		trackBg = th.Pal.BgCardInset
+		if trackBg.A == 0 {
+			trackBg = th.Pal.BgControl
+		}
 	}
 
 	macro := op.Record(gtx.Ops)
@@ -120,9 +124,8 @@ func SubTabStrip(
 				}
 				paint.FillShape(gtx.Ops, fill, tabRR.Op(gtx.Ops))
 				cl := tabRR.Push(gtx.Ops)
-				drawGlassInnerSheen(gtx.Ops, th, tabRect, tabR, hovered)
+				drawGlassTopSheen(gtx, th, tabRect, hovered)
 				cl.Pop()
-				drawGlassRim(gtx.Ops, th, tabRect, tabR, hovered)
 			} else if hovered {
 				paint.FillShape(gtx.Ops, th.Pal.BgHover, tabRR.Op(gtx.Ops))
 			}
@@ -155,11 +158,6 @@ func SubTabStrip(
 	trackR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), trackW, barH)
 	trackRR := clip.UniformRRect(trackRect, trackR)
 	paint.FillShape(gtx.Ops, trackBg, trackRR.Op(gtx.Ops))
-	trackBorder := th.Pal.GlassRimSide
-	if trackBorder.A == 0 {
-		trackBorder = th.Pal.BorderSubtle
-	}
-	paint.FillShape(gtx.Ops, trackBorder, clip.Stroke{Path: trackRR.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 
 	return layout.Dimensions{Size: image.Pt(barW, barH)}

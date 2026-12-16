@@ -87,18 +87,12 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 				rowRect := image.Rect(0, 0, innerW, rowH)
 				if hovered {
 					hoverBg := th.Pal.BgHover
-					hoverBorder := th.Pal.GlassRimSide
-					if hoverBorder.A == 0 {
-						hoverBorder = th.Pal.BorderSubtle
-					}
 					if it.Danger {
 						hoverBg = withAlpha(dangerCol, 42)
-						hoverBorder = withAlpha(dangerCol, 140)
 					}
 					rowR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), rowRect.Dx(), rowRect.Dy())
 					rr := clip.UniformRRect(rowRect, rowR)
 					paint.FillShape(gtx.Ops, hoverBg, rr.Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, hoverBorder, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 				}
 				if !it.Disabled && it.Click != nil {
 					addPointerCursor(gtx, rowRect)

@@ -107,15 +107,13 @@ func treeRowLayout(
 		pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
 		pillRR := clip.UniformRRect(pillRect, pillR)
 		if selected {
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
-			rimCol := withAlpha(th.Pal.AccentPrimary, 140)
-			if hovered {
-				rimCol = th.Pal.AccentPrimary
+			selBg := th.Pal.BgActive
+			if selBg.A == 0 {
+				selBg = th.Pal.BgSelection
 			}
-			paint.FillShape(gtx.Ops, rimCol, clip.Stroke{Path: pillRR.Path(gtx.Ops), Width: 1}.Op())
+			paint.FillShape(gtx.Ops, selBg, pillRR.Op(gtx.Ops))
 		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
-			drawGlassRim(gtx.Ops, th, pillRect, pillR, false)
 		}
 		if clk != nil {
 			addPointerCursor(gtx, rect)
@@ -173,7 +171,6 @@ func treeRowLayout(
 								tagBg = th.Pal.BgElevated
 							}
 							paint.FillShape(gtx.Ops, tagBg, rr.Op(gtx.Ops))
-							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 							tcall.Add(gtx.Ops)
 							return tdims
 						})

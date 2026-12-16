@@ -63,22 +63,19 @@ func SelectableListRow(
 		pillRR := clip.UniformRRect(pillRect, pillR)
 		switch {
 		case opts.Selected:
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
-			if !opts.HideAccentBar {
-				rimCol := withAlpha(th.Pal.AccentPrimary, 140)
-				if hovered {
-					rimCol = th.Pal.AccentPrimary
-				}
-				paint.FillShape(gtx.Ops, rimCol, clip.Stroke{Path: pillRR.Path(gtx.Ops), Width: 1}.Op())
-			} else {
-				drawGlassRim(gtx.Ops, th, pillRect, pillR, hovered)
+			selBg := th.Pal.BgActive
+			if selBg.A == 0 {
+				selBg = th.Pal.BgSelection
 			}
+			paint.FillShape(gtx.Ops, selBg, pillRR.Op(gtx.Ops))
 		case pressed:
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
-			drawGlassRim(gtx.Ops, th, pillRect, pillR, true)
+			pressBg := th.Pal.BgActive
+			if pressBg.A == 0 {
+				pressBg = th.Pal.BgSelection
+			}
+			paint.FillShape(gtx.Ops, pressBg, pillRR.Op(gtx.Ops))
 		case hovered:
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
-			drawGlassRim(gtx.Ops, th, pillRect, pillR, false)
 		}
 		if !opts.Disabled && click != nil {
 			addPointerCursor(gtx, rect)

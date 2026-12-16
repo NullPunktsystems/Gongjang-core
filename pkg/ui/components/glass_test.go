@@ -91,3 +91,31 @@ func TestClampRadiusPxStadiumSafe(t *testing.T) {
 		t.Fatalf("expected 0 for negative radius, got %d", got)
 	}
 }
+
+func TestTonalCardDarkAndDaylight(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.Dark = false
+			th.Pal = theme.TechnicalDaylight()
+		}
+		var router input.Router
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Constraints{Max: image.Pt(320, 120)},
+		}
+		dims := TonalCard(gtx, th, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(100, 40)}
+		})
+		if dims.Size.X < 124 || dims.Size.Y < 64 {
+			t.Fatalf("dark=%v TonalCard unexpected dims %v", dark, dims.Size)
+		}
+		router.Frame(&ops)
+		if _, ok := router.WakeupTime(); ok {
+			t.Fatalf("dark=%v TonalCard scheduled unexpected idle wakeup", dark)
+		}
+	}
+}
