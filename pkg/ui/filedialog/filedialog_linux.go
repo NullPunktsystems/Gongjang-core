@@ -12,6 +12,14 @@ import (
 func pickOpenFile(title, filterLabel, pattern string) (string, error) {
 	spec, err := resolveOpenDialog(exec.LookPath, title, filterLabel, pattern)
 	if err != nil {
+		if errors.Is(err, ErrUnavailable) {
+			return invokeFallbackPicker(Request{
+				Mode:        ModeOpen,
+				Title:       title,
+				FilterLabel: filterLabel,
+				Pattern:     pattern,
+			})
+		}
 		return "", err
 	}
 	return runDialogCommand(spec)
@@ -20,6 +28,15 @@ func pickOpenFile(title, filterLabel, pattern string) (string, error) {
 func pickSaveFile(title, defaultName, filterLabel, pattern string) (string, error) {
 	spec, err := resolveSaveDialog(exec.LookPath, title, defaultName, filterLabel, pattern)
 	if err != nil {
+		if errors.Is(err, ErrUnavailable) {
+			return invokeFallbackPicker(Request{
+				Mode:        ModeSave,
+				Title:       title,
+				DefaultName: defaultName,
+				FilterLabel: filterLabel,
+				Pattern:     pattern,
+			})
+		}
 		return "", err
 	}
 	return runDialogCommand(spec)

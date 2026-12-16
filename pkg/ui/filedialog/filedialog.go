@@ -5,7 +5,9 @@ package filedialog
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf16"
 )
 
@@ -14,6 +16,56 @@ var ErrCanceled = errors.New("filedialog: selection canceled")
 
 // ErrUnavailable is returned when no native file dialog backend is available.
 var ErrUnavailable = errors.New("filedialog: no native file dialog available")
+
+// Mode identifies whether a file dialog is opening an existing file or saving.
+type Mode uint8
+
+const (
+	ModeOpen Mode = iota
+	ModeSave
+)
+
+// Request describes a file open/save dialog invocation for fallback browsers.
+type Request struct {
+	Mode        Mode
+	Title       string
+	InitialDir  string
+	DefaultName string
+	FilterLabel string
+	Pattern     string
+}
+
+// Entry describes one directory or file row displayed by the Gio fallback browser.
+type Entry struct {
+	Name      string
+	Path      string
+	IsDir     bool
+	SizeBytes int64
+}
+
+var (
+	fallbackMu     sync.RWMutex
+	fallbackPicker func(Request) (string, error)
+)
+
+// RegisterFallbackPicker registers an in-app fallback picker (such as
+// (*Browser).Pick) used automatically when no OS native file dialog backend
+// (zenity/kdialog) is available. Pass nil to clear the fallback.
+func RegisterFallbackPicker(fn func(Request) (string, error)) {
+	fallbackMu.Lock()
+	fallbackPicker = fn
+	fallbackMu.Unlock()
+}
+
+func invokeFallbackPicker(req Request) (string, error) {
+	fallbackMu.RLock()
+	fn := fallbackPicker
+	fallbackMu.RUnlock()
+	if fn == nil {
+		return "", ErrUnavailable
+	}
+	return fn(req)
+}
 
 // PickOpenFile opens a native OS file-selection dialog and returns the chosen
 // file path. Returns ErrCanceled if dismissed or ErrUnavailable if no supported
@@ -36,6 +88,58 @@ type commandSpec struct {
 	args []string
 }
 
+func isAllFilesPattern(pattern string) bool {
+	pats := parseFilterPatterns(pattern)
+	if len(pats) == 0 {
+		return true
+	}
+	for _, p := range pats {
+		if p == "*" || p == "*.*" {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchesFilter reports whether filename matches any glob token in pattern
+// (case-insensitive). An empty pattern or "*"/"*.*" matches every file.
+func MatchesFilter(name, pattern string) bool {
+	if isAllFilesPattern(pattern) {
+		return true
+	}
+	lowerName := strings.ToLower(strings.TrimSpace(name))
+	if lowerName == "" {
+		return false
+	}
+	for _, p := range parseFilterPatterns(pattern) {
+		if ok, err := filepath.Match(strings.ToLower(p), lowerName); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// EnforceSaveExtension ensures chosen ends with one of the extensions listed
+// in pattern (case-insensitive). If chosen lacks a matching extension, the
+// first clean extension from pattern is appended.
+func EnforceSaveExtension(chosen, pattern string) string {
+	trimmed := strings.TrimSpace(chosen)
+	if trimmed == "" {
+		return ""
+	}
+	exts := extractMacExtensions(pattern)
+	if len(exts) == 0 {
+		return trimmed
+	}
+	cur := strings.ToLower(strings.TrimPrefix(filepath.Ext(trimmed), "."))
+	for _, ext := range exts {
+		if cur == ext {
+			return trimmed
+		}
+	}
+	return trimmed + "." + exts[0]
+}
+
 func formatZenityArgs(title, filterLabel, pattern string) []string {
 	t := strings.TrimSpace(title)
 	if t == "" {
@@ -49,6 +153,9 @@ func formatZenityArgs(title, filterLabel, pattern string) []string {
 			lbl = "Files (" + pat + ")"
 		}
 		args = append(args, fmt.Sprintf("--file-filter=%s|%s", lbl, pat))
+		if !isAllFilesPattern(pat) {
+			args = append(args, "--file-filter=All Files (*)|*")
+		}
 	}
 	return args
 }
@@ -69,6 +176,9 @@ func formatZenitySaveArgs(title, defaultName, filterLabel, pattern string) []str
 			lbl = "Files (" + pat + ")"
 		}
 		args = append(args, fmt.Sprintf("--file-filter=%s|%s", lbl, pat))
+		if !isAllFilesPattern(pat) {
+			args = append(args, "--file-filter=All Files (*)|*")
+		}
 	}
 	return args
 }
@@ -81,7 +191,11 @@ func formatKDialogArgs(title, filterLabel, pattern string) []string {
 		if lbl == "" {
 			lbl = pat
 		}
-		args = append(args, fmt.Sprintf("%s|%s", pat, lbl))
+		filterArg := fmt.Sprintf("%s|%s", pat, lbl)
+		if !isAllFilesPattern(pat) {
+			filterArg += "\n*|All Files (*)"
+		}
+		args = append(args, filterArg)
 	}
 	if t := strings.TrimSpace(title); t != "" {
 		args = append(args, "--title", t)
@@ -101,7 +215,11 @@ func formatKDialogSaveArgs(title, defaultName, filterLabel, pattern string) []st
 		if lbl == "" {
 			lbl = pat
 		}
-		args = append(args, fmt.Sprintf("%s|%s", pat, lbl))
+		filterArg := fmt.Sprintf("%s|%s", pat, lbl)
+		if !isAllFilesPattern(pat) {
+			filterArg += "\n*|All Files (*)"
+		}
+		args = append(args, filterArg)
 	}
 	if t := strings.TrimSpace(title); t != "" {
 		args = append(args, "--title", t)

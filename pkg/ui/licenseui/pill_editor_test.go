@@ -55,20 +55,6 @@ func TestStatusPillEditorVisibilityAndZeroIdleRedraws(t *testing.T) {
 			},
 		},
 		{
-			name: "active trial_pro",
-			st: license.Status{
-				Code: license.CodeOK, Valid: true, Unlocked: true,
-				Payload: &license.Payload{LicenseID: "LIC-TP", Tier: license.TierTrialPro, ValidUntil: valid14d, AccountID: "usr_t"},
-			},
-		},
-		{
-			name: "active trial_ent",
-			st: license.Status{
-				Code: license.CodeOK, Valid: true, Unlocked: true,
-				Payload: &license.Payload{LicenseID: "LIC-TE", Tier: license.TierTrialEnt, ValidUntil: valid30d, OrgID: "org_t"},
-			},
-		},
-		{
 			name: "offline nplic",
 			st: license.Status{
 				Code: license.CodeOK, Valid: true, Unlocked: true,
@@ -82,6 +68,20 @@ func TestStatusPillEditorVisibilityAndZeroIdleRedraws(t *testing.T) {
 		st   license.Status
 	}{
 		{name: "unlicensed", st: license.Status{Code: license.CodeNoLicense}},
+		{
+			name: "active trial_pro",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{LicenseID: "LIC-TP", Tier: license.TierTrialPro, ValidUntil: valid14d, AccountID: "usr_t"},
+			},
+		},
+		{
+			name: "active trial_ent",
+			st: license.Status{
+				Code: license.CodeOK, Valid: true, Unlocked: true,
+				Payload: &license.Payload{LicenseID: "LIC-TE", Tier: license.TierTrialEnt, ValidUntil: valid30d, OrgID: "org_t"},
+			},
+		},
 		{name: "expired", st: license.Status{Code: license.CodeExpired, Message: "expired"}},
 		{name: "revoked", st: license.Status{Code: license.CodeRevoked, Message: "revoked"}},
 		{name: "bad signature", st: license.Status{Code: license.CodeBadSignature}},

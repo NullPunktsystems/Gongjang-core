@@ -2,10 +2,21 @@
 
 package filedialog
 
-func pickOpenFile(string, string, string) (string, error) {
-	return "", ErrUnavailable
+func pickOpenFile(title, filterLabel, pattern string) (string, error) {
+	return invokeFallbackPicker(Request{
+		Mode:        ModeOpen,
+		Title:       title,
+		FilterLabel: filterLabel,
+		Pattern:     pattern,
+	})
 }
 
-func pickSaveFile(string, string, string, string) (string, error) {
-	return "", ErrUnavailable
+func pickSaveFile(title, defaultName, filterLabel, pattern string) (string, error) {
+	return invokeFallbackPicker(Request{
+		Mode:        ModeSave,
+		Title:       title,
+		DefaultName: defaultName,
+		FilterLabel: filterLabel,
+		Pattern:     pattern,
+	})
 }

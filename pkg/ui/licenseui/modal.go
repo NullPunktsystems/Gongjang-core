@@ -59,6 +59,7 @@ type ActivationModal struct {
 	importPasteBtn  widget.Clickable
 	filePathEd      widget.Editor
 	pasteEd         widget.Editor
+	bodyList        widget.List
 }
 
 // NewActivationModal constructs an ActivationModal bound to cfg.
@@ -67,6 +68,7 @@ func NewActivationModal(cfg Config) *ActivationModal {
 		cfg:                 cfg,
 		AllowFreeEvaluation: cfg.AllowFreeEvaluation,
 		OnContinueFree:      cfg.OnContinueFree,
+		bodyList:            widget.List{List: layout.List{Axis: layout.Vertical}},
 	}
 	m.filePathEd.SingleLine = true
 	return m
@@ -79,6 +81,7 @@ func (m *ActivationModal) Open() {
 	m.manualView = false
 	m.mu.Unlock()
 	m.filePathEd.SingleLine = true
+	m.bodyList.Position = layout.Position{}
 }
 
 // Close hides the activation modal and cancels any in-flight browser sign-in.
@@ -116,6 +119,13 @@ func (m *ActivationModal) setManualView(manual bool) {
 	m.feedback = ""
 	m.feedbackErr = false
 	m.mu.Unlock()
+	m.bodyList.Position = layout.Position{}
+}
+
+func (m *ActivationModal) notifyInvalidate() {
+	if m.cfg.OnInvalidate != nil {
+		m.cfg.OnInvalidate()
+	}
 }
 
 func (m *ActivationModal) stateSnapshot() (open, blocking, manualView, signingIn, pickingFile bool, feedback string, feedbackErr bool) {
@@ -205,8 +215,9 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 	}
 
 	scrim := modalBackdropColor(th, blocking)
+	m.bodyList.Axis = layout.Vertical
 
-	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+	dims := layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return m.backdropClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				sz := gtx.Constraints.Max
@@ -233,6 +244,16 @@ func (m *ActivationModal) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 			})
 		}),
 	)
+
+	// Re-check async flags after button clicks in layoutCard so starting OAuth
+	// or a file picker on this frame immediately schedules redraws instead of
+	// stalling until the next pointer event.
+	_, _, _, nowSigningIn, nowPickingFile, _, _ := m.stateSnapshot()
+	if (nowSigningIn || nowPickingFile) && !(signingIn || pickingFile) {
+		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(120 * time.Millisecond)})
+	}
+	return dims
 }
 
 func (m *ActivationModal) layoutCard(
@@ -251,11 +272,13 @@ func (m *ActivationModal) layoutCard(
 			return m.layoutHeader(gtx, th, blocking, allowFree, manualView)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(unit.Dp(28)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				if manualView {
-					return m.layoutManualView(gtx, th, pickingFile, feedback, feedbackErr)
-				}
-				return m.layoutSignInView(gtx, th, st, allowFree, signingIn, feedback, feedbackErr)
+			return m.bodyList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+				return layout.UniformInset(unit.Dp(28)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if manualView {
+						return m.layoutManualView(gtx, th, pickingFile, feedback, feedbackErr)
+					}
+					return m.layoutSignInView(gtx, th, st, allowFree, signingIn, feedback, feedbackErr)
+				})
 			})
 		}),
 	)
@@ -541,9 +564,11 @@ func (m *ActivationModal) startSignIn() {
 	m.feedback = "Complete sign-in in your browser to activate."
 	m.feedbackErr = false
 	m.mu.Unlock()
+	m.notifyInvalidate()
 
 	go func() {
 		defer cancel()
+		defer m.notifyInvalidate()
 		res, err := m.cfg.OnSignIn(ctx)
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -599,8 +624,10 @@ func (m *ActivationModal) startFilePicker() {
 	m.feedback = ""
 	m.feedbackErr = false
 	m.mu.Unlock()
+	m.notifyInvalidate()
 
 	go func() {
+		defer m.notifyInvalidate()
 		path, err := pickNplicFile()
 		if err != nil {
 			m.mu.Lock()

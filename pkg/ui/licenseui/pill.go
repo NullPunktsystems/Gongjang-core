@@ -77,10 +77,11 @@ func FormatPillLabelForApp(st license.Status, appID string, inStandardBundle boo
 
 // ShouldShowInEditor reports whether StatusPill should be shown in the main
 // Editor/Workbench top bar for st at timestamp now.
-// Normal active states (PRO, ENTERPRISE, infinite PRO/ENTERPRISE, active TRIAL,
-// OFFLINE .NPLIC) return false so the editor stays uncluttered and emits zero
-// idle redraws; FREE PLAN and actionable warning/degraded states (PAYMENT DUE /
-// 72h grace, expired, revoked, invalid, clock-skew, corrupt) return true.
+// Paid active states (PRO, ENTERPRISE, infinite PRO/ENTERPRISE, OFFLINE .NPLIC)
+// return false so the editor stays uncluttered and emits zero idle redraws;
+// FREE PLAN, active TRIAL (trial_pro/trial_ent), and actionable warning/degraded
+// states (PAYMENT DUE / 72h grace, expired, revoked, invalid, clock-skew,
+// corrupt) return true.
 func ShouldShowInEditor(st license.Status, now time.Time) bool {
 	return ShouldShowInEditorForApp(st, "", false, now)
 }
@@ -92,7 +93,7 @@ func ShouldShowInEditorForApp(st license.Status, appID string, inStandardBundle 
 		now = time.Now().UTC()
 	}
 	_, tone := pillPresentation(st, appID, inStandardBundle, now)
-	return tone == pillToneWarning
+	return tone == pillToneWarning || tone == pillToneTrial
 }
 
 // ShouldShowInEditor reports whether this StatusPill should be rendered in the

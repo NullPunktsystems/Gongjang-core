@@ -13,8 +13,12 @@ func pickOpenFile(title, _ string, pattern string) (string, error) {
 	return runAppleScriptDialog(buildMacOpenScript(title, pattern))
 }
 
-func pickSaveFile(title, defaultName, _, _ string) (string, error) {
-	return runAppleScriptDialog(buildMacSaveScript(title, defaultName))
+func pickSaveFile(title, defaultName, _, pattern string) (string, error) {
+	chosen, err := runAppleScriptDialog(buildMacSaveScript(title, defaultName))
+	if err != nil {
+		return "", err
+	}
+	return EnforceSaveExtension(chosen, pattern), nil
 }
 
 func runAppleScriptDialog(script string) (string, error) {

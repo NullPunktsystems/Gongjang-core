@@ -90,6 +90,9 @@ type Config struct {
 	OnBlankWorkspace func() error
 	// OnThemeToggle optionally notifies the host after toggling Dark/Light theme.
 	OnThemeToggle func(dark bool)
+	// OnInvalidate optionally wakes the host Gio window (e.g. w.Invalidate) when
+	// asynchronous PBKDF2 vault create/open/lock/unlock operations finish.
+	OnInvalidate func()
 }
 
 // PasswordStrength scores a candidate passphrase from 0 (empty) to 4.

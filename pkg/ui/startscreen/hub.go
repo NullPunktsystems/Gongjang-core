@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -103,9 +104,13 @@ type Hub struct {
 	deleteErr          string
 	unlockTarget       *ProjectEntry
 	unlockErr          string
+	unlockStatus       string
+	unlockNeedFocus    bool
+	pendingClearUnlock bool
 	lockModalOpen      bool
 	lockTarget         ProjectEntry
 	lockIsEncrypted    bool
+	lockNeedFocus      bool
 	modalErr           string
 	createErr          string
 	actionErr          string
@@ -314,6 +319,8 @@ func (h *Hub) OpenUnlockPrompt(entry ProjectEntry, errMsg string) {
 	h.deleteErr = ""
 	h.unlockTarget = &cp
 	h.unlockErr = errMsg
+	h.unlockStatus = ""
+	h.unlockNeedFocus = true
 	h.mu.Unlock()
 	h.activeSection.Store(SectionProjects)
 }
@@ -324,6 +331,9 @@ func (h *Hub) CloseUnlockPrompt() {
 	h.mu.Lock()
 	h.unlockTarget = nil
 	h.unlockErr = ""
+	h.unlockStatus = ""
+	h.unlockNeedFocus = false
+	h.pendingClearUnlock = false
 	h.mu.Unlock()
 }
 
@@ -352,6 +362,17 @@ func (h *Hub) HasDraftSecrets() bool {
 func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	if th == nil {
 		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
+
+	h.mu.Lock()
+	clearUnlock := h.pendingClearUnlock
+	h.pendingClearUnlock = false
+	h.mu.Unlock()
+	if clearUnlock {
+		h.unlockPassEd.SetText("")
+	}
+	if h.busy.Load() {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(50 * time.Millisecond)})
 	}
 
 	// Drain passive root pointer position so right-click and overflow menus
@@ -851,13 +872,7 @@ func (h *Hub) handleProjectClick(entry ProjectEntry) {
 	if h.cfg.OnOpenLocal == nil {
 		return
 	}
-	if err := h.cfg.OnOpenLocal(entry); err != nil {
-		h.mu.Lock()
-		h.actionErr = err.Error()
-		h.mu.Unlock()
-		return
-	}
-	h.CloseUnlockPrompt()
+	h.startAsyncOpenLocal(entry)
 }
 
 func (h *Hub) layoutTemplatesView(gtx layout.Context, th *theme.Theme) layout.Dimensions {

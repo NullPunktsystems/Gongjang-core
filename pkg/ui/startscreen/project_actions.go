@@ -180,19 +180,31 @@ func (h *Hub) layoutDeleteModal(gtx layout.Context, th *theme.Theme) layout.Dime
 }
 
 func (h *Hub) layoutUnlockStrip(gtx layout.Context, th *theme.Theme, target ProjectEntry, errMsg string) layout.Dimensions {
+	h.mu.Lock()
+	needFocus := h.unlockNeedFocus
+	h.unlockNeedFocus = false
+	unlockStatus := h.unlockStatus
+	h.mu.Unlock()
+	if needFocus {
+		gtx.Execute(key.FocusCmd{Tag: &h.unlockPassEd})
+	}
+
+	busy := h.busy.Load()
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 		if !ok {
 			break
 		}
-		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !busy {
 			h.CloseUnlockPrompt()
 			return layout.Dimensions{}
 		}
 	}
 	for h.cancelUnlockBtn.Clicked(gtx) {
-		h.CloseUnlockPrompt()
-		return layout.Dimensions{}
+		if !busy {
+			h.CloseUnlockPrompt()
+			return layout.Dimensions{}
+		}
 	}
 	for h.showUnlockPassBtn.Clicked(gtx) {
 		h.showUnlockPassword = !h.showUnlockPassword
@@ -215,27 +227,29 @@ func (h *Hub) layoutUnlockStrip(gtx layout.Context, th *theme.Theme, target Proj
 			submit = true
 		}
 	}
-	if submit && !h.busy.Load() {
+	if submit && !busy {
 		pw := h.unlockPassEd.Text()
 		h.unlockPassEd.SetText("")
 		if strings.TrimSpace(pw) == "" {
 			h.mu.Lock()
 			h.unlockErr = "Enter the vault passphrase."
+			errMsg = h.unlockErr
 			h.mu.Unlock()
+			gtx.Execute(key.FocusCmd{Tag: &h.unlockPassEd})
 		} else if h.cfg.OnUnlock != nil {
-			if err := h.cfg.OnUnlock(target, pw); err != nil {
-				h.mu.Lock()
-				h.unlockErr = err.Error()
-				h.mu.Unlock()
-			} else {
-				h.CloseUnlockPrompt()
-			}
+			h.startAsyncUnlock(target, pw)
+			busy = true
+			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
 
 	showLbl := "Show"
 	if h.showUnlockPassword {
 		showLbl = "Hide"
+	}
+	unlockLbl := "Unlock"
+	if busy {
+		unlockLbl = "Unlocking..."
 	}
 	w := gtx.Constraints.Max.X
 	macro := op.Record(gtx.Ops)
@@ -269,11 +283,11 @@ func (h *Hub) layoutUnlockStrip(gtx layout.Context, th *theme.Theme, target Proj
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialButton(gtx, th, &h.unlockBtn, "Unlock", false, h.busy.Load(), 34)
+						return industrialButton(gtx, th, &h.unlockBtn, unlockLbl, false, busy, 34)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return industrialButton(gtx, th, &h.cancelUnlockBtn, "Cancel", false, false, 34)
+						return industrialButton(gtx, th, &h.cancelUnlockBtn, "Cancel", false, busy, 34)
 					}),
 				)
 			}),
@@ -283,6 +297,13 @@ func (h *Hub) layoutUnlockStrip(gtx layout.Context, th *theme.Theme, target Proj
 				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return statusBanner(gtx, th, errMsg, components.ToneCritical)
+				}),
+			)
+		} else if unlockStatus != "" {
+			children = append(children,
+				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return statusBanner(gtx, th, unlockStatus, components.ToneAccent)
 				}),
 			)
 		}

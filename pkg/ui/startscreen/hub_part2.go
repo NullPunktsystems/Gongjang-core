@@ -78,7 +78,20 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 			break
 		}
 		if _, ok := ev.(widget.SubmitEvent); ok {
-			submit = true
+			if encryptOn && strings.TrimSpace(name) != "" && pass == "" {
+				gtx.Execute(key.FocusCmd{Tag: &h.passEd})
+			} else {
+				submit = true
+			}
+		}
+	}
+	for {
+		ev, ok := h.passEd.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok {
+			gtx.Execute(key.FocusCmd{Tag: &h.confirmEd})
 		}
 	}
 	for {
@@ -106,16 +119,8 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 				Password:   pass,
 			}
 			h.ClearSecrets()
-			if err := h.cfg.OnCreateProject(req); err != nil {
-				h.mu.Lock()
-				h.createErr = err.Error()
-				h.mu.Unlock()
-			} else {
-				h.mu.Lock()
-				h.createErr = ""
-				h.statusMsg = ""
-				h.mu.Unlock()
-			}
+			h.startAsyncCreate(req)
+			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
 
@@ -142,7 +147,13 @@ func (h *Hub) layoutNewProjectForm(gtx layout.Context, th *theme.Theme) layout.D
 		showLbl = "Hide"
 	}
 	btnLbl := "Create Project"
-	if encryptOn {
+	if h.busy.Load() {
+		if encryptOn {
+			btnLbl = "Sealing Vault..."
+		} else {
+			btnLbl = "Creating..."
+		}
+	} else if encryptOn {
 		btnLbl = "Create Encrypted Vault"
 	}
 
