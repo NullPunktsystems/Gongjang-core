@@ -285,12 +285,12 @@ func flyoutSliderRowInteractive(
 					paint.FillShape(gtx.Ops, shCol, clip.Ellipse(shRect).Op(gtx.Ops))
 				}
 				thumbCol := th.Pal.TextPrimary
+				thumbBorder := th.Pal.GlassRimTop
 				if !th.Dark {
 					thumbCol = th.Pal.BgPanel
 					thumbCol.A = 0xFF
-				}
-				thumbBorder := th.Pal.GlassRimTop
-				if thumbBorder.A == 0 {
+					thumbBorder = th.Pal.BorderStrong
+				} else if thumbBorder.A == 0 {
 					thumbBorder = th.Pal.BorderStrong
 				}
 				if dragging {
@@ -299,8 +299,12 @@ func flyoutSliderRowInteractive(
 				} else if trackHovered {
 					thumbBorder = hoverBorderLift(th)
 				}
+				strokeW := float32(1)
+				if !th.Dark {
+					strokeW = 1.25
+				}
 				paint.FillShape(gtx.Ops, thumbCol, clip.Ellipse(thumbRect).Op(gtx.Ops))
-				paint.FillShape(gtx.Ops, thumbBorder, clip.Stroke{Path: clip.Ellipse(thumbRect).Path(gtx.Ops), Width: 1}.Op())
+				paint.FillShape(gtx.Ops, thumbBorder, clip.Stroke{Path: clip.Ellipse(thumbRect).Path(gtx.Ops), Width: strokeW}.Op())
 
 				if fl != nil {
 					fgtx := gtx
