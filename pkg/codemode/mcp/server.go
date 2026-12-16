@@ -48,6 +48,7 @@ type ServerConfig struct {
 	GateChecker       codemode.GateChecker
 	Limits            sandbox.Limits
 	ClassicUseAliases bool
+	EnablePlanTool    bool
 }
 
 // Server dispatches MCP JSON-RPC 2.0 requests against a codemode.Registry.

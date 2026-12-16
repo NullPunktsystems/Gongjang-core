@@ -68,25 +68,27 @@ type AeroTaskAdapter struct {
 // AeroMember is one member of a unified multi-task FiLM-ResNet deep ensemble.
 // Blocks and FinalLN are shared across all tasks; Tasks maps task ID -> adapter.
 type AeroMember struct {
-	Blocks  []ResNetBlock              `json:"blocks"`
-	FinalLN LayerNormParams            `json:"final_ln"`
-	Tasks   map[string]AeroTaskAdapter `json:"tasks"`
+	Blocks   []ResNetBlock                `json:"blocks"`
+	FinalLN  LayerNormParams              `json:"final_ln"`
+	Tasks    map[string]AeroTaskAdapter   `json:"tasks"`
+	Policies map[string]AeroPolicyAdapter `json:"policies,omitempty"`
 }
 
 // AeroCheckpoint is the versioned JSON / JSON.GZ schema for unified multi-task
 // Aero checkpoints ("aero_film_resnet_ensemble_v1").
 type AeroCheckpoint struct {
-	Name         string                  `json:"name"`
-	Version      string                  `json:"version"`
-	Architecture string                  `json:"architecture"`
-	TrainedOnGPU string                  `json:"trained_on_gpu,omitempty"`
-	TotalSamples int                     `json:"total_samples,omitempty"`
-	HiddenDim    int                     `json:"hidden_dim"`
-	NumBlocks    int                     `json:"num_blocks"`
-	Activation   string                  `json:"activation,omitempty"`
-	LayerNormEps float64                 `json:"layer_norm_eps"`
-	Tasks        map[string]AeroTaskSpec `json:"tasks"`
-	Members      []AeroMember            `json:"members"`
+	Name         string                    `json:"name"`
+	Version      string                    `json:"version"`
+	Architecture string                    `json:"architecture"`
+	TrainedOnGPU string                    `json:"trained_on_gpu,omitempty"`
+	TotalSamples int                       `json:"total_samples,omitempty"`
+	HiddenDim    int                       `json:"hidden_dim"`
+	NumBlocks    int                       `json:"num_blocks"`
+	Activation   string                    `json:"activation,omitempty"`
+	LayerNormEps float64                   `json:"layer_norm_eps"`
+	Tasks        map[string]AeroTaskSpec   `json:"tasks"`
+	Policies     map[string]AeroPolicySpec `json:"policies,omitempty"`
+	Members      []AeroMember              `json:"members"`
 }
 
 type aeroFusedBlock struct {
@@ -129,6 +131,8 @@ type AeroModel struct {
 	members    []aeroFusedMember
 	tasks      map[string]*aeroPreparedTask
 	taskIDs    []string
+	policies   map[string]*aeroPreparedPolicy
+	policyIDs  []string
 }
 
 type aeroScratch struct {
@@ -149,7 +153,7 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 	if err := json.Unmarshal(data, &ck); err != nil {
 		return nil, fmt.Errorf("neural: decode aero checkpoint: %w", err)
 	}
-	if ck.HiddenDim <= 0 || ck.NumBlocks < 0 || len(ck.Members) == 0 || len(ck.Tasks) == 0 {
+	if ck.HiddenDim <= 0 || ck.NumBlocks < 0 || len(ck.Members) == 0 || (len(ck.Tasks) == 0 && len(ck.Policies) == 0) {
 		return nil, errors.New("neural: invalid aero checkpoint dimensions")
 	}
 	if ck.LayerNormEps <= 0 {
@@ -335,11 +339,18 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 		}
 	}
 
+	preparedPolicies, policyIDs, err := prepareAeroPolicies(&ck)
+	if err != nil {
+		return nil, err
+	}
+
 	return &AeroModel{
 		Checkpoint: ck,
 		members:    fusedMembers,
 		tasks:      prepared,
 		taskIDs:    taskIDs,
+		policies:   preparedPolicies,
+		policyIDs:  policyIDs,
 	}, nil
 }
 
@@ -401,6 +412,19 @@ func (m *AeroModel) ParamCount() int {
 				total += len(ba.Down.W) + len(ba.Down.B) + len(ba.Up.W) + len(ba.Up.B)
 			}
 			total += len(ad.Head.W) + len(ad.Head.B) + len(ad.Skip.W) + len(ad.Skip.B)
+		}
+		for _, pad := range mem.Policies {
+			total += len(pad.InputProj.W) + len(pad.InputProj.B) + len(pad.PolicyBias)
+			for _, f := range pad.BlockFiLM {
+				total += len(f.Gamma) + len(f.Beta)
+			}
+			for _, ba := range pad.BlockAdapters {
+				total += len(ba.Down.W) + len(ba.Down.B) + len(ba.Up.W) + len(ba.Up.B)
+			}
+			total += len(pad.RouterHead.W) + len(pad.RouterHead.B) + len(pad.RouterSkip.W) + len(pad.RouterSkip.B)
+			for _, ah := range pad.ArgHeads {
+				total += len(ah.FilmGamma) + len(ah.FilmBeta) + len(ah.Head.W) + len(ah.Head.B) + len(ah.Skip.W) + len(ah.Skip.B)
+			}
 		}
 	}
 	return total

@@ -7,11 +7,12 @@ import (
 	"strings"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode/plan"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode/sandbox"
 )
 
 func (s *Server) codeModeToolsList() []mcpTool {
-	return []mcpTool{
+	tools := []mcpTool{
 		{
 			Name:        "search",
 			Description: "Query frozen `spec` and `tools` catalogs with JavaScript to discover tool names, CLI usage, and input/output schemas.",
@@ -55,6 +56,33 @@ func (s *Server) codeModeToolsList() []mcpTool {
 			Annotations: map[string]any{"readOnlyHint": true},
 		},
 	}
+	if s.cfg.EnablePlanTool {
+		tools = append(tools, mcpTool{
+			Name:        "plan",
+			Description: "Execute a JS-free JSON action plan with step bindings and guards against registered tools.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"steps": map[string]any{
+						"type":        "array",
+						"description": "Ordered list of tool steps.",
+					},
+					"max_calls": map[string]any{
+						"type":        "integer",
+						"description": "Optional maximum tool calls (default 32, max 128).",
+					},
+					"stop_on_error": map[string]any{
+						"type":        "boolean",
+						"description": "Stop executing subsequent steps on first error.",
+					},
+				},
+				"required":             []string{"steps"},
+				"additionalProperties": false,
+			},
+			Annotations: map[string]any{"readOnlyHint": s.cfg.ReadOnly},
+		})
+	}
+	return tools
 }
 
 func (s *Server) callCodeModeTool(ctx context.Context, p toolCallParams) (any, *rpcError) {
@@ -65,6 +93,14 @@ func (s *Server) callCodeModeTool(ctx context.Context, p toolCallParams) (any, *
 		return s.callExecute(ctx, p.Arguments), nil
 	case "info":
 		return s.callInfo(), nil
+	case "plan":
+		if !s.cfg.EnablePlanTool {
+			return nil, &rpcError{
+				Code:    codeInvalidParams,
+				Message: fmt.Sprintf("unknown tool %q", p.Name),
+			}
+		}
+		return s.callPlan(ctx, p.Arguments), nil
 	default:
 		return nil, &rpcError{
 			Code:    codeInvalidParams,
@@ -147,4 +183,20 @@ func (s *Server) callInfo() *callToolResult {
 		"tool_count": s.reg.Len(),
 		"categories": cats,
 	})
+}
+
+func (s *Server) callPlan(ctx context.Context, rawArgs json.RawMessage) *callToolResult {
+	var p plan.Plan
+	if err := json.Unmarshal(rawArgs, &p); err != nil {
+		return errorToolResult("invalid_input", fmt.Sprintf("invalid plan arguments: %v", err))
+	}
+	opts := codemode.CallOptions{
+		ReadOnly:    s.cfg.ReadOnly,
+		GateChecker: s.cfg.GateChecker,
+	}
+	res, err := plan.Execute(ctx, s.reg, opts, p)
+	if err != nil {
+		return errorToolResult(classifyCallError(err), err.Error())
+	}
+	return jsonTextResult(res)
 }
