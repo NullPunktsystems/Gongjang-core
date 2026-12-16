@@ -3,6 +3,7 @@ package components_test
 import (
 	"image"
 	"testing"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
@@ -151,5 +152,44 @@ func TestDragSplitterHorizontalResizeAndCancel(t *testing.T) {
 	layoutFrame()
 	if splitter.Dragging() || splitter.Hovered() {
 		t.Fatalf("expected dragging=false hovered=false after cancel, got dragging=%v hovered=%v", splitter.Dragging(), splitter.Hovered())
+	}
+}
+
+func TestDragSplitterDoubleClickReset(t *testing.T) {
+	t.Parallel()
+
+	th := theme.New()
+	var (
+		router   input.Router
+		ops      op.Ops
+		splitter components.DragSplitter
+		resets   int
+	)
+	splitter.OnReset = func() { resets++ }
+
+	layoutFrame := func() bool {
+		ops.Reset()
+		gtx := splitterContext(&ops, &router, 400, 300)
+		off := op.Offset(image.Pt(100, 0)).Push(gtx.Ops)
+		var delta int
+		splitter.LayoutVertical(gtx, th, &delta)
+		off.Pop()
+		router.Frame(&ops)
+		return splitter.ResetRequested()
+	}
+
+	layoutFrame()
+	router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(103, 50), Time: 100 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(103, 50), Time: 120 * time.Millisecond},
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(103, 50), Time: 250 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(103, 50), Time: 270 * time.Millisecond},
+	)
+	gotReset := layoutFrame()
+	if !gotReset || resets != 1 {
+		t.Fatalf("double-click must trigger reset: gotReset=%v resets=%d", gotReset, resets)
+	}
+	if splitter.Dragging() {
+		t.Fatalf("double-click reset must not leave splitter dragging")
 	}
 }

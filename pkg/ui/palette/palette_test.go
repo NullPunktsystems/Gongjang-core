@@ -1,9 +1,12 @@
 package palette
 
 import (
+	"fmt"
 	"image"
 	"testing"
 
+	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -105,5 +108,71 @@ func TestPaletteLifecycleAndHeadlessLayout(t *testing.T) {
 	dims = p.Layout(gtx, th, items)
 	if dims.Size != (image.Point{}) {
 		t.Fatalf("closed palette should return zero dims, got %v", dims.Size)
+	}
+}
+
+func TestPaletteAutoScrollPastRow10AndSelectAllOnReopen(t *testing.T) {
+	t.Parallel()
+
+	th := theme.New()
+	p := New()
+	items := make([]CommandItem, 24)
+	for i := range items {
+		items[i] = CommandItem{
+			ID:       fmt.Sprintf("cmd.%02d", i),
+			Category: "TEST",
+			Title:    fmt.Sprintf("Command %02d", i),
+		}
+	}
+
+	var r input.Router
+	frame := func(evs ...key.Event) {
+		for _, e := range evs {
+			r.Queue(e)
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1024, 420)),
+		}
+		p.Layout(gtx, th, items)
+		r.Frame(&ops)
+	}
+
+	// Open with a pre-existing query -> reopen must select all query text.
+	p.SetQuery("Command")
+	p.Open()
+	frame()
+	if got := p.queryEd.SelectedText(); got != "Command" {
+		t.Fatalf("reopen must select all query text: got %q, want %q", got, "Command")
+	}
+
+	// Navigate down 15 times (well past row 10) -> list.Position.First must advance.
+	for range 15 {
+		frame(key.Event{Name: key.NameDownArrow, State: key.Press})
+	}
+	if p.SelectedIndex() != 15 {
+		t.Fatalf("SelectedIndex = %d, want 15", p.SelectedIndex())
+	}
+	if p.list.Position.First == 0 {
+		t.Fatalf("list must auto-scroll past row 10, got Position.First=%d", p.list.Position.First)
+	}
+
+	// Navigate back up to row 0 -> list must scroll back to top.
+	for range 15 {
+		frame(key.Event{Name: key.NameUpArrow, State: key.Press})
+	}
+	if p.SelectedIndex() != 0 || p.list.Position.First != 0 {
+		t.Fatalf("navigating back to 0 must scroll to top: selected=%d first=%d", p.SelectedIndex(), p.list.Position.First)
+	}
+
+	// Close and reopen -> query text is selected again and scroll resets.
+	p.Close()
+	p.Open()
+	frame()
+	if got := p.queryEd.SelectedText(); got != "Command" {
+		t.Fatalf("second reopen must select all query text: got %q, want %q", got, "Command")
 	}
 }

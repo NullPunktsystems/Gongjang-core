@@ -4,8 +4,10 @@ import (
 	"image"
 	"image/color"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -26,6 +28,7 @@ func (h *Hub) OpenLockModal(entry ProjectEntry, alreadyEncrypted bool) {
 	h.lockModalOpen = true
 	h.lockTarget = entry
 	h.lockIsEncrypted = alreadyEncrypted
+	h.lockNeedFocus = true
 	h.modalErr = ""
 	h.mu.Unlock()
 }
@@ -36,6 +39,7 @@ func (h *Hub) CloseLockModal() {
 	h.modalConfirmEd.SetText("")
 	h.mu.Lock()
 	h.lockModalOpen = false
+	h.lockNeedFocus = false
 	h.modalErr = ""
 	h.mu.Unlock()
 }
@@ -58,18 +62,42 @@ func (h *Hub) LayoutLockModal(gtx layout.Context, th *theme.Theme) layout.Dimens
 	target := h.lockTarget
 	isEnc := h.lockIsEncrypted
 	modalErr := h.modalErr
+	needFocus := h.lockNeedFocus
+	h.lockNeedFocus = false
 	h.mu.Unlock()
 	if !open {
 		return layout.Dimensions{}
 	}
 
+	busy := h.busy.Load()
+	if busy {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(50 * time.Millisecond)})
+	}
+	if needFocus {
+		gtx.Execute(key.FocusCmd{Tag: &h.modalPassEd})
+	}
+
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !busy {
+			h.CloseLockModal()
+			return layout.Dimensions{}
+		}
+	}
 	for h.modalBackdropBtn.Clicked(gtx) {
-		h.CloseLockModal()
-		return layout.Dimensions{}
+		if !busy {
+			h.CloseLockModal()
+			return layout.Dimensions{}
+		}
 	}
 	for h.modalCancelBtn.Clicked(gtx) {
-		h.CloseLockModal()
-		return layout.Dimensions{}
+		if !busy {
+			h.CloseLockModal()
+			return layout.Dimensions{}
+		}
 	}
 	for h.showModalPassBtn.Clicked(gtx) {
 		h.showModalPassword = !h.showModalPassword
@@ -82,9 +110,20 @@ func (h *Hub) LayoutLockModal(gtx layout.Context, th *theme.Theme) layout.Dimens
 		}
 	}
 
+	for {
+		ev, ok := h.modalPassEd.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok {
+			gtx.Execute(key.FocusCmd{Tag: &h.modalConfirmEd})
+		}
+	}
+
 	pass := h.modalPassEd.Text()
 	confirm := h.modalConfirmEd.Text()
-	canApply := !h.busy.Load() &&
+	valWarn := validateLockPassphrase(pass, confirm)
+	canApply := !busy &&
 		utf8.RuneCountInString(pass) >= MinPasswordLen &&
 		pass == confirm
 
@@ -101,23 +140,32 @@ func (h *Hub) LayoutLockModal(gtx layout.Context, th *theme.Theme) layout.Dimens
 			submit = true
 		}
 	}
-	if submit && canApply {
-		pw := pass
-		h.modalPassEd.SetText("")
-		h.modalConfirmEd.SetText("")
-		if h.cfg.OnLock != nil {
-			if err := h.cfg.OnLock(target, pw); err != nil {
+	if submit && !busy {
+		if !canApply {
+			if utf8.RuneCountInString(pass) < MinPasswordLen {
 				h.mu.Lock()
-				h.modalErr = err.Error()
+				h.modalErr = ErrPasswordShort.Error()
 				modalErr = h.modalErr
 				h.mu.Unlock()
+				gtx.Execute(key.FocusCmd{Tag: &h.modalPassEd})
+			} else if pass != confirm {
+				h.mu.Lock()
+				h.modalErr = ErrPasswordMismatch.Error()
+				modalErr = h.modalErr
+				h.mu.Unlock()
+				gtx.Execute(key.FocusCmd{Tag: &h.modalConfirmEd})
+			}
+		} else {
+			pw := pass
+			h.modalPassEd.SetText("")
+			h.modalConfirmEd.SetText("")
+			if h.cfg.OnLock != nil {
+				h.startAsyncLock(target, pw)
+				gtx.Execute(op.InvalidateCmd{})
 			} else {
 				h.CloseLockModal()
 				return layout.Dimensions{}
 			}
-		} else {
-			h.CloseLockModal()
-			return layout.Dimensions{}
 		}
 	}
 
@@ -194,6 +242,13 @@ func (h *Hub) LayoutLockModal(gtx layout.Context, th *theme.Theme) layout.Dimens
 								layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return statusBanner(gtx, th, modalErr, components.ToneCritical)
+								}),
+							)
+						} else if valWarn != nil {
+							children = append(children,
+								layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return statusBanner(gtx, th, valWarn.Error(), components.ToneCaution)
 								}),
 							)
 						}

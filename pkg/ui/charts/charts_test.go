@@ -10,11 +10,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/event"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -330,8 +332,8 @@ func TestWheelZoomAndMiddleDragPan(t *testing.T) {
 		t.Fatalf("view must be inactive before interaction")
 	}
 
-	// Wheel up (negative Y) zooms in about the cursor.
-	hc.frame(pointer.Event{Kind: pointer.Scroll, Position: center, Scroll: f32.Pt(0, -120)})
+	// Ctrl+Wheel up (negative Y) zooms in about the cursor.
+	hc.frame(pointer.Event{Kind: pointer.Scroll, Position: center, Scroll: f32.Pt(0, -120), Modifiers: key.ModCtrl})
 	hc.frame()
 	v1, ok := hc.state.View()
 	if !ok {
@@ -365,6 +367,77 @@ func TestWheelZoomAndMiddleDragPan(t *testing.T) {
 	hc.state.ResetView()
 	if _, ok := hc.state.View(); ok {
 		t.Fatalf("ResetView must deactivate the view")
+	}
+}
+
+func TestScrollZoomGuardDoubleClickAndResetPill(t *testing.T) {
+	hc := lineHarness()
+	center := hc.screenPoint(4, 0.48)
+
+	// Frame 1: register hit areas.
+	hc.frame()
+
+	// Unguarded wheel scroll (no Ctrl, not click-focused) MUST NOT zoom.
+	hc.frame(pointer.Event{Kind: pointer.Scroll, Position: center, Scroll: f32.Pt(0, -120)})
+	if _, ok := hc.state.View(); ok {
+		t.Fatalf("unguarded wheel scroll must not zoom an unfocused chart")
+	}
+
+	// Ctrl+Scroll zooms immediately without prior click-focus.
+	hc.frame(pointer.Event{Kind: pointer.Scroll, Position: center, Scroll: f32.Pt(0, -120), Modifiers: key.ModCtrl})
+	if _, ok := hc.state.View(); !ok {
+		t.Fatalf("Ctrl+Scroll must zoom chart")
+	}
+
+	// Double-click inside plotBox resets zoom.
+	hc.frame(
+		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: center, Time: 100 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: center, Time: 120 * time.Millisecond},
+		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: center, Time: 250 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: center, Time: 270 * time.Millisecond},
+	)
+	if _, ok := hc.state.View(); ok {
+		t.Fatalf("double-click inside plotBox must reset zoom")
+	}
+
+	// Clicking once gives explicit click-focus so plain wheel scroll now zooms.
+	hc.frame(
+		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: center, Time: 900 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: center, Time: 920 * time.Millisecond},
+	)
+	if !hc.state.Focused() {
+		t.Fatalf("primary click must grant explicit click-focus")
+	}
+	hc.frame(pointer.Event{Kind: pointer.Scroll, Position: center, Scroll: f32.Pt(0, -120)})
+	if _, ok := hc.state.View(); !ok {
+		t.Fatalf("wheel scroll while click-focused must zoom chart")
+	}
+
+	// Render frame so the Reset Zoom pill registers its hit area, then click it.
+	hc.frame()
+	probe := hc.spec
+	probe.Width = hc.w
+	probe.Height = hc.h - 34 - 26
+	autoPadY(&probe)
+	lay := plot.ComputeLayout(probe)
+	pillPt := f32.Pt(float32(int(lay.PlotRect.X1)-24), float32(int(lay.PlotRect.Y0)+34+16))
+	hc.frame(
+		pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: pillPt, Time: 1500 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Position: pillPt, Time: 1520 * time.Millisecond},
+	)
+	hc.frame()
+	if _, ok := hc.state.View(); ok {
+		t.Fatalf("clicking Reset Zoom pill must call ResetView()")
+	}
+
+	// Leaving the chart clears click-focus so subsequent unguarded scroll does not zoom.
+	hc.frame(pointer.Event{Kind: pointer.Leave, Position: center})
+	if hc.state.Focused() {
+		t.Fatalf("pointer.Leave must clear chart click-focus")
+	}
+	hc.frame(pointer.Event{Kind: pointer.Scroll, Position: center, Scroll: f32.Pt(0, -120)})
+	if _, ok := hc.state.View(); ok {
+		t.Fatalf("unguarded scroll after Leave must not zoom")
 	}
 }
 

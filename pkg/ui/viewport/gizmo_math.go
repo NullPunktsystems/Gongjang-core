@@ -235,10 +235,60 @@ func UnprojectScreenToPlaneZ(cam camera.State, pos f32.Point, w, h int, planeZ f
 
 // ComputeGizmoRingRotateDeg computes the incremental rotation in degrees about
 // axisDir at origin from screen-space pointer motion prevPos -> curPos.
+// When viewing the ring nearly edge-on (|axisDir·viewDir| < 0.25), it projects
+// the 3D front-rim tangent into screen space to prevent atan2/sign-flip jitter.
 // When fine is true, the delta is scaled by 0.2.
 func ComputeGizmoRingRotateDeg(cam camera.State, origin, axisDir math3d.Vec3, prevPos, curPos f32.Point, physW, physH int, fine bool) float64 {
-	oPt, ok := ProjectWorldToScreen(cam, origin, physW, physH)
+	if axisDir.Norm() < 1e-12 {
+		return 0
+	}
+	axis := axisDir.Normalized()
+	var viewVec math3d.Vec3
+	if cam.Proj == camera.Orthographic {
+		_, _, fwd := cam.Basis()
+		viewVec = fwd.Scale(-1)
+	} else {
+		viewVec = cam.Eye().Sub(origin)
+	}
+	viewDir := viewVec.Normalized()
+	if viewDir.Norm() < 1e-9 {
+		_, _, fwd := cam.Basis()
+		viewDir = fwd.Scale(-1)
+	}
+
+	cosAng := axis.Dot(viewDir)
 	var dDeg float64
+
+	// Edge-on ring: use projected 3D front-rim tangent so crossing cosAng==0
+	// never flips rotation sign or triggers an atan2 180-deg jump.
+	if math.Abs(cosAng) < 0.25 {
+		rFront := viewDir.Sub(axis.Scale(cosAng))
+		if rFront.Norm() > 1e-6 {
+			tangent3D := axis.Cross(rFront.Normalized()).Normalized()
+			s0, ok0 := projectUnclipped(cam, origin, physW, physH)
+			s1, ok1 := projectUnclipped(cam, origin.Add(tangent3D), physW, physH)
+			if ok0 && ok1 {
+				tx, ty := s1[0]-s0[0], s1[1]-s0[1]
+				tLen := math.Hypot(tx, ty)
+				if tLen > 1e-4 {
+					dx := float64(curPos.X - prevPos.X)
+					dy := float64(curPos.Y - prevPos.Y)
+					dDeg = ((dx*tx + dy*ty) / tLen) * 0.55
+					if fine {
+						dDeg *= 0.2
+					}
+					return dDeg
+				}
+			}
+		}
+		dDeg = float64(curPos.X-prevPos.X) * 0.45
+		if fine {
+			dDeg *= 0.2
+		}
+		return dDeg
+	}
+
+	oPt, ok := ProjectWorldToScreen(cam, origin, physW, physH)
 	if ok {
 		rPrev := math.Hypot(float64(prevPos.X-oPt.X), float64(prevPos.Y-oPt.Y))
 		rCur := math.Hypot(float64(curPos.X-oPt.X), float64(curPos.Y-oPt.Y))
@@ -252,14 +302,7 @@ func ComputeGizmoRingRotateDeg(cam camera.State, origin, axisDir math3d.Vec3, pr
 			for da < -math.Pi {
 				da += 2 * math.Pi
 			}
-			var viewVec math3d.Vec3
-			if cam.Proj == camera.Orthographic {
-				_, _, fwd := cam.Basis()
-				viewVec = fwd.Scale(-1)
-			} else {
-				viewVec = cam.Eye().Sub(origin)
-			}
-			if axisDir.Dot(viewVec) >= 0 {
+			if cosAng >= 0 {
 				da = -da
 			}
 			dDeg = da * 180.0 / math.Pi

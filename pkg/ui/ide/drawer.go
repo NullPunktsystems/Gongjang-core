@@ -92,7 +92,6 @@ type BottomDrawer struct {
 	MaxHeightDp    int
 	SeverityFilter string // "", "ERROR", "WARN", "INFO"
 
-	splitter   components.DragSplitter
 	tabList    layout.List
 	tabClicks  []widget.Clickable
 	toggleClk  widget.Clickable
@@ -230,11 +229,7 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme, data DrawerDa
 		)
 	}
 
-	var deltaPx int
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return d.splitter.LayoutHorizontal(gtx, th, &deltaPx)
-		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return d.layoutHeader(
 				gtx, th, tabs, d.ActiveTab, true, compact,
@@ -269,19 +264,6 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme, data DrawerDa
 		}),
 	)
 
-	if deltaPx != 0 {
-		scale := gtx.Metric.PxPerDp
-		if scale <= 0 {
-			scale = 1
-		}
-		d.HeightDp -= int(float32(deltaPx) / scale)
-		if d.HeightDp < d.MinHeightDp {
-			d.HeightDp = d.MinHeightDp
-		}
-		if d.HeightDp > d.MaxHeightDp {
-			d.HeightDp = d.MaxHeightDp
-		}
-	}
 	return dims
 }
 

@@ -2,7 +2,9 @@ package plugins
 
 import (
 	"image"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -160,5 +162,65 @@ func TestPluginsPanelFilterTabsAndExportArtifact(t *testing.T) {
 	}
 	if savedName != "bom_export.csv" || nBytes != len("part,qty\nwing,2\n") {
 		t.Fatalf("unexpected export result: name=%q bytes=%d", savedName, nBytes)
+	}
+}
+
+func TestPluginsPanelAsyncMultiCommandExecution(t *testing.T) {
+	t.Parallel()
+
+	mgr := userplugin.NewManager(userplugin.ManagerConfig{
+		AppID:     "aperture",
+		StateFile: "-",
+	})
+	mgr.RegisterBuiltin(userplugin.BuiltinSpec{
+		Manifest: userplugin.Manifest{
+			ID:      "builtin.multi",
+			Name:    "Multi-Command Tool",
+			Apps:    []string{"aperture"},
+			Version: "1.0.0",
+			Commands: []userplugin.CommandContrib{
+				{ID: "cmd-alpha", Title: "Alpha"},
+				{ID: "cmd-beta", Title: "Beta"},
+			},
+		},
+		DefaultEnabled: true,
+	})
+
+	var invalidated atomic.Int32
+	p := NewPanel(mgr, "", nil)
+	p.SetInvalidate(func() { invalidated.Add(1) })
+
+	// Layout renders both command buttons without blocking.
+	th := theme.New()
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(720, 520)),
+	}
+	p.Layout(gtx, th)
+
+	// Launch two commands asynchronously and verify non-blocking dispatch + completion.
+	if !p.RunCommandAsync("builtin.multi", "cmd-alpha") {
+		t.Fatalf("RunCommandAsync(cmd-alpha) returned false")
+	}
+	if !p.RunCommandAsync("builtin.multi", "cmd-beta") {
+		t.Fatalf("RunCommandAsync(cmd-beta) returned false")
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for p.RunningCount() > 0 && time.Now().Before(deadline) {
+		ops.Reset()
+		p.Layout(gtx, th)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if p.RunningCount() != 0 {
+		t.Fatalf("expected all async commands to finish, still running=%d", p.RunningCount())
+	}
+	if invalidated.Load() < 2 {
+		t.Fatalf("expected onInvalidate called for both commands, got %d", invalidated.Load())
+	}
+	if p.LastStatus() == "" {
+		t.Fatalf("expected non-empty LastStatus after async command completion")
 	}
 }

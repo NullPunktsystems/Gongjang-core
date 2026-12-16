@@ -14,6 +14,10 @@ const (
 	CompGizmoX uint32 = 65531
 	CompGizmoY uint32 = 65532
 	CompGizmoZ uint32 = 65533
+
+	// PickPanelMask24 masks the 24-bit triangle/panel index in EncodePickID24
+	// (up to 16,777,215 panels/triangles without 16-bit 65,534 index wrap).
+	PickPanelMask24 uint32 = 0x00FFFFFF
 )
 
 // IsGizmoComp reports whether compID is a reserved 3D translation gizmo axis
@@ -39,6 +43,17 @@ func EncodePickID(componentID, panelID uint32) uint32 {
 // DecodePickID unpacks an R32_UINT attachment value into (componentID, panelID).
 func DecodePickID(id uint32) (componentID, panelID uint32) {
 	return id >> 16, id & 0xFFFF
+}
+
+// EncodePickID24 packs (componentID [8-bit], panelID [24-bit]) into a uint32 R32_UINT ID,
+// eliminating the 16-bit 65,534 triangle/panel index wrap on dense meshes.
+func EncodePickID24(componentID, panelID uint32) uint32 {
+	return ((componentID & 0xFF) << 24) | (panelID & PickPanelMask24)
+}
+
+// DecodePickID24 unpacks a 24-bit panel R32_UINT value into (componentID [8-bit], panelID [24-bit]).
+func DecodePickID24(id uint32) (componentID, panelID uint32) {
+	return id >> 24, id & PickPanelMask24
 }
 
 // Hit describes an exact 3D ray intersection with a MeshBuffer triangle.

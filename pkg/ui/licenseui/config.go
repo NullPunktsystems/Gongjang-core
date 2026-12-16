@@ -49,6 +49,9 @@ type Config struct {
 	OnAckGift           func(ctx context.Context, giftID string) error
 	AllowFreeEvaluation bool
 	OnContinueFree      func()
+	// OnInvalidate optionally wakes the host Gio window (e.g. w.Invalidate) when
+	// async OAuth sign-in, license refresh, or file-picker goroutines complete.
+	OnInvalidate func()
 }
 
 // pickNplicFile is a package-level hook around filedialog.PickOpenFile so

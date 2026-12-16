@@ -170,6 +170,55 @@ func (c *State) Zoom(factor float64) {
 	}
 }
 
+// ZoomAtCursor zooms by factor (< 1 zooms in) while keeping the world point on
+// the camera's target plane under normalized device coordinates (ndcX, ndcY) in
+// [-1, 1] (y up) anchored under the cursor for both perspective and orthographic
+// projections.
+func (c *State) ZoomAtCursor(ndcX, ndcY, factor, aspect float64) {
+	if math.IsNaN(ndcX) || math.IsInf(ndcX, 0) ||
+		math.IsNaN(ndcY) || math.IsInf(ndcY, 0) ||
+		math.IsNaN(factor) || math.IsInf(factor, 0) || factor <= 0 {
+		return
+	}
+	if !(aspect > 0) || math.IsInf(aspect, 0) {
+		aspect = 1.0
+	}
+
+	r, u, _ := c.Basis()
+	if c.Proj == Orthographic {
+		h0 := c.OrthoHalfH
+		if !(h0 > 0) || math.IsInf(h0, 0) {
+			h0 = 5.0
+		}
+		c.Zoom(factor)
+		h1 := c.OrthoHalfH
+		dh := h0 - h1
+		if dh != 0 {
+			c.Target = c.Target.Add(r.Scale(ndcX * aspect * dh)).Add(u.Scale(ndcY * dh))
+		}
+		return
+	}
+
+	fovDeg := c.FOVDeg
+	if !(fovDeg > 1.0 && fovDeg < 179.0) {
+		fovDeg = 28.0
+	}
+	tanHalf := math.Tan(fovDeg * math.Pi / 360.0)
+	d0 := c.Distance
+	if !(d0 > 0) || math.IsInf(d0, 0) {
+		d0 = 14.0
+	}
+	hh0 := d0 * tanHalf
+
+	c.Zoom(factor)
+
+	hh1 := c.Distance * tanHalf
+	dh := hh0 - hh1
+	if dh != 0 {
+		c.Target = c.Target.Add(r.Scale(ndcX * aspect * dh)).Add(u.Scale(ndcY * dh))
+	}
+}
+
 // Snap sets the camera to a canonical engineering view preset.
 func (c *State) Snap(p Preset) {
 	switch p {

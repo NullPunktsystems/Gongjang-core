@@ -3,6 +3,7 @@ package components
 import (
 	"image"
 	"math"
+	"time"
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
@@ -15,17 +16,41 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
+const (
+	splitterDoubleClickInterval = 400 * time.Millisecond
+	splitterDoubleClickMaxDist  = 8.0
+)
+
 // DragSplitter renders a 6dp industrial pane-resize hit strip with a crisp
 // centered 1px hairline at rest that highlights to a 2px AccentPrimary bar on
-// hover or active drag. It is stateful and should be stored on the owning view
+// hover or active drag. Double-clicking resets the associated pane via OnReset
+// or ResetRequested(). It is stateful and should be stored on the owning view
 // struct rather than allocated inside Layout.
 type DragSplitter struct {
-	dragging  bool
-	hovered   bool
-	lastPos   float32
-	prevDelta int
-	pid       pointer.ID
-	hasPID    bool
+	// OnReset is an optional callback invoked when the splitter is double-clicked.
+	OnReset func()
+
+	dragging       bool
+	hovered        bool
+	lastPos        float32
+	prevDelta      int
+	pid            pointer.ID
+	hasPID         bool
+	hasLastClick   bool
+	lastClickTime  time.Duration
+	lastClickWall  time.Time
+	lastClickPos   float32
+	resetRequested bool
+}
+
+// ResetRequested reports whether the splitter was double-clicked since the
+// previous call, consuming the one-shot flag.
+func (s *DragSplitter) ResetRequested() bool {
+	if !s.resetRequested {
+		return false
+	}
+	s.resetRequested = false
+	return true
 }
 
 // Dragging reports whether the splitter is currently being dragged.
@@ -136,6 +161,22 @@ func (s *DragSplitter) handleEvents(gtx layout.Context, vertical bool, deltaPx *
 			if !pe.Buttons.Contain(pointer.ButtonPrimary) {
 				continue
 			}
+			if s.isDoubleClick(pe.Time, gtx.Now, pos) {
+				s.hasLastClick = false
+				s.dragging = false
+				s.hasPID = false
+				s.prevDelta = 0
+				s.resetRequested = true
+				if s.OnReset != nil {
+					s.OnReset()
+				}
+				gtx.Execute(op.InvalidateCmd{})
+				continue
+			}
+			s.hasLastClick = true
+			s.lastClickTime = pe.Time
+			s.lastClickWall = gtx.Now
+			s.lastClickPos = pos
 			s.dragging = true
 			s.pid = pe.PointerID
 			s.hasPID = true
@@ -144,6 +185,9 @@ func (s *DragSplitter) handleEvents(gtx layout.Context, vertical bool, deltaPx *
 		case pointer.Drag:
 			if !s.dragging || (s.hasPID && pe.PointerID != s.pid) {
 				continue
+			}
+			if math.Abs(float64(pos-s.lastPos)) > 4 {
+				s.hasLastClick = false
 			}
 			// Measure relative to the press-local coordinate minus the delta
 			// already emitted on the previous frame (whose op.Offset shift
@@ -177,4 +221,22 @@ func (s *DragSplitter) handleEvents(gtx layout.Context, vertical bool, deltaPx *
 	} else {
 		s.prevDelta = 0
 	}
+}
+
+func (s *DragSplitter) isDoubleClick(evTime time.Duration, now time.Time, pos float32) bool {
+	if !s.hasLastClick {
+		return false
+	}
+	if math.Abs(float64(pos-s.lastClickPos)) > splitterDoubleClickMaxDist {
+		return false
+	}
+	if evTime > 0 && s.lastClickTime > 0 {
+		dt := evTime - s.lastClickTime
+		return dt >= 0 && dt <= splitterDoubleClickInterval
+	}
+	if !now.IsZero() && !s.lastClickWall.IsZero() {
+		dt := now.Sub(s.lastClickWall)
+		return dt >= 0 && dt <= splitterDoubleClickInterval
+	}
+	return false
 }

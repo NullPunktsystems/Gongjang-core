@@ -2,8 +2,13 @@ package dock_test
 
 import (
 	"image"
+	"math"
 	"testing"
+	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -109,5 +114,65 @@ func TestHideTabBarAndSafeFixedSizing(t *testing.T) {
 				t.Fatalf("leaf %s overflowed %v: got %v", leaf.ID, sz, dims.Size)
 			}
 		}
+	}
+}
+
+func TestDockNodeSplitResizableAndDoubleClickReset(t *testing.T) {
+	t.Parallel()
+
+	th := theme.New()
+	left := &stubPanel{id: "left_p", title: "Left"}
+	right := &stubPanel{id: "right_p", title: "Right"}
+	reg := map[dock.PanelID]dock.Panel{
+		left.id:  left,
+		right.id: right,
+	}
+
+	node := &dock.Node{
+		ID:      "root",
+		IsSplit: true,
+		Axis:    dock.AxisHorizontal,
+		Ratio:   0.50,
+		First:   &dock.Node{ID: "l", Tabs: []dock.PanelID{"left_p"}, HideTabBar: true},
+		Second:  &dock.Node{ID: "r", Tabs: []dock.PanelID{"right_p"}, HideTabBar: true},
+	}
+
+	var r input.Router
+	step := func(evs ...pointer.Event) {
+		for _, e := range evs {
+			r.Queue(e)
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1000, 600)),
+		}
+		node.Layout(gtx, th, reg)
+		r.Frame(&ops)
+	}
+
+	step()
+	splitX := float32(left.size.X + 3)
+	// Drag splitter 100px to the right.
+	step(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(splitX, 200), Time: 100 * time.Millisecond})
+	step(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(splitX+100, 200), Time: 150 * time.Millisecond})
+	step(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(splitX+100, 200), Time: 180 * time.Millisecond})
+	if node.Ratio <= 0.55 {
+		t.Fatalf("dragging dock.Node splitter right must increase Ratio, got %v", node.Ratio)
+	}
+
+	// Double-click splitter at its new position -> resets Ratio back to 0.50.
+	step()
+	newSplitX := float32(left.size.X + 3)
+	step(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(newSplitX, 200), Time: 700 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(newSplitX, 200), Time: 720 * time.Millisecond},
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(newSplitX, 200), Time: 840 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(newSplitX, 200), Time: 860 * time.Millisecond},
+	)
+	if math.Abs(float64(node.Ratio-0.50)) > 1e-4 {
+		t.Fatalf("double-clicking dock.Node splitter must reset Ratio to 0.50, got %v", node.Ratio)
 	}
 }

@@ -66,6 +66,7 @@ type MenuItemSpec struct {
 	Separator bool
 	IsHeader  bool
 	Checked   bool
+	Submenu   []MenuItemSpec
 	OnClick   func()
 }
 

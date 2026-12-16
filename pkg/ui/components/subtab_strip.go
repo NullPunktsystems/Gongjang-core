@@ -43,21 +43,43 @@ func SubTabStrip(
 	}.Op())
 
 	n := min(len(labels), len(clicks))
+	if n == 0 || barW <= 0 {
+		return layout.Dimensions{Size: image.Pt(barW, barH)}
+	}
+	if activeIdx < 0 || activeIdx >= n {
+		activeIdx = 0
+	}
+
+	padX := gtx.Dp(unit.Dp(12))
+	tabWidths, sumW := measureTabWidths(gtx, th, labels[:n], activeIdx, barW, barH, padX)
+	overflowState := tabOverflowStateFor(clicks[:n])
+	overflowBtnW := gtx.Dp(TabOverflowButtonWidthDp)
+	hasOverflow := sumW > barW && overflowState != nil && barW > overflowBtnW
+	availW := barW
+	if hasOverflow {
+		availW = max(0, barW-overflowBtnW)
+	}
+	startIdx, endIdx := VisibleTabWindow(tabWidths, activeIdx, availW)
+	hasOverflow = hasOverflow && (startIdx > 0 || endIdx < n)
+	if !hasOverflow && overflowState != nil {
+		overflowState.Close()
+	}
+
 	curX := 0
-	for i := 0; i < n; i++ {
+	for i := startIdx; i < endIdx; i++ {
 		lblText := labels[i]
 		for clicks[i].Clicked(gtx) {
 			if onSelect != nil {
 				onSelect(i)
 			}
 		}
-		if curX >= barW {
+		if curX >= availW {
 			break
 		}
 		off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
 		tabGtx := gtx
 		tabGtx.Constraints.Min = image.Point{}
-		tabGtx.Constraints.Max = image.Pt(max(0, barW-curX), barH)
+		tabGtx.Constraints.Max = image.Pt(max(0, availW-curX), barH)
 
 		d := clicks[i].Layout(tabGtx, func(gtx layout.Context) layout.Dimensions {
 			isActive := i == activeIdx
@@ -100,6 +122,19 @@ func SubTabStrip(
 		})
 		off.Pop()
 		curX += d.Size.X
+	}
+
+	if hasOverflow {
+		btnX := min(curX, max(0, barW-overflowBtnW))
+		off := op.Offset(image.Pt(btnX, 0)).Push(gtx.Ops)
+		bgtx := gtx
+		bgtx.Constraints = layout.Exact(image.Pt(overflowBtnW, barH))
+		LayoutTabOverflowButton(bgtx, th, overflowState, barH)
+		off.Pop()
+		if overflowState.Open {
+			overflowItems := BuildTabOverflowItems(overflowState, labels[:n], activeIdx, startIdx, endIdx, nil, onSelect)
+			deferTabOverflowPopup(gtx, th, overflowState, btnX, barH, barW, false, overflowItems)
+		}
 	}
 
 	return layout.Dimensions{Size: image.Pt(barW, barH)}

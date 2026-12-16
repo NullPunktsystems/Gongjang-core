@@ -1,7 +1,7 @@
 // Package viewport provides domain-agnostic 3D CAD viewport primitives for Gio:
 // world-to-screen projection, wheel zoom mapping, gizmo drag projection and
-// hit-testing, an interactive ViewCube, a Move/Scale/Rotate transform gizmo,
-// and a cached drag-to-orbit offscreen 3D preview widget.
+// hit-testing, a Move/Scale/Rotate transform gizmo, and a cached drag-to-orbit
+// offscreen 3D preview widget.
 package viewport
 
 import (
@@ -18,13 +18,16 @@ import (
 )
 
 // CadOverlayPalette holds the machined-plate and signal colors shared by every
-// on-canvas overlay. Axis triads use Crimson / Amber / SteelBlue for X / Y / Z.
+// on-canvas overlay. Axis triads and gizmos use th.Pal.AxisX / AxisY (green) / AxisZ.
 type CadOverlayPalette struct {
 	SignalOrange color.NRGBA
 	SignalTint   color.NRGBA
 	Crimson      color.NRGBA
 	Amber        color.NRGBA
 	SteelBlue    color.NRGBA
+	AxisX        color.NRGBA
+	AxisY        color.NRGBA
+	AxisZ        color.NRGBA
 	Slate        color.NRGBA
 	PlateBg      color.NRGBA
 	PlateBorder  color.NRGBA
@@ -38,13 +41,16 @@ func NewCadOverlayPalette(th *theme.Theme) CadOverlayPalette {
 	halo := color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xBF}
 	if th.Dark {
 		return CadOverlayPalette{
-			SignalOrange: color.NRGBA{R: 0xE8, G: 0x6F, B: 0x3A, A: 0xFF},
-			SignalTint:   color.NRGBA{R: 0x2C, G: 0x1F, B: 0x1A, A: 0xF0},
-			Crimson:      color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 0xFF},
-			Amber:        color.NRGBA{R: 0xD9, G: 0x9B, B: 0x38, A: 0xFF},
-			SteelBlue:    color.NRGBA{R: 0x5A, G: 0x94, B: 0xD6, A: 0xFF},
-			Slate:        color.NRGBA{R: 0x9A, G: 0xA3, B: 0xB0, A: 0xFF},
-			PlateBg:      color.NRGBA{R: 0x16, G: 0x18, B: 0x1C, A: 0xEC},
+			SignalOrange: th.Pal.AccentPrimary,
+			SignalTint:   th.Pal.BgSelection,
+			Crimson:      th.Pal.AxisX,
+			Amber:        th.Pal.StatusCaution,
+			SteelBlue:    th.Pal.AxisZ,
+			AxisX:        th.Pal.AxisX,
+			AxisY:        th.Pal.AxisY,
+			AxisZ:        th.Pal.AxisZ,
+			Slate:        th.Pal.TextMuted,
+			PlateBg:      color.NRGBA{R: th.Pal.BgHeader.R, G: th.Pal.BgHeader.G, B: th.Pal.BgHeader.B, A: 0xEC},
 			PlateBorder:  th.Pal.BorderStrong,
 			InkPrimary:   th.Pal.TextPrimary,
 			InkSecondary: th.Pal.TextSecondary,
@@ -52,13 +58,16 @@ func NewCadOverlayPalette(th *theme.Theme) CadOverlayPalette {
 		}
 	}
 	return CadOverlayPalette{
-		SignalOrange: color.NRGBA{R: 0xB8, G: 0x43, B: 0x16, A: 0xFF},
-		SignalTint:   color.NRGBA{R: 0xF5, G: 0xE8, B: 0xE2, A: 0xF2},
-		Crimson:      color.NRGBA{R: 0xC9, G: 0x2A, B: 0x2A, A: 0xFF},
-		Amber:        color.NRGBA{R: 0xB4, G: 0x53, B: 0x09, A: 0xFF},
-		SteelBlue:    color.NRGBA{R: 0x2B, G: 0x6C, B: 0xB0, A: 0xFF},
-		Slate:        color.NRGBA{R: 0x55, G: 0x5D, B: 0x68, A: 0xFF},
-		PlateBg:      color.NRGBA{R: 0xF6, G: 0xF5, B: 0xF0, A: 0xF0},
+		SignalOrange: th.Pal.AccentPrimary,
+		SignalTint:   th.Pal.BgSelection,
+		Crimson:      th.Pal.AxisX,
+		Amber:        th.Pal.StatusCaution,
+		SteelBlue:    th.Pal.AxisZ,
+		AxisX:        th.Pal.AxisX,
+		AxisY:        th.Pal.AxisY,
+		AxisZ:        th.Pal.AxisZ,
+		Slate:        th.Pal.TextMuted,
+		PlateBg:      color.NRGBA{R: th.Pal.BgHeader.R, G: th.Pal.BgHeader.G, B: th.Pal.BgHeader.B, A: 0xF0},
 		PlateBorder:  th.Pal.BorderStrong,
 		InkPrimary:   th.Pal.TextPrimary,
 		InkSecondary: th.Pal.TextSecondary,
@@ -190,6 +199,9 @@ func HitTestGizmo2D(origin math3d.Vec3, axisLen float64, cam camera.State, pos f
 	px, py := float64(pos.X), float64(pos.Y)
 	best, bestDist := GizmoHitNone, hitRadiusPx+1.0
 	for i, dir := range worldBasis() {
+		if isAxisEdgeOn(cam, origin, dir) {
+			continue
+		}
 		t, ok := projectUnclipped(cam, origin.Add(dir.Scale(axisLen)), w, h)
 		if !ok {
 			continue
@@ -251,6 +263,30 @@ func RotateVec3EulerDeg(v, rotDeg math3d.Vec3) math3d.Vec3 {
 
 func worldBasis() [3]math3d.Vec3 {
 	return [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+}
+
+// isAxisEdgeOn reports whether axisDir is nearly parallel to the camera view ray
+// (|dot| > 0.94), where projecting the shaft becomes degenerate.
+func isAxisEdgeOn(cam camera.State, origin, axisDir math3d.Vec3) bool {
+	n := axisDir.Norm()
+	if n < 1e-9 {
+		return true
+	}
+	dir := axisDir.Scale(1.0 / n)
+	var viewDir math3d.Vec3
+	if cam.Proj == camera.Orthographic {
+		_, _, fwd := cam.Basis()
+		viewDir = fwd
+	} else {
+		v := origin.Sub(cam.Eye())
+		if v.Norm() < 1e-9 {
+			_, _, fwd := cam.Basis()
+			viewDir = fwd
+		} else {
+			viewDir = v.Normalized()
+		}
+	}
+	return math.Abs(dir.Dot(viewDir)) > 0.94
 }
 
 func clampF64(v, lo, hi float64) float64 {

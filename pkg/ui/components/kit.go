@@ -310,10 +310,10 @@ func FreezeSliderBounds(fl *widget.Float, minVal, maxVal float64) (float64, floa
 func evalSliderLayout(
 	fl *widget.Float,
 	cur, minVal, maxVal float64,
-	layoutFn func() (layout.Dimensions, bool),
+	layoutFn func(lo, hi float64) (layout.Dimensions, bool, float64, bool),
 ) (layout.Dimensions, SliderEvent) {
 	if fl == nil {
-		dims, _ := layoutFn()
+		dims, _, _, _ := layoutFn(minVal, maxVal)
 		return dims, SliderEvent{Value: cur}
 	}
 
@@ -329,7 +329,20 @@ func evalSliderLayout(
 		SetSliderNorm(fl, cur, lo, hi)
 	}
 
-	dims, changed := layoutFn()
+	dims, changed, overrideVal, hasOverride := layoutFn(lo, hi)
+	if hasOverride {
+		sliderDragMu.Lock()
+		delete(sliderDrags, fl)
+		sliderDragMu.Unlock()
+		return dims, SliderEvent{
+			Value:     overrideVal,
+			Changed:   true,
+			DragStart: true,
+			Dragging:  false,
+			DragEnd:   true,
+		}
+	}
+
 	nowDragging := fl.Dragging()
 	val := SliderValue(fl, lo, hi)
 
@@ -368,6 +381,8 @@ func evalSliderLayout(
 // FlyoutSliderRowCoalesced renders the canonical machined engineering slider
 // while freezing [minVal, maxVal] for the duration of an active drag and
 // reporting DragStart / Dragging / DragEnd transitions for coalesced Undo.
+// Supports double-click reset to default, Shift-drag 0.1x fine scrubbing, and
+// click-to-type inline numeric/math/unit entry on the [value] readout.
 func FlyoutSliderRowCoalesced(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -375,8 +390,8 @@ func FlyoutSliderRowCoalesced(
 	fl *widget.Float,
 	cur, minVal, maxVal float64,
 ) (layout.Dimensions, SliderEvent) {
-	return evalSliderLayout(fl, cur, minVal, maxVal, func() (layout.Dimensions, bool) {
-		return flyoutSliderRow(gtx, th, label, value, fl)
+	return evalSliderLayout(fl, cur, minVal, maxVal, func(lo, hi float64) (layout.Dimensions, bool, float64, bool) {
+		return flyoutSliderRowInteractive(gtx, th, label, value, fl, cur, lo, hi)
 	})
 }
 
@@ -389,73 +404,10 @@ type TableCell struct {
 }
 
 // DataTable renders an aligned multi-column table with subtle alternating row tints.
+// Backed by a virtualized widget.List so large tables render in O(visible rows).
+// Callers needing persistent scroll state should call DataTableVirtual directly.
 func DataTable(gtx layout.Context, th *theme.Theme, headers []string, weights []float32, rows [][]TableCell) layout.Dimensions {
-	if len(headers) == 0 {
-		return layout.Dimensions{}
-	}
-	if len(weights) != len(headers) {
-		weights = make([]float32, len(headers))
-		for i := range weights {
-			weights[i] = 1
-		}
-	}
-	headerBg := th.Pal.BgHeader
-	altBg := th.Pal.BgRowAlt
-
-	var list layout.List
-	list.Axis = layout.Vertical
-	return list.Layout(gtx, len(rows)+1, func(gtx layout.Context, idx int) layout.Dimensions {
-		if idx == 0 {
-			macro := op.Record(gtx.Ops)
-			dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				cols := make([]layout.FlexChild, len(headers))
-				for i, h := range headers {
-					txt := h
-					cols[i] = layout.Flexed(weights[i], func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, txt)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					})
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, cols...)
-			})
-			call := macro.Stop()
-			paint.FillShape(gtx.Ops, headerBg, clip.Rect{Max: image.Pt(max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)}.Op())
-			call.Add(gtx.Ops)
-			return dims
-		}
-		rIdx := idx - 1
-		r := rows[rIdx]
-		even := rIdx%2 == 1
-		macro := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			cols := make([]layout.FlexChild, len(headers))
-			for cIdx := range headers {
-				var cell TableCell
-				if cIdx < len(r) {
-					cell = r[cIdx]
-				}
-				cols[cIdx] = layout.Flexed(weights[cIdx], func(gtx layout.Context) layout.Dimensions {
-					if cell.IsBadge {
-						return Badge(gtx, th, cell.Text, cell.Tone)
-					}
-					lbl := material.Body2(th.Mat, cell.Text)
-					lbl.TextSize = unit.Sp(12.5)
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				})
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, cols...)
-		})
-		call := macro.Stop()
-		if even {
-			paint.FillShape(gtx.Ops, altBg, clip.Rect{Max: image.Pt(max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)}.Op())
-		}
-		call.Add(gtx.Ops)
-		return dims
-	})
+	return DataTableVirtual(gtx, th, nil, headers, weights, rows)
 }
 
 // ButtonVariant selects one of the 4 canonical machined CAD button styles.

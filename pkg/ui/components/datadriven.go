@@ -318,6 +318,13 @@ type PropStore interface {
 	Action(key string)
 }
 
+// PropEnumStore is an optional extension of PropStore for SchemaInspector rows
+// with editor "enum" / "PropEnum" / "select".
+type PropEnumStore interface {
+	GetEnumOptions(key string) []string
+	SetEnum(key string, val string)
+}
+
 // SchemaInspectorState holds persistent Gio scroll, collapse, and editor state
 // for SchemaInspector. Store it on the owning view struct across frames.
 type SchemaInspectorState struct {
@@ -330,6 +337,7 @@ type SchemaInspectorState struct {
 	toggleClicks map[string]*widget.Clickable
 	actionClicks map[string]*widget.Clickable
 	sliders      map[string]*widget.Float
+	enumStates   map[string]*PropEnumState
 }
 
 func (s *SchemaInspectorState) initMaps() {
@@ -353,6 +361,9 @@ func (s *SchemaInspectorState) initMaps() {
 	}
 	if s.sliders == nil {
 		s.sliders = make(map[string]*widget.Float)
+	}
+	if s.enumStates == nil {
+		s.enumStates = make(map[string]*PropEnumState)
 	}
 }
 
@@ -382,6 +393,15 @@ func getOrNewFloat(m map[string]*widget.Float, key string) *widget.Float {
 	f := new(widget.Float)
 	m[key] = f
 	return f
+}
+
+func getOrNewEnum(m map[string]*PropEnumState, key string) *PropEnumState {
+	if e, ok := m[key]; ok {
+		return e
+	}
+	e := new(PropEnumState)
+	m[key] = e
+	return e
 }
 
 type inspectorRowItem struct {
@@ -446,10 +466,11 @@ func SchemaInspector(
 			if store != nil {
 				val = store.GetFloat(r.Key)
 			}
-			valText := formatPropValue(val, r.Unit, r.Step)
+			valText := formatPropValueForTheme(th, val, r.Unit, r.Step)
 			minusClk := getOrNewClick(state.minusClicks, r.Key)
 			plusClk := getOrNewClick(state.plusClicks, r.Key)
-			return PropRowStepper(gtx, th, r.Label, valText, it.even, minusClk, plusClk,
+			return PropRowStepperEditable(gtx, th, r.Label, valText, it.even, minusClk, plusClk,
+				val, r.Min, r.Max, val, r.Unit,
 				func() {
 					if store != nil {
 						store.SetFloat(r.Key, clampFloat(val-r.Step, r.Min, r.Max))
@@ -460,6 +481,11 @@ func SchemaInspector(
 						store.SetFloat(r.Key, clampFloat(val+r.Step, r.Min, r.Max))
 					}
 				},
+				func(next float64) {
+					if store != nil {
+						store.SetFloat(r.Key, clampFloat(next, r.Min, r.Max))
+					}
+				},
 			)
 
 		case "slider":
@@ -468,7 +494,7 @@ func SchemaInspector(
 				val = store.GetFloat(r.Key)
 			}
 			fl := getOrNewFloat(state.sliders, r.Key)
-			valText := formatPropValue(val, r.Unit, r.Step)
+			valText := formatPropValueForTheme(th, val, r.Unit, r.Step)
 			dims, ev := FlyoutSliderRowCoalesced(gtx, th, r.Label, valText, fl, val, r.Min, r.Max)
 			if ev.Changed && store != nil {
 				next := ev.Value
@@ -478,6 +504,34 @@ func SchemaInspector(
 				store.SetFloat(r.Key, clampFloat(next, r.Min, r.Max))
 			}
 			return dims
+
+		case "enum", "PropEnum", "select":
+			var cur string
+			var opts []string
+			if store != nil {
+				cur = store.GetText(r.Key)
+				if es, ok := store.(PropEnumStore); ok {
+					opts = es.GetEnumOptions(r.Key)
+				}
+			}
+			if len(opts) == 0 && strings.Contains(r.Unit, ",") {
+				for _, part := range strings.Split(r.Unit, ",") {
+					if trimmed := strings.TrimSpace(part); trimmed != "" {
+						opts = append(opts, trimmed)
+					}
+				}
+			}
+			es := getOrNewEnum(state.enumStates, r.Key)
+			return PropRowEnum(gtx, th, es, r.Label, cur, opts, it.even, func(selected string) {
+				if store == nil {
+					return
+				}
+				if enumStore, ok := store.(PropEnumStore); ok {
+					enumStore.SetEnum(r.Key, selected)
+					return
+				}
+				store.Action(r.Key + ":" + selected)
+			})
 
 		case "toggle":
 			var b bool
@@ -517,9 +571,7 @@ func SchemaInspector(
 			if store != nil {
 				txt = store.GetText(r.Key)
 			}
-			if txt != "" && r.Unit != "" && !strings.HasSuffix(txt, r.Unit) {
-				txt = txt + " " + r.Unit
-			}
+			txt = formatReadonlyWithUnit(th, txt, r.Unit)
 			return PropRowText(gtx, th, r.Label, txt, it.even)
 		}
 	})
@@ -535,23 +587,4 @@ func clampFloat(v, minV, maxV float64) float64 {
 		}
 	}
 	return v
-}
-
-func formatPropValue(v float64, unitStr string, step float64) string {
-	prec := 2
-	switch {
-	case step >= 1:
-		prec = 0
-	case step >= 0.1:
-		prec = 1
-	case step >= 0.01:
-		prec = 2
-	case step > 0:
-		prec = 3
-	}
-	num := fmt.Sprintf("%.*f", prec, v)
-	if unitStr == "" {
-		return num
-	}
-	return num + " " + unitStr
 }

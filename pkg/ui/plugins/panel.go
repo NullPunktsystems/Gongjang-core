@@ -10,9 +10,13 @@ import (
 	"image/color"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -28,11 +32,16 @@ import (
 
 // Panel is a dockable Plugins Manager workbench panel backed by userplugin.Manager.
 type Panel struct {
-	mgr         *userplugin.Manager
-	scaffoldDir string
-	exportDir   string
-	onStatus    func(msg string)
-	modelJSONFn func() json.RawMessage
+	mgr          *userplugin.Manager
+	scaffoldDir  string
+	exportDir    string
+	onStatus     func(msg string)
+	onInvalidate func()
+	modelJSONFn  func() json.RawMessage
+
+	mu            sync.Mutex
+	runningCmds   map[string]bool
+	pendingStatus []string
 
 	searchEd     widget.Editor
 	filterTab    int // 0=All, 1=Built-In, 2=User, 3=Enabled
@@ -42,6 +51,8 @@ type Panel struct {
 	scaffoldBtn  widget.Clickable
 	toggleBtn    widget.Clickable
 	runCmdBtn    widget.Clickable
+	cmdBtns      []widget.Clickable
+	cmdList      layout.List
 	resetBtn     widget.Clickable
 	list         widget.List
 	paramList    widget.List
@@ -61,6 +72,7 @@ func NewPanel(mgr *userplugin.Manager, scaffoldDir string, onStatus func(msg str
 		scaffoldDir: scaffoldDir,
 		onStatus:    onStatus,
 		presetIdx:   defaultPresetIndex(mgr),
+		runningCmds: make(map[string]bool),
 	}
 	p.searchEd.SingleLine = true
 	p.list.Axis = layout.Vertical
@@ -77,7 +89,90 @@ func (p *Panel) SetModelJSONProvider(fn func() json.RawMessage) {
 // SetExportDir configures the directory where plugin ExportArtifacts returned
 // by Run Command are safely written.
 func (p *Panel) SetExportDir(dir string) {
+	p.mu.Lock()
 	p.exportDir = strings.TrimSpace(dir)
+	p.mu.Unlock()
+}
+
+// SetInvalidate registers a host window invalidation callback invoked when
+// background plugin commands finish so the UI redraws immediately.
+func (p *Panel) SetInvalidate(fn func()) {
+	p.mu.Lock()
+	p.onInvalidate = fn
+	p.mu.Unlock()
+}
+
+// IsCommandRunning reports whether (pluginID, cmdID) is currently executing in
+// the background.
+func (p *Panel) IsCommandRunning(pluginID, cmdID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.runningCmds[pluginID+":"+cmdID]
+}
+
+// RunningCount returns the number of plugin commands currently executing
+// asynchronously.
+func (p *Panel) RunningCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.runningCmds)
+}
+
+// RunCommandAsync executes cmdID for pluginID off the UI thread without
+// blocking Gio layout/events. Returns false if the manager is nil or the same
+// (pluginID, cmdID) is already running.
+func (p *Panel) RunCommandAsync(pluginID, cmdID string) bool {
+	if p == nil || p.mgr == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(cmdID) == "" {
+		return false
+	}
+	key := pluginID + ":" + cmdID
+	p.mu.Lock()
+	if p.runningCmds == nil {
+		p.runningCmds = make(map[string]bool)
+	}
+	if p.runningCmds[key] {
+		p.mu.Unlock()
+		return false
+	}
+	p.runningCmds[key] = true
+	p.mu.Unlock()
+
+	var modelJSON json.RawMessage
+	if p.modelJSONFn != nil {
+		modelJSON = p.modelJSONFn()
+	}
+	p.setStatus("Running " + cmdID + "...")
+
+	go func() {
+		res, err := p.mgr.RunCommand(context.Background(), pluginID, cmdID, modelJSON, nil)
+		var msg string
+		if err != nil {
+			msg = "Command failed: " + err.Error()
+		} else if res != nil && res.Export != nil && strings.TrimSpace(res.Export.Filename) != "" {
+			savedName, nBytes, wErr := p.writeExportArtifact(res.Export)
+			if wErr != nil {
+				msg = "Export failed: " + wErr.Error()
+			} else {
+				msg = fmt.Sprintf("Saved %s (%d bytes)", savedName, nBytes)
+			}
+		} else if res != nil {
+			msg = fmt.Sprintf("Ran %s (%d logs, %d findings)", cmdID, len(res.Logs), len(res.Findings))
+		} else {
+			msg = fmt.Sprintf("Ran %s", cmdID)
+		}
+
+		p.mu.Lock()
+		delete(p.runningCmds, key)
+		p.lastStatus = msg
+		p.pendingStatus = append(p.pendingStatus, msg)
+		inv := p.onInvalidate
+		p.mu.Unlock()
+
+		if inv != nil {
+			inv()
+		}
+	}()
+	return true
 }
 
 // SetFilterTab selects the active filter tab (0=All, 1=Built-In, 2=User, 3=Enabled).
@@ -122,7 +217,27 @@ func (p *Panel) Title() string { return "Plugins" }
 func (p *Panel) SelectedID() string { return p.selectedID }
 
 // LastStatus returns the most recent action status message.
-func (p *Panel) LastStatus() string { return p.lastStatus }
+func (p *Panel) LastStatus() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastStatus
+}
+
+func (p *Panel) drainPendingStatus() {
+	p.mu.Lock()
+	if len(p.pendingStatus) == 0 {
+		p.mu.Unlock()
+		return
+	}
+	msgs := p.pendingStatus
+	p.pendingStatus = nil
+	p.mu.Unlock()
+	if p.onStatus != nil {
+		for _, msg := range msgs {
+			p.onStatus(msg)
+		}
+	}
+}
 
 func (p *Panel) activePreset() string {
 	presets := userplugin.AvailablePresets()
@@ -133,7 +248,9 @@ func (p *Panel) activePreset() string {
 }
 
 func (p *Panel) setStatus(msg string) {
+	p.mu.Lock()
 	p.lastStatus = msg
+	p.mu.Unlock()
 	if p.onStatus != nil {
 		p.onStatus(msg)
 	}
@@ -141,6 +258,10 @@ func (p *Panel) setStatus(msg string) {
 
 // Layout renders the Plugins Manager panel in Industrial CAD styling.
 func (p *Panel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	p.drainPendingStatus()
+	if p.RunningCount() > 0 {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(50 * time.Millisecond)})
+	}
 	if p.mgr == nil {
 		lbl := material.Body2(th.Mat, "Plugin manager unavailable")
 		lbl.Color = th.Pal.TextMuted
@@ -368,26 +489,20 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 		}
 		rec, _ = p.mgr.Get(p.selectedID)
 	}
+	if len(p.cmdBtns) < len(rec.Manifest.Commands) {
+		grown := make([]widget.Clickable, len(rec.Manifest.Commands))
+		copy(grown, p.cmdBtns)
+		p.cmdBtns = grown
+	}
 	if p.runCmdBtn.Clicked(gtx) && len(rec.Manifest.Commands) > 0 {
-		cmdID := rec.Manifest.Commands[0].ID
-		var modelJSON json.RawMessage
-		if p.modelJSONFn != nil {
-			modelJSON = p.modelJSONFn()
+		p.RunCommandAsync(rec.Manifest.ID, rec.Manifest.Commands[0].ID)
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	for ci, cmd := range rec.Manifest.Commands {
+		if p.cmdBtns[ci].Clicked(gtx) {
+			p.RunCommandAsync(rec.Manifest.ID, cmd.ID)
+			gtx.Execute(op.InvalidateCmd{})
 		}
-		res, err := p.mgr.RunCommand(context.Background(), rec.Manifest.ID, cmdID, modelJSON, nil)
-		if err != nil {
-			p.setStatus("Command failed: " + err.Error())
-		} else if res != nil && res.Export != nil && strings.TrimSpace(res.Export.Filename) != "" {
-			savedName, nBytes, wErr := p.writeExportArtifact(res.Export)
-			if wErr != nil {
-				p.setStatus("Export failed: " + wErr.Error())
-			} else {
-				p.setStatus(fmt.Sprintf("Saved %s (%d bytes)", savedName, nBytes))
-			}
-		} else {
-			p.setStatus(fmt.Sprintf("Ran %s (%d logs, %d findings)", cmdID, len(res.Logs), len(res.Findings)))
-		}
-		rec, _ = p.mgr.Get(p.selectedID)
 	}
 	if p.resetBtn.Clicked(gtx) && len(rec.Manifest.Params) > 0 {
 		if err := p.mgr.ResetParams(rec.Manifest.ID); err != nil {
@@ -446,11 +561,42 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 			return layoutButton(gtx, th, &p.toggleBtn, toggleLabel, false)
 		}),
 	}
-	if len(rec.Manifest.Commands) > 0 {
+	if len(rec.Manifest.Commands) == 1 {
+		cmdID := rec.Manifest.Commands[0].ID
+		btnLabel := "Run Command"
+		if p.IsCommandRunning(rec.Manifest.ID, cmdID) {
+			btnLabel = "Running..."
+		}
 		actions = append(actions,
 			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layoutButton(gtx, th, &p.runCmdBtn, "Run Command", false)
+				return layoutButton(gtx, th, &p.runCmdBtn, btnLabel, false)
+			}),
+		)
+	} else if len(rec.Manifest.Commands) > 1 {
+		cmds := rec.Manifest.Commands
+		pluginID := rec.Manifest.ID
+		actions = append(actions,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				p.cmdList.Axis = layout.Horizontal
+				return p.cmdList.Layout(gtx, len(cmds), func(gtx layout.Context, idx int) layout.Dimensions {
+					cmd := cmds[idx]
+					btnLabel := strings.TrimSpace(cmd.Title)
+					if btnLabel == "" {
+						btnLabel = cmd.ID
+					}
+					if p.IsCommandRunning(pluginID, cmd.ID) {
+						btnLabel = "Running " + btnLabel + "..."
+					}
+					inset := layout.Inset{}
+					if idx > 0 {
+						inset.Left = unit.Dp(6)
+					}
+					return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layoutButton(gtx, th, &p.cmdBtns[idx], btnLabel, false)
+					})
+				})
 			}),
 		)
 	}
@@ -504,7 +650,7 @@ func (p *Panel) layoutInspector(gtx layout.Context, th *theme.Theme) layout.Dime
 					return p.layoutParamRows(gtx, th, rec, paramVals)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					msg := p.lastStatus
+					msg := p.LastStatus()
 					if rec.LoadError != "" {
 						msg = "Load Error: " + rec.LoadError
 					}
@@ -645,7 +791,12 @@ func layoutButton(gtx layout.Context, th *theme.Theme, btn *widget.Clickable, te
 		}
 	}
 	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return drawBox(gtx, bg, border, func(gtx layout.Context) layout.Dimensions {
+		btn.Update(gtx)
+		if !primary && btn.Hovered() {
+			bg = th.Pal.BgHover
+			border = th.Pal.BorderStrong
+		}
+		dims := drawBox(gtx, bg, border, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, text)
 				lbl.Color = fg
@@ -654,6 +805,10 @@ func layoutButton(gtx layout.Context, th *theme.Theme, btn *widget.Clickable, te
 				return lbl.Layout(gtx)
 			})
 		})
+		st := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		st.Pop()
+		return dims
 	})
 }
 
@@ -669,7 +824,9 @@ func (p *Panel) writeExportArtifact(art *userplugin.ExportArtifact) (string, int
 	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, `/\`) {
 		return "", 0, fmt.Errorf("unsafe export filename %q", art.Filename)
 	}
+	p.mu.Lock()
 	dir := p.exportDir
+	p.mu.Unlock()
 	if dir == "" {
 		dir = p.scaffoldDir
 	}

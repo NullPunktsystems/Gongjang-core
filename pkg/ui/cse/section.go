@@ -12,6 +12,9 @@ import (
 // when switching a parametric cross-section into freeform vertex editing.
 const DefaultVertexCount = 16
 
+// MaxCoordM is the symmetric coordinate bound (+-250 m) for 2D cross-section vertices.
+const MaxCoordM = 250.0
+
 // PresetKind selects a canonical target contour shape for blending or presets.
 type PresetKind int
 
@@ -32,7 +35,7 @@ type MaterialTag struct {
 // DefaultMaterialTags returns the standard cross-section panel material tags.
 func DefaultMaterialTags() []MaterialTag {
 	return []MaterialTag{
-		{ID: "default", Label: "Default"},
+		{ID: "default", Label: "Hull"},
 		{ID: "glass", Label: "Glass"},
 		{ID: "hole", Label: "Hole"},
 	}
@@ -311,8 +314,8 @@ func applyVertexDragWithCount(sec Section, idx int, yM, zM float64, xMirror, yMi
 		mp = captureMirrorPartners(out.ContourYZ, idx, axisY)
 	}
 
-	yM = clampF64(yM, -16.0, 16.0)
-	zM = clampF64(zM, -12.0, 12.0)
+	yM = clampF64(yM, -MaxCoordM, MaxCoordM)
+	zM = clampF64(zM, -MaxCoordM, MaxCoordM)
 
 	if xMirror && mp.IsCenterY {
 		yM = mp.AxisY
@@ -321,7 +324,7 @@ func applyVertexDragWithCount(sec Section, idx int, yM, zM float64, xMirror, yMi
 		zM = 0
 	}
 
-	mirrorY := clampF64(2*mp.AxisY-yM, -16.0, 16.0)
+	mirrorY := clampF64(2*mp.AxisY-yM, -MaxCoordM, MaxCoordM)
 	out.ContourYZ[idx] = [2]float64{yM, zM}
 	if xMirror && mp.XIdx >= 0 && mp.XIdx < n && mp.XIdx != idx {
 		out.ContourYZ[mp.XIdx] = [2]float64{mirrorY, zM}
@@ -392,8 +395,8 @@ func ApplyMultiVertexDrag(
 	}
 
 	anchorMP := lookupPartner(anchorIdx)
-	targetY = clampF64(targetY, -16.0, 16.0)
-	targetZ = clampF64(targetZ, -12.0, 12.0)
+	targetY = clampF64(targetY, -MaxCoordM, MaxCoordM)
+	targetZ = clampF64(targetZ, -MaxCoordM, MaxCoordM)
 	if xMirror && anchorMP.IsCenterY {
 		targetY = anchorMP.AxisY
 	}
@@ -406,8 +409,8 @@ func ApplyMultiVertexDrag(
 
 	for _, idx := range valid {
 		mp := lookupPartner(idx)
-		ny := clampF64(basePts[idx][0]+dy, -16.0, 16.0)
-		nz := clampF64(basePts[idx][1]+dz, -12.0, 12.0)
+		ny := clampF64(basePts[idx][0]+dy, -MaxCoordM, MaxCoordM)
+		nz := clampF64(basePts[idx][1]+dz, -MaxCoordM, MaxCoordM)
 		if xMirror && mp.IsCenterY {
 			ny = mp.AxisY
 		}
@@ -416,7 +419,7 @@ func ApplyMultiVertexDrag(
 		}
 		out.ContourYZ[idx] = [2]float64{ny, nz}
 
-		mirrorY := clampF64(2*mp.AxisY-ny, -16.0, 16.0)
+		mirrorY := clampF64(2*mp.AxisY-ny, -MaxCoordM, MaxCoordM)
 		if xMirror && mp.XIdx >= 0 && mp.XIdx < n && mp.XIdx != idx && !selSet[mp.XIdx] {
 			out.ContourYZ[mp.XIdx] = [2]float64{mirrorY, nz}
 		}
@@ -712,8 +715,8 @@ func recomputeSectionBounds(s *Section) {
 		minZ = math.Min(minZ, pt[1])
 		maxZ = math.Max(maxZ, pt[1])
 	}
-	s.Width = clampF64(maxY-minY, 0.05, 32.0)
-	s.Height = clampF64(maxZ-minZ, 0.05, 24.0)
+	s.Width = clampF64(maxY-minY, 0.05, 2*MaxCoordM)
+	s.Height = clampF64(maxZ-minZ, 0.05, 2*MaxCoordM)
 }
 
 func findMirrorIdxFiltered(pts [][2]float64, skipIdx, excludeIdx int, targetY, targetZ, tol float64, accept func([2]float64) bool) int {

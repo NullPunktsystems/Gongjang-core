@@ -21,7 +21,12 @@ func TestResolveOpenDialog_ZenityKDialogAndUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("zenity resolve failed: %v", err)
 	}
-	wantZ := []string{"--file-selection", "--title=Import Airfoil", "--file-filter=Airfoil files (*.dat)|*.dat"}
+	wantZ := []string{
+		"--file-selection",
+		"--title=Import Airfoil",
+		"--file-filter=Airfoil files (*.dat)|*.dat",
+		"--file-filter=All Files (*)|*",
+	}
 	if spec.bin != "/usr/bin/zenity" || !reflect.DeepEqual(spec.args, wantZ) {
 		t.Fatalf("zenity spec = (%q, %v), want (/usr/bin/zenity, %v)", spec.bin, spec.args, wantZ)
 	}
@@ -36,7 +41,7 @@ func TestResolveOpenDialog_ZenityKDialogAndUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kdialog resolve failed: %v", err)
 	}
-	wantK := []string{"--getopenfilename", ".", "*.dat|Airfoil files", "--title", "Import Airfoil"}
+	wantK := []string{"--getopenfilename", ".", "*.dat|Airfoil files\n*|All Files (*)", "--title", "Import Airfoil"}
 	if specK.bin != "/usr/bin/kdialog" || !reflect.DeepEqual(specK.args, wantK) {
 		t.Fatalf("kdialog spec = (%q, %v), want (/usr/bin/kdialog, %v)", specK.bin, specK.args, wantK)
 	}
@@ -67,6 +72,7 @@ func TestResolveSaveDialog_ZenityKDialogAndUnavailable(t *testing.T) {
 		"--title=Save Project",
 		"--filename=wing.aperture",
 		"--file-filter=Aperture (*.aperture)|*.aperture",
+		"--file-filter=All Files (*)|*",
 	}
 	if spec.bin != "/usr/bin/zenity" || !reflect.DeepEqual(spec.args, wantZ) {
 		t.Fatalf("zenity save spec = (%q, %v), want (/usr/bin/zenity, %v)", spec.bin, spec.args, wantZ)
@@ -82,7 +88,7 @@ func TestResolveSaveDialog_ZenityKDialogAndUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kdialog save resolve failed: %v", err)
 	}
-	wantK := []string{"--getsavefilename", "wing.aperture", "*.aperture|Aperture", "--title", "Save Project"}
+	wantK := []string{"--getsavefilename", "wing.aperture", "*.aperture|Aperture\n*|All Files (*)", "--title", "Save Project"}
 	if specK.bin != "/usr/bin/kdialog" || !reflect.DeepEqual(specK.args, wantK) {
 		t.Fatalf("kdialog save spec = (%q, %v), want (/usr/bin/kdialog, %v)", specK.bin, specK.args, wantK)
 	}

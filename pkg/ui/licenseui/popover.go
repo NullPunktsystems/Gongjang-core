@@ -99,6 +99,12 @@ func (p *AccountPopover) setFeedback(msg string, isErr bool) {
 	p.mu.Unlock()
 }
 
+func (p *AccountPopover) notifyInvalidate() {
+	if p.cfg.OnInvalidate != nil {
+		p.cfg.OnInvalidate()
+	}
+}
+
 // Layout draws the top-right anchored AccountPopover when open.
 func (p *AccountPopover) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	open, refreshing, pickingFile, feedback, feedbackErr := p.stateSnapshot()
@@ -142,7 +148,7 @@ func (p *AccountPopover) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		topOff = 38
 	}
 
-	return layout.Stack{Alignment: layout.NE}.Layout(gtx,
+	dims := layout.Stack{Alignment: layout.NE}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			rect := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 			pass := pointer.PassOp{}.Push(gtx.Ops)
@@ -166,6 +172,13 @@ func (p *AccountPopover) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 			})
 		}),
 	)
+
+	_, nowRefreshing, nowPickingFile, _, _ := p.stateSnapshot()
+	if (nowRefreshing || nowPickingFile) && !(refreshing || pickingFile) {
+		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(120 * time.Millisecond)})
+	}
+	return dims
 }
 
 func (p *AccountPopover) layoutCard(
@@ -381,8 +394,10 @@ func (p *AccountPopover) handleRefresh(st license.Status) {
 	p.feedback = "Refreshing license..."
 	p.feedbackErr = false
 	p.mu.Unlock()
+	p.notifyInvalidate()
 
 	go func() {
+		defer p.notifyInvalidate()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		res, err := p.cfg.OnRefresh(ctx)
@@ -442,8 +457,10 @@ func (p *AccountPopover) handleLoadOffline() {
 	p.feedback = ""
 	p.feedbackErr = false
 	p.mu.Unlock()
+	p.notifyInvalidate()
 
 	go func() {
+		defer p.notifyInvalidate()
 		path, err := pickNplicFile()
 		if err != nil {
 			p.mu.Lock()

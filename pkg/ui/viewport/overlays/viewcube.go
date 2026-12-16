@@ -206,10 +206,58 @@ func HitTestFace(faces []ProjectedFace, pt f32.Point) (ProjectedFace, bool) {
 	return ProjectedFace{}, false
 }
 
-// ViewCubeCallbacks wires ViewCube clicks to camera preset snaps and projection toggles.
+// ViewCubeCallbacks wires ViewCube clicks and drags to camera preset snaps,
+// projection toggles, and free-orbit drag deltas.
 type ViewCubeCallbacks struct {
 	OnSnapPreset       func(preset camera.Preset)
 	OnToggleProjection func()
+	// OnOrbit is invoked when the user drags on the 3D ViewCube (delta yaw/pitch in radians).
+	OnOrbit func(dYaw, dPitch float64)
+}
+
+// OppositePreset returns the opposite orthographic view preset for repeat-click
+// face flipping (TOP<->BOT, PORT<->STBD, FRONT<->AFT).
+func OppositePreset(p camera.Preset) camera.Preset {
+	switch p {
+	case camera.PresetTop:
+		return camera.PresetBottom
+	case camera.PresetBottom:
+		return camera.PresetTop
+	case camera.PresetLeft:
+		return camera.PresetRight
+	case camera.PresetRight:
+		return camera.PresetLeft
+	case camera.PresetFront:
+		return camera.PresetRear
+	case camera.PresetRear:
+		return camera.PresetFront
+	default:
+		return p
+	}
+}
+
+// CameraMatchesPreset reports whether cam is currently aligned with canonical preset p.
+func CameraMatchesPreset(cam camera.State, p camera.Preset) bool {
+	if p == camera.PresetIso {
+		return false
+	}
+	dst := cam
+	dst.Snap(p)
+	if math.Abs(cam.PitchRad-dst.PitchRad) > 0.08 {
+		return false
+	}
+	if p == camera.PresetTop || p == camera.PresetBottom {
+		return true
+	}
+	return math.Abs(wrapAngleDelta(cam.YawRad-dst.YawRad)) <= 0.08
+}
+
+// viewCubeFaceLabel returns the concise resting/hover label rendered on a ViewCube quad.
+func viewCubeFaceLabel(name string) string {
+	if strings.EqualFold(name, "FRONT") {
+		return "FWD"
+	}
+	return name
 }
 
 // ViewCube holds retained Gio widget state for the interactive 3D ViewCube
@@ -224,16 +272,24 @@ type ViewCube struct {
 	vcIso   widget.Clickable
 	vcProj  widget.Clickable
 
+	btnHover      [6]bool
 	cubeTag       int
 	pointerInside bool
 	hoverPos      f32.Point
 	pressedFace   string
+	pressPos      f32.Point
+	lastDragPos   f32.Point
+	dragging      bool
 	forcedHover   string
 }
 
 // SetForcedHoverFace overrides the highlighted ViewCube face (useful for QA tests).
 func (v *ViewCube) SetForcedHoverFace(name string) {
-	v.forcedHover = strings.ToUpper(strings.TrimSpace(name))
+	n := strings.ToUpper(strings.TrimSpace(name))
+	if n == "FWD" {
+		n = "FRONT"
+	}
+	v.forcedHover = n
 }
 
 // Layout draws the top-right machined 3D ViewCube, live rotating XYZ triad,
@@ -270,26 +326,34 @@ func (v *ViewCube) Layout(
 
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, cubeH), Max: image.Pt(boxW, cubeH+1)}.Op())
 
-	// Row 1: TOP | PORT | FRONT
+	// Row 1: TOP/BOT | PORT/STBD | FWD (repeat-click flips to opposite face).
+	topLabel, topPreset := "TOP", camera.PresetTop
+	if CameraMatchesPreset(cam, camera.PresetTop) {
+		topLabel, topPreset = "BOT", camera.PresetBottom
+	}
+	portLabel, portPreset := "PORT", camera.PresetLeft
+	if CameraMatchesPreset(cam, camera.PresetLeft) {
+		portLabel, portPreset = "STBD", camera.PresetRight
+	}
 	row1Off := op.Offset(image.Pt(0, cubeH+1)).Push(gtx.Ops)
 	r1Gtx := gtx
 	r1Gtx.Constraints = layout.Exact(image.Pt(boxW, btnH))
 	layout.Flex{Axis: layout.Horizontal}.Layout(r1Gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return viewCubeBtn(gtx, th, &v.vcTop, "TOP", false, btnH, func() {
-				v.triggerSnap(cam, camera.PresetTop, gtx.Now, cb)
+			return viewCubeBtn(gtx, th, &v.vcTop, &v.btnHover[0], topLabel, CameraMatchesPreset(cam, camera.PresetBottom), btnH, func() {
+				v.triggerSnap(cam, topPreset, gtx.Now, cb)
 			})
 		}),
 		vHairline(th, btnH),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return viewCubeBtn(gtx, th, &v.vcPort, "PORT", false, btnH, func() {
-				v.triggerSnap(cam, camera.PresetLeft, gtx.Now, cb)
+			return viewCubeBtn(gtx, th, &v.vcPort, &v.btnHover[1], portLabel, CameraMatchesPreset(cam, camera.PresetRight), btnH, func() {
+				v.triggerSnap(cam, portPreset, gtx.Now, cb)
 			})
 		}),
 		vHairline(th, btnH),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return viewCubeBtn(gtx, th, &v.vcFront, "FRONT", false, btnH, func() {
-				v.triggerSnap(cam, camera.PresetFront, gtx.Now, cb)
+			return viewCubeBtn(gtx, th, &v.vcFront, &v.btnHover[2], "FWD", CameraMatchesPreset(cam, camera.PresetFront), btnH, func() {
+				v.triggerSnapOrFlip(cam, camera.PresetFront, gtx.Now, cb)
 			})
 		}),
 	)
@@ -308,19 +372,19 @@ func (v *ViewCube) Layout(
 	r2Gtx.Constraints = layout.Exact(image.Pt(boxW, btnH))
 	layout.Flex{Axis: layout.Horizontal}.Layout(r2Gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return viewCubeBtn(gtx, th, &v.vcAft, "AFT", false, btnH, func() {
-				v.triggerSnap(cam, camera.PresetRear, gtx.Now, cb)
+			return viewCubeBtn(gtx, th, &v.vcAft, &v.btnHover[3], "AFT", CameraMatchesPreset(cam, camera.PresetRear), btnH, func() {
+				v.triggerSnapOrFlip(cam, camera.PresetRear, gtx.Now, cb)
 			})
 		}),
 		vHairline(th, btnH),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return viewCubeBtn(gtx, th, &v.vcIso, "ISO", false, btnH, func() {
+			return viewCubeBtn(gtx, th, &v.vcIso, &v.btnHover[4], "ISO", false, btnH, func() {
 				v.triggerSnap(cam, camera.PresetIso, gtx.Now, cb)
 			})
 		}),
 		vHairline(th, btnH),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return viewCubeBtn(gtx, th, &v.vcProj, projLbl, isOrtho, btnH, func() {
+			return viewCubeBtn(gtx, th, &v.vcProj, &v.btnHover[5], projLbl, isOrtho, btnH, func() {
 				if cb.OnToggleProjection != nil {
 					cb.OnToggleProjection()
 				}
@@ -339,6 +403,13 @@ func (v *ViewCube) triggerSnap(cam camera.State, preset camera.Preset, now time.
 	}
 }
 
+func (v *ViewCube) triggerSnapOrFlip(cam camera.State, preset camera.Preset, now time.Time, cb ViewCubeCallbacks) {
+	if CameraMatchesPreset(cam, preset) {
+		preset = OppositePreset(preset)
+	}
+	v.triggerSnap(cam, preset, now, cb)
+}
+
 func (v *ViewCube) drawInteractiveCube(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -353,7 +424,7 @@ func (v *ViewCube) drawInteractiveCube(
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target: &v.cubeTag,
-			Kinds:  pointer.Move | pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel,
+			Kinds:  pointer.Move | pointer.Drag | pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel,
 		})
 		if !ok {
 			break
@@ -364,23 +435,52 @@ func (v *ViewCube) drawInteractiveCube(
 		}
 		switch pe.Kind {
 		case pointer.Enter, pointer.Move:
+			changed := !v.pointerInside
 			v.pointerInside = true
 			v.hoverPos = pe.Position
+			if changed {
+				gtx.Execute(op.InvalidateCmd{})
+			}
 		case pointer.Leave, pointer.Cancel:
+			changed := v.pointerInside || v.dragging
 			v.pointerInside = false
 			v.pressedFace = ""
+			v.dragging = false
+			if changed {
+				gtx.Execute(op.InvalidateCmd{})
+			}
 		case pointer.Press:
 			v.pointerInside = true
 			v.hoverPos = pe.Position
+			v.pressPos = pe.Position
+			v.lastDragPos = pe.Position
+			v.dragging = false
 			if hit, ok := HitTestFace(faces, pe.Position); ok {
 				v.pressedFace = hit.Name
 			} else {
 				v.pressedFace = ""
 			}
+		case pointer.Drag:
+			v.hoverPos = pe.Position
+			dx := float64(pe.Position.X - v.lastDragPos.X)
+			dy := float64(pe.Position.Y - v.lastDragPos.Y)
+			if !v.dragging && math.Hypot(float64(pe.Position.X-v.pressPos.X), float64(pe.Position.Y-v.pressPos.Y)) >= 4.0 {
+				v.dragging = true
+				v.pressedFace = ""
+			}
+			v.lastDragPos = pe.Position
+			if v.dragging && cb.OnOrbit != nil && (dx != 0 || dy != 0) {
+				cb.OnOrbit(-dx*0.012, dy*0.012)
+				gtx.Execute(op.InvalidateCmd{})
+			}
 		case pointer.Release:
-			if hit, ok := HitTestFace(faces, pe.Position); ok {
-				if v.pressedFace == "" || v.pressedFace == hit.Name {
-					v.triggerSnap(cam, hit.Preset, gtx.Now, cb)
+			wasDragging := v.dragging
+			v.dragging = false
+			if !wasDragging {
+				if hit, ok := HitTestFace(faces, pe.Position); ok {
+					if v.pressedFace == "" || v.pressedFace == hit.Name {
+						v.triggerSnapOrFlip(cam, hit.Preset, gtx.Now, cb)
+					}
 				}
 			}
 			v.pressedFace = ""
@@ -388,7 +488,9 @@ func (v *ViewCube) drawInteractiveCube(
 	}
 
 	hoveredName := v.forcedHover
-	if v.pointerInside {
+	if v.dragging {
+		pointer.CursorGrabbing.Add(gtx.Ops)
+	} else if v.pointerInside {
 		if hit, ok := HitTestFace(faces, v.hoverPos); ok {
 			hoveredName = hit.Name
 			pointer.CursorPointer.Add(gtx.Ops)
@@ -397,9 +499,17 @@ func (v *ViewCube) drawInteractiveCube(
 	if hoveredName == "" {
 		switch {
 		case v.vcTop.Hovered():
-			hoveredName = "TOP"
+			if CameraMatchesPreset(cam, camera.PresetTop) {
+				hoveredName = "BOT"
+			} else {
+				hoveredName = "TOP"
+			}
 		case v.vcPort.Hovered():
-			hoveredName = "PORT"
+			if CameraMatchesPreset(cam, camera.PresetLeft) {
+				hoveredName = "STBD"
+			} else {
+				hoveredName = "PORT"
+			}
 		case v.vcFront.Hovered():
 			hoveredName = "FRONT"
 		case v.vcAft.Hovered():
@@ -449,6 +559,35 @@ func (v *ViewCube) drawInteractiveCube(
 	}
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: wire.End(), Width: 1.1}.Op())
 
+	// Render resting labels (TOP, FWD, PORT, STBD, AFT, BOT) on visible faces
+	// front-to-back, skipping colliding slivers so text remains crisp.
+	drawnCenters := make([]f32.Point, 0, len(faces))
+	minSepX := float32(gtx.Dp(unit.Dp(22)))
+	minSepY := float32(gtx.Dp(unit.Dp(12)))
+	for i := len(faces) - 1; i >= 0; i-- {
+		f := &faces[i]
+		if hoveredFace != nil && f.Name == hoveredFace.Name {
+			drawnCenters = append(drawnCenters, f.Center)
+			continue
+		}
+		if f.Depth < 0.28 {
+			continue
+		}
+		collides := false
+		for _, prev := range drawnCenters {
+			if math.Abs(float64(f.Center.X-prev.X)) < float64(minSepX) &&
+				math.Abs(float64(f.Center.Y-prev.Y)) < float64(minSepY) {
+				collides = true
+				break
+			}
+		}
+		if collides {
+			continue
+		}
+		drawnCenters = append(drawnCenters, f.Center)
+		drawTextCenteredAt(gtx, th, viewCubeFaceLabel(f.Name), int(math.Round(float64(f.Center.X))), int(math.Round(float64(f.Center.Y))), 2, 2, boxW, boxH, th.Pal.TextSecondary, false)
+	}
+
 	if hoveredFace != nil {
 		var hp clip.Path
 		hp.Begin(gtx.Ops)
@@ -459,7 +598,7 @@ func (v *ViewCube) drawInteractiveCube(
 		hp.Close()
 		paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: hp.End(), Width: 1.5}.Op())
 
-		drawTextCenteredAt(gtx, th, hoveredFace.Name, int(math.Round(float64(hoveredFace.Center.X))), int(math.Round(float64(hoveredFace.Center.Y))), 2, 2, boxW, boxH, th.Pal.TextPrimary, true)
+		drawTextCenteredAt(gtx, th, viewCubeFaceLabel(hoveredFace.Name), int(math.Round(float64(hoveredFace.Center.X))), int(math.Round(float64(hoveredFace.Center.Y))), 2, 2, boxW, boxH, th.Pal.TextPrimary, true)
 	}
 
 	// Rotating XYZ orientation triad on right half of the ViewCube canvas.
@@ -510,6 +649,7 @@ func viewCubeBtn(
 	gtx layout.Context,
 	th *theme.Theme,
 	clk *widget.Clickable,
+	prevHover *bool,
 	label string,
 	active bool,
 	h int,
@@ -524,7 +664,13 @@ func viewCubeBtn(
 			w = gtx.Dp(unit.Dp(48))
 		}
 		rect := image.Rect(0, 0, w, h)
+		cl := clip.Rect(rect).Push(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
 		hovered := clk.Hovered()
+		if prevHover != nil && *prevHover != hovered {
+			*prevHover = hovered
+			gtx.Execute(op.InvalidateCmd{})
+		}
 		if active {
 			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
 			accentBorder := th.Pal.AccentPrimary
@@ -533,6 +679,7 @@ func viewCubeBtn(
 		} else if hovered {
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
 		}
+		cl.Pop()
 		lbl := material.Body2(th.Mat, label)
 		lbl.TextSize = overlayMinTextSp
 		lbl.MaxLines = 1

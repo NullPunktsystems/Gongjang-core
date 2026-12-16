@@ -77,6 +77,7 @@ func LayoutInteractive(gtx layout.Context, th *theme.Theme, state *State, spec p
 			gtx, state, spec, lay, headerH, plotBox, palette,
 		)
 		drawInteractiveOverlay(gtx, th, spec, plotBox, hoverSnap, pinSnap, hovering, pinned)
+		drawResetZoomPill(gtx, th, state, plotBox)
 	}
 
 	return layout.Dimensions{Size: sz}
