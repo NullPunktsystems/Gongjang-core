@@ -14,6 +14,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -412,18 +413,14 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 			mgtx := gtx
 			mgtx.Constraints = layout.Exact(image.Pt(modalW, modalMaxH))
 
-			scope := clip.Rect{Max: image.Pt(modalW, modalMaxH)}.Push(mgtx.Ops)
-			event.Op(mgtx.Ops, p)
-			scope.Pop()
+			return components.GlassSurface(mgtx, th, components.GlassOpts{
+				Radius:   th.RadiusCard,
+				Elevated: true,
+			}, func(gtx layout.Context) layout.Dimensions {
+				scope := clip.Rect{Max: image.Pt(modalW, modalMaxH)}.Push(gtx.Ops)
+				event.Op(gtx.Ops, p)
+				scope.Pop()
 
-			r := gtx.Dp(unit.Dp(2))
-			rect := image.Rect(0, 0, modalW, modalMaxH)
-			rrect := clip.UniformRRect(rect, r)
-			paint.FillShape(mgtx.Ops, th.Pal.BgPanel, rrect.Op(mgtx.Ops))
-			paint.FillShape(mgtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rrect.Path(mgtx.Ops), Width: 1}.Op())
-			paint.FillShape(mgtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(modalW, gtx.Dp(unit.Dp(2)))}.Op())
-
-			return layout.Inset{Top: unit.Dp(2)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return p.layoutSearchHeader(gtx, th, len(results))
@@ -442,9 +439,11 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 								return lbl.Layout(gtx)
 							})
 						}
-						return material.List(th.Mat, &p.list).Layout(gtx, len(results), func(gtx layout.Context, idx int) layout.Dimensions {
-							act := results[idx]
-							return p.layoutActionRow(gtx, th, act, idx == p.selectedIdx)
+						return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return material.List(th.Mat, &p.list).Layout(gtx, len(results), func(gtx layout.Context, idx int) layout.Dimensions {
+								act := results[idx]
+								return p.layoutActionRow(gtx, th, act, idx == p.selectedIdx)
+							})
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -494,10 +493,24 @@ func (p *CommandPalette) layoutSearchHeader(gtx layout.Context, th *theme.Theme,
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return p.closeClk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				box := image.Pt(gtx.Dp(unit.Dp(38)), gtx.Dp(unit.Dp(22)))
-				rr := clip.UniformRRect(image.Rectangle{Max: box}, gtx.Dp(unit.Dp(1)))
-				paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+				box := image.Pt(gtx.Dp(unit.Dp(40)), gtx.Dp(unit.Dp(22)))
+				r := min(gtx.Dp(th.RadiusPill), min(box.X, box.Y)/2)
+				if r <= 0 {
+					r = min(box.X, box.Y) / 2
+				}
+				rr := clip.UniformRRect(image.Rectangle{Max: box}, r)
+				bg := th.Pal.BgControl
+				if bg.A == 0 {
+					bg = th.Pal.BgElevated
+				}
+				if p.closeClk.Hovered() {
+					bg = th.Pal.BgHover
+				}
+				paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+				pst := clip.Rect{Max: box}.Push(gtx.Ops)
+				pointer.CursorPointer.Add(gtx.Ops)
+				pst.Pop()
 				l := material.Body2(th.Mat, "ESC")
 				l.TextSize = minUITextSp
 				l.Color = th.Pal.TextSecondary
@@ -524,19 +537,29 @@ func (p *CommandPalette) layoutActionRow(
 	w := gtx.Constraints.Max.X
 
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		clk.Update(gtx)
 		hovered := clk.Hovered()
 		rect := image.Rect(0, 0, w, rowH)
+		inX := min(gtx.Dp(unit.Dp(6)), max(0, w/8))
+		pillRect := image.Rect(inX, 1, max(inX, w-inX), max(1, rowH-1))
+		radDp := th.RadiusRow
+		if radDp <= 0 {
+			radDp = unit.Dp(8)
+		}
+		pillR := min(gtx.Dp(radDp), min(pillRect.Dx(), pillRect.Dy())/2)
+		pillRR := clip.UniformRRect(pillRect, pillR)
 		switch {
 		case selected:
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, rowH)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
+			accentRim := th.Pal.AccentPrimary
+			accentRim.A = 140
+			paint.FillShape(gtx.Ops, accentRim, clip.Stroke{Path: pillRR.Path(gtx.Ops), Width: 1}.Op())
 		case hovered:
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
 		}
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-			Min: image.Pt(0, rowH-1),
-			Max: image.Pt(w, rowH),
-		}.Op())
+		pst := clip.Rect(rect).Push(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		pst.Pop()
 
 		children := make([]layout.FlexChild, 0, 5)
 		if act.Category != "" {

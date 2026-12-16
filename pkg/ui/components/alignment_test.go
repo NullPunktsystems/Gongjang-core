@@ -159,7 +159,7 @@ func TestPixelCentering(t *testing.T) {
 		{"Button(Compact)", 94, 22, 6, 86},
 		{"StatusCell", 122, 24, 6, 110},
 		{"HRow", 152, 24, 6, 140},
-		{"SegmentedControl", 182, 26, 6, 64},
+		{"SegmentedControl", 182, 26, 13, 50},
 		{"DockHeader", 214, 26, 10, 120},
 		{"CategoryHeader", 246, 28, 26, 160},
 	}

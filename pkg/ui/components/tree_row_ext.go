@@ -101,16 +101,21 @@ func treeRowLayout(
 	drawRow := func(gtx layout.Context) layout.Dimensions {
 		hovered, _ := trackHover(gtx, clk)
 		rect := image.Rect(0, 0, w, h)
+		insetX := min(gtx.Dp(unit.Dp(4)), max(0, w/6))
+		insetY := min(gtx.Dp(unit.Dp(1)), max(0, h/6))
+		pillRect := image.Rect(insetX, insetY, max(insetX, w-insetX), max(insetY, h-insetY))
+		pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
+		pillRR := clip.UniformRRect(pillRect, pillR)
 		if selected {
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
+			rimCol := withAlpha(th.Pal.AccentPrimary, 140)
 			if hovered {
-				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+				rimCol = th.Pal.AccentPrimary
 			}
-			// Crisp 2px left selection bar
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, h)}.Op())
+			paint.FillShape(gtx.Ops, rimCol, clip.Stroke{Path: pillRR.Path(gtx.Ops), Width: 1}.Op())
 		} else if hovered {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
+			drawGlassRim(gtx.Ops, th, pillRect, pillR, false)
 		}
 		if clk != nil {
 			addPointerCursor(gtx, rect)
@@ -161,8 +166,13 @@ func treeRowLayout(
 							})
 							tcall := macro.Stop()
 							trect := image.Rect(0, 0, tdims.Size.X, tdims.Size.Y)
-							rr := clip.UniformRRect(trect, gtx.Dp(unit.Dp(2)))
-							paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+							tagR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(6), trect.Dx(), trect.Dy())
+							rr := clip.UniformRRect(trect, tagR)
+							tagBg := th.Pal.BgControl
+							if tagBg.A == 0 {
+								tagBg = th.Pal.BgElevated
+							}
+							paint.FillShape(gtx.Ops, tagBg, rr.Op(gtx.Ops))
 							paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 							tcall.Add(gtx.Ops)
 							return tdims
@@ -219,12 +229,14 @@ func treeRowLayout(
 			chevronClk.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 				cHovered, cPressed := trackHover(gtx, chevronClk)
 				cRect := image.Rect(0, 0, hitW, h)
+				cR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(6), hitW, h)
+				cRR := clip.UniformRRect(cRect, cR)
 				triCol := th.Pal.TextSecondary
 				if cPressed {
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(cRect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BgSelection, cRR.Op(gtx.Ops))
 					triCol = th.Pal.AccentPrimary
 				} else if cHovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(cRect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, cRR.Op(gtx.Ops))
 					triCol = th.Pal.TextPrimary
 				}
 				addPointerCursor(gtx, cRect)

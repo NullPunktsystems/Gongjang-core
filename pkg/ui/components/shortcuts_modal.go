@@ -140,32 +140,32 @@ func (m *ShortcutsModal) layoutCard(
 	title string,
 	rows []shortcutRow,
 ) layout.Dimensions {
-	sz := gtx.Constraints.Max
-	rr := clip.UniformRRect(image.Rect(0, 0, sz.X, sz.Y), gtx.Dp(unit.Dp(2)))
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.layoutHeader(gtx, th, title)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.layoutSearch(gtx, th)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(rows) == 0 {
-				return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, "No matching keyboard shortcuts.")
-					lbl.TextSize = unit.Sp(12)
-					lbl.Color = th.Pal.TextMuted
-					return lbl.Layout(gtx)
+	return GlassSurface(gtx, th, GlassOpts{
+		Radius:   th.RadiusCard,
+		Elevated: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return m.layoutHeader(gtx, th, title)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return m.layoutSearch(gtx, th)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if len(rows) == 0 {
+					return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, "No matching keyboard shortcuts.")
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = th.Pal.TextMuted
+						return lbl.Layout(gtx)
+					})
+				}
+				return material.List(th.Mat, &m.list).Layout(gtx, len(rows), func(gtx layout.Context, idx int) layout.Dimensions {
+					return m.layoutRow(gtx, th, rows[idx], idx)
 				})
-			}
-			return material.List(th.Mat, &m.list).Layout(gtx, len(rows), func(gtx layout.Context, idx int) layout.Dimensions {
-				return m.layoutRow(gtx, th, rows[idx], idx)
-			})
-		}),
-	)
+			}),
+		)
+	})
 }
 
 func (m *ShortcutsModal) layoutHeader(gtx layout.Context, th *theme.Theme, title string) layout.Dimensions {
@@ -202,10 +202,12 @@ func (m *ShortcutsModal) layoutHeader(gtx layout.Context, th *theme.Theme, title
 						return CenteredLabel(gtx, h, layout.Center, lbl)
 					})
 					innerCall := innerMacro.Stop()
-					rect := image.Rect(0, 0, innerDims.Size.X, max(0, innerDims.Size.Y-1))
+					rect := image.Rect(0, gtx.Dp(unit.Dp(4)), innerDims.Size.X, max(gtx.Dp(unit.Dp(4)), innerDims.Size.Y-gtx.Dp(unit.Dp(4))))
 					if hovered {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+						btnR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), rect.Dx(), rect.Dy())
+						btnRR := clip.UniformRRect(rect, btnR)
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, btnRR.Op(gtx.Ops))
+						drawGlassRim(gtx.Ops, th, rect, btnR, true)
 					}
 					addPointerCursor(gtx, image.Rect(0, 0, innerDims.Size.X, innerDims.Size.Y))
 					innerCall.Add(gtx.Ops)
@@ -226,9 +228,15 @@ func (m *ShortcutsModal) layoutSearch(gtx layout.Context, th *theme.Theme) layou
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				sz := gtx.Constraints.Min
-				r := clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(unit.Dp(2)))
-				paint.FillShape(gtx.Ops, th.Pal.BgCanvas, r.Op(gtx.Ops))
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: r.Path(gtx.Ops), Width: 1}.Op())
+				rect := image.Rectangle{Max: sz}
+				inR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), sz.X, sz.Y)
+				r := clip.UniformRRect(rect, inR)
+				bg := th.Pal.BgControl
+				if bg.A == 0 {
+					bg = th.Pal.BgCanvas
+				}
+				paint.FillShape(gtx.Ops, bg, r.Op(gtx.Ops))
+				drawGlassRim(gtx.Ops, th, rect, inR, false)
 				return layout.Dimensions{Size: sz}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -286,9 +294,15 @@ func (m *ShortcutsModal) layoutRow(gtx layout.Context, th *theme.Theme, row shor
 					return CenteredLabel(gtx, capH, layout.Center, lbl)
 				})
 				call := macro.Stop()
-				rr := clip.UniformRRect(image.Rect(0, 0, dims.Size.X, capH), gtx.Dp(unit.Dp(2)))
-				paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+				keyRect := image.Rect(0, 0, dims.Size.X, capH)
+				keyR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), dims.Size.X, capH)
+				rr := clip.UniformRRect(keyRect, keyR)
+				keyBg := th.Pal.BgControl
+				if keyBg.A == 0 {
+					keyBg = th.Pal.BgElevated
+				}
+				paint.FillShape(gtx.Ops, keyBg, rr.Op(gtx.Ops))
+				drawGlassRim(gtx.Ops, th, keyRect, keyR, false)
 				call.Add(gtx.Ops)
 				return layout.Dimensions{Size: image.Pt(dims.Size.X, capH)}
 			}),

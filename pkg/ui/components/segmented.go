@@ -91,22 +91,24 @@ func segmentedControlPtrs(
 	if hDp <= 0 {
 		hDp = unit.Dp(26)
 	}
-	// Outer 1dp border inset on top and bottom yields total height == hDp.
-	innerH := max(1, gtx.Dp(hDp)-2*gtx.Dp(unit.Dp(1)))
-	radius := gtx.Dp(unit.Dp(2))
-	padX := unit.Dp(10)
+	insetDp := unit.Dp(1)
+	innerH := max(1, gtx.Dp(hDp)-2*gtx.Dp(insetDp))
+	padX := unit.Dp(12)
 	if opts.FullWidth {
-		padX = unit.Dp(6)
+		padX = unit.Dp(8)
 	}
 
-	trackBg := th.Pal.BgHeader
-	activeBg := th.Pal.BgSelection
-	if !th.Dark {
+	trackBg := th.Pal.BgControl
+	if trackBg.A == 0 {
+		trackBg = th.Pal.BgHeader
+	}
+	activeBg := th.Pal.GlassFillElevated
+	if activeBg.A == 0 {
 		activeBg = th.Pal.BgElevated
 	}
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.UniformInset(insetDp).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		totalW := gtx.Constraints.Max.X
 		curX := 0
 		for idx := 0; idx < n; idx++ {
@@ -162,35 +164,23 @@ func segmentedControlPtrs(
 					segW = fixedW
 				}
 				segRect := image.Rect(0, 0, segW, innerH)
-				cl := clip.Rect(segRect).Push(gtx.Ops)
+				segR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), segW, innerH)
+				segRR := clip.UniformRRect(segRect, segR)
 				switch {
 				case isActive:
-					paint.FillShape(gtx.Ops, activeBg, clip.Rect(segRect).Op())
-					borderCol := withAlpha(th.Pal.AccentPrimary, 140)
+					fill := activeBg
 					if hovered {
-						borderCol = th.Pal.AccentPrimary
+						fill = liftGlassFill(fill, th.Dark)
 					}
-					paint.FillShape(gtx.Ops, borderCol, clip.Stroke{
-						Path:  clip.Rect(segRect).Path(),
-						Width: 1,
-					}.Op())
+					paint.FillShape(gtx.Ops, fill, segRR.Op(gtx.Ops))
+					drawGlassRim(gtx.Ops, th, segRect, segR, hovered)
 				case pressed:
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(segRect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
-						Path:  clip.Rect(segRect).Path(),
-						Width: 1,
-					}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.BgSelection, segRR.Op(gtx.Ops))
 				case hovered:
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(segRect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
-						Path:  clip.Rect(segRect).Path(),
-						Width: 1,
-					}.Op())
-				}
-				if idx > 0 && !isActive && idx-1 != activeIdx {
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerH)}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, segRR.Op(gtx.Ops))
 				}
 				addPointerCursor(gtx, segRect)
+				cl := segRR.Push(gtx.Ops)
 				offX := max(0, (segW-innerDims.Size.X)/2)
 				st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
 				innerCall.Add(gtx.Ops)
@@ -213,11 +203,16 @@ func segmentedControlPtrs(
 		outW = max(dims.Size.X, gtx.Constraints.Max.X)
 	}
 	rect := image.Rect(0, 0, outW, dims.Size.Y)
+	radius := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), rect.Dx(), rect.Dy())
 	rr := clip.UniformRRect(rect, radius)
 	paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
 	outerClip := rr.Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	outerClip.Pop()
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	trackBorder := th.Pal.GlassRimSide
+	if trackBorder.A == 0 {
+		trackBorder = th.Pal.BorderSubtle
+	}
+	paint.FillShape(gtx.Ops, trackBorder, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	return layout.Dimensions{Size: rect.Max}
 }

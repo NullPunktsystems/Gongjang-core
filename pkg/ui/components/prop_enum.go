@@ -104,7 +104,7 @@ func PropRowStepperEditable(
 
 	h := gtx.Dp(unit.Dp(26))
 	fieldH := gtx.Dp(unit.Dp(20))
-	fieldR := gtx.Dp(unit.Dp(2))
+	fieldR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), fieldH*4, fieldH)
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -172,18 +172,22 @@ func PropRowStepperEditable(
 						return st.boxClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							hovered, pressed := trackHover(gtx, &st.boxClick)
 							rect := image.Rect(0, 0, fw, fieldH)
-							rr := clip.UniformRRect(rect, fieldR)
-							bg := th.Pal.BgElevated
-							border := th.Pal.BorderStrong
-							if pressed {
-								bg = th.Pal.BgSelection
-								border = th.Pal.AccentPrimary
-							} else if hovered {
-								bg = th.Pal.BgHover
-								border = hoverBorderLift(th)
+							r := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), fw, fieldH)
+							rr := clip.UniformRRect(rect, r)
+							bg := th.Pal.BgControl
+							if bg.A == 0 {
+								bg = th.Pal.BgElevated
 							}
-							paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-							paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+							if pressed {
+								paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
+								paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+							} else if hovered {
+								paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+								drawGlassRim(gtx.Ops, th, rect, r, true)
+							} else {
+								paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+								drawGlassRim(gtx.Ops, th, rect, r, false)
+							}
 							addPointerCursor(gtx, rect)
 
 							passCl := clip.Rect(rect).Push(gtx.Ops)
@@ -194,8 +198,8 @@ func PropRowStepperEditable(
 
 							fgtx := gtx
 							fgtx.Constraints = layout.Exact(rect.Max)
-							cl := clip.Rect(rect).Push(gtx.Ops)
-							layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
+							cl := rr.Push(gtx.Ops)
+							layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
 								lbl := Label(th, value)
 								lbl.TextSize = unit.Sp(12)
 								lbl.Font.Typeface = font.Typeface("monospace")
@@ -225,13 +229,18 @@ func PropRowStepperEditable(
 
 func drawStaticStepperBox(gtx layout.Context, th *theme.Theme, fw, fieldH, fieldR int, value string) layout.Dimensions {
 	rect := image.Rect(0, 0, fw, fieldH)
-	rr := clip.UniformRRect(rect, fieldR)
-	paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	r := clampRadiusPx(fieldR, fw, fieldH)
+	rr := clip.UniformRRect(rect, r)
+	bg := th.Pal.BgControl
+	if bg.A == 0 {
+		bg = th.Pal.BgElevated
+	}
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	drawGlassRim(gtx.Ops, th, rect, r, false)
 	fgtx := gtx
 	fgtx.Constraints = layout.Exact(rect.Max)
-	cl := clip.Rect(rect).Push(gtx.Ops)
-	layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
+	cl := rr.Push(gtx.Ops)
+	layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := Label(th, value)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Typeface = font.Typeface("monospace")
@@ -313,7 +322,6 @@ func PropRowEnum(
 
 	h := gtx.Dp(unit.Dp(26))
 	fieldH := gtx.Dp(unit.Dp(20))
-	fieldR := gtx.Dp(unit.Dp(2))
 
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -325,23 +333,27 @@ func PropRowEnum(
 				dims := state.BtnClick.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					hovered, pressed := trackHover(gtx, &state.BtnClick)
 					rect := image.Rect(0, 0, fw, fieldH)
+					fieldR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), fw, fieldH)
 					rr := clip.UniformRRect(rect, fieldR)
-					bg := th.Pal.BgElevated
-					border := th.Pal.BorderStrong
-					if state.Open || pressed {
-						bg = th.Pal.BgSelection
-						border = th.Pal.AccentPrimary
-					} else if hovered {
-						bg = th.Pal.BgHover
-						border = hoverBorderLift(th)
+					bg := th.Pal.BgControl
+					if bg.A == 0 {
+						bg = th.Pal.BgElevated
 					}
-					paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+					if state.Open || pressed {
+						paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+					} else if hovered {
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+						drawGlassRim(gtx.Ops, th, rect, fieldR, true)
+					} else {
+						paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+						drawGlassRim(gtx.Ops, th, rect, fieldR, false)
+					}
 					addPointerCursor(gtx, rect)
 
 					fgtx := gtx
 					fgtx.Constraints = layout.Exact(rect.Max)
-					layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
+					layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								lbl := Label(th, current)
@@ -362,46 +374,52 @@ func PropRowEnum(
 
 				if state.Open && len(options) > 0 {
 					optH := gtx.Dp(unit.Dp(24))
-					padV := gtx.Dp(unit.Dp(2))
+					padV := gtx.Dp(unit.Dp(4))
 					menuH := len(options)*optH + padV*2
 					m := op.Record(gtx.Ops)
-					off := op.Offset(image.Pt(0, fieldH+2)).Push(gtx.Ops)
-					menuRect := image.Rect(0, 0, fw, menuH)
-					rr := clip.UniformRRect(menuRect, fieldR)
-					paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-
-					for i, opt := range options {
-						oy := padV + i*optH
-						oOff := op.Offset(image.Pt(0, oy)).Push(gtx.Ops)
-						ogtx := gtx
-						ogtx.Constraints = layout.Exact(image.Pt(fw, optH))
-						isSel := opt == current
-						state.OptClicks[i].Layout(ogtx, func(gtx layout.Context) layout.Dimensions {
-							hovered, _ := trackHover(gtx, &state.OptClicks[i])
-							r := image.Rect(1, 0, max(1, fw-1), optH)
-							if isSel {
-								paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(r).Op())
-							} else if hovered {
-								paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(r).Op())
-							}
-							addPointerCursor(gtx, r)
-							layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								lbl := Label(th, opt)
-								lbl.TextSize = unit.Sp(12)
-								lbl.MaxLines = 1
+					off := op.Offset(image.Pt(0, fieldH+4)).Push(gtx.Ops)
+					mgtx := gtx
+					mgtx.Constraints = layout.Exact(image.Pt(fw, menuH))
+					GlassSurface(mgtx, th, GlassOpts{
+						Radius:   th.RadiusCard,
+						Elevated: true,
+					}, func(gtx layout.Context) layout.Dimensions {
+						for i, opt := range options {
+							oy := padV + i*optH
+							oOff := op.Offset(image.Pt(0, oy)).Push(gtx.Ops)
+							ogtx := gtx
+							ogtx.Constraints = layout.Exact(image.Pt(fw, optH))
+							isSel := opt == current
+							state.OptClicks[i].Layout(ogtx, func(gtx layout.Context) layout.Dimensions {
+								hovered, _ := trackHover(gtx, &state.OptClicks[i])
+								inX := min(gtx.Dp(unit.Dp(4)), max(0, fw/6))
+								r := image.Rect(inX, 1, max(inX, fw-inX), max(1, optH-1))
+								rowR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), r.Dx(), r.Dy())
+								rowRR := clip.UniformRRect(r, rowR)
 								if isSel {
-									lbl.Font.Weight = font.SemiBold
-									lbl.Color = th.Pal.AccentPrimary
-								} else {
-									lbl.Color = th.Pal.TextPrimary
+									paint.FillShape(gtx.Ops, th.Pal.BgSelection, rowRR.Op(gtx.Ops))
+								} else if hovered {
+									paint.FillShape(gtx.Ops, th.Pal.BgHover, rowRR.Op(gtx.Ops))
 								}
-								return CenteredText(gtx, th, optH, layout.W, lbl)
+								addPointerCursor(gtx, r)
+								layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									lbl := Label(th, opt)
+									lbl.TextSize = unit.Sp(12)
+									lbl.MaxLines = 1
+									if isSel {
+										lbl.Font.Weight = font.SemiBold
+										lbl.Color = th.Pal.AccentPrimary
+									} else {
+										lbl.Color = th.Pal.TextPrimary
+									}
+									return CenteredText(gtx, th, optH, layout.W, lbl)
+								})
+								return layout.Dimensions{Size: image.Pt(fw, optH)}
 							})
-							return layout.Dimensions{Size: image.Pt(fw, optH)}
-						})
-						oOff.Pop()
-					}
+							oOff.Pop()
+						}
+						return layout.Dimensions{Size: image.Pt(fw, menuH)}
+					})
 					off.Pop()
 					op.Defer(gtx.Ops, m.Stop())
 				}

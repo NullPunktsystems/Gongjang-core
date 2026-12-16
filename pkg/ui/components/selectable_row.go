@@ -56,21 +56,29 @@ func SelectableListRow(
 			hovered, pressed = trackHover(gtx, click)
 		}
 		rect := image.Rect(0, 0, w, h)
+		insetX := min(gtx.Dp(unit.Dp(4)), max(0, w/6))
+		insetY := min(gtx.Dp(unit.Dp(1)), max(0, h/6))
+		pillRect := image.Rect(insetX, insetY, max(insetX, w-insetX), max(insetY, h-insetY))
+		pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
+		pillRR := clip.UniformRRect(pillRect, pillR)
 		switch {
 		case opts.Selected:
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-			if hovered {
-				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-			}
-			if !opts.HideAccentBar && w >= 2 {
-				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, h)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
+			if !opts.HideAccentBar {
+				rimCol := withAlpha(th.Pal.AccentPrimary, 140)
+				if hovered {
+					rimCol = th.Pal.AccentPrimary
+				}
+				paint.FillShape(gtx.Ops, rimCol, clip.Stroke{Path: pillRR.Path(gtx.Ops), Width: 1}.Op())
+			} else {
+				drawGlassRim(gtx.Ops, th, pillRect, pillR, hovered)
 			}
 		case pressed:
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
+			drawGlassRim(gtx.Ops, th, pillRect, pillR, true)
 		case hovered:
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
+			drawGlassRim(gtx.Ops, th, pillRect, pillR, false)
 		}
 		if !opts.Disabled && click != nil {
 			addPointerCursor(gtx, rect)

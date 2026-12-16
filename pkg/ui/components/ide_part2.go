@@ -148,20 +148,21 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 	sz := gtx.Dp(unit.Dp(20))
 	draw := func(gtx layout.Context) layout.Dimensions {
 		hovered, pressed := trackHover(gtx, clk)
-		bg := th.Pal.BgElevated
-		border := th.Pal.BorderStrong
+		bg := th.Pal.BgControl
+		if bg.A == 0 {
+			bg = th.Pal.BgElevated
+		}
 		switch {
 		case pressed:
 			bg = th.Pal.BgSelection
-			border = hoverBorderLift(th)
 		case hovered:
 			bg = th.Pal.BgHover
-			border = hoverBorderLift(th)
 		}
 		rect := image.Rect(0, 0, sz, sz)
-		rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
+		r := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), sz, sz)
+		rr := clip.UniformRRect(rect, r)
 		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		drawGlassRim(gtx.Ops, th, rect, r, hovered || pressed)
 		if clk != nil {
 			addPointerCursor(gtx, rect)
 		}
@@ -186,7 +187,6 @@ func stepperBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, glyp
 func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, even bool, minusClk, plusClk *widget.Clickable, onMinus, onPlus func()) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(26))
 	fieldH := gtx.Dp(unit.Dp(20))
-	fieldR := gtx.Dp(unit.Dp(2))
 	return propRowFrame(gtx, th, h, label, even, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -198,13 +198,18 @@ func PropRowStepper(gtx layout.Context, th *theme.Theme, label, value string, ev
 							return layout.Dimensions{}
 						}
 						rect := image.Rect(0, 0, fw, fieldH)
+						fieldR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), fw, fieldH)
 						rr := clip.UniformRRect(rect, fieldR)
-						paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						bg := th.Pal.BgControl
+						if bg.A == 0 {
+							bg = th.Pal.BgElevated
+						}
+						paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+						drawGlassRim(gtx.Ops, th, rect, fieldR, false)
 						fgtx := gtx
 						fgtx.Constraints = layout.Exact(rect.Max)
-						cl := clip.Rect(rect).Push(gtx.Ops)
-						layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
+						cl := rr.Push(gtx.Ops)
+						layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(fgtx, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, value)
 							lbl.TextSize = unit.Sp(12)
 							lbl.Font.Typeface = font.Typeface("monospace")
@@ -265,17 +270,22 @@ func PropRowToggle(gtx layout.Context, th *theme.Theme, label string, value bool
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							rect := image.Rect(0, 0, boxSz, boxSz)
+							boxR := clampRadiusPx(gtx.Dp(unit.Dp(5)), boxSz, boxSz)
+							boxRR := clip.UniformRRect(rect, boxR)
 							if value {
-								paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-								paint.FillShape(gtx.Ops, boxBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+								paint.FillShape(gtx.Ops, th.Pal.BgSelection, boxRR.Op(gtx.Ops))
+								paint.FillShape(gtx.Ops, withAlpha(th.Pal.AccentPrimary, 160), clip.Stroke{Path: boxRR.Path(gtx.Ops), Width: 1}.Op())
 								drawVectorCheck(gtx.Ops, 0, 0, float32(boxSz), th.Pal.TextPrimary)
 							} else {
-								boxBg := th.Pal.BgElevated
+								boxBg := th.Pal.BgControl
+								if boxBg.A == 0 {
+									boxBg = th.Pal.BgElevated
+								}
 								if hovered {
 									boxBg = th.Pal.BgHover
 								}
-								paint.FillShape(gtx.Ops, boxBg, clip.Rect(rect).Op())
-								paint.FillShape(gtx.Ops, boxBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+								paint.FillShape(gtx.Ops, boxBg, boxRR.Op(gtx.Ops))
+								paint.FillShape(gtx.Ops, boxBorder, clip.Stroke{Path: boxRR.Path(gtx.Ops), Width: 1}.Op())
 							}
 							return layout.Dimensions{Size: rect.Max}
 						}),
@@ -365,24 +375,12 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-// FloatingHUDPlate renders a translucent industrial floating HUD container
-// with a crisp 1px border over the 3D viewport.
+// FloatingHUDPlate renders a floating iOS-26 Liquid Glass HUD container
+// over the 3D viewport.
 func FloatingHUDPlate(gtx layout.Context, th *theme.Theme, body layout.Widget) layout.Dimensions {
-	bg := withAlpha(th.Pal.BgHeader, 0xE6)
-	border := th.Pal.BorderStrong
-	if !th.Dark {
-		bg = withAlpha(th.Pal.BgPanel, 0xEE)
-	}
-	r := gtx.Dp(unit.Dp(2))
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, body)
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-	rr := clip.UniformRRect(rect, r)
-	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return dims
+	return GlassSurface(gtx, th, GlassOpts{
+		Radius:   th.RadiusCard,
+		Elevated: true,
+		Padding:  layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)},
+	}, body)
 }

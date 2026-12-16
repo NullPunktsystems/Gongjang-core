@@ -87,15 +87,13 @@ func IndustrialToneStyle(th *theme.Theme, tone Tone) (bg, border, accent, fg col
 	}
 }
 
-// Card renders a flat industrial CAD container with a 2dp bevel, 1px hairline
-// border, and an optional crisp bold section title.
+// Card renders a floating iOS-26 Liquid Glass card container with rounded
+// corners, specular rim, and an optional crisp bold section title.
 func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget) layout.Dimensions {
-	bg := th.Pal.BgPanel
-	border := th.Pal.BorderSubtle
-	r := gtx.Dp(unit.Dp(2))
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return GlassSurface(gtx, th, GlassOpts{
+		Radius:  th.RadiusCard,
+		Padding: layout.UniformInset(unit.Dp(12)),
+	}, func(gtx layout.Context) layout.Dimensions {
 		if title == "" {
 			return body(gtx)
 		}
@@ -111,26 +109,18 @@ func Card(gtx layout.Context, th *theme.Theme, title string, body layout.Widget)
 			layout.Rigid(body),
 		)
 	})
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, r)
-	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: rect.Max}
 }
 
-// Badge renders a crisp flat 0dp-radius industrial CAD status tag with a clean
-// 1px hairline border and high-contrast label (zero inner stripe artifacts).
+// Badge renders a rounded capsule status tag with a crisp 1px rim and
+// high-contrast label (>=12sp).
 func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.Dimensions {
 	bg, border, _, fg := IndustrialToneStyle(th, tone)
-	h := gtx.Dp(unit.Dp(18))
+	h := gtx.Dp(unit.Dp(20))
 
 	macro := op.Record(gtx.Ops)
 	bgtx := gtx
 	bgtx.Constraints.Min = image.Point{}
-	dims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Font.Weight = font.SemiBold
@@ -141,8 +131,10 @@ func Badge(gtx layout.Context, th *theme.Theme, text string, tone Tone) layout.D
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-	paint.FillShape(gtx.Ops, bg, clip.Rect(rect).Op())
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+	r := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), rect.Dx(), rect.Dy())
+	rr := clip.UniformRRect(rect, r)
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return dims
 }
@@ -202,12 +194,8 @@ func KPIGrid(gtx layout.Context, th *theme.Theme, cols int, metrics []KPI) layou
 }
 
 func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
-	bg := th.Pal.BgPanel
-	border := th.Pal.BorderSubtle
-	r := 0
-
 	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -239,9 +227,14 @@ func kpiTile(gtx layout.Context, th *theme.Theme, m KPI) layout.Dimensions {
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
+	r := themeRadiusPx(gtx, th.RadiusButton, unit.Dp(10), rect.Dx(), rect.Dy())
 	rr := clip.UniformRRect(rect, r)
+	bg := th.Pal.GlassFill
+	if bg.A == 0 {
+		bg = th.Pal.BgPanel
+	}
 	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	drawGlassRim(gtx.Ops, th, rect, r, false)
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }
@@ -431,10 +424,12 @@ const (
 // ButtonOpts configures optional Button behavior without breaking existing callers.
 type ButtonOpts struct {
 	Disabled bool
+	Pill     bool // Use stadium capsule radius (th.RadiusPill) even for ButtonStandard
 }
 
-// Button renders the single canonical machined CAD button with ONE shared 2dp
-// corner radius, 1px hairline border, hover/pressed feedback, and CenteredLabel (>=12sp).
+// Button renders the canonical iOS-26 Liquid Glass button with rounded
+// th.RadiusButton (10dp) or th.RadiusPill for compact/capsule pills,
+// top-lit specular rim, hover brightness lift, and CenteredLabel (>=12sp).
 func Button(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -446,7 +441,11 @@ func Button(
 	onClick func(),
 	opts ...ButtonOpts,
 ) layout.Dimensions {
-	disabled := len(opts) > 0 && opts[0].Disabled
+	var opt ButtonOpts
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	disabled := opt.Disabled
 	if clk != nil {
 		if disabled {
 			for clk.Clicked(gtx) {
@@ -460,12 +459,18 @@ func Button(
 		}
 	}
 	btnH := gtx.Dp(unit.Dp(26))
-	padX := unit.Dp(10)
+	padX := unit.Dp(12)
+	radDp := th.RadiusButton
+	radFallback := unit.Dp(10)
 	if size == ButtonCompact {
 		btnH = gtx.Dp(unit.Dp(22))
-		padX = unit.Dp(8)
+		padX = unit.Dp(10)
+		radDp = th.RadiusPill
+		radFallback = unit.Dp(999)
+	} else if opt.Pill {
+		radDp = th.RadiusPill
+		radFallback = unit.Dp(999)
 	}
-	radius := gtx.Dp(unit.Dp(2))
 
 	draw := func(gtx layout.Context) layout.Dimensions {
 		var hovered, pressed bool
@@ -474,6 +479,7 @@ func Button(
 		}
 
 		var bg, fg, border color.NRGBA
+		useSpecularRim := false
 		weight := font.SemiBold
 
 		if disabled {
@@ -488,17 +494,14 @@ func Button(
 			case ButtonPrimary:
 				bg = th.Pal.AccentPrimary
 				fg = th.Mat.ContrastFg
-				border = th.Pal.AccentPrimary
+				useSpecularRim = true
 				if pressed {
 					bg = scaleNRGBA(bg, 0.85)
-					border = bg
 				} else if hovered {
 					if th.Dark {
-						bg = scaleNRGBA(bg, 1.08)
-						border = scaleNRGBA(th.Pal.AccentPrimary, 1.18)
+						bg = scaleNRGBA(bg, 1.10)
 					} else {
 						bg = scaleNRGBA(bg, 0.90)
-						border = scaleNRGBA(th.Pal.AccentPrimary, 0.78)
 					}
 				}
 			case ButtonGhost:
@@ -517,47 +520,49 @@ func Button(
 				case pressed:
 					bg = th.Pal.BgSelection
 					fg = th.Pal.TextPrimary
-					border = hoverBorderLift(th)
+					useSpecularRim = true
 				case hovered:
 					bg = th.Pal.BgHover
 					fg = th.Pal.TextPrimary
-					border = th.Pal.BorderStrong
+					useSpecularRim = true
 				}
 			case ButtonDanger:
 				danger := th.Pal.StatusCritical
 				if danger.A == 0 {
 					danger = color.NRGBA{R: 0xD4, G: 0x58, B: 0x58, A: 0xFF}
 				}
-				bg = th.Pal.BgElevated
+				bg = th.Pal.BgControl
+				if bg.A == 0 {
+					bg = th.Pal.BgElevated
+				}
 				fg = danger
-				border = danger
+				border = withAlpha(danger, 170)
 				if pressed {
 					bg = withAlpha(danger, 56)
+					border = danger
 				} else if hovered {
 					bg = withAlpha(danger, 36)
-					if th.Dark {
-						border = scaleNRGBA(danger, 1.18)
-					} else {
-						border = scaleNRGBA(danger, 0.82)
-					}
+					border = danger
 				}
 			default: // ButtonSecondary
-				bg = th.Pal.BgElevated
+				bg = th.Pal.BgControl
+				if bg.A == 0 {
+					bg = th.Pal.BgElevated
+				}
 				fg = th.Pal.TextPrimary
-				border = th.Pal.BorderStrong
+				useSpecularRim = true
 				switch {
 				case active:
 					bg = th.Pal.BgSelection
 					border = withAlpha(th.Pal.AccentPrimary, 140)
+					useSpecularRim = false
 					if hovered {
 						border = th.Pal.AccentPrimary
 					}
 				case pressed:
 					bg = th.Pal.BgSelection
-					border = hoverBorderLift(th)
 				case hovered:
 					bg = th.Pal.BgHover
-					border = hoverBorderLift(th)
 				}
 			}
 		}
@@ -581,17 +586,23 @@ func Button(
 			w = gtx.Constraints.Max.X
 		}
 		rect := image.Rect(0, 0, w, btnH)
+		radius := themeRadiusPx(gtx, radDp, radFallback, w, btnH)
 		rr := clip.UniformRRect(rect, radius)
 		if bg.A > 0 {
 			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		}
-		if border.A > 0 {
+		if useSpecularRim {
+			cl := rr.Push(gtx.Ops)
+			drawGlassInnerSheen(gtx.Ops, th, rect, radius, hovered)
+			cl.Pop()
+			drawGlassRim(gtx.Ops, th, rect, radius, hovered)
+		} else if border.A > 0 {
 			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		}
 		if clk != nil && !disabled {
 			addPointerCursor(gtx, rect)
 		}
-		cl := clip.Rect(rect).Push(gtx.Ops)
+		cl := rr.Push(gtx.Ops)
 		offX := max(0, (w-dims.Size.X)/2)
 		st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
 		call.Add(gtx.Ops)

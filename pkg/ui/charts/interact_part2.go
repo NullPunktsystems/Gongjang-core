@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
 	"image/color"
@@ -418,70 +419,72 @@ func drawTooltipCard(
 		return
 	}
 
-	// Tooltip surface: machined 2dp corners with a crisp 1px border.
-	bgCol := th.Pal.BgElevated
-	bgCol.A = 0xF5
-	borderCol := th.Pal.BorderStrong
-	if isPinOnly {
-		borderCol = th.Pal.SelectionCAD
-	}
-	rad := gtx.Dp(unit.Dp(2))
-	rr := clip.RRect{Rect: rect, NE: rad, NW: rad, SE: rad, SW: rad}
-	paint.FillShape(gtx.Ops, bgCol, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.0}.Op())
-
-	if isPinOnly || delta.Valid {
-		rrClip := rr.Push(gtx.Ops)
-		fillRect(gtx.Ops, th.Pal.SelectionCAD, image.Rect(rect.Min.X, rect.Min.Y, rect.Min.X+2, rect.Max.Y))
-		rrClip.Pop()
-	}
-
-	cardClip := clip.Rect(rect).Push(gtx.Ops)
-	curY := rect.Min.Y + padY
-	xLeft := rect.Min.X + padX
-	xRight := rect.Max.X - padX
-
-	headerCol := th.Pal.TextPrimary
-	if isPinOnly {
-		headerCol = th.Pal.SelectionCAD
-	}
-	drawTextAt(gtx, th, headerTxt, xLeft, curY, unit.Sp(12.5), headerCol)
-	curY += headerH
-
-	swSize := gtx.Dp(unit.Dp(6))
-	for _, r := range rows {
-		swY := curY + max(1, (rowH-swSize)/2-1)
-		fillRect(gtx.Ops, r.col, image.Rect(xLeft, swY, xLeft+swSize, swY+swSize))
-		vw := measureTextWidth(gtx, th, r.val, unit.Sp(12))
-		valX := max(xLeft+swatchW+4, xRight-vw)
-		if labelMaxX := max(xLeft+swatchW, valX-4); labelMaxX > xLeft+swatchW {
-			lblClip := clip.Rect{
-				Min: image.Pt(xLeft+swatchW, curY),
-				Max: image.Pt(labelMaxX, curY+rowH),
-			}.Push(gtx.Ops)
-			drawTextAt(gtx, th, r.label, xLeft+swatchW, curY, unit.Sp(12), th.Pal.TextSecondary)
-			lblClip.Pop()
+	// Tooltip surface: floating iOS-26 Liquid Glass card (th.RadiusCard / 14dp).
+	off := op.Offset(rect.Min).Push(gtx.Ops)
+	tgtx := gtx
+	tgtx.Constraints = layout.Exact(rect.Size())
+	components.GlassSurface(tgtx, th, components.GlassOpts{
+		Radius:   th.RadiusCard,
+		Elevated: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		localRect := image.Rectangle{Max: rect.Size()}
+		if isPinOnly || delta.Valid {
+			barCol := th.Pal.SelectionCAD
+			barCol.A = 160
+			r := min(gtx.Dp(th.RadiusCard), min(localRect.Dx(), localRect.Dy())/2)
+			if r <= 0 {
+				r = min(gtx.Dp(unit.Dp(14)), min(localRect.Dx(), localRect.Dy())/2)
+			}
+			rr := clip.UniformRRect(localRect, r)
+			paint.FillShape(gtx.Ops, barCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.2}.Op())
 		}
-		drawTextAt(gtx, th, r.val, valX, curY, unit.Sp(12), th.Pal.TextPrimary)
-		curY += rowH
-	}
-	if overflowTxt != "" {
-		drawTextAt(gtx, th, overflowTxt, xLeft, curY, unit.Sp(12), th.Pal.TextMuted)
-		curY += rowH
-	}
 
-	if deltaLine1 != "" {
-		divY := curY + gtx.Dp(unit.Dp(2))
-		fillRect(gtx.Ops, th.Pal.BorderSubtle, image.Rect(xLeft, divY, xRight, divY+1))
-		curY += gtx.Dp(unit.Dp(6))
-		drawTextAt(gtx, th, deltaLine1, xLeft, curY, unit.Sp(12), th.Pal.TextPrimary)
-		curY += rowH
-		if deltaLine2 != "" {
-			drawTextAt(gtx, th, deltaLine2, xLeft, curY, unit.Sp(12), th.Pal.TextSecondary)
+		curY := padY
+		xLeft := padX
+		xRight := localRect.Max.X - padX
+
+		headerCol := th.Pal.TextPrimary
+		if isPinOnly {
+			headerCol = th.Pal.SelectionCAD
 		}
-	}
+		drawTextAt(gtx, th, headerTxt, xLeft, curY, unit.Sp(12.5), headerCol)
+		curY += headerH
 
-	cardClip.Pop()
+		swSize := gtx.Dp(unit.Dp(6))
+		for _, r := range rows {
+			swY := curY + max(1, (rowH-swSize)/2-1)
+			fillRect(gtx.Ops, r.col, image.Rect(xLeft, swY, xLeft+swSize, swY+swSize))
+			vw := measureTextWidth(gtx, th, r.val, unit.Sp(12))
+			valX := max(xLeft+swatchW+4, xRight-vw)
+			if labelMaxX := max(xLeft+swatchW, valX-4); labelMaxX > xLeft+swatchW {
+				lblClip := clip.Rect{
+					Min: image.Pt(xLeft+swatchW, curY),
+					Max: image.Pt(labelMaxX, curY+rowH),
+				}.Push(gtx.Ops)
+				drawTextAt(gtx, th, r.label, xLeft+swatchW, curY, unit.Sp(12), th.Pal.TextSecondary)
+				lblClip.Pop()
+			}
+			drawTextAt(gtx, th, r.val, valX, curY, unit.Sp(12), th.Pal.TextPrimary)
+			curY += rowH
+		}
+		if overflowTxt != "" {
+			drawTextAt(gtx, th, overflowTxt, xLeft, curY, unit.Sp(12), th.Pal.TextMuted)
+			curY += rowH
+		}
+
+		if deltaLine1 != "" {
+			divY := curY + gtx.Dp(unit.Dp(2))
+			fillRect(gtx.Ops, th.Pal.BorderSubtle, image.Rect(xLeft, divY, xRight, divY+1))
+			curY += gtx.Dp(unit.Dp(6))
+			drawTextAt(gtx, th, deltaLine1, xLeft, curY, unit.Sp(12), th.Pal.TextPrimary)
+			curY += rowH
+			if deltaLine2 != "" {
+				drawTextAt(gtx, th, deltaLine2, xLeft, curY, unit.Sp(12), th.Pal.TextSecondary)
+			}
+		}
+		return layout.Dimensions{Size: rect.Size()}
+	})
+	off.Pop()
 }
 
 // isDoubleClick reports whether a primary press at (evTime, now, pos) completes
@@ -547,25 +550,20 @@ func drawResetZoomPill(gtx layout.Context, th *theme.Theme, state *State, plotBo
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		rect := image.Rect(0, 0, pillW, pillH)
-		rad := gtx.Dp(unit.Dp(2))
-		rr := clip.RRect{Rect: rect, NE: rad, NW: rad, SE: rad, SW: rad}
-		bg := th.Pal.BgElevated
-		border := th.Pal.BorderStrong
-		if hovered {
-			bg = th.Pal.BgHover
-			border = th.Pal.AccentPrimary
-		}
-		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.0}.Op())
+		return components.GlassSurface(gtx, th, components.GlassOpts{
+			Radius:   th.RadiusPill,
+			Elevated: true,
+			Hovered:  hovered,
+		}, func(gtx layout.Context) layout.Dimensions {
+			st := clip.Rect(rect).Push(gtx.Ops)
+			pointer.CursorPointer.Add(gtx.Ops)
+			st.Pop()
 
-		st := clip.Rect(rect).Push(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
-		st.Pop()
-
-		txtX := max(padX/2, (pillW-textW)/2)
-		txtY := max(1, (pillH-gtx.Dp(unit.Dp(14)))/2)
-		drawTextAt(gtx, th, pillLabel, txtX, txtY, unit.Sp(12), th.Pal.TextPrimary)
-		return layout.Dimensions{Size: image.Pt(pillW, pillH)}
+			txtX := max(padX/2, (pillW-textW)/2)
+			txtY := max(1, (pillH-gtx.Dp(unit.Dp(14)))/2)
+			drawTextAt(gtx, th, pillLabel, txtX, txtY, unit.Sp(12), th.Pal.TextPrimary)
+			return layout.Dimensions{Size: image.Pt(pillW, pillH)}
+		})
 	})
 	off.Pop()
 

@@ -230,14 +230,13 @@ func flyoutSliderRowInteractive(
 				fullW := gtx.Constraints.Max.X
 				trackH := gtx.Constraints.Max.Y
 				barH := max(4, gtx.Dp(unit.Dp(4)))
-				thumbW := max(7, gtx.Dp(unit.Dp(8)))
-				thumbH := max(13, gtx.Dp(unit.Dp(14)))
-				rightInset := thumbW/2 + gtx.Dp(unit.Dp(6))
+				thumbSz := max(14, gtx.Dp(unit.Dp(14)))
+				rightInset := thumbSz/2 + gtx.Dp(unit.Dp(6))
 				trackW := fullW - rightInset
-				if trackW < thumbW+4 || trackH < 6 {
+				if trackW < thumbSz+4 || trackH < 6 {
 					return layout.Dimensions{Size: image.Pt(fullW, trackH)}
 				}
-				usableW := max(1, trackW-thumbW)
+				usableW := max(1, trackW-thumbSz)
 
 				if st != nil && fl != nil {
 					resetTriggered, resetVal, fineChanged := processSliderTrackPointer(gtx, st, fl, minV, maxV, usableW)
@@ -257,37 +256,51 @@ func flyoutSliderRowInteractive(
 				}
 
 				trackRect := image.Rect(0, midY-barH/2, trackW, midY-barH/2+barH)
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect(trackRect).Op())
+				trackR := barH / 2
+				trackBg := th.Pal.BgControl
+				if trackBg.A == 0 {
+					trackBg = th.Pal.BorderSubtle
+				}
+				paint.FillShape(gtx.Ops, trackBg, clip.UniformRRect(trackRect, trackR).Op(gtx.Ops))
 
 				thumbX := int(val * float32(usableW))
-				fillEnd := min(trackW, thumbX+thumbW/2)
-				fillCol := th.Pal.BorderStrong
-				if !th.Dark {
-					fillCol = th.Pal.TextMuted
-				}
+				fillEnd := min(trackW, thumbX+thumbSz/2)
 				dragging := fl != nil && fl.Dragging()
 				trackHovered := st != nil && st.trackHovered
-				if dragging {
+				fillCol := withAlpha(th.Pal.AccentPrimary, 210)
+				if dragging || trackHovered {
 					fillCol = th.Pal.AccentPrimary
-				} else if trackHovered {
-					fillCol = hoverBorderLift(th)
 				}
 				if fillEnd > 0 {
 					fillRect := image.Rect(0, trackRect.Min.Y, fillEnd, trackRect.Max.Y)
-					paint.FillShape(gtx.Ops, fillCol, clip.Rect(fillRect).Op())
+					fillR := min(trackR, fillRect.Dx()/2)
+					paint.FillShape(gtx.Ops, fillCol, clip.UniformRRect(fillRect, fillR).Op(gtx.Ops))
 				}
 
-				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
+				thumbRect := image.Rect(thumbX, midY-thumbSz/2, thumbX+thumbSz, midY-thumbSz/2+thumbSz)
+				if th.Pal.GlassShadow.A > 0 {
+					shRect := image.Rect(thumbRect.Min.X, thumbRect.Min.Y+1, thumbRect.Max.X, thumbRect.Max.Y+2)
+					shCol := th.Pal.GlassShadow
+					shCol.A = uint8(int(shCol.A) * 65 / 100)
+					paint.FillShape(gtx.Ops, shCol, clip.Ellipse(shRect).Op(gtx.Ops))
+				}
 				thumbCol := th.Pal.TextPrimary
-				thumbBorder := th.Pal.BorderStrong
+				if !th.Dark {
+					thumbCol = th.Pal.BgPanel
+					thumbCol.A = 0xFF
+				}
+				thumbBorder := th.Pal.GlassRimTop
+				if thumbBorder.A == 0 {
+					thumbBorder = th.Pal.BorderStrong
+				}
 				if dragging {
 					thumbCol = th.Pal.AccentPrimary
 					thumbBorder = th.Pal.AccentPrimary
 				} else if trackHovered {
 					thumbBorder = hoverBorderLift(th)
 				}
-				paint.FillShape(gtx.Ops, thumbCol, clip.Rect(thumbRect).Op())
-				paint.FillShape(gtx.Ops, thumbBorder, clip.Stroke{Path: clip.Rect(thumbRect).Path(), Width: 1}.Op())
+				paint.FillShape(gtx.Ops, thumbCol, clip.Ellipse(thumbRect).Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, thumbBorder, clip.Stroke{Path: clip.Ellipse(thumbRect).Path(gtx.Ops), Width: 1}.Op())
 
 				if fl != nil {
 					fgtx := gtx
@@ -425,7 +438,7 @@ func layoutInlineReadout(
 		macro := op.Record(gtx.Ops)
 		igtx := gtx
 		igtx.Constraints.Min = image.Point{}
-		idims := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+		idims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(1), Bottom: unit.Dp(1)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
 			valLbl := Label(th, "["+displayVal+"]")
 			valLbl.TextSize = unit.Sp(12)
 			valLbl.Font.Typeface = font.Typeface("monospace")
@@ -437,12 +450,22 @@ func layoutInlineReadout(
 		call := macro.Stop()
 
 		rect := image.Rect(0, 0, idims.Size.X, idims.Size.Y)
-		if pressed {
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-		} else if hovered {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+		inR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), rect.Dx(), rect.Dy())
+		rr := clip.UniformRRect(rect, inR)
+		bg := th.Pal.BgControl
+		if bg.A == 0 {
+			bg = th.Pal.BgElevated
+		}
+		switch {
+		case pressed:
+			paint.FillShape(gtx.Ops, th.Pal.BgSelection, rr.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		case hovered:
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+			drawGlassRim(gtx.Ops, th, rect, inR, true)
+		default:
+			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+			drawGlassRim(gtx.Ops, th, rect, inR, false)
 		}
 		addPointerCursor(gtx, rect)
 		call.Add(gtx.Ops)
@@ -529,12 +552,17 @@ func layoutActiveNumericEditor(
 	egtx := gtx
 	egtx.Constraints = layout.Exact(image.Pt(boxW, boxH))
 	rect := image.Rect(0, 0, boxW, boxH)
-	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-	paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
+	inR := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), boxW, boxH)
+	rr := clip.UniformRRect(rect, inR)
+	edBg := th.Pal.BgControl
+	if edBg.A == 0 {
+		edBg = th.Pal.BgElevated
+	}
+	paint.FillShape(gtx.Ops, edBg, rr.Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 
-	cl := clip.Rect(rect).Push(gtx.Ops)
-	layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
+	cl := rr.Push(gtx.Ops)
+	layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(egtx, func(gtx layout.Context) layout.Dimensions {
 		textMacro := op.Record(gtx.Ops)
 		paint.ColorOp{Color: th.Pal.TextPrimary}.Add(gtx.Ops)
 		textMat := textMacro.Stop()
