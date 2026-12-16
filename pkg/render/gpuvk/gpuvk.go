@@ -20,6 +20,12 @@ import (
 // environment without a Vulkan ICD.
 var ErrUnavailable = errors.New("gpuvk: hardware Vulkan renderer unavailable")
 
+// BlurredBackdropImage downsamples src (1/4 res) and runs a fast 2-pass Kawase blur
+// suitable for compositing real frosted Liquid Glass behind floating viewport overlays.
+func BlurredBackdropImage(src *image.RGBA) *image.RGBA {
+	return swrast.BlurredBackdropImage(src)
+}
+
 // gpuVertex matches VkMeshVertex in vk_engine.h byte-for-byte (76 bytes).
 type gpuVertex struct {
 	px, py, pz          float32

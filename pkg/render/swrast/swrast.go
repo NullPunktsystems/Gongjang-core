@@ -471,7 +471,7 @@ func clearBackground(fb *Framebuffer, dark bool) {
 	clearBackgroundWithPitch(fb, dark, 0.44)
 }
 
-func clearBackgroundWithPitch(fb *Framebuffer, dark bool, pitchRad float64) {
+func clearBackgroundWithPitch(fb *Framebuffer, dark bool, _ float64) {
 	fb.DecalHitPixels = 0
 	w, h := fb.Width, fb.Height
 	pix := fb.Image.Pix
@@ -485,13 +485,7 @@ func clearBackgroundWithPitch(fb *Framebuffer, dark bool, pitchRad float64) {
 		}
 	}
 
-	horizonY := float32(0.42 - 0.32*math.Sin(pitchRad))
-	if math.IsNaN(float64(horizonY)) || horizonY < 0.16 {
-		horizonY = 0.16
-	} else if horizonY > 0.78 {
-		horizonY = 0.78
-	}
-
+	invW := float32(1.0) / float32(max(w-1, 1))
 	invH := float32(1.0) / float32(max(h-1, 1))
 	workers := parallelBandWorkers(h)
 	var wg sync.WaitGroup
@@ -503,32 +497,39 @@ func clearBackgroundWithPitch(fb *Framebuffer, dark bool, pitchRad float64) {
 			defer wg.Done()
 			clear(fb.PickIDs[y0*w : y1*w])
 			for y := y0; y < y1; y++ {
-				t := float32(y) * invH
-				var r, g, b uint8
-				if dark {
-					// Tier 0 flat dark studio canvas (#0B0D11) matching gpuvk and PrecisionDark BgCanvas.
-					r, g, b = 11, 13, 17
-				} else {
-					// Daylight atmospheric blue sky above horizon + neutral airfield tarmac below
-					if t < horizonY {
-						u := (horizonY - t) / max32(horizonY, 0.01)
-						r = clampU8f(222 - u*150)
-						g = clampU8f(234 - u*106)
-						b = clampU8f(246 - u*50)
-					} else {
-						u := (t - horizonY) / max32(1.0-horizonY, 0.01)
-						r = clampU8f(198 - u*58)
-						g = clampU8f(208 - u*58)
-						b = clampU8f(218 - u*56)
-					}
-				}
 				row := pix[y*stride : y*stride+rowBytes]
-				row[0] = r
-				row[1] = g
-				row[2] = b
-				row[3] = 255
-				for filled := 4; filled < rowBytes; filled *= 2 {
-					copy(row[filled:], row[:filled])
+				if dark {
+					// Pure OLED black (#000000) outer clear with ultra-subtle radial #07070A center lift.
+					dy := (float32(y)*invH - 0.5) * 2.0
+					dy2 := dy * dy
+					for x := 0; x < w; x++ {
+						dx := (float32(x)*invW - 0.5) * 2.0
+						r2 := dx*dx + dy2
+						off := x * 4
+						if r2 >= 1.0 {
+							row[off] = 0
+							row[off+1] = 0
+							row[off+2] = 0
+							row[off+3] = 255
+							continue
+						}
+						r := float32(math.Sqrt(float64(r2)))
+						s := r * r * (3.0 - 2.0*r)
+						lift := (1.0 - s) * (1.0 - s)
+						row[off] = uint8(7.0*lift + 0.5)
+						row[off+1] = uint8(7.0*lift + 0.5)
+						row[off+2] = uint8(10.0*lift + 0.5)
+						row[off+3] = 255
+					}
+				} else {
+					// Crisp warm drafting vellum (#E8E6DF) matching gpuvk TechnicalDaylight.
+					row[0] = 232
+					row[1] = 230
+					row[2] = 223
+					row[3] = 255
+					for filled := 4; filled < rowBytes; filled *= 2 {
+						copy(row[filled:], row[:filled])
+					}
 				}
 				copy(fb.Depth[y*w:(y+1)*w], fb.depthOne)
 			}

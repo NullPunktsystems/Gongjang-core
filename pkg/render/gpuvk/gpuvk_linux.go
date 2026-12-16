@@ -405,13 +405,13 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	}
 	if opts.DarkTheme {
 		params.darkTheme = 1
-		// Pure flat anodized graphite studio viewport (#0B0D11) — zero sky gradients
-		params.bgTop = [4]C.float{11.0 / 255.0, 13.0 / 255.0, 17.0 / 255.0, C.float(horizonY)}
-		params.bgMid = [4]C.float{11.0 / 255.0, 13.0 / 255.0, 17.0 / 255.0, 1.0}
-		params.bgBot = [4]C.float{11.0 / 255.0, 13.0 / 255.0, 17.0 / 255.0, C.float(aspect)}
+		// Pure OLED black (#000000) outer backdrop with ultra-subtle radial #07070A center lift
+		params.bgTop = [4]C.float{7.0 / 255.0, 7.0 / 255.0, 10.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{0.0, 0.0, 0.0, 1.0}
+		params.bgBot = [4]C.float{0.0, 0.0, 0.0, C.float(aspect)}
 	} else {
 		params.darkTheme = 0
-		// Pure flat technical drafting vellum viewport (#E8E6DF) — zero blue sky gradients
+		// Crisp warm drafting vellum viewport (#E8E6DF)
 		params.bgTop = [4]C.float{232.0 / 255.0, 230.0 / 255.0, 223.0 / 255.0, C.float(horizonY)}
 		params.bgMid = [4]C.float{232.0 / 255.0, 230.0 / 255.0, 223.0 / 255.0, 0.0}
 		params.bgBot = [4]C.float{232.0 / 255.0, 230.0 / 255.0, 223.0 / 255.0, C.float(aspect)}

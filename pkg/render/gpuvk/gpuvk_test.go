@@ -2,6 +2,7 @@ package gpuvk
 
 import (
 	"bytes"
+	"image"
 	"image/color"
 	"math"
 	"os"
@@ -314,5 +315,40 @@ func TestMeshFragSelectionRimZeroAmberWashoutAndSPIRVUpToDate(t *testing.T) {
 		if !bytes.Equal(compiled, spvBytes) {
 			t.Fatalf("%s is out of date with %s (compiled %d bytes != checked-in %d bytes)", spvPath, srcPath, len(compiled), len(spvBytes))
 		}
+	}
+}
+
+func TestBgFragSPIRVUpToDateAndBlurredBackdropAlias(t *testing.T) {
+	t.Parallel()
+
+	srcPath := filepath.Join("shaders", "bg.frag")
+	spvPath := filepath.Join("shaders", "bg.frag.spv")
+	spvBytes, err := os.ReadFile(spvPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", spvPath, err)
+	}
+	wantMagic := []byte{0x03, 0x02, 0x23, 0x07}
+	if len(spvBytes) < 20 || len(spvBytes)%4 != 0 || !bytes.Equal(spvBytes[:4], wantMagic) {
+		t.Fatalf("%s invalid SPIR-V header/length (%d bytes)", spvPath, len(spvBytes))
+	}
+	if glslang, err := exec.LookPath("glslangValidator"); err == nil {
+		outPath := filepath.Join(t.TempDir(), "bg.frag.spv")
+		cmd := exec.Command(glslang, "-V", srcPath, "-o", outPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("glslangValidator failed: %v\n%s", err, string(out))
+		}
+		compiled, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read compiled SPIR-V: %v", err)
+		}
+		if !bytes.Equal(compiled, spvBytes) {
+			t.Fatalf("%s is out of date with %s (compiled %d bytes != checked-in %d bytes)", spvPath, srcPath, len(compiled), len(spvBytes))
+		}
+	}
+
+	src := image.NewRGBA(image.Rect(0, 0, 64, 32))
+	blur := BlurredBackdropImage(src)
+	if blur == nil || blur.Bounds().Dx() != 16 || blur.Bounds().Dy() != 8 {
+		t.Fatalf("gpuvk.BlurredBackdropImage bounds = %v, want 16x8", blur)
 	}
 }
