@@ -36,6 +36,11 @@ type Shell struct {
 
 	tabClicks         []widget.Clickable
 	tabHovered        []bool
+	tabWidths         []int
+	tabLabels         []string
+	tabVisOffsets     []int
+	tabVisWidths      []int
+	tabScratchOps     op.Ops
 	tabAnimFromIdx    int
 	tabAnimToIdx      int
 	tabAnimStart      time.Time

@@ -49,10 +49,10 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 			backdropSize = sz
 		}
 	}
-	if frame.BackdropProvider != nil {
+	if sharpImg == nil && frostedImg == nil && frame.BackdropProvider != nil {
 		var sz image.Point
 		backdropOp, sz = frame.BackdropProvider()
-		if sharpImg == nil && frostedImg == nil && sz.X > 0 && sz.Y > 0 {
+		if sz.X > 0 && sz.Y > 0 {
 			backdropSize = sz
 		}
 	}
@@ -354,18 +354,22 @@ func (s *Shell) layoutFloatingTopBar(
 	windowWidthDp := pxToDp(gtx, totalW)
 	narrow := windowWidthDp < StatusNarrowWidthDp
 	tabPadX := gtx.Dp(unit.Dp(12))
-	tabWidths := make([]int, len(frame.Tabs))
-	tabLabels := make([]string, len(frame.Tabs))
+	if cap(s.tabWidths) < len(frame.Tabs) {
+		s.tabWidths = make([]int, len(frame.Tabs))
+		s.tabLabels = make([]string, len(frame.Tabs))
+	}
+	tabWidths := s.tabWidths[:len(frame.Tabs)]
+	tabLabels := s.tabLabels[:len(frame.Tabs)]
 	tabsTotalW := 0
-	var scratch op.Ops
 	for i, tab := range frame.Tabs {
 		txt := tab.Label
 		if narrow && tab.ShortLabel != "" {
 			txt = tab.ShortLabel
 		}
 		tabLabels[i] = txt
+		s.tabScratchOps.Reset()
 		sgtx := gtx
-		sgtx.Ops = &scratch
+		sgtx.Ops = &s.tabScratchOps
 		sgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(availW, pillH)}
 		lbl := components.Label(th, txt)
 		lbl.TextSize = unit.Sp(12)
@@ -479,8 +483,12 @@ func (s *Shell) layoutFloatingTopBar(
 		innerRad := min(gtx.Dp(th.RadiusPill), innerH/2)
 
 		visCount := endIdx - startIdx
-		visOffsets := make([]int, visCount)
-		visWidths := make([]int, visCount)
+		if cap(s.tabVisOffsets) < visCount {
+			s.tabVisOffsets = make([]int, visCount)
+			s.tabVisWidths = make([]int, visCount)
+		}
+		visOffsets := s.tabVisOffsets[:visCount]
+		visWidths := s.tabVisWidths[:visCount]
 		usedX := 0
 		activeVis := -1
 		for j := 0; j < visCount; j++ {

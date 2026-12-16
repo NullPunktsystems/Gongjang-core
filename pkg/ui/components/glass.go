@@ -221,7 +221,7 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
 }
 
-const glassLensOpCacheSlots = 32
+const glassLensOpCacheSlots = 48
 
 type glassLensOpKey struct {
 	backdropVersion uint64
@@ -282,21 +282,56 @@ func getCachedLiquidLensOp(
 	defer glassLensOpMu.Unlock()
 
 	glassLensOpClock++
-	evictIdx := 0
-	oldestStamp := ^uint64(0)
+	freeIdx := -1
+	sameSizeIdx := -1
+	sameSizeOldest := ^uint64(0)
+	sameSizeCount := 0
+	anyStaleIdx := -1
+	anyStaleOldest := ^uint64(0)
+	globalIdx := 0
+	globalOldest := ^uint64(0)
+
 	for i := range glassLensOpSlots {
 		s := &glassLensOpSlots[i]
-		if s.valid && s.key == key {
+		if !s.valid {
+			if freeIdx < 0 {
+				freeIdx = i
+			}
+			continue
+		}
+		if s.key == key {
 			s.stamp = glassLensOpClock
 			return s.op
 		}
-		if !s.valid {
-			evictIdx = i
-			oldestStamp = 0
-		} else if s.stamp < oldestStamp {
-			oldestStamp = s.stamp
-			evictIdx = i
+		if s.stamp < globalOldest {
+			globalOldest = s.stamp
+			globalIdx = i
 		}
+		if s.key.size == size {
+			sameSizeCount++
+			if s.key.backdropVersion != backdropVersion && s.stamp < sameSizeOldest {
+				sameSizeOldest = s.stamp
+				sameSizeIdx = i
+			}
+		}
+		if s.key.backdropVersion != backdropVersion && s.stamp < anyStaleOldest {
+			anyStaleOldest = s.stamp
+			anyStaleIdx = i
+		}
+	}
+
+	// Keep >=2 backing RGBA buffers per widget size (double-buffered for Gio's GPU renderer)
+	// and recycle matching-size stale buffers so interactive orbit allocates 0 image bytes.
+	evictIdx := globalIdx
+	switch {
+	case sameSizeCount >= 2 && sameSizeIdx >= 0:
+		evictIdx = sameSizeIdx
+	case freeIdx >= 0:
+		evictIdx = freeIdx
+	case sameSizeIdx >= 0:
+		evictIdx = sameSizeIdx
+	case anyStaleIdx >= 0:
+		evictIdx = anyStaleIdx
 	}
 
 	slot := &glassLensOpSlots[evictIdx]

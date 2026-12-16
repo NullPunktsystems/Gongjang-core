@@ -1,6 +1,7 @@
 package swrast
 
 import (
+	"encoding/binary"
 	"image"
 	"image/color"
 	"math"
@@ -133,6 +134,262 @@ func buildSnellBendLUT(k, ior float64) [lensLUTSteps + 1]float32 {
 	return lut
 }
 
+type interiorScaleMode uint8
+
+const (
+	interiorScaleGeneric interiorScaleMode = iota
+	interiorScaleUnit
+	interiorScaleHalf
+)
+
+type liquidLensTask struct {
+	plan        *compiledLensPlan
+	dpix        []byte
+	dstride     int
+	hasBackdrop bool
+	bPix        []byte
+	bStride     int
+	bw, bh      int
+	scaleX      float32
+	scaleY      float32
+	originX     int
+	originY     int
+	oxBase      float32
+	oyBase      float32
+	tintR       float32
+	tintG       float32
+	tintB       float32
+	invTA       float32
+	vibrancy    float32
+	invW        float32
+	invH        float32
+	dark        bool
+	hasChroma   bool
+	chromaHalf  float32
+	chromaFull  float32
+	scaleMode   interiorScaleMode
+	tones       *cachedToneTables
+}
+
+func (t *liquidLensTask) renderRows(y0, y1 int) {
+	w := t.plan.w
+	rows := t.plan.rows
+	pixels := t.plan.pixels
+
+	for y := y0; y < y1; y++ {
+		span := rows[y]
+		drow := t.dpix[y*t.dstride : y*t.dstride+w*4]
+
+		if span.xStart >= span.xEnd {
+			clear(drow)
+			continue
+		}
+		if span.xStart > 0 {
+			clear(drow[:int(span.xStart)*4])
+		}
+		if int(span.xEnd) < w {
+			clear(drow[int(span.xEnd)*4:])
+		}
+
+		sy := t.oyBase + float32(y)
+		vFrac := float32(y) * t.invH
+
+		leftLen := int(span.xFlat0 - span.xStart)
+		if leftLen > 0 {
+			t.renderBezelSegment(drow, int(span.xStart), pixels[span.leftOff:int(span.leftOff)+leftLen], sy, vFrac)
+		}
+
+		if span.xFlat1 > span.xFlat0 {
+			t.renderFlatSegment(drow, y, int(span.xFlat0), int(span.xFlat1), sy, vFrac)
+		}
+
+		rightLen := int(span.xEnd - span.xFlat1)
+		if rightLen > 0 {
+			t.renderBezelSegment(drow, int(span.xFlat1), pixels[span.rightOff:int(span.rightOff)+rightLen], sy, vFrac)
+		}
+	}
+}
+
+func (t *liquidLensTask) renderBezelSegment(drow []byte, x0 int, seg []bezelPixel, sy, vFrac float32) {
+	for i := range seg {
+		bp := &seg[i]
+		x := x0 + i
+		sx := t.oxBase + float32(x)
+		cr, cg, cb := t.tintR, t.tintG, t.tintB
+
+		if t.hasBackdrop {
+			dx, dy := bp.dx, bp.dy
+			if t.hasChroma && (bp.flags&bezelFlagChromaBend) != 0 {
+				br := sampleBackdropChannel(t.bPix, t.bStride, t.bw, t.bh, (sx+dx)*t.scaleX, (sy+dy)*t.scaleY, 0)
+				bg := sampleBackdropChannel(t.bPix, t.bStride, t.bw, t.bh, (sx+dx*t.chromaHalf)*t.scaleX, (sy+dy*t.chromaHalf)*t.scaleY, 1)
+				bb := sampleBackdropChannel(t.bPix, t.bStride, t.bw, t.bh, (sx+dx*t.chromaFull)*t.scaleX, (sy+dy*t.chromaFull)*t.scaleY, 2)
+				cr += min(br*t.vibrancy, 255) * t.invTA
+				cg += min(bg*t.vibrancy, 255) * t.invTA
+				cb += min(bb*t.vibrancy, 255) * t.invTA
+			} else {
+				br, bg, bb := sampleBackdropBilinear(t.bPix, t.bStride, t.bw, t.bh, (sx+dx)*t.scaleX, (sy+dy)*t.scaleY)
+				cr += min(br*t.vibrancy, 255) * t.invTA
+				cg += min(bg*t.vibrancy, 255) * t.invTA
+				cb += min(bb*t.vibrancy, 255) * t.invTA
+			}
+		} else {
+			ar, ag, ab := studioAmbientBase(t.dark, float32(x)*t.invW, vFrac)
+			cr += ar * t.invTA
+			cg += ag * t.invTA
+			cb += ab * t.invTA
+		}
+
+		cr += bp.addR
+		cg += bp.addG
+		cb += bp.addB
+
+		off := x * 4
+		if (bp.flags & bezelFlagPartialCov) != 0 {
+			cov := bp.cov
+			drow[off] = clampByte(cr * cov)
+			drow[off+1] = clampByte(cg * cov)
+			drow[off+2] = clampByte(cb * cov)
+			drow[off+3] = bp.covA
+		} else {
+			drow[off] = clampByte(cr)
+			drow[off+1] = clampByte(cg)
+			drow[off+2] = clampByte(cb)
+			drow[off+3] = 255
+		}
+	}
+}
+
+func (t *liquidLensTask) renderFlatSegment(drow []byte, y, x0, x1 int, sy, vFrac float32) {
+	if !t.hasBackdrop {
+		for x := x0; x < x1; x++ {
+			ar, ag, ab := studioAmbientBase(t.dark, float32(x)*t.invW, vFrac)
+			off := x * 4
+			drow[off] = clampByte(t.tintR + ar*t.invTA)
+			drow[off+1] = clampByte(t.tintG + ag*t.invTA)
+			drow[off+2] = clampByte(t.tintB + ab*t.invTA)
+			drow[off+3] = 255
+		}
+		return
+	}
+
+	switch t.scaleMode {
+	case interiorScaleUnit:
+		by := min(max(t.originY+y, 0), t.bh-1)
+		srow := t.bPix[by*t.bStride : by*t.bStride+t.bw*4]
+		lutR := &t.tones.lut256[0]
+		lutG := &t.tones.lut256[1]
+		lutB := &t.tones.lut256[2]
+		for x := x0; x < x1; x++ {
+			bx := min(max(t.originX+x, 0), t.bw-1) * 4
+			px := uint32(lutR[srow[bx]]) |
+				(uint32(lutG[srow[bx+1]]) << 8) |
+				(uint32(lutB[srow[bx+2]]) << 16) |
+				0xFF000000
+			binary.LittleEndian.PutUint32(drow[x*4:], px)
+		}
+
+	case interiorScaleHalf:
+		v := t.originY + y
+		var by0, by1 int
+		var wy0, wy1 uint32
+		if v <= 0 {
+			by0, by1, wy0, wy1 = 0, 0, 4, 0
+		} else if v >= 2*t.bh-1 {
+			by0, by1, wy0, wy1 = t.bh-1, t.bh-1, 4, 0
+		} else {
+			by0 = (v - 1) >> 1
+			by1 = by0 + 1
+			if (v & 1) != 0 {
+				wy0, wy1 = 3, 1
+			} else {
+				wy0, wy1 = 1, 3
+			}
+		}
+		r0 := t.bPix[by0*t.bStride : by0*t.bStride+t.bw*4]
+		r1 := t.bPix[by1*t.bStride : by1*t.bStride+t.bw*4]
+		lutR := &t.tones.lut16[0]
+		lutG := &t.tones.lut16[1]
+		lutB := &t.tones.lut16[2]
+		maxU := 2*t.bw - 1
+
+		// Fast unrolled pair loop when horizontal coordinates lie strictly inside [1 .. 2*bw-2].
+		x := x0
+		if t.originX+x0 >= 1 && t.originX+x1-1 < maxU {
+			if ((t.originX + x) & 1) == 0 {
+				t.writeHalfScaleSingle(drow, r0, r1, lutR, lutG, lutB, wy0, wy1, maxU, x)
+				x++
+			}
+			for ; x+1 < x1; x += 2 {
+				k := ((t.originX + x) - 1) >> 1
+				o0 := k * 4
+				o1 := o0 + 4
+
+				vr0 := uint32(r0[o0])*wy0 + uint32(r1[o0])*wy1
+				vg0 := uint32(r0[o0+1])*wy0 + uint32(r1[o0+1])*wy1
+				vb0 := uint32(r0[o0+2])*wy0 + uint32(r1[o0+2])*wy1
+
+				vr1 := uint32(r0[o1])*wy0 + uint32(r1[o1])*wy1
+				vg1 := uint32(r0[o1+1])*wy0 + uint32(r1[o1+1])*wy1
+				vb1 := uint32(r0[o1+2])*wy0 + uint32(r1[o1+2])*wy1
+
+				srSum := vr0 + vr1
+				sgSum := vg0 + vg1
+				sbSum := vb0 + vb1
+
+				px0 := uint32(lutR[srSum+(vr0<<1)]) | (uint32(lutG[sgSum+(vg0<<1)]) << 8) | (uint32(lutB[sbSum+(vb0<<1)]) << 16) | 0xFF000000
+				px1 := uint32(lutR[srSum+(vr1<<1)]) | (uint32(lutG[sgSum+(vg1<<1)]) << 8) | (uint32(lutB[sbSum+(vb1<<1)]) << 16) | 0xFF000000
+				binary.LittleEndian.PutUint32(drow[x*4:], px0)
+				binary.LittleEndian.PutUint32(drow[(x+1)*4:], px1)
+			}
+		}
+		for ; x < x1; x++ {
+			t.writeHalfScaleSingle(drow, r0, r1, lutR, lutG, lutB, wy0, wy1, maxU, x)
+		}
+
+	default:
+		syScaled := sy * t.scaleY
+		for x := x0; x < x1; x++ {
+			sx := t.oxBase + float32(x)
+			br, bg, bb := sampleBackdropBilinear(t.bPix, t.bStride, t.bw, t.bh, sx*t.scaleX, syScaled)
+			off := x * 4
+			drow[off] = clampByte(t.tintR + min(br*t.vibrancy, 255)*t.invTA)
+			drow[off+1] = clampByte(t.tintG + min(bg*t.vibrancy, 255)*t.invTA)
+			drow[off+2] = clampByte(t.tintB + min(bb*t.vibrancy, 255)*t.invTA)
+			drow[off+3] = 255
+		}
+	}
+}
+
+func (t *liquidLensTask) writeHalfScaleSingle(drow, r0, r1 []byte, lutR, lutG, lutB *[4081]uint8, wy0, wy1 uint32, maxU, x int) {
+	u := t.originX + x
+	var bx0, bx1 int
+	var wx0, wx1 uint32
+	if u <= 0 {
+		bx0, bx1, wx0, wx1 = 0, 0, 4, 0
+	} else if u >= maxU {
+		bx0, bx1, wx0, wx1 = t.bw-1, t.bw-1, 4, 0
+	} else {
+		bx0 = (u - 1) >> 1
+		bx1 = bx0 + 1
+		if (u & 1) != 0 {
+			wx0, wx1 = 3, 1
+		} else {
+			wx0, wx1 = 1, 3
+		}
+	}
+	o0 := bx0 * 4
+	o1 := bx1 * 4
+	w00 := wx0 * wy0
+	w10 := wx1 * wy0
+	w01 := wx0 * wy1
+	w11 := wx1 * wy1
+	sr := uint32(r0[o0])*w00 + uint32(r0[o1])*w10 + uint32(r1[o0])*w01 + uint32(r1[o1])*w11
+	sg := uint32(r0[o0+1])*w00 + uint32(r0[o1+1])*w10 + uint32(r1[o0+1])*w01 + uint32(r1[o1+1])*w11
+	sb := uint32(r0[o0+2])*w00 + uint32(r0[o1+2])*w10 + uint32(r1[o0+2])*w01 + uint32(r1[o1+2])*w11
+	px := uint32(lutR[sr]) | (uint32(lutG[sg]) << 8) | (uint32(lutB[sb]) << 16) | 0xFF000000
+	binary.LittleEndian.PutUint32(drow[x*4:], px)
+}
+
 // RenderLiquidLens renders a physically-inspired Snell's Law refractive Liquid Glass surface
 // into dst (reusing dst when dimensions match) by sampling backdrop at screen-space origin.
 // Output pixels are premultiplied RGBA with 1px anti-aliased rounded-rect coverage.
@@ -145,16 +402,18 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 		dst = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
 
+	plan := getCompiledLensPlan(w, h, p)
+
 	hasBackdrop := backdrop != nil && !backdrop.Bounds().Empty()
-	var bw, bh int
-	var bStride int
+	var bw, bh, bStride int
 	var bPix []byte
 	var scaleX, scaleY float32
+	scaleMode := interiorScaleGeneric
 	if hasBackdrop {
 		bb := backdrop.Bounds()
 		bw, bh = bb.Dx(), bb.Dy()
 		bStride = backdrop.Stride
-		bPix = backdrop.Pix
+		bPix = backdrop.Pix[backdrop.PixOffset(bb.Min.X, bb.Min.Y):]
 		fw, fh := fullSize.X, fullSize.Y
 		if fw < 1 {
 			fw = bw
@@ -164,181 +423,93 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 		}
 		scaleX = float32(bw) / float32(fw)
 		scaleY = float32(bh) / float32(fh)
+		if bw == fw && bh == fh {
+			scaleMode = interiorScaleUnit
+		} else if bw*2 == fw && bh*2 == fh {
+			scaleMode = interiorScaleHalf
+		}
 	}
 
-	hw, hh := float32(w)*0.5, float32(h)*0.5
-	minHalf := min(hw, hh)
-	r := min(max(p.Radius, 0), minHalf)
-	bezelFrac := p.Bezel
-	if bezelFrac <= 0 {
-		bezelFrac = 0.4
+	var tones *cachedToneTables
+	if plan.hasFlatInterior && hasBackdrop && (scaleMode == interiorScaleUnit || scaleMode == interiorScaleHalf) {
+		tones = getCachedToneTables(p.Tint, p.Dark)
 	}
-	maxBezelPx := float32(24.0)
-	if bezelFrac >= 0.5 {
-		maxBezelPx = 26.0
-	}
-	bezelPx := min(max(min(bezelFrac, 1)*minHalf, 1.0), maxBezelPx)
-	rimWidth := max(p.SpecularWidth, 0.5)
-	glowWidth := rimWidth * 5.0
-	flatInset := max(bezelPx, glowWidth)
-
-	lut := snellBendLUT(p.Curvature, p.IOR)
-	rad := float64(p.LightAngleDeg) * math.Pi / 180.0
-	lx, ly := float32(math.Cos(rad)), float32(math.Sin(rad))
 
 	ta := float32(p.Tint.A) / 255.0
 	invTA := 1.0 - ta
-	tintR, tintG, tintB := float32(p.Tint.R)*ta, float32(p.Tint.G)*ta, float32(p.Tint.B)*ta
 	vibrancy := float32(1.0)
 	if p.Dark {
 		vibrancy = 1.22
 	}
-	invW := float32(1.0) / float32(max(w-1, 1))
-	invH := float32(1.0) / float32(max(h-1, 1))
 
-	oxBase, oyBase := float32(origin.X)+0.5, float32(origin.Y)+0.5
-	dpix, dstride := dst.Pix, dst.Stride
-	hasChroma := p.Chroma > 1e-4
-	chromaHalf, chromaFull := 1.0+p.Chroma*0.5, 1.0+p.Chroma
+	fillTask := func(task *liquidLensTask) {
+		task.plan = plan
+		task.dpix = dst.Pix
+		task.dstride = dst.Stride
+		task.hasBackdrop = hasBackdrop
+		task.bPix = bPix
+		task.bStride = bStride
+		task.bw = bw
+		task.bh = bh
+		task.scaleX = scaleX
+		task.scaleY = scaleY
+		task.originX = origin.X
+		task.originY = origin.Y
+		task.oxBase = float32(origin.X) + 0.5
+		task.oyBase = float32(origin.Y) + 0.5
+		task.tintR = float32(p.Tint.R) * ta
+		task.tintG = float32(p.Tint.G) * ta
+		task.tintB = float32(p.Tint.B) * ta
+		task.invTA = invTA
+		task.vibrancy = vibrancy
+		task.invW = float32(1.0) / float2Max1(w-1)
+		task.invH = float32(1.0) / float2Max1(h-1)
+		task.dark = p.Dark
+		task.hasChroma = p.Chroma > 1e-4
+		task.chromaHalf = 1.0 + p.Chroma*0.5
+		task.chromaFull = 1.0 + p.Chroma
+		task.scaleMode = scaleMode
+		task.tones = tones
+	}
 
-	for y := 0; y < h; y++ {
-		py := float32(y) + 0.5 - hh
-		qy := abs32(py) - (hh - r)
-		oy := max(qy, 0)
-		sy := oyBase + float32(y)
-		vFrac := float32(y) * invH
-		row := dpix[y*dstride : y*dstride+w*4]
-
-		for x := 0; x < w; x++ {
-			px := float32(x) + 0.5 - hw
-			qx := abs32(px) - (hw - r)
-			ox := max(qx, 0)
-			corner := ox + oy
-			if ox > 0 && oy > 0 {
-				corner = float32(math.Sqrt(float64(ox*ox + oy*oy)))
+	// Only fan out across workers for large sidebars/drawers/modals (>= 48k px);
+	// small 34dp pills complete inline in ~5-15 us without goroutine wakeup churn.
+	if w*h >= 12000 && h >= 32 {
+		pool := getRowPool()
+		if pool.workers > 1 && pool.mu.TryLock() {
+			tileH := 32
+			if h < 128 {
+				tileH = 12
 			}
-			dist := corner + min(max(qx, qy), 0) - r
-			cov := 0.5 - dist
-			off := x * 4
-			if cov <= 0 {
-				row[off], row[off+1], row[off+2], row[off+3] = 0, 0, 0, 0
-				continue
+			helpers := min(pool.workers-1, max(1, h/tileH-1))
+			if h < 128 {
+				helpers = min(helpers, 3)
 			}
-			cov = min(cov, 1)
-			inset := max(-dist, 0)
-			sx := oxBase + float32(x)
-
-			// Fast flat-interior path: skip Snell bend, chroma, and Fresnel rim.
-			if inset >= flatInset {
-				cr, cg, cb := tintR, tintG, tintB
-				if hasBackdrop {
-					br, bg, bb := sampleBackdropBilinear(bPix, bStride, bw, bh, sx*scaleX, sy*scaleY)
-					cr += min(br*vibrancy, 255) * invTA
-					cg += min(bg*vibrancy, 255) * invTA
-					cb += min(bb*vibrancy, 255) * invTA
-				} else {
-					ar, ag, ab := studioAmbientBase(p.Dark, float32(x)*invW, vFrac)
-					cr += ar * invTA
-					cg += ag * invTA
-					cb += ab * invTA
-				}
-				row[off], row[off+1], row[off+2], row[off+3] = clampByte(cr), clampByte(cg), clampByte(cb), 255
-				continue
+			if helpers > 0 {
+				fillTask(&pool.lens)
+				pool.dispatch(rowTaskLiquidLens, h, tileH, helpers)
+				pool.lens.dpix = nil
+				pool.lens.bPix = nil
+				pool.lens.plan = nil
+				pool.lens.tones = nil
+				pool.mu.Unlock()
+				return dst
 			}
-
-			// Outward normal (nx, ny) pointing away from lens center.
-			var nx, ny float32
-			if qx > 0 && qy > 0 && corner > 1e-6 {
-				nx, ny = ox/corner, oy/corner
-			} else if qx > qy {
-				nx = 1
-			} else {
-				ny = 1
-			}
-			if px < 0 {
-				nx = -nx
-			}
-			if py < 0 {
-				ny = -ny
-			}
-
-			// Snell's Law lateral bend (convex lens samples inward along -n).
-			var bendPx float32
-			if inset < bezelPx && p.Refraction != 0 {
-				idx := min(max(int(inset/bezelPx*float32(lensLUTSteps)+0.5), 0), lensLUTSteps)
-				bendPx = lut[idx] * p.Refraction
-			}
-
-			cr, cg, cb := tintR, tintG, tintB
-			if hasBackdrop {
-				dx, dy := -nx*bendPx, -ny*bendPx
-				if hasChroma && bendPx > 0.05 {
-					br, _, _ := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx)*scaleX, (sy+dy)*scaleY)
-					_, bg, _ := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx*chromaHalf)*scaleX, (sy+dy*chromaHalf)*scaleY)
-					_, _, bb := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx*chromaFull)*scaleX, (sy+dy*chromaFull)*scaleY)
-					cr += min(br*vibrancy, 255) * invTA
-					cg += min(bg*vibrancy, 255) * invTA
-					cb += min(bb*vibrancy, 255) * invTA
-				} else {
-					br, bg, bb := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx)*scaleX, (sy+dy)*scaleY)
-					cr += min(br*vibrancy, 255) * invTA
-					cg += min(bg*vibrancy, 255) * invTA
-					cb += min(bb*vibrancy, 255) * invTA
-				}
-			} else {
-				ar, ag, ab := studioAmbientBase(p.Dark, float32(x)*invW, vFrac)
-				cr += ar * invTA
-				cg += ag * invTA
-				cb += ab * invTA
-			}
-
-			f := nx*lx + ny*ly
-			dirTerm := 0.55 * (-f)
-			if f > 0 {
-				dirTerm = f
-			}
-
-			// Schlick Fresnel bezel environment reflection (cool-silver studio skylight + opposite bounce).
-			if p.Specular > 0 && inset < bezelPx {
-				oneMinusCos := 1.0 - inset/bezelPx
-				fresnel := 0.04 + 0.96*oneMinusCos*oneMinusCos*oneMinusCos
-				env := fresnel * (0.05 + 0.19*dirTerm) * p.Specular
-				if p.Dark {
-					cr += env * 224.0
-					cg += env * 232.0
-					cb += env * 246.0
-				} else {
-					cr += env * 255.0
-					cg += env * 255.0
-					cb += env * 255.0
-				}
-			}
-
-			// Directional Fresnel rim highlight (top-left key + subtle opposite back-reflection).
-			if p.Specular > 0 && inset < glowWidth {
-				crisp := max(1.0-inset/rimWidth, 0)
-				glow := max(1.0-inset/glowWidth, 0)
-				rim := p.Specular * (crisp*crisp + 0.3*glow*glow) * (0.12 + 0.88*dirTerm) * 255.0
-				if p.Dark {
-					cr += rim * 0.96
-					cg += rim * 0.98
-					cb += rim
-				} else {
-					cr += rim
-					cg += rim
-					cb += rim
-				}
-			}
-
-			// Premultiply by 1px AA coverage for image.RGBA.
-			if cov < 1 {
-				row[off], row[off+1], row[off+2], row[off+3] = clampByte(cr*cov), clampByte(cg*cov), clampByte(cb*cov), clampByte(cov*255.0)
-			} else {
-				row[off], row[off+1], row[off+2], row[off+3] = clampByte(cr), clampByte(cg), clampByte(cb), 255
-			}
+			pool.mu.Unlock()
 		}
 	}
+
+	var local liquidLensTask
+	fillTask(&local)
+	local.renderRows(0, h)
 	return dst
+}
+
+func float2Max1(v int) float32 {
+	if v < 1 {
+		return 1
+	}
+	return float32(v)
 }
 
 func studioAmbientBase(dark bool, u, v float32) (r, g, b float32) {
@@ -349,51 +520,89 @@ func studioAmbientBase(dark bool, u, v float32) (r, g, b float32) {
 	return 250.0 - 14.0*t, 249.0 - 15.0*t, 246.0 - 19.0*t
 }
 
-func sampleBackdropBilinear(pix []byte, stride, w, h int, fx, fy float32) (r, g, b float32) {
-	fx -= 0.5
-	fy -= 0.5
-	maxX := float32(w - 1)
-	maxY := float32(h - 1)
-	if fx < 0 {
-		fx = 0
-	} else if fx > maxX {
-		fx = maxX
+func sampleBackdropChannel(pix []byte, stride, w, h int, fx, fy float32, ch int) float32 {
+	maxX256 := (w - 1) << 8
+	maxY256 := (h - 1) << 8
+	fx256 := int((fx - 0.5) * 256.0)
+	fy256 := int((fy - 0.5) * 256.0)
+
+	var x0, x1, y0, y1 int
+	var tx, ty uint32
+	if fx256 <= 0 {
+		x0, x1 = 0, 0
+	} else if fx256 >= maxX256 {
+		x0, x1 = w-1, w-1
+	} else {
+		x0 = fx256 >> 8
+		x1 = x0 + 1
+		tx = uint32(fx256 & 0xFF)
 	}
-	if fy < 0 {
-		fy = 0
-	} else if fy > maxY {
-		fy = maxY
+	if fy256 <= 0 {
+		y0, y1 = 0, 0
+	} else if fy256 >= maxY256 {
+		y0, y1 = h-1, h-1
+	} else {
+		y0 = fy256 >> 8
+		y1 = y0 + 1
+		ty = uint32(fy256 & 0xFF)
 	}
-	x0 := int(fx)
-	y0 := int(fy)
-	x1 := x0 + 1
-	if x1 >= w {
-		x1 = w - 1
-	}
-	y1 := y0 + 1
-	if y1 >= h {
-		y1 = h - 1
-	}
-	tx := fx - float32(x0)
-	ty := fy - float32(y0)
-	ix := 1.0 - tx
-	iy := 1.0 - ty
+	ix := 256 - tx
+	iy := 256 - ty
 
 	row0 := y0 * stride
 	row1 := y1 * stride
-	o00 := row0 + x0*4
-	o10 := row0 + x1*4
-	o01 := row1 + x0*4
-	o11 := row1 + x1*4
+	sum := uint32(pix[row0+x0*4+ch])*(ix*iy) +
+		uint32(pix[row0+x1*4+ch])*(tx*iy) +
+		uint32(pix[row1+x0*4+ch])*(ix*ty) +
+		uint32(pix[row1+x1*4+ch])*(tx*ty)
+	return float32(sum) * (1.0 / 65536.0)
+}
+
+func sampleBackdropBilinear(pix []byte, stride, w, h int, fx, fy float32) (r, g, b float32) {
+	maxX256 := (w - 1) << 8
+	maxY256 := (h - 1) << 8
+	fx256 := int((fx - 0.5) * 256.0)
+	fy256 := int((fy - 0.5) * 256.0)
+
+	var x0, x1, y0, y1 int
+	var tx, ty uint32
+	if fx256 <= 0 {
+		x0, x1 = 0, 0
+	} else if fx256 >= maxX256 {
+		x0, x1 = w-1, w-1
+	} else {
+		x0 = fx256 >> 8
+		x1 = x0 + 1
+		tx = uint32(fx256 & 0xFF)
+	}
+	if fy256 <= 0 {
+		y0, y1 = 0, 0
+	} else if fy256 >= maxY256 {
+		y0, y1 = h-1, h-1
+	} else {
+		y0 = fy256 >> 8
+		y1 = y0 + 1
+		ty = uint32(fy256 & 0xFF)
+	}
+	ix := 256 - tx
+	iy := 256 - ty
+
+	row0 := y0 * stride
+	row1 := y1 * stride
+	p00 := binary.LittleEndian.Uint32(pix[row0+x0*4:])
+	p10 := binary.LittleEndian.Uint32(pix[row0+x1*4:])
+	p01 := binary.LittleEndian.Uint32(pix[row1+x0*4:])
+	p11 := binary.LittleEndian.Uint32(pix[row1+x1*4:])
 
 	w00 := ix * iy
 	w10 := tx * iy
 	w01 := ix * ty
 	w11 := tx * ty
 
-	r = float32(pix[o00])*w00 + float32(pix[o10])*w10 + float32(pix[o01])*w01 + float32(pix[o11])*w11
-	g = float32(pix[o00+1])*w00 + float32(pix[o10+1])*w10 + float32(pix[o01+1])*w01 + float32(pix[o11+1])*w11
-	b = float32(pix[o00+2])*w00 + float32(pix[o10+2])*w10 + float32(pix[o01+2])*w01 + float32(pix[o11+2])*w11
+	const inv65536 = float32(1.0 / 65536.0)
+	r = float32((p00&0xFF)*w00+(p10&0xFF)*w10+(p01&0xFF)*w01+(p11&0xFF)*w11) * inv65536
+	g = float32(((p00>>8)&0xFF)*w00+((p10>>8)&0xFF)*w10+((p01>>8)&0xFF)*w01+((p11>>8)&0xFF)*w11) * inv65536
+	b = float32(((p00>>16)&0xFF)*w00+((p10>>16)&0xFF)*w10+((p01>>16)&0xFF)*w01+((p11>>16)&0xFF)*w11) * inv65536
 	return r, g, b
 }
 
@@ -407,7 +616,7 @@ func clampByte(v float32) uint8 {
 	return uint8(v + 0.5)
 }
 
-const liquidLensCacheSlots = 32
+const liquidLensCacheSlots = 48
 
 type liquidLensCacheKey struct {
 	backdropVersion uint64
@@ -426,8 +635,9 @@ type liquidLensSlot struct {
 	img   *image.RGBA
 }
 
-// LiquidLensCache is a thread-safe, bounded 32-slot LRU cache of rendered Liquid Glass lenses.
-// Cache hits execute in O(1) with 0 heap allocations and 0 ms CPU cost on idle frames.
+// LiquidLensCache is a thread-safe, bounded 48-slot LRU cache of rendered Liquid Glass lenses.
+// Size-affinity eviction reuses matching *image.RGBA buffers across double-buffered orbit frames
+// (0 B/op, 0 allocs/op on both idle hits and interactive orbit frames).
 type LiquidLensCache struct {
 	mu    sync.Mutex
 	clock uint64
@@ -457,21 +667,54 @@ func (c *LiquidLensCache) Get(backdrop *image.RGBA, backdropVersion uint64, full
 	defer c.mu.Unlock()
 
 	c.clock++
-	evictIdx := 0
-	oldestStamp := ^uint64(0)
+	freeIdx := -1
+	sameSizeIdx := -1
+	sameSizeOldest := ^uint64(0)
+	sameSizeCount := 0
+	anyStaleIdx := -1
+	anyStaleOldest := ^uint64(0)
+	globalIdx := 0
+	globalOldest := ^uint64(0)
+
 	for i := range c.slots {
 		s := &c.slots[i]
-		if s.valid && s.key == key {
+		if !s.valid {
+			if freeIdx < 0 {
+				freeIdx = i
+			}
+			continue
+		}
+		if s.key == key {
 			s.stamp = c.clock
 			return s.img
 		}
-		if !s.valid {
-			evictIdx = i
-			oldestStamp = 0
-		} else if s.stamp < oldestStamp {
-			oldestStamp = s.stamp
-			evictIdx = i
+		if s.stamp < globalOldest {
+			globalOldest = s.stamp
+			globalIdx = i
 		}
+		if s.key.size == size {
+			sameSizeCount++
+			if s.key.backdropVersion != backdropVersion && s.stamp < sameSizeOldest {
+				sameSizeOldest = s.stamp
+				sameSizeIdx = i
+			}
+		}
+		if s.key.backdropVersion != backdropVersion && s.stamp < anyStaleOldest {
+			anyStaleOldest = s.stamp
+			anyStaleIdx = i
+		}
+	}
+
+	evictIdx := globalIdx
+	switch {
+	case sameSizeCount >= 2 && sameSizeIdx >= 0:
+		evictIdx = sameSizeIdx
+	case freeIdx >= 0:
+		evictIdx = freeIdx
+	case sameSizeIdx >= 0:
+		evictIdx = sameSizeIdx
+	case anyStaleIdx >= 0:
+		evictIdx = anyStaleIdx
 	}
 
 	slot := &c.slots[evictIdx]

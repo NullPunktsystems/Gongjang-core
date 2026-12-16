@@ -126,4 +126,27 @@ func TestLiquidLensCacheZeroAllocsAndLRU(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+
+	// Steady-state interactive orbit (new backdropVersion every frame across 10 distinct widget sizes)
+	// must reuse matching-size double-buffered RGBA backing arrays with 0 heap allocations.
+	sizes := []image.Point{
+		{X: 320, Y: 400}, {X: 240, Y: 400}, {X: 42, Y: 180}, {X: 220, Y: 34}, {X: 160, Y: 34},
+		{X: 150, Y: 34}, {X: 116, Y: 134}, {X: 130, Y: 34}, {X: 190, Y: 34}, {X: 110, Y: 34},
+	}
+	fullBg := image.NewRGBA(image.Rect(0, 0, 640, 480))
+	for ver := uint64(100); ver <= 101; ver++ {
+		for _, sz := range sizes {
+			_ = cache.Get(fullBg, ver, image.Pt(640, 480), image.Pt(12, 12), sz, p, true)
+		}
+	}
+	nextVer := uint64(102)
+	orbitAllocs := testing.AllocsPerRun(10, func() {
+		nextVer++
+		for _, sz := range sizes {
+			_ = cache.Get(fullBg, nextVer, image.Pt(640, 480), image.Pt(12, 12), sz, p, true)
+		}
+	})
+	if orbitAllocs != 0 {
+		t.Fatalf("steady-state interactive orbit allocs = %.1f, want 0", orbitAllocs)
+	}
 }
