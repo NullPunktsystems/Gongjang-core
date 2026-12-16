@@ -45,7 +45,7 @@ func SubTabStrip(
 		activeIdx = 0
 	}
 
-	padX := gtx.Dp(unit.Dp(9))
+	padX := gtx.Dp(unit.Dp(7))
 	insetPx := gtx.Dp(unit.Dp(2))
 	pillH := max(1, barH-insetPx*2)
 	tabWidths, sumW := measureTabWidths(gtx, th, labels[:n], activeIdx, barW, pillH, padX)
@@ -96,7 +96,7 @@ func SubTabStrip(
 			hovered, _ := trackHover(gtx, &clicks[i])
 
 			innerMacro := op.Record(gtx.Ops)
-			innerDims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			innerDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, lblText)
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
@@ -123,9 +123,7 @@ func SubTabStrip(
 					fill = liftGlassFill(fill, th.Dark)
 				}
 				paint.FillShape(gtx.Ops, fill, tabRR.Op(gtx.Ops))
-				cl := tabRR.Push(gtx.Ops)
-				drawGlassTopSheen(gtx, th, tabRect, hovered)
-				cl.Pop()
+				drawActivePillTopEdge(gtx.Ops, th, tabRect, tabR)
 			} else if hovered {
 				paint.FillShape(gtx.Ops, th.Pal.BgHover, tabRR.Op(gtx.Ops))
 			}

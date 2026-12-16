@@ -626,7 +626,7 @@ func (v *ViewCube) drawInteractiveCube(
 		if hoveredFace != nil && f.Name == hoveredFace.Name {
 			continue
 		}
-		if f.Depth < 0.42 {
+		if f.Depth < 0.48 {
 			continue
 		}
 		lblTxt := viewCubeFaceLabel(f.Name)
@@ -776,7 +776,7 @@ func viewCubeBtn(
 			*prevHover = hovered
 			gtx.Execute(op.InvalidateCmd{})
 		}
-		bg := th.Pal.BgControl
+		var bg color.NRGBA
 		if active {
 			if th.Pal.BgActive.A > 0 {
 				bg = th.Pal.BgActive

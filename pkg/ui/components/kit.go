@@ -423,8 +423,9 @@ const (
 
 // ButtonOpts configures optional Button behavior without breaking existing callers.
 type ButtonOpts struct {
-	Disabled bool
-	Pill     bool // Use stadium capsule radius (th.RadiusPill) even for ButtonStandard
+	Disabled   bool
+	Pill       bool // Use stadium capsule radius (th.RadiusPill) even for ButtonStandard
+	AccentTint bool // When active, render soft AccentPrimary tinted pill (e.g. X-Ray / tool-rail toggles)
 }
 
 // Button renders the canonical iOS-26 Liquid Glass button with rounded
@@ -479,7 +480,7 @@ func Button(
 		}
 
 		var bg, fg color.NRGBA
-		showTopSheen := false
+		showActiveTopEdge := false
 		weight := font.SemiBold
 
 		activeBg := th.Pal.BgActive
@@ -489,6 +490,11 @@ func Button(
 		ctrlBg := th.Pal.BgControl
 		if ctrlBg.A == 0 {
 			ctrlBg = th.Pal.BgElevated
+		}
+		accentTintBg := withAlpha(th.Pal.AccentPrimary, 56)
+		accentTintFg := th.Pal.SelectionCAD
+		if accentTintFg.A == 0 || !th.Dark {
+			accentTintFg = th.Pal.AccentPrimary
 		}
 
 		if disabled {
@@ -505,7 +511,7 @@ func Button(
 			case ButtonPrimary:
 				bg = th.Pal.AccentPrimary
 				fg = th.Mat.ContrastFg
-				showTopSheen = true
+				showActiveTopEdge = true
 				if pressed {
 					bg = scaleNRGBA(bg, 0.85)
 				} else if hovered {
@@ -521,9 +527,13 @@ func Button(
 					weight = font.Normal
 				}
 				switch {
+				case active && opt.AccentTint:
+					bg = accentTintBg
+					fg = accentTintFg
 				case active:
 					bg = activeBg
 					fg = th.Pal.TextPrimary
+					showActiveTopEdge = true
 				case pressed:
 					bg = activeBg
 					fg = th.Pal.TextPrimary
@@ -543,11 +553,17 @@ func Button(
 				} else if hovered {
 					bg = withAlpha(danger, 44)
 				}
-			default: // ButtonSecondary: borderless tonal fill
+			default: // ButtonSecondary: lightweight borderless tonal fill
 				bg = ctrlBg
 				fg = th.Pal.TextPrimary
 				switch {
-				case active, pressed:
+				case active && opt.AccentTint:
+					bg = accentTintBg
+					fg = accentTintFg
+				case active:
+					bg = activeBg
+					showActiveTopEdge = true
+				case pressed:
 					bg = activeBg
 				case hovered:
 					bg = th.Pal.BgHover
@@ -579,10 +595,8 @@ func Button(
 		if bg.A > 0 {
 			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		}
-		if showTopSheen {
-			cl := rr.Push(gtx.Ops)
-			drawGlassTopSheen(gtx, th, rect, hovered)
-			cl.Pop()
+		if showActiveTopEdge {
+			drawActivePillTopEdge(gtx.Ops, th, rect, radius)
 		}
 		if clk != nil && !disabled {
 			addPointerCursor(gtx, rect)

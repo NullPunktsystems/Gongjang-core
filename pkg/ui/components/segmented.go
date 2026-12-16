@@ -176,20 +176,8 @@ func segmentedControlPtrs(
 					if hovered {
 						fill = liftGlassFill(fill, th.Dark)
 					}
-					if th.Pal.GlassShadow.A > 0 {
-						shRect := image.Rect(segRect.Min.X, segRect.Min.Y+1, segRect.Max.X, segRect.Max.Y+2)
-						shCol := th.Pal.GlassShadow
-						shCol.A = uint8(int(shCol.A) * 32 / 100)
-						paint.FillShape(gtx.Ops, shCol, clip.UniformRRect(shRect, segR).Op(gtx.Ops))
-					}
 					paint.FillShape(gtx.Ops, fill, segRR.Op(gtx.Ops))
-					cl := segRR.Push(gtx.Ops)
-					drawGlassTopSheen(gtx, th, segRect, hovered)
-					cl.Pop()
-					if rim := th.Pal.GlassRimTop; rim.A > 0 {
-						rim.A = uint8(int(rim.A) * 55 / 100)
-						paint.FillShape(gtx.Ops, rim, clip.Stroke{Path: segRR.Path(gtx.Ops), Width: 1}.Op())
-					}
+					drawActivePillTopEdge(gtx.Ops, th, segRect, segR)
 				case pressed:
 					paint.FillShape(gtx.Ops, activeBg, segRR.Op(gtx.Ops))
 				case hovered:

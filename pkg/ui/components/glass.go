@@ -18,7 +18,7 @@ import (
 type GlassOpts struct {
 	Radius           unit.Dp       // Defaults to th.RadiusCard (12dp) when <= 0
 	Elevated         bool          // Uses th.Pal.GlassFillElevated instead of GlassFill
-	Clear            bool          // Apple HIG Clear Liquid Glass (~55% opacity) for floating HUD pills over 3D canvas
+	Clear            bool          // Apple HIG Clear Liquid Glass (~56% opacity) for floating HUD pills over 3D canvas
 	FillOverride     color.NRGBA   // Optional tint override when A > 0
 	BackdropOp       paint.ImageOp // Optional pre-blurred viewport backdrop (0ms idle upload)
 	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp spans
@@ -80,10 +80,10 @@ func TonalCard(gtx layout.Context, th *theme.Theme, pad layout.Inset, body layou
 	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
 }
 
-// GlassSurface renders a smoked iOS-26 Liquid Glass floating surface with a
-// wide 3-layer feathered drop shadow, stadium-safe rounded clip, optional
-// cached frosted viewport backdrop, translucent smoked graphite fill, soft
-// 14dp multi-band top light sheen, and smooth tapered specular rim. Zero idle redraws.
+// GlassSurface renders an iOS-26 Liquid Glass floating surface with a wide
+// 3-layer feathered drop shadow, stadium-safe rounded clip, optional cached
+// frosted viewport backdrop, translucent smoked glass fill, crisp 1px inner
+// top highlight at y=1px, and razor-thin 1px tapered specular rim. Zero idle redraws.
 func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layout.Widget) layout.Dimensions {
 	layoutBody := func(gtx layout.Context) layout.Dimensions {
 		if body == nil {
@@ -129,7 +129,7 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 		drawGlassShadow(gtx, th.Pal.GlassShadow, rect, r)
 	}
 
-	// 2. Rounded clip for backdrop, translucent fill, inner sheen, and child body.
+	// 2. Rounded clip for backdrop, translucent fill, 1px inner top highlight, and body.
 	rr := clip.UniformRRect(rect, r)
 	rrClip := rr.Push(gtx.Ops)
 
@@ -146,20 +146,20 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 		off.Pop()
 	}
 
-	// 4. Translucent smoked glass fill with subtle hover specular lift.
+	// 4. Translucent smoked glass fill with subtle hover lift.
 	fill := glassFillColor(th, opts)
 	if fill.A > 0 {
 		paint.FillShape(gtx.Ops, fill, clip.Rect(rect).Op())
 	}
 
-	// 5a. Soft multi-band inner top sheen fading over top 14dp.
-	drawGlassTopSheen(gtx, th, rect, opts.Hovered)
+	// 5a. Crisp 1px inner top highlight at y=1px (zero Vista gloss band).
+	drawGlassInnerTopLine(gtx.Ops, th, rect, r, opts.Hovered)
 
 	// 6. Clipped child body.
 	call.Add(gtx.Ops)
 	rrClip.Pop()
 
-	// 5b. Smooth tapered specular rim (top arc -> upper taper -> side -> bottom).
+	// 5b. Razor-thin 1px tapered specular rim stroke.
 	drawGlassRim(gtx.Ops, th, rect, r, opts.Hovered)
 
 	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
@@ -188,6 +188,10 @@ func glassFillColor(th *theme.Theme, opts GlassOpts) color.NRGBA {
 	switch {
 	case opts.FillOverride.A > 0:
 		fill = opts.FillOverride
+	case opts.Clear && th.Pal.GlassFillClear.A > 0:
+		fill = th.Pal.GlassFillClear
+	case opts.Clear && th.Dark:
+		fill = color.NRGBA{R: 22, G: 24, B: 30, A: 143}
 	case opts.Elevated:
 		fill = th.Pal.GlassFillElevated
 	default:
@@ -200,9 +204,8 @@ func glassFillColor(th *theme.Theme, opts GlassOpts) color.NRGBA {
 			fill = th.Pal.BgPanel
 		}
 	}
-	if opts.Clear && opts.FillOverride.A == 0 {
-		// Apple HIG Clear variant: lighter ~55% opacity so blurred 3D backdrop refracts clearly.
-		fill.A = uint8(int(fill.A) * 76 / 100)
+	if opts.Clear && th.Pal.GlassFillClear.A == 0 && !th.Dark && opts.FillOverride.A == 0 {
+		fill.A = uint8(int(fill.A) * 78 / 100)
 	}
 	if opts.Hovered {
 		fill = liftGlassFill(fill, th.Dark)
@@ -213,17 +216,17 @@ func glassFillColor(th *theme.Theme, opts GlassOpts) color.NRGBA {
 func liftGlassFill(c color.NRGBA, dark bool) color.NRGBA {
 	if dark {
 		return color.NRGBA{
-			R: addClampedU8(c.R, 14),
-			G: addClampedU8(c.G, 14),
-			B: addClampedU8(c.B, 18),
-			A: addClampedU8(c.A, 12),
+			R: addClampedU8(c.R, 12),
+			G: addClampedU8(c.G, 12),
+			B: addClampedU8(c.B, 16),
+			A: addClampedU8(c.A, 10),
 		}
 	}
 	return color.NRGBA{
 		R: addClampedU8(c.R, 6),
 		G: addClampedU8(c.G, 6),
 		B: addClampedU8(c.B, 6),
-		A: addClampedU8(c.A, 12),
+		A: addClampedU8(c.A, 10),
 	}
 }
 
@@ -251,7 +254,6 @@ func drawGlassShadow(gtx layout.Context, shadow color.NRGBA, rect image.Rectangl
 	d5 := max(5, gtx.Dp(unit.Dp(5)))
 	d10 := max(10, gtx.Dp(unit.Dp(10)))
 
-	// Layer 1: Wide ambient shadow (6dp spread, 10dp vertical drop).
 	l1 := image.Rect(rect.Min.X-s6, rect.Min.Y-s1, rect.Max.X+s6, rect.Max.Y+d10)
 	c1 := shadow
 	c1.A = uint8(int(shadow.A) * 20 / 100)
@@ -259,7 +261,6 @@ func drawGlassShadow(gtx layout.Context, shadow color.NRGBA, rect image.Rectangl
 		paint.FillShape(gtx.Ops, c1, clip.UniformRRect(l1, r+s6).Op(gtx.Ops))
 	}
 
-	// Layer 2: Mid feathered shadow (3dp spread, 5dp vertical drop).
 	l2 := image.Rect(rect.Min.X-s3, rect.Min.Y, rect.Max.X+s3, rect.Max.Y+d5)
 	c2 := shadow
 	c2.A = uint8(int(shadow.A) * 38 / 100)
@@ -267,7 +268,6 @@ func drawGlassShadow(gtx layout.Context, shadow color.NRGBA, rect image.Rectangl
 		paint.FillShape(gtx.Ops, c2, clip.UniformRRect(l2, r+s3).Op(gtx.Ops))
 	}
 
-	// Layer 3: Contact shadow (1dp spread, 2dp vertical drop).
 	l3 := image.Rect(rect.Min.X-s1, rect.Min.Y, rect.Max.X+s1, rect.Max.Y+d2)
 	c3 := shadow
 	c3.A = uint8(int(shadow.A) * 62 / 100)
@@ -276,35 +276,46 @@ func drawGlassShadow(gtx layout.Context, shadow color.NRGBA, rect image.Rectangl
 	}
 }
 
-// drawGlassTopSheen paints a soft multi-band light wash fading smoothly from
-// GlassInnerHighlight down to 0 over the top 14dp inside the rounded clip.
-func drawGlassTopSheen(gtx layout.Context, th *theme.Theme, rect image.Rectangle, hovered bool) {
-	sheen := th.Pal.GlassInnerHighlight
-	if sheen.A == 0 || rect.Dx() < 4 || rect.Dy() < 6 {
+// drawGlassInnerTopLine paints a strictly 1px inner top highlight at y=1px
+// inside the rounded clip (zero thick Vista gloss band).
+func drawGlassInnerTopLine(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int, hovered bool) {
+	hl := th.Pal.GlassInnerHighlight
+	if hl.A == 0 || rect.Dx() < 4 || rect.Dy() < 4 {
 		return
 	}
 	if hovered {
-		sheen = liftRimAlpha(sheen, 10)
+		hl = liftRimAlpha(hl, 8)
 	}
-	sheenH := min(rect.Dy()/2, max(4, gtx.Dp(unit.Dp(10))))
-	const steps = 6
-	for i := 0; i < steps; i++ {
-		y0 := rect.Min.Y + (i*sheenH)/steps
-		y1 := rect.Min.Y + ((i+1)*sheenH)/steps
-		if y1 <= y0 {
-			continue
-		}
-		// Quadratic falloff from top edge to zero at bottom of sheenH.
-		rem := float64(steps-i) / float64(steps)
-		a := uint8(float64(sheen.A) * rem * rem)
-		if a == 0 {
-			continue
-		}
-		col := sheen
-		col.A = a
-		band := image.Rect(rect.Min.X, y0, rect.Max.X, y1)
-		paint.FillShape(gtx.Ops, col, clip.Rect(band).Op())
+	inner := image.Rect(rect.Min.X+1, rect.Min.Y+1, rect.Max.X-1, rect.Max.Y-1)
+	innerR := max(0, r-1)
+	st := clip.Rect{
+		Min: image.Pt(rect.Min.X, rect.Min.Y),
+		Max: image.Pt(rect.Max.X, rect.Min.Y+2),
+	}.Push(ops)
+	paint.FillShape(ops, hl, clip.Stroke{
+		Path:  clip.UniformRRect(inner, innerR).Path(ops),
+		Width: 1,
+	}.Op())
+	st.Pop()
+}
+
+// drawActivePillTopEdge paints a crisp 1px specular top catchlight on an active
+// translucent glass lens pill inside a glass container.
+func drawActivePillTopEdge(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int) {
+	if rect.Dx() < 4 || rect.Dy() < 4 {
+		return
 	}
+	col := color.NRGBA{R: 255, G: 255, B: 255, A: 61}
+	if th != nil && !th.Dark {
+		col = th.Pal.GlassRimTop
+	}
+	st := clip.Rect{
+		Min: image.Pt(rect.Min.X-1, rect.Min.Y-1),
+		Max: image.Pt(rect.Max.X+1, rect.Min.Y+2),
+	}.Push(ops)
+	rr := clip.UniformRRect(rect, r)
+	paint.FillShape(ops, col, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
+	st.Pop()
 }
 
 func lerpNRGBA(a, b color.NRGBA, t float64) color.NRGBA {
@@ -319,9 +330,9 @@ func lerpNRGBA(a, b color.NRGBA, t float64) color.NRGBA {
 	}
 }
 
-// drawGlassRim strokes a smooth tapered 1px specular rim around rect:
-// bright top arc (GlassRimTop) -> soft mid-upper taper -> faint side rim
-// (GlassRimSide) -> ultra-subtle bottom rim (GlassRimBottom).
+// drawGlassRim strokes a razor-thin 1px tapered specular rim around rect:
+// crisp top arc (GlassRimTop) -> upper taper -> faint side rim (GlassRimSide)
+// -> ultra-subtle bottom rim (GlassRimBottom).
 func drawGlassRim(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int, hovered bool) {
 	if th == nil || rect.Empty() {
 		return
@@ -333,15 +344,15 @@ func drawGlassRim(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int, hov
 		return
 	}
 	if hovered {
-		rimTop = liftRimAlpha(rimTop, 20)
-		rimSide = liftRimAlpha(rimSide, 10)
+		rimTop = liftRimAlpha(rimTop, 16)
+		rimSide = liftRimAlpha(rimSide, 8)
 	}
 	rimMid := lerpNRGBA(rimTop, rimSide, 0.55)
 
 	h := rect.Dy()
-	topBand := max(2, min(h/4, max(2, r/2+2)))
-	taperBand := max(2, min(h/4, max(3, r/2+3)))
-	botBand := max(2, min(h/4, max(2, r/2+2)))
+	topBand := max(2, min(h/4, max(2, r/2+1)))
+	taperBand := max(2, min(h/4, max(3, r/2+2)))
+	botBand := max(2, min(h/4, max(2, r/2+1)))
 
 	y1 := min(rect.Max.Y, rect.Min.Y+topBand)
 	y2 := min(rect.Max.Y, y1+taperBand)
