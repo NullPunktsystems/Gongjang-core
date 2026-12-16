@@ -20,10 +20,11 @@ import (
 type GlassOpts struct {
 	Radius           unit.Dp       // Defaults to th.RadiusCard (12dp) when <= 0
 	Elevated         bool          // Uses th.Pal.GlassFillElevated instead of GlassFill
-	Clear            bool          // Apple HIG Clear Liquid Glass (~56% opacity) for floating HUD pills over 3D canvas
+	Clear            bool          // Apple HIG Clear Liquid Glass for floating HUD pills over 3D canvas
 	FillOverride     color.NRGBA   // Optional tint override when A > 0
-	BackdropOp       paint.ImageOp // Optional pre-blurred viewport backdrop (0ms idle upload)
-	BackdropImg      *image.RGBA   // Optional pre-blurred 1/4-res viewport RGBA for Snell's Law Liquid Glass optics
+	BackdropOp       paint.ImageOp // Legacy pre-blurred viewport backdrop ImageOp (0ms idle upload)
+	BackdropImg      *image.RGBA   // Frosted viewport RGBA for Snell's Law Liquid Glass optics on Regular sheets
+	SharpBackdropImg *image.RGBA   // Crisp full-res viewport RGBA preferred for Clear pills so Snell's Law bends sharp geometry
 	BackdropVersion  uint64        // Monotonic scene version keying the 32-slot lens + ImageOp cache (0ms idle)
 	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp / BackdropImg spans
 	BackdropOffset   image.Point   // Top-left offset of this GlassSurface inside the viewport
@@ -135,19 +136,42 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 
 	rr := clip.UniformRRect(rect, r)
 
-	// 2a. Snell's Law Liquid Glass optics fast-path (cached 32-slot lens + ImageOp:
-	// 0 ms idle CPU & 0 ms idle GPU texture upload).
-	if opts.BackdropImg != nil && opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0 {
+	// 2a. Snell's Law Liquid Glass optics path (cached 32-slot lens + ImageOp:
+	// 0 ms idle CPU & 0 ms idle GPU texture upload). Runs BOTH over live 3D
+	// backdrops (preferring SharpBackdropImg for Clear pills, BackdropImg for
+	// Regular sheets) AND with backdrop==nil (Start Screen, Popovers, Menus,
+	// Simulate/Release) so every glass surface gets sculpted directional Fresnel rims.
+	lensBackdrop := opts.BackdropImg
+	if opts.Clear && opts.SharpBackdropImg != nil {
+		lensBackdrop = opts.SharpBackdropImg
+	} else if lensBackdrop == nil && opts.SharpBackdropImg != nil {
+		lensBackdrop = opts.SharpBackdropImg
+	}
+	useLegacyBackdropOp := lensBackdrop == nil && opts.BackdropOp.Size().X > 0 && opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0
+	if !useLegacyBackdropOp {
 		fill := glassFillColor(th, opts)
 		params := swrast.DefaultLiquidLensParams(th.Dark, opts.Clear, fill, float32(r))
 		if opts.Hovered {
-			params.Specular *= 1.25
+			params.Specular *= 1.22
+		}
+		fullSz := opts.BackdropFullSize
+		origin := opts.BackdropOffset
+		ver := opts.BackdropVersion
+		if lensBackdrop == nil {
+			// Stable cache key for backdrop-free sculpted Fresnel glass surfaces.
+			fullSz = image.Pt(w, h)
+			origin = image.Point{}
+			if ver == 0 {
+				ver = 1
+			}
+		} else if fullSz.X <= 0 || fullSz.Y <= 0 {
+			fullSz = lensBackdrop.Bounds().Size()
 		}
 		lensOp := getCachedLiquidLensOp(
-			opts.BackdropImg,
-			opts.BackdropVersion,
-			opts.BackdropFullSize,
-			opts.BackdropOffset,
+			lensBackdrop,
+			ver,
+			fullSz,
+			origin,
 			image.Pt(w, h),
 			params,
 			opts.Clear,
@@ -201,6 +225,7 @@ const glassLensOpCacheSlots = 32
 
 type glassLensOpKey struct {
 	backdropVersion uint64
+	hasBackdrop     bool
 	origin          image.Point
 	size            image.Point
 	radiusPx        int
@@ -231,7 +256,7 @@ func getCachedLiquidLensOp(
 	p swrast.LiquidLensParams,
 	clear bool,
 ) paint.ImageOp {
-	if backdrop == nil || size.X < 1 || size.Y < 1 {
+	if size.X < 1 || size.Y < 1 {
 		return paint.ImageOp{}
 	}
 	if backdropVersion == 0 {
@@ -243,6 +268,7 @@ func getCachedLiquidLensOp(
 	}
 	key := glassLensOpKey{
 		backdropVersion: backdropVersion,
+		hasBackdrop:     backdrop != nil,
 		origin:          origin,
 		size:            size,
 		radiusPx:        int(p.Radius + 0.5),
@@ -420,27 +446,37 @@ func drawGlassInnerTopLine(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r
 	st.Pop()
 }
 
-// drawActivePillTopEdge paints a crisp 1px specular top catchlight on an active
-// translucent glass lens pill inside a glass container using the linear-calibrated
-// GlassInnerHighlight token so active pills stay cohesive without sRGB blowout.
+// drawActivePillTopEdge paints crisp top and subtle opposite-bottom curved
+// Fresnel specular catch-light arcs on an active translucent glass lens pill
+// (matching Apple HIG liquid-lens active pills without sRGB blowout).
 func drawActivePillTopEdge(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int) {
-	if th == nil || rect.Dx() < 4 || rect.Dy() < 4 {
+	if th == nil || rect.Dx() < 4 || rect.Dy() < 6 {
 		return
 	}
-	col := th.Pal.GlassInnerHighlight
-	if !th.Dark {
-		col = th.Pal.GlassRimTop
+	topCol := th.Pal.GlassRimTop
+	if topCol.A == 0 {
+		topCol = th.Pal.GlassInnerHighlight
 	}
-	if col.A == 0 {
-		return
+	if topCol.A > 0 {
+		st := clip.Rect{
+			Min: image.Pt(rect.Min.X-1, rect.Min.Y-1),
+			Max: image.Pt(rect.Max.X+1, rect.Min.Y+2),
+		}.Push(ops)
+		rr := clip.UniformRRect(rect, r)
+		paint.FillShape(ops, topCol, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
+		st.Pop()
 	}
-	st := clip.Rect{
-		Min: image.Pt(rect.Min.X-1, rect.Min.Y-1),
-		Max: image.Pt(rect.Max.X+1, rect.Min.Y+2),
-	}.Push(ops)
-	rr := clip.UniformRRect(rect, r)
-	paint.FillShape(ops, col, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
-	st.Pop()
+	botCol := topCol
+	botCol.A = uint8(int(botCol.A) * 50 / 100)
+	if botCol.A > 0 {
+		st := clip.Rect{
+			Min: image.Pt(rect.Min.X-1, rect.Max.Y-2),
+			Max: image.Pt(rect.Max.X+1, rect.Max.Y+1),
+		}.Push(ops)
+		rr := clip.UniformRRect(rect, r)
+		paint.FillShape(ops, botCol, clip.Stroke{Path: rr.Path(ops), Width: 1}.Op())
+		st.Pop()
+	}
 }
 
 func lerpNRGBA(a, b color.NRGBA, t float64) color.NRGBA {

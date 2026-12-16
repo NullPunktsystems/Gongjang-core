@@ -317,4 +317,19 @@ func TestGlassSurfaceSnellLensCacheHitZeroAllocs(t *testing.T) {
 	if c.R <= c.B+20 || c.R < 50 {
 		t.Fatalf("expected Snell LiquidLens orange backdrop bleed-through, got %+v", c)
 	}
+
+	// Verify backdrop==nil sculpted Fresnel lens path also caches with 0 allocs on hit.
+	nilOp := getCachedLiquidLensOp(nil, 1, image.Pt(W, H), image.Point{}, image.Pt(W, H), params, false)
+	if nilOp.Size() != image.Pt(W, H) {
+		t.Fatalf("expected nil-backdrop lens ImageOp size (%d,%d), got %v", W, H, nilOp.Size())
+	}
+	nilAllocs := testing.AllocsPerRun(50, func() {
+		hit := getCachedLiquidLensOp(nil, 1, image.Pt(W, H), image.Point{}, image.Pt(W, H), params, false)
+		if hit.Size() != image.Pt(W, H) {
+			t.Fatalf("nil-backdrop cache hit returned unexpected size %v", hit.Size())
+		}
+	})
+	if nilAllocs != 0 {
+		t.Fatalf("expected 0 allocs on nil-backdrop LiquidLens cache hit, got %.1f", nilAllocs)
+	}
 }
