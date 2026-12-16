@@ -8,6 +8,7 @@ import (
 	"image"
 
 	"gioui.org/layout"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -21,6 +22,8 @@ const (
 	TabStripHeightDp = unit.Dp(30)
 	// StatusBarHeightDp is the canonical bottom status bar height.
 	StatusBarHeightDp = unit.Dp(24)
+	// MicroStatusBarHeightDp is the compact borderless status strip height in FloatingOverlay mode.
+	MicroStatusBarHeightDp = unit.Dp(22)
 
 	// DefaultMinCenterWidthDp is the default minimum horizontal width preserved
 	// for the central canvas so side docks never crush the viewport.
@@ -132,8 +135,15 @@ type Frame struct {
 	Bottom        SlotFunc
 	Center        SlotFunc
 	StatusItems   []StatusItem
-	Popover       SlotFunc
-	Modal         SlotFunc
+	Popover          SlotFunc
+	Modal            SlotFunc
+	FloatingOverlay  bool                                // When true, Center renders full-bleed edge-to-edge behind floating glass docks & pills.
+	BackdropProvider func() (paint.ImageOp, image.Point) // Called AFTER Center lays out so overlays get live same-frame blurred 3D backdrop.
+	TopLeftSlot      SlotFunc                            // Optional floating pill anchored top-left over viewport (12dp inset).
+	TopRightSlot     SlotFunc                            // Optional floating pill anchored top-right over viewport (12dp inset).
+	LeftRailSlot        SlotFunc                            // Optional sleek 44dp vertical floating tool rail pill (12dp from left).
+	BottomCenterSlot    SlotFunc                            // Optional primary floating bottom HUD pill anchored above micro status strip.
+	BottomSecondarySlot SlotFunc                            // Optional secondary floating bottom HUD pill grouped beside BottomCenterSlot (separate capsule).
 }
 
 // LayoutMetrics captures the pixel bounds and overlay stack state produced by

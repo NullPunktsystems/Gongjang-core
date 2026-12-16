@@ -509,8 +509,7 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 					rad := min(gtx.Dp(th.RadiusPill), pillH/2)
 					rr := clip.UniformRRect(rect, rad)
 					if idx == n.Active {
-						paint.FillShape(gtx.Ops, th.Pal.GlassFillElevated, rr.Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
 					} else if n.tabClicks[idx].Hovered() {
 						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 					}

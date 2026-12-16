@@ -667,7 +667,6 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	cRect := image.Rect(0, 0, cDims.Size.X, cDims.Size.Y)
 	cRR := clip.UniformRRect(cRect, min(gtx.Dp(th.RadiusPill), cDims.Size.Y/2))
 	paint.FillShape(gtx.Ops, th.Pal.GlassFill, cRR.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.GlassRimSide, clip.Stroke{Path: cRR.Path(gtx.Ops), Width: 1}.Op())
 	cCall.Add(gtx.Ops)
 	off.Pop()
 
@@ -822,19 +821,15 @@ func compactCheckbox(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxSz, boxSz)
-					bgCol := th.Pal.BgElevated
-					borderCol := th.Pal.BorderStrong
+					bgCol := th.Pal.BgControl
 					if hovered {
 						bgCol = th.Pal.BgHover
-						borderCol = th.Pal.AccentPrimary
 					}
 					if checked {
 						bgCol = th.Pal.AccentPrimary
-						borderCol = th.Pal.AccentPrimary
 					}
 					chkRR := clip.UniformRRect(rect, gtx.Dp(unit.Dp(4)))
 					paint.FillShape(gtx.Ops, bgCol, chkRR.Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: chkRR.Path(gtx.Ops), Width: 1}.Op())
 					if checked {
 						checkCol := th.Pal.TextPrimary
 						if !th.Dark {

@@ -341,8 +341,7 @@ func (m *GiftModal) layoutMessageBox(gtx layout.Context, th *theme.Theme, msg st
 
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
 	rr := clip.UniformRRect(rect, gtx.Dp(th.RadiusCard))
-	paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgCardInset, rr.Op(gtx.Ops))
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }

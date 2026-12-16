@@ -210,7 +210,7 @@ func (p *AccountPopover) layoutCard(
 	showSignOut := hasDesktopAuth(p.cfg)
 
 	return components.GlassSurface(gtx, th, components.GlassOpts{
-		Radius:   th.RadiusCard,
+		Radius:   th.RadiusDock,
 		Elevated: true,
 	}, func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {

@@ -324,11 +324,9 @@ func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Stat
 			paintGoldenShimmer(gtx, th, rect, rr, bg, border, shimmer)
 		} else {
 			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-			rimCol := border
-			if tone != pillToneWarning {
-				rimCol = th.Pal.GlassRimTop
+			if tone == pillToneWarning {
+				paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 			}
-			paint.FillShape(gtx.Ops, rimCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		}
 
 		cursorClip := clip.Rect(rect).Push(gtx.Ops)

@@ -357,8 +357,7 @@ func (d *BottomDrawer) layoutHeader(
 					rad := min(gtx.Dp(th.RadiusPill), pillH/2)
 					rr := clip.UniformRRect(pillRect, rad)
 					if isActive {
-						paint.FillShape(gtx.Ops, th.Pal.GlassFillElevated, rr.Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
 					} else if hovered {
 						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 					}

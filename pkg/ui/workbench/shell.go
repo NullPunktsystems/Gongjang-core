@@ -155,12 +155,16 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 		menuH = gtx.Dp(MenuBarHeightDp)
 	}
 	tabH := 0
-	if len(frame.Tabs) > 0 || len(frame.HeaderActions) > 0 || frame.HeaderRight != nil {
+	if !frame.FloatingOverlay && (len(frame.Tabs) > 0 || len(frame.HeaderActions) > 0 || frame.HeaderRight != nil) {
 		tabH = gtx.Dp(TabStripHeightDp)
 	}
 	statusH := 0
 	if len(frame.StatusItems) > 0 {
-		statusH = gtx.Dp(StatusBarHeightDp)
+		if frame.FloatingOverlay {
+			statusH = gtx.Dp(MicroStatusBarHeightDp)
+		} else {
+			statusH = gtx.Dp(StatusBarHeightDp)
+		}
 	}
 
 	// Guard against tiny windows where fixed chrome exceeds total height.
@@ -207,7 +211,11 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 		off := op.Offset(image.Pt(0, curY)).Push(gtx.Ops)
 		wgtx := gtx
 		wgtx.Constraints = layout.Exact(image.Pt(full.X, workH))
-		s.layoutDockWorkspace(wgtx, th, frame, curY, &metrics)
+		if frame.FloatingOverlay {
+			s.layoutFloatingOverlayWorkspace(wgtx, th, frame, curY, &metrics)
+		} else {
+			s.layoutDockWorkspace(wgtx, th, frame, curY, &metrics)
+		}
 		off.Pop()
 		curY += workH
 	}
@@ -236,7 +244,11 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 			metrics.MenuDropdownOpen = true
 			s.layoutMenuOverlay(gtx, th, menuH, frame.Menus, s.openMenu)
 		} else if hasTabOverflow {
-			s.layoutTabOverflowOverlay(gtx, th, menuH+tabH)
+			overflowY := menuH + tabH
+			if frame.FloatingOverlay && metrics.TabStrip.Max.Y > 0 {
+				overflowY = metrics.TabStrip.Max.Y
+			}
+			s.layoutTabOverflowOverlay(gtx, th, overflowY)
 		}
 		if frame.Popover != nil {
 			metrics.PopoverRendered = true
@@ -465,8 +477,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 					pillRect := image.Rect(0, pillPadY, tw, pillPadY+pillH)
 					if isActive {
 						rr := clip.UniformRRect(pillRect, pillRad)
-						paint.FillShape(gtx.Ops, th.Pal.GlassFillElevated, rr.Op(gtx.Ops))
-						paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
 					} else if hovered {
 						rr := clip.UniformRRect(pillRect, pillRad)
 						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))

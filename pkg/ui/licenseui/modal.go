@@ -490,7 +490,6 @@ func (m *ActivationModal) layoutStatusSummary(gtx layout.Context, th *theme.Them
 }
 
 func (m *ActivationModal) layoutBannerBox(gtx layout.Context, th *theme.Theme, title, subtitle string, tone components.Tone) layout.Dimensions {
-	_, border, _, _ := components.IndustrialToneStyle(th, tone)
 	macro := op.Record(gtx.Ops)
 	dims := layout.Inset{Top: unit.Dp(14), Bottom: unit.Dp(14), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -515,8 +514,12 @@ func (m *ActivationModal) layoutBannerBox(gtx layout.Context, th *theme.Theme, t
 
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
 	rr := clip.UniformRRect(rect, gtx.Dp(th.RadiusCard))
-	paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+	bg := th.Pal.BgCardInset
+	if tone == components.ToneCritical || tone == components.ToneCaution {
+		toneBg, _, _, _ := components.IndustrialToneStyle(th, tone)
+		bg = toneBg
+	}
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }

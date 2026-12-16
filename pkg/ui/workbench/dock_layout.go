@@ -141,7 +141,7 @@ func (s *Shell) layoutDockWorkspace(
 		if leftPx > 0 {
 			metrics.LeftDock = image.Rect(curX, originY, curX+leftPx, originY+totalH)
 			layoutFloatingDockPane(gtx, th, image.Pt(curX, 0), image.Pt(leftPx, totalH), layout.Inset{
-				Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(6), Right: unit.Dp(0),
+				Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(12), Right: unit.Dp(0),
 			}, frame.Left)
 			curX += leftPx
 		}
@@ -185,7 +185,7 @@ func (s *Shell) layoutDockWorkspace(
 			if bottomPx > 0 {
 				metrics.BottomDock = image.Rect(centerX, originY+botY, centerX+centerW, originY+botY+bottomPx)
 				layoutFloatingDockPane(gtx, th, image.Pt(centerX, botY), image.Pt(centerW, bottomPx), layout.Inset{
-					Top: unit.Dp(0), Bottom: unit.Dp(6), Left: unit.Dp(2), Right: unit.Dp(2),
+					Top: unit.Dp(0), Bottom: unit.Dp(12), Left: unit.Dp(4), Right: unit.Dp(4),
 				}, frame.Bottom)
 			}
 		}
@@ -209,7 +209,7 @@ func (s *Shell) layoutDockWorkspace(
 		if rightPx > 0 {
 			metrics.RightDock = image.Rect(curX, originY, curX+rightPx, originY+totalH)
 			layoutFloatingDockPane(gtx, th, image.Pt(curX, 0), image.Pt(rightPx, totalH), layout.Inset{
-				Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(0), Right: unit.Dp(6),
+				Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(0), Right: unit.Dp(12),
 			}, frame.Right)
 		}
 	}

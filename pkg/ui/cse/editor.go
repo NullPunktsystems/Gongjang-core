@@ -666,7 +666,6 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 					rect := image.Rect(0, 0, boxW, boxH)
 					rr := clip.UniformRRect(rect, gtx.Dp(th.RadiusInput))
 					paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 					cgtx := gtx
 					cgtx.Constraints = layout.Exact(rect.Max)
 					layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
