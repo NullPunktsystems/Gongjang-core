@@ -24,9 +24,11 @@ type Palette struct {
 	BgCanvas       color.NRGBA
 	BgPanel        color.NRGBA
 	BgElevated     color.NRGBA
+	BgCardInset    color.NRGBA
 	BgControl      color.NRGBA
 	BgHeader       color.NRGBA
 	BgHover        color.NRGBA
+	BgActive       color.NRGBA
 	BgSelection    color.NRGBA
 	BgRowAlt       color.NRGBA
 	BgCategory     color.NRGBA
@@ -55,25 +57,27 @@ type Palette struct {
 	GlassShadow         color.NRGBA
 }
 
-// PrecisionDark returns the Pure OLED Black + Liquid Glass dark palette:
-// #000000 window/canvas, translucent layered dark glass panels, specular rims, and #FF6B2B signal accent.
+// PrecisionDark returns the Smoked Frosted Graphite + Pure OLED Black dark palette:
+// #000000 window/canvas, smoked translucent glass islands, tonal controls, and #FF6B2B signal accent.
 func PrecisionDark() Palette {
 	return Palette{
 		BgWindow:       hex(0x000000),
 		BgCanvas:       hex(0x000000),
-		BgPanel:        hexA(0x0D0D10, 0xE0),
-		BgElevated:     hexA(0x16161C, 0xE6),
-		BgControl:      hexA(0x1F1F26, 0xE0),
-		BgHeader:       hexA(0x0D0D10, 0xE0),
-		BgHover:        hexA(0x2A2A34, 0xEB),
-		BgSelection:    hexA(0x262632, 0xEB),
-		BgRowAlt:       hexA(0x0A0A0D, 0xE0),
-		BgCategory:     hexA(0x14141A, 0xE0),
-		BorderSubtle:   color.NRGBA{R: 255, G: 255, B: 255, A: 23},
-		BorderStrong:   color.NRGBA{R: 255, G: 255, B: 255, A: 46},
-		TextPrimary:    hex(0xF5F5F7),
-		TextSecondary:  hex(0xA1A1AA),
-		TextMuted:      hex(0x71717A),
+		BgPanel:        hexA(0x1E2028, 0xB8),
+		BgElevated:     hexA(0x2A2D38, 0xC8),
+		BgCardInset:    hexA(0xFFFFFF, 0x0E),
+		BgControl:      hexA(0xFFFFFF, 0x14),
+		BgHeader:       hexA(0x1E2028, 0xB8),
+		BgHover:        hexA(0xFFFFFF, 0x26),
+		BgActive:       hexA(0xFFFFFF, 0x38),
+		BgSelection:    hexA(0xFFFFFF, 0x24),
+		BgRowAlt:       hexA(0xFFFFFF, 0x08),
+		BgCategory:     hexA(0xFFFFFF, 0x0E),
+		BorderSubtle:   color.NRGBA{R: 255, G: 255, B: 255, A: 18},
+		BorderStrong:   color.NRGBA{R: 255, G: 255, B: 255, A: 41},
+		TextPrimary:    hex(0xF5F7FA),
+		TextSecondary:  hex(0x98A0B0),
+		TextMuted:      hex(0x6E7787),
 		AccentPrimary:  hex(0xFF6B2B),
 		SelectionCAD:   hex(0xFF8552),
 		StatusNominal:  hex(0x3DA86A),
@@ -84,13 +88,13 @@ func PrecisionDark() Palette {
 		AxisY:          hex(0x4CA86B),
 		AxisZ:          hex(0x5288CC),
 
-		GlassFill:           hexA(0x121218, 0xD9),
-		GlassFillElevated:   hexA(0x1D1D25, 0xE6),
-		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 56},
-		GlassRimSide:        color.NRGBA{R: 255, G: 255, B: 255, A: 23},
-		GlassRimBottom:      color.NRGBA{R: 255, G: 255, B: 255, A: 13},
+		GlassFill:           hexA(0x1E2028, 0xB8),
+		GlassFillElevated:   hexA(0x2C303D, 0xC8),
+		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 71},
+		GlassRimSide:        color.NRGBA{R: 255, G: 255, B: 255, A: 20},
+		GlassRimBottom:      color.NRGBA{R: 255, G: 255, B: 255, A: 10},
 		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 20},
-		GlassShadow:         color.NRGBA{R: 0, G: 0, B: 0, A: 140},
+		GlassShadow:         color.NRGBA{R: 0, G: 0, B: 0, A: 153},
 	}
 }
 
@@ -100,11 +104,13 @@ func TechnicalDaylight() Palette {
 	return Palette{
 		BgWindow:       hex(0xF2F1EC),
 		BgCanvas:       hex(0xF2F1EC),
-		BgPanel:        hexA(0xFFFFFF, 0xC7),
-		BgElevated:     hexA(0xFFFFFF, 0xE6),
-		BgControl:      hexA(0xEAE8E0, 0xE6),
+		BgPanel:        color.NRGBA{R: 248, G: 250, B: 255, A: 199},
+		BgElevated:     color.NRGBA{R: 255, G: 255, B: 255, A: 224},
+		BgCardInset:    color.NRGBA{R: 17, G: 19, B: 21, A: 12},
+		BgControl:      color.NRGBA{R: 17, G: 19, B: 21, A: 18},
 		BgHeader:       hexA(0xECEAE2, 0xE0),
-		BgHover:        hexA(0xDFDDD4, 0xEB),
+		BgHover:        color.NRGBA{R: 17, G: 19, B: 21, A: 28},
+		BgActive:       color.NRGBA{R: 17, G: 19, B: 21, A: 41},
 		BgSelection:    hexA(0xE5E2D9, 0xEB),
 		BgRowAlt:       hexA(0xF7F6F1, 0xE0),
 		BgCategory:     hexA(0xE5E3DB, 0xE0),
@@ -123,13 +129,13 @@ func TechnicalDaylight() Palette {
 		AxisY:          hex(0x16A34A),
 		AxisZ:          hex(0x2563EB),
 
-		GlassFill:           color.NRGBA{R: 255, G: 255, B: 255, A: 199},
-		GlassFillElevated:   color.NRGBA{R: 255, G: 255, B: 255, A: 230},
-		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 235},
-		GlassRimSide:        color.NRGBA{R: 17, G: 19, B: 21, A: 31},
-		GlassRimBottom:      color.NRGBA{R: 17, G: 19, B: 21, A: 46},
-		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 166},
-		GlassShadow:         color.NRGBA{R: 17, G: 19, B: 21, A: 36},
+		GlassFill:           color.NRGBA{R: 248, G: 250, B: 255, A: 199},
+		GlassFillElevated:   color.NRGBA{R: 255, G: 255, B: 255, A: 224},
+		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 242},
+		GlassRimSide:        color.NRGBA{R: 17, G: 19, B: 21, A: 23},
+		GlassRimBottom:      color.NRGBA{R: 17, G: 19, B: 21, A: 36},
+		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 179},
+		GlassShadow:         color.NRGBA{R: 17, G: 19, B: 21, A: 41},
 	}
 }
 
@@ -173,8 +179,8 @@ func New() *Theme {
 		Dark:         true,
 		Units:        units.SystemSI,
 		RadiusPill:   unit.Dp(999),
-		RadiusDock:   unit.Dp(16),
-		RadiusCard:   unit.Dp(14),
+		RadiusDock:   unit.Dp(20),
+		RadiusCard:   unit.Dp(12),
 		RadiusButton: unit.Dp(10),
 		RadiusInput:  unit.Dp(8),
 		RadiusRow:    unit.Dp(8),

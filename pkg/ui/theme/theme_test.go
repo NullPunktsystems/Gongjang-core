@@ -76,22 +76,29 @@ func TestPrecisionDarkLiquidGlassTokens(t *testing.T) {
 	if p.BgCanvas != p.BgWindow {
 		t.Fatalf("PrecisionDark BgCanvas = %#v, want %#v", p.BgCanvas, p.BgWindow)
 	}
-	if p.BgPanel.R != 0x0D || p.BgPanel.G != 0x0D || p.BgPanel.B != 0x10 || p.BgPanel.A != 0xE0 {
-		t.Fatalf("PrecisionDark BgPanel = %#v, want #0D0D10E0", p.BgPanel)
+	if p.BgPanel.R != 0x1E || p.BgPanel.G != 0x20 || p.BgPanel.B != 0x28 || p.BgPanel.A != 0xB8 {
+		t.Fatalf("PrecisionDark BgPanel = %#v, want #1E2028B8", p.BgPanel)
 	}
-	if p.BgElevated.R != 0x16 || p.BgElevated.G != 0x16 || p.BgElevated.B != 0x1C || p.BgElevated.A != 0xE6 {
-		t.Fatalf("PrecisionDark BgElevated = %#v, want #16161CE6", p.BgElevated)
+	if p.BgElevated.R != 0x2A || p.BgElevated.G != 0x2D || p.BgElevated.B != 0x38 || p.BgElevated.A != 0xC8 {
+		t.Fatalf("PrecisionDark BgElevated = %#v, want #2A2D38C8", p.BgElevated)
 	}
-	if p.BgControl.R != 0x1F || p.BgControl.G != 0x1F || p.BgControl.B != 0x26 || p.BgControl.A != 0xE0 {
-		t.Fatalf("PrecisionDark BgControl = %#v, want #1F1F26E0", p.BgControl)
+	if p.BgCardInset.R != 0xFF || p.BgCardInset.G != 0xFF || p.BgCardInset.B != 0xFF || p.BgCardInset.A != 0x0E {
+		t.Fatalf("PrecisionDark BgCardInset = %#v, want #FFFFFF0E", p.BgCardInset)
+	}
+	if p.BgControl.R != 0xFF || p.BgControl.G != 0xFF || p.BgControl.B != 0xFF || p.BgControl.A != 0x14 {
+		t.Fatalf("PrecisionDark BgControl = %#v, want #FFFFFF14", p.BgControl)
+	}
+	if p.BgActive.R != 0xFF || p.BgActive.G != 0xFF || p.BgActive.B != 0xFF || p.BgActive.A != 0x38 {
+		t.Fatalf("PrecisionDark BgActive = %#v, want #FFFFFF38", p.BgActive)
 	}
 	if p.AccentPrimary.R != 0xFF || p.AccentPrimary.G != 0x6B || p.AccentPrimary.B != 0x2B {
 		t.Fatalf("PrecisionDark AccentPrimary = %#v, want #FF6B2B", p.AccentPrimary)
 	}
-	if p.GlassFill.A != 0xD9 || p.GlassFillElevated.A != 0xE6 {
+	if p.GlassFill.R != 0x1E || p.GlassFill.G != 0x20 || p.GlassFill.B != 0x28 || p.GlassFill.A != 0xB8 ||
+		p.GlassFillElevated.R != 0x2C || p.GlassFillElevated.G != 0x30 || p.GlassFillElevated.B != 0x3D || p.GlassFillElevated.A != 0xC8 {
 		t.Fatalf("PrecisionDark glass fills = (%#v, %#v)", p.GlassFill, p.GlassFillElevated)
 	}
-	if p.GlassRimTop.A != 56 || p.GlassRimSide.A != 23 || p.GlassRimBottom.A != 13 || p.GlassInnerHighlight.A != 20 || p.GlassShadow.A != 140 {
+	if p.GlassRimTop.A != 71 || p.GlassRimSide.A != 20 || p.GlassRimBottom.A != 10 || p.GlassInnerHighlight.A != 20 || p.GlassShadow.A != 153 {
 		t.Fatalf("PrecisionDark glass rim/shadow alphas unexpected: top=%d side=%d bot=%d inner=%d shadow=%d",
 			p.GlassRimTop.A, p.GlassRimSide.A, p.GlassRimBottom.A, p.GlassInnerHighlight.A, p.GlassShadow.A)
 	}
@@ -102,10 +109,14 @@ func TestTechnicalDaylightFrostedGlassTokens(t *testing.T) {
 	if p.BgWindow.R != 0xF2 || p.BgWindow.G != 0xF1 || p.BgWindow.B != 0xEC || p.BgWindow.A != 0xFF {
 		t.Fatalf("TechnicalDaylight BgWindow = %#v, want #F2F1ECFF", p.BgWindow)
 	}
-	if p.GlassFill.A != 199 || p.GlassFillElevated.A != 230 {
+	if p.BgCardInset.A != 12 || p.BgControl.A != 18 || p.BgHover.A != 28 || p.BgActive.A != 41 {
+		t.Fatalf("TechnicalDaylight tonal alphas unexpected: card=%d ctrl=%d hover=%d active=%d",
+			p.BgCardInset.A, p.BgControl.A, p.BgHover.A, p.BgActive.A)
+	}
+	if p.GlassFill.A != 199 || p.GlassFillElevated.A != 224 {
 		t.Fatalf("TechnicalDaylight glass fills = (%#v, %#v)", p.GlassFill, p.GlassFillElevated)
 	}
-	if p.GlassRimTop.A != 235 || p.GlassRimSide.A != 31 || p.GlassRimBottom.A != 46 || p.GlassInnerHighlight.A != 166 || p.GlassShadow.A != 36 {
+	if p.GlassRimTop.A != 242 || p.GlassRimSide.A != 23 || p.GlassRimBottom.A != 36 || p.GlassInnerHighlight.A != 179 || p.GlassShadow.A != 41 {
 		t.Fatalf("TechnicalDaylight glass rim/shadow alphas unexpected: top=%d side=%d bot=%d inner=%d shadow=%d",
 			p.GlassRimTop.A, p.GlassRimSide.A, p.GlassRimBottom.A, p.GlassInnerHighlight.A, p.GlassShadow.A)
 	}
@@ -113,7 +124,7 @@ func TestTechnicalDaylightFrostedGlassTokens(t *testing.T) {
 
 func TestThemeSemanticRadii(t *testing.T) {
 	th := theme.New()
-	if th.RadiusPill != 999 || th.RadiusDock != 16 || th.RadiusCard != 14 || th.RadiusButton != 10 || th.RadiusInput != 8 || th.RadiusRow != 8 {
+	if th.RadiusPill != 999 || th.RadiusDock != 20 || th.RadiusCard != 12 || th.RadiusButton != 10 || th.RadiusInput != 8 || th.RadiusRow != 8 {
 		t.Fatalf("unexpected theme radii: pill=%v dock=%v card=%v btn=%v input=%v row=%v",
 			th.RadiusPill, th.RadiusDock, th.RadiusCard, th.RadiusButton, th.RadiusInput, th.RadiusRow)
 	}
