@@ -220,13 +220,14 @@ func flyoutSliderRowInteractive(
 				fullW := gtx.Constraints.Max.X
 				trackH := gtx.Constraints.Max.Y
 				barH := max(5, gtx.Dp(unit.Dp(5)))
-				thumbSz := max(15, gtx.Dp(unit.Dp(15)))
-				rightInset := thumbSz/2 + gtx.Dp(unit.Dp(6))
+				thumbW := max(22, gtx.Dp(unit.Dp(22)))
+				thumbH := max(14, gtx.Dp(unit.Dp(14)))
+				rightInset := thumbW/2 + gtx.Dp(unit.Dp(6))
 				trackW := fullW - rightInset
-				if trackW < thumbSz+4 || trackH < 6 {
+				if trackW < thumbW+4 || trackH < 6 {
 					return layout.Dimensions{Size: image.Pt(fullW, trackH)}
 				}
-				usableW := max(1, trackW-thumbSz)
+				usableW := max(1, trackW-thumbW)
 
 				if st != nil && fl != nil {
 					resetTriggered, resetVal, fineChanged := processSliderTrackPointer(gtx, st, fl, minV, maxV, usableW)
@@ -257,7 +258,7 @@ func flyoutSliderRowInteractive(
 				paint.FillShape(gtx.Ops, trackBg, clip.UniformRRect(trackRect, trackR).Op(gtx.Ops))
 
 				thumbX := int(val * float32(usableW))
-				fillEnd := min(trackW, thumbX+thumbSz/2)
+				fillEnd := min(trackW, thumbX+thumbW/2)
 				dragging := fl != nil && fl.Dragging()
 				trackHovered := st != nil && st.trackHovered
 				fillCol := th.Pal.AccentPrimary
@@ -267,31 +268,39 @@ func flyoutSliderRowInteractive(
 					paint.FillShape(gtx.Ops, fillCol, clip.UniformRRect(fillRect, fillR).Op(gtx.Ops))
 				}
 
-				thumbRect := image.Rect(thumbX, midY-thumbSz/2, thumbX+thumbSz, midY-thumbSz/2+thumbSz)
+				// iOS-26 Liquid Glass capsule slider knob (22dp x 14dp) with soft shadow + specular rim.
+				thumbRect := image.Rect(thumbX, midY-thumbH/2, thumbX+thumbW, midY-thumbH/2+thumbH)
+				thumbR := thumbH / 2
 				if th.Pal.GlassShadow.A > 0 {
 					sh1 := image.Rect(thumbRect.Min.X-1, thumbRect.Min.Y+1, thumbRect.Max.X+1, thumbRect.Max.Y+3)
 					shCol1 := th.Pal.GlassShadow
-					shCol1.A = uint8(int(shCol1.A) * 38 / 100)
-					paint.FillShape(gtx.Ops, shCol1, clip.Ellipse(sh1).Op(gtx.Ops))
+					shCol1.A = uint8(int(shCol1.A) * 35 / 100)
+					paint.FillShape(gtx.Ops, shCol1, clip.UniformRRect(sh1, thumbR+1).Op(gtx.Ops))
 
 					sh2 := image.Rect(thumbRect.Min.X, thumbRect.Min.Y+1, thumbRect.Max.X, thumbRect.Max.Y+2)
 					shCol2 := th.Pal.GlassShadow
-					shCol2.A = uint8(int(shCol2.A) * 65 / 100)
-					paint.FillShape(gtx.Ops, shCol2, clip.Ellipse(sh2).Op(gtx.Ops))
+					shCol2.A = uint8(int(shCol2.A) * 60 / 100)
+					paint.FillShape(gtx.Ops, shCol2, clip.UniformRRect(sh2, thumbR).Op(gtx.Ops))
 				}
 				thumbCol := color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
 				if dragging {
 					thumbCol = th.Pal.AccentPrimary
 				}
-				paint.FillShape(gtx.Ops, thumbCol, clip.Ellipse(thumbRect).Op(gtx.Ops))
+				thumbRR := clip.UniformRRect(thumbRect, thumbR)
+				paint.FillShape(gtx.Ops, thumbCol, thumbRR.Op(gtx.Ops))
+				thumbRim := th.Pal.GlassRimTop
+				strokeW := float32(1)
 				if !th.Dark {
-					thumbBorder := th.Pal.BorderStrong
-					if dragging {
-						thumbBorder = th.Pal.AccentPrimary
-					} else if trackHovered {
-						thumbBorder = hoverBorderLift(th)
-					}
-					paint.FillShape(gtx.Ops, thumbBorder, clip.Stroke{Path: clip.Ellipse(thumbRect).Path(gtx.Ops), Width: 1.25}.Op())
+					thumbRim = th.Pal.BorderStrong
+					strokeW = 1.25
+				}
+				if dragging {
+					thumbRim = th.Pal.AccentPrimary
+				} else if trackHovered && !th.Dark {
+					thumbRim = hoverBorderLift(th)
+				}
+				if thumbRim.A > 0 {
+					paint.FillShape(gtx.Ops, thumbRim, clip.Stroke{Path: thumbRR.Path(gtx.Ops), Width: strokeW}.Op())
 				}
 
 				if fl != nil {
