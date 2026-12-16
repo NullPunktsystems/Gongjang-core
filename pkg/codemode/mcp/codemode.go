@@ -1,0 +1,150 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode/sandbox"
+)
+
+func (s *Server) codeModeToolsList() []mcpTool {
+	return []mcpTool{
+		{
+			Name:        "search",
+			Description: "Query frozen `spec` and `tools` catalogs with JavaScript to discover tool names, CLI usage, and input/output schemas.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code": map[string]any{
+						"type":        "string",
+						"description": "JavaScript expression or function inspecting `spec` or `tools`.",
+					},
+				},
+				"required":             []string{"code"},
+				"additionalProperties": false,
+			},
+			Annotations: map[string]any{"readOnlyHint": true},
+		},
+		{
+			Name:        "execute",
+			Description: "Run sandboxed JavaScript chaining `app.call(toolName, args)` invocations against registered tools.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code": map[string]any{
+						"type":        "string",
+						"description": "JavaScript expression or function calling `app.call(name, args)`.",
+					},
+				},
+				"required":             []string{"code"},
+				"additionalProperties": false,
+			},
+			Annotations: map[string]any{"readOnlyHint": s.cfg.ReadOnly},
+		},
+		{
+			Name:        "info",
+			Description: "Return server metadata, mode, read-only state, tier label, tool count, and categories.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{},
+				"additionalProperties": false,
+			},
+			Annotations: map[string]any{"readOnlyHint": true},
+		},
+	}
+}
+
+func (s *Server) callCodeModeTool(ctx context.Context, p toolCallParams) (any, *rpcError) {
+	switch p.Name {
+	case "search":
+		return s.callSearch(ctx, p.Arguments), nil
+	case "execute":
+		return s.callExecute(ctx, p.Arguments), nil
+	case "info":
+		return s.callInfo(), nil
+	default:
+		return nil, &rpcError{
+			Code:    codeInvalidParams,
+			Message: fmt.Sprintf("unknown tool %q", p.Name),
+		}
+	}
+}
+
+type codeArg struct {
+	Code string `json:"code"`
+}
+
+func decodeCodeArg(raw json.RawMessage) (string, error) {
+	var arg codeArg
+	if err := json.Unmarshal(raw, &arg); err != nil {
+		return "", fmt.Errorf("invalid arguments: %w", err)
+	}
+	if strings.TrimSpace(arg.Code) == "" {
+		return "", fmt.Errorf("missing required parameter \"code\"")
+	}
+	return arg.Code, nil
+}
+
+func (s *Server) callSearch(ctx context.Context, rawArgs json.RawMessage) *callToolResult {
+	code, err := decodeCodeArg(rawArgs)
+	if err != nil {
+		return errorToolResult("invalid_input", err.Error())
+	}
+	specMap := s.reg.Spec(s.cfg.AppName).ToMap()
+	res, err := sandbox.EvalSearch(ctx, specMap, code, s.cfg.Limits)
+	if err != nil {
+		return errorToolResult(classifyCallError(err), err.Error())
+	}
+	payload := map[string]any{
+		"result": res.Value,
+	}
+	if len(res.Logs) > 0 {
+		payload["logs"] = res.Logs
+	}
+	return jsonTextResult(payload)
+}
+
+func (s *Server) callExecute(ctx context.Context, rawArgs json.RawMessage) *callToolResult {
+	code, err := decodeCodeArg(rawArgs)
+	if err != nil {
+		return errorToolResult("invalid_input", err.Error())
+	}
+	opts := codemode.CallOptions{
+		ReadOnly:    s.cfg.ReadOnly,
+		GateChecker: s.cfg.GateChecker,
+	}
+	callFn := func(callCtx context.Context, name string, args json.RawMessage) (any, error) {
+		return s.reg.Call(callCtx, opts, name, args)
+	}
+	res, err := sandbox.EvalExecute(ctx, callFn, code, s.cfg.Limits)
+	if err != nil {
+		return errorToolResult(classifyCallError(err), err.Error())
+	}
+	payload := map[string]any{
+		"result":     res.Value,
+		"call_count": res.CallCount,
+	}
+	if len(res.Logs) > 0 {
+		payload["logs"] = res.Logs
+	}
+	return jsonTextResult(payload)
+}
+
+func (s *Server) callInfo() *callToolResult {
+	cats := s.reg.Categories()
+	if cats == nil {
+		cats = []string{}
+	}
+	return jsonTextResult(map[string]any{
+		"app":        s.cfg.AppName,
+		"version":    s.cfg.Version,
+		"mode":       string(s.cfg.Mode),
+		"read_only":  s.cfg.ReadOnly,
+		"tier_label": s.cfg.TierLabel,
+		"tool_count": s.reg.Len(),
+		"categories": cats,
+	})
+}
