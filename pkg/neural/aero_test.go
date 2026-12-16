@@ -33,16 +33,17 @@ func buildSyntheticAeroCheckpoint(t *testing.T) AeroCheckpoint {
 			CalibScale:       0.92,
 		},
 		"domain_b:task2": {
-			ID:          "domain_b:task2",
-			App:         "domain_b",
-			Suite:       "copilots",
-			InputNames:  []string{"a0", "a1", "a2"},
-			OutputNames: []string{"b0", "b1"},
-			XMean:       []float64{0.0, 1.0, 2.0},
-			XStd:        []float64{1.0, 2.0, 0.5},
-			YMean:       []float64{5.0, -3.0},
-			YStd:        []float64{1.5, 2.0},
-			CalibScale:  1.0,
+			ID:           "domain_b:task2",
+			App:          "domain_b",
+			Suite:        "copilots",
+			InputNames:   []string{"a0", "a1", "a2"},
+			OutputNames:  []string{"b0", "b1"},
+			XMean:        []float64{0.0, 1.0, 2.0},
+			XStd:         []float64{1.0, 2.0, 0.5},
+			YMean:        []float64{5.0, -3.0},
+			YStd:         []float64{1.5, 2.0},
+			CalibScale:   1.0,
+			ActiveBlocks: 1,
 		},
 	}
 
@@ -81,12 +82,20 @@ func buildSyntheticAeroCheckpoint(t *testing.T) AeroCheckpoint {
 					Beta:  randVec(hDim, 0.1),
 				}
 			}
+			blockAdapters := make([]AeroBlockAdapter, nBlocks)
+			for bi := 0; bi < nBlocks; bi++ {
+				blockAdapters[bi] = AeroBlockAdapter{
+					Down: initDense(hDim, 8, rng, 0.4),
+					Up:   initDense(8, hDim, rng, 0.2),
+				}
+			}
 			adapters[id] = AeroTaskAdapter{
-				InputProj: initDense(len(spec.InputNames), hDim, rng, 0.5),
-				TaskBias:  randVec(hDim, 0.1),
-				BlockFiLM: films,
-				Head:      initDense(hDim, 2*len(spec.OutputNames), rng, 0.3),
-				Skip:      initDense(len(spec.InputNames), len(spec.OutputNames), rng, 0.2),
+				InputProj:     initDense(len(spec.InputNames), hDim, rng, 0.5),
+				TaskBias:      randVec(hDim, 0.1),
+				BlockFiLM:     films,
+				BlockAdapters: blockAdapters,
+				Head:          initDense(hDim, 2*len(spec.OutputNames), rng, 0.3),
+				Skip:          initDense(len(spec.InputNames), len(spec.OutputNames), rng, 0.2),
 			}
 		}
 		members[mi] = AeroMember{
