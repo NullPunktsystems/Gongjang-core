@@ -264,7 +264,9 @@ func viewCubeFaceLabel(name string) string {
 // and positioning for ViewCube.LayoutWithOpts.
 type ViewCubeOpts struct {
 	BackdropOp       paint.ImageOp // Optional cached blurred 3D viewport backdrop
-	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp spans
+	BackdropImg      *image.RGBA   // Optional cached blurred 1/4-res RGBA for Snell's Law Liquid Glass optics
+	BackdropVersion  uint64        // Monotonic scene version keying the Liquid Lens cache (0ms idle)
+	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp / BackdropImg spans
 	BackdropOffset   image.Point   // Optional explicit offset; when zero, computed from (ox, oy)
 	RightOffsetPx    int           // Additional right margin in pixels (e.g. to clear a floating right inspector)
 	TopOffsetPx      int           // Additional top margin in pixels
@@ -350,7 +352,7 @@ func (v *ViewCube) LayoutWithOpts(
 	defer off.Pop()
 
 	bOff := opts.BackdropOffset
-	if bOff == (image.Point{}) && opts.BackdropOp.Size().X > 0 {
+	if bOff == (image.Point{}) && (opts.BackdropOp.Size().X > 0 || opts.BackdropImg != nil) {
 		bOff = image.Pt(ox, oy)
 	}
 
@@ -360,6 +362,8 @@ func (v *ViewCube) LayoutWithOpts(
 		Radius:           th.RadiusCard,
 		Clear:            true,
 		BackdropOp:       opts.BackdropOp,
+		BackdropImg:      opts.BackdropImg,
+		BackdropVersion:  opts.BackdropVersion,
 		BackdropFullSize: opts.BackdropFullSize,
 		BackdropOffset:   bOff,
 	}, func(gtx layout.Context) layout.Dimensions {

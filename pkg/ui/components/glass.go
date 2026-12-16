@@ -3,6 +3,7 @@ package components
 import (
 	"image"
 	"image/color"
+	"sync"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -11,6 +12,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -21,7 +23,9 @@ type GlassOpts struct {
 	Clear            bool          // Apple HIG Clear Liquid Glass (~56% opacity) for floating HUD pills over 3D canvas
 	FillOverride     color.NRGBA   // Optional tint override when A > 0
 	BackdropOp       paint.ImageOp // Optional pre-blurred viewport backdrop (0ms idle upload)
-	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp spans
+	BackdropImg      *image.RGBA   // Optional pre-blurred 1/4-res viewport RGBA for Snell's Law Liquid Glass optics
+	BackdropVersion  uint64        // Monotonic scene version keying the 32-slot lens + ImageOp cache (0ms idle)
+	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp / BackdropImg spans
 	BackdropOffset   image.Point   // Top-left offset of this GlassSurface inside the viewport
 	Padding          layout.Inset  // Optional inner padding
 	NoShadow         bool          // Suppress outer drop shadow
@@ -129,8 +133,36 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 		drawGlassShadow(gtx, th.Pal.GlassShadow, rect, r)
 	}
 
-	// 2. Rounded clip for backdrop, translucent fill, 1px inner top highlight, and body.
 	rr := clip.UniformRRect(rect, r)
+
+	// 2a. Snell's Law Liquid Glass optics fast-path (cached 32-slot lens + ImageOp:
+	// 0 ms idle CPU & 0 ms idle GPU texture upload).
+	if opts.BackdropImg != nil && opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0 {
+		fill := glassFillColor(th, opts)
+		params := swrast.DefaultLiquidLensParams(th.Dark, opts.Clear, fill, float32(r))
+		if opts.Hovered {
+			params.Specular *= 1.25
+		}
+		lensOp := getCachedLiquidLensOp(
+			opts.BackdropImg,
+			opts.BackdropVersion,
+			opts.BackdropFullSize,
+			opts.BackdropOffset,
+			image.Pt(w, h),
+			params,
+			opts.Clear,
+		)
+		if lensOp.Size().X > 0 {
+			lensOp.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			rrClip := rr.Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			rrClip.Pop()
+			return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
+		}
+	}
+
+	// 2b. Fallback vector path when BackdropImg is nil.
 	rrClip := rr.Push(gtx.Ops)
 
 	// 3. Optional pre-blurred viewport backdrop (zero per-frame GPU texture upload).
@@ -163,6 +195,95 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	drawGlassRim(gtx.Ops, th, rect, r, opts.Hovered)
 
 	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
+}
+
+const glassLensOpCacheSlots = 32
+
+type glassLensOpKey struct {
+	backdropVersion uint64
+	origin          image.Point
+	size            image.Point
+	radiusPx        int
+	tint            color.NRGBA
+	dark            bool
+	clear           bool
+	specQ           int
+}
+
+type glassLensOpSlot struct {
+	valid bool
+	key   glassLensOpKey
+	stamp uint64
+	img   *image.RGBA
+	op    paint.ImageOp
+}
+
+var (
+	glassLensOpMu    sync.Mutex
+	glassLensOpClock uint64
+	glassLensOpSlots [glassLensOpCacheSlots]glassLensOpSlot
+)
+
+func getCachedLiquidLensOp(
+	backdrop *image.RGBA,
+	backdropVersion uint64,
+	fullSize, origin, size image.Point,
+	p swrast.LiquidLensParams,
+	clear bool,
+) paint.ImageOp {
+	if backdrop == nil || size.X < 1 || size.Y < 1 {
+		return paint.ImageOp{}
+	}
+	if backdropVersion == 0 {
+		img := swrast.RenderLiquidLens(nil, backdrop, fullSize, origin, size, p)
+		if img == nil {
+			return paint.ImageOp{}
+		}
+		return paint.NewImageOp(img)
+	}
+	key := glassLensOpKey{
+		backdropVersion: backdropVersion,
+		origin:          origin,
+		size:            size,
+		radiusPx:        int(p.Radius + 0.5),
+		tint:            p.Tint,
+		dark:            p.Dark,
+		clear:           clear,
+		specQ:           int(p.Specular*100 + 0.5),
+	}
+
+	glassLensOpMu.Lock()
+	defer glassLensOpMu.Unlock()
+
+	glassLensOpClock++
+	evictIdx := 0
+	oldestStamp := ^uint64(0)
+	for i := range glassLensOpSlots {
+		s := &glassLensOpSlots[i]
+		if s.valid && s.key == key {
+			s.stamp = glassLensOpClock
+			return s.op
+		}
+		if !s.valid {
+			evictIdx = i
+			oldestStamp = 0
+		} else if s.stamp < oldestStamp {
+			oldestStamp = s.stamp
+			evictIdx = i
+		}
+	}
+
+	slot := &glassLensOpSlots[evictIdx]
+	slot.img = swrast.RenderLiquidLens(slot.img, backdrop, fullSize, origin, size, p)
+	if slot.img == nil {
+		slot.valid = false
+		return paint.ImageOp{}
+	}
+	slot.op = paint.NewImageOp(slot.img)
+	slot.key = key
+	slot.stamp = glassLensOpClock
+	slot.valid = true
+	return slot.op
 }
 
 func clampRadiusPx(r, w, h int) int {

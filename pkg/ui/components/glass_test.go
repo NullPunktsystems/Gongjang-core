@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -246,5 +247,74 @@ func TestStepPillSlideEaseAndZeroIdleWakeup(t *testing.T) {
 	settledRouter.Frame(&ops)
 	if _, ok := settledRouter.WakeupTime(); ok {
 		t.Fatalf("settled slide must not schedule idle wakeup")
+	}
+}
+
+func TestGlassSurfaceSnellLensCacheHitZeroAllocs(t *testing.T) {
+	const W, H = 180, 64
+	backdrop := image.NewRGBA(image.Rect(0, 0, 45, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 45; x++ {
+			backdrop.SetRGBA(x, y, color.RGBA{R: 220, G: 130, B: 50, A: 255})
+		}
+	}
+	th := theme.New()
+	params := swrast.DefaultLiquidLensParams(true, true, th.Pal.GlassFillClear, 20)
+	// Warm the cache for version 77.
+	op1 := getCachedLiquidLensOp(backdrop, 77, image.Pt(W, H), image.Pt(0, 0), image.Pt(W, H), params, true)
+	if op1.Size() != image.Pt(W, H) {
+		t.Fatalf("expected lens ImageOp size (%d,%d), got %v", W, H, op1.Size())
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		opHit := getCachedLiquidLensOp(backdrop, 77, image.Pt(W, H), image.Pt(0, 0), image.Pt(W, H), params, true)
+		if opHit.Size() != image.Pt(W, H) {
+			t.Fatalf("cache hit returned unexpected size %v", opHit.Size())
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs on LiquidLens ImageOp cache hit, got %.1f", allocs)
+	}
+
+	// Verify headless GlassSurface renders refracted backdrop with 0 idle wakeups.
+	win, err := headless.NewWindow(W, H)
+	if err != nil {
+		t.Fatalf("headless.NewWindow: %v", err)
+	}
+	defer win.Release()
+
+	var router input.Router
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      router.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(W, H)),
+	}
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(W, H)}.Op())
+	GlassSurface(gtx, th, GlassOpts{
+		Radius:           th.RadiusPill,
+		Clear:            true,
+		NoShadow:         true,
+		BackdropImg:      backdrop,
+		BackdropVersion:  77,
+		BackdropFullSize: image.Pt(W, H),
+		BackdropOffset:   image.Pt(0, 0),
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(W, H)}
+	})
+	router.Frame(&ops)
+	if _, ok := router.WakeupTime(); ok {
+		t.Fatalf("GlassSurface Snell lens path must not schedule idle wakeup")
+	}
+	if err := win.Frame(&ops); err != nil {
+		t.Fatalf("win.Frame: %v", err)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, W, H))
+	if err := win.Screenshot(img); err != nil {
+		t.Fatalf("win.Screenshot: %v", err)
+	}
+	c := img.RGBAAt(W/2, H/2)
+	if c.R <= c.B+20 || c.R < 50 {
+		t.Fatalf("expected Snell LiquidLens orange backdrop bleed-through, got %+v", c)
 	}
 }
