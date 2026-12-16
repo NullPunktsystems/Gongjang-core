@@ -393,7 +393,11 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 		modalMaxH = winH
 	}
 	modalX := max(0, (winW-modalW)/2)
-	modalY := min(gtx.Dp(unit.Dp(54)), max(0, (winH-modalMaxH)/4))
+	minTopY := gtx.Dp(unit.Dp(76))
+	modalY := max(minTopY, min(gtx.Dp(unit.Dp(96)), max(0, (winH-modalMaxH)/4)))
+	if modalY+modalMaxH > winH {
+		modalY = max(minTopY, winH-modalMaxH)
+	}
 
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
@@ -413,9 +417,14 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 			mgtx := gtx
 			mgtx.Constraints = layout.Exact(image.Pt(modalW, modalMaxH))
 
+			palFill := color.NRGBA{R: 0x15, G: 0x17, B: 0x20, A: 0xF0}
+			if !th.Dark {
+				palFill = color.NRGBA{R: 0xF8, G: 0xFA, B: 0xFF, A: 0xF5}
+			}
 			return components.GlassSurface(mgtx, th, components.GlassOpts{
-				Radius:   th.RadiusCard,
-				Elevated: true,
+				Radius:       th.RadiusDock,
+				Elevated:     true,
+				FillOverride: palFill,
 			}, func(gtx layout.Context) layout.Dimensions {
 				scope := clip.Rect{Max: image.Pt(modalW, modalMaxH)}.Push(gtx.Ops)
 				event.Op(gtx.Ops, p)
@@ -542,18 +551,11 @@ func (p *CommandPalette) layoutActionRow(
 		rect := image.Rect(0, 0, w, rowH)
 		inX := min(gtx.Dp(unit.Dp(6)), max(0, w/8))
 		pillRect := image.Rect(inX, 1, max(inX, w-inX), max(1, rowH-1))
-		radDp := th.RadiusRow
-		if radDp <= 0 {
-			radDp = unit.Dp(8)
-		}
-		pillR := min(gtx.Dp(radDp), min(pillRect.Dx(), pillRect.Dy())/2)
+		pillR := min(gtx.Dp(unit.Dp(10)), min(pillRect.Dx(), pillRect.Dy())/2)
 		pillRR := clip.UniformRRect(pillRect, pillR)
 		switch {
 		case selected:
 			paint.FillShape(gtx.Ops, th.Pal.BgSelection, pillRR.Op(gtx.Ops))
-			accentRim := th.Pal.AccentPrimary
-			accentRim.A = 140
-			paint.FillShape(gtx.Ops, accentRim, clip.Stroke{Path: pillRR.Path(gtx.Ops), Width: 1}.Op())
 		case hovered:
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
 		}
@@ -565,7 +567,7 @@ func (p *CommandPalette) layoutActionRow(
 		if act.Category != "" {
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					catW := gtx.Dp(unit.Dp(76))
+					catW := gtx.Dp(unit.Dp(96))
 					cgtx := gtx
 					cgtx.Constraints.Min.X = catW
 					cgtx.Constraints.Max.X = catW

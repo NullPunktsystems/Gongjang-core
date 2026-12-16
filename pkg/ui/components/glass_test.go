@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"testing"
+	"time"
 
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
@@ -191,5 +192,59 @@ func TestSubTabStripInspectorFiveTabsFitAt288dp(t *testing.T) {
 	dims := SubTabStrip(gtx, th, clicks, labels, 0, nil)
 	if dims.Size != image.Pt(288, 24) {
 		t.Fatalf("SubTabStrip dims=%v, want (288,24)", dims.Size)
+	}
+}
+
+func TestStepPillSlideEaseAndZeroIdleWakeup(t *testing.T) {
+	var key widget.Clickable
+	var router input.Router
+	var ops op.Ops
+	t0 := time.Unix(2000, 0)
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      router.Source(),
+		Now:         t0,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Constraints{Max: image.Pt(300, 30)},
+	}
+	// Initial frame snaps immediately with zero wakeup.
+	x, w := stepPillSlide(gtx, &key, 0, 0, 80)
+	if x != 0 || w != 80 {
+		t.Fatalf("initial snap got (%d,%d), want (0,80)", x, w)
+	}
+	router.Frame(&ops)
+	if _, ok := router.WakeupTime(); ok {
+		t.Fatalf("initial idle frame must not schedule wakeup")
+	}
+
+	// Switch to tab 1 at t0+10ms -> midpoint at t0+90ms (80ms elapsed) should interpolate.
+	ops.Reset()
+	gtx.Now = t0.Add(10 * time.Millisecond)
+	x0, _ := stepPillSlide(gtx, &key, 1, 100, 100)
+	if x0 != 0 {
+		t.Fatalf("start of slide expected x=0, got %d", x0)
+	}
+	router.Frame(&ops)
+
+	ops.Reset()
+	gtx.Now = t0.Add(90 * time.Millisecond)
+	xMid, wMid := stepPillSlide(gtx, &key, 1, 100, 100)
+	if xMid <= 50 || xMid >= 100 || wMid <= 80 || wMid >= 100 {
+		t.Fatalf("midpoint easeOutCubic expected x in (50,100), w in (80,100), got (%d,%d)", xMid, wMid)
+	}
+	router.Frame(&ops)
+
+	// After 160ms, animation settles cleanly with zero idle wakeup.
+	var settledRouter input.Router
+	ops.Reset()
+	gtx.Source = settledRouter.Source()
+	gtx.Now = t0.Add(200 * time.Millisecond)
+	xEnd, wEnd := stepPillSlide(gtx, &key, 1, 100, 100)
+	if xEnd != 100 || wEnd != 100 {
+		t.Fatalf("settled slide expected (100,100), got (%d,%d)", xEnd, wEnd)
+	}
+	settledRouter.Frame(&ops)
+	if _, ok := settledRouter.WakeupTime(); ok {
+		t.Fatalf("settled slide must not schedule idle wakeup")
 	}
 }

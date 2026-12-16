@@ -74,6 +74,9 @@ func SubTabStrip(
 		}
 	}
 
+	var activeX, activeW int
+	var activeHovered bool
+
 	macro := op.Record(gtx.Ops)
 	curX := insetPx
 	for i := startIdx; i < endIdx; i++ {
@@ -118,12 +121,9 @@ func SubTabStrip(
 			tabR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), tabW, pillH)
 			tabRR := clip.UniformRRect(tabRect, tabR)
 			if isActive {
-				fill := activeBg
-				if hovered {
-					fill = liftGlassFill(fill, th.Dark)
-				}
-				paint.FillShape(gtx.Ops, fill, tabRR.Op(gtx.Ops))
-				drawActivePillTopEdge(gtx.Ops, th, tabRect, tabR)
+				activeX = curX
+				activeW = tabW
+				activeHovered = hovered
 			} else if hovered {
 				paint.FillShape(gtx.Ops, th.Pal.BgHover, tabRR.Op(gtx.Ops))
 			}
@@ -156,7 +156,21 @@ func SubTabStrip(
 	trackR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), trackW, barH)
 	trackRR := clip.UniformRRect(trackRect, trackR)
 	paint.FillShape(gtx.Ops, trackBg, trackRR.Op(gtx.Ops))
+	trackClip := trackRR.Push(gtx.Ops)
+	if activeW > 0 {
+		drawX, drawW := stepPillSlide(gtx, &clicks[0], activeIdx, activeX, activeW)
+		pillRect := image.Rect(drawX, insetPx, drawX+drawW, insetPx+pillH)
+		pillR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), pillRect.Dx(), pillRect.Dy())
+		pillRR := clip.UniformRRect(pillRect, pillR)
+		fill := activeBg
+		if activeHovered {
+			fill = liftGlassFill(fill, th.Dark)
+		}
+		paint.FillShape(gtx.Ops, fill, pillRR.Op(gtx.Ops))
+		drawActivePillTopEdge(gtx.Ops, th, pillRect, pillR)
+	}
 	call.Add(gtx.Ops)
+	trackClip.Pop()
 
 	return layout.Dimensions{Size: image.Pt(barW, barH)}
 }

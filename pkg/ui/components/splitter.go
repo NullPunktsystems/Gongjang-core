@@ -29,6 +29,10 @@ const (
 type DragSplitter struct {
 	// OnReset is an optional callback invoked when the splitter is double-clicked.
 	OnReset func()
+	// InvisibleIdle hides the resting 1px hairline when idle (floating overlay
+	// mode) and renders a subtle rounded 4x36dp translucent grab pill only on
+	// hover or active drag.
+	InvisibleIdle bool
 
 	dragging       bool
 	hovered        bool
@@ -76,18 +80,36 @@ func (s *DragSplitter) LayoutVertical(gtx layout.Context, th *theme.Theme, delta
 
 	s.handleEvents(gtx, true, deltaPx)
 
-	// Draw centered hairline (1px BorderSubtle at rest, 2px AccentPrimary when hovered/dragging).
-	col := th.Pal.BorderSubtle
-	barW := 1
-	if s.dragging || s.hovered {
-		col = th.Pal.AccentPrimary
-		barW = 2
+	if s.InvisibleIdle {
+		if s.dragging || s.hovered {
+			pillW := max(4, gtx.Dp(unit.Dp(4)))
+			pillH := min(h, max(12, gtx.Dp(unit.Dp(36))))
+			px := (w - pillW) / 2
+			py := (h - pillH) / 2
+			col := th.Pal.BgActive
+			if col.A == 0 {
+				col = th.Pal.BorderStrong
+			}
+			if s.dragging {
+				col = th.Pal.AccentPrimary
+			}
+			r := pillW / 2
+			paint.FillShape(gtx.Ops, col, clip.UniformRRect(image.Rect(px, py, px+pillW, py+pillH), r).Op(gtx.Ops))
+		}
+	} else {
+		// Draw centered hairline (1px BorderSubtle at rest, 2px AccentPrimary when hovered/dragging).
+		col := th.Pal.BorderSubtle
+		barW := 1
+		if s.dragging || s.hovered {
+			col = th.Pal.AccentPrimary
+			barW = 2
+		}
+		barX := (w - barW) / 2
+		paint.FillShape(gtx.Ops, col, clip.Rect{
+			Min: image.Pt(barX, 0),
+			Max: image.Pt(barX+barW, h),
+		}.Op())
 	}
-	barX := (w - barW) / 2
-	paint.FillShape(gtx.Ops, col, clip.Rect{
-		Min: image.Pt(barX, 0),
-		Max: image.Pt(barX+barW, h),
-	}.Op())
 
 	stack := clip.Rect{Max: sz}.Push(gtx.Ops)
 	event.Op(gtx.Ops, s)
@@ -110,17 +132,35 @@ func (s *DragSplitter) LayoutHorizontal(gtx layout.Context, th *theme.Theme, del
 
 	s.handleEvents(gtx, false, deltaPx)
 
-	col := th.Pal.BorderSubtle
-	barH := 1
-	if s.dragging || s.hovered {
-		col = th.Pal.AccentPrimary
-		barH = 2
+	if s.InvisibleIdle {
+		if s.dragging || s.hovered {
+			pillW := min(w, max(12, gtx.Dp(unit.Dp(36))))
+			pillH := max(4, gtx.Dp(unit.Dp(4)))
+			px := (w - pillW) / 2
+			py := (h - pillH) / 2
+			col := th.Pal.BgActive
+			if col.A == 0 {
+				col = th.Pal.BorderStrong
+			}
+			if s.dragging {
+				col = th.Pal.AccentPrimary
+			}
+			r := pillH / 2
+			paint.FillShape(gtx.Ops, col, clip.UniformRRect(image.Rect(px, py, px+pillW, py+pillH), r).Op(gtx.Ops))
+		}
+	} else {
+		col := th.Pal.BorderSubtle
+		barH := 1
+		if s.dragging || s.hovered {
+			col = th.Pal.AccentPrimary
+			barH = 2
+		}
+		barY := (h - barH) / 2
+		paint.FillShape(gtx.Ops, col, clip.Rect{
+			Min: image.Pt(0, barY),
+			Max: image.Pt(w, barY+barH),
+		}.Op())
 	}
-	barY := (h - barH) / 2
-	paint.FillShape(gtx.Ops, col, clip.Rect{
-		Min: image.Pt(0, barY),
-		Max: image.Pt(w, barY+barH),
-	}.Op())
 
 	stack := clip.Rect{Max: sz}.Push(gtx.Ops)
 	event.Op(gtx.Ops, s)

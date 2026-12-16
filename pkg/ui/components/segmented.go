@@ -111,6 +111,16 @@ func segmentedControlPtrs(
 		activeBg = th.Pal.GlassFillElevated
 	}
 
+	var activeX, activeW int
+	var activeHovered bool
+	var animKey *widget.Clickable
+	for _, c := range clicks[:n] {
+		if c != nil {
+			animKey = c
+			break
+		}
+	}
+
 	macro := op.Record(gtx.Ops)
 	dims := layout.UniformInset(insetDp).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		totalW := gtx.Constraints.Max.X
@@ -172,12 +182,9 @@ func segmentedControlPtrs(
 				segRR := clip.UniformRRect(segRect, segR)
 				switch {
 				case isActive:
-					fill := activeBg
-					if hovered {
-						fill = liftGlassFill(fill, th.Dark)
-					}
-					paint.FillShape(gtx.Ops, fill, segRR.Op(gtx.Ops))
-					drawActivePillTopEdge(gtx.Ops, th, segRect, segR)
+					activeX = curX
+					activeW = segW
+					activeHovered = hovered
 				case pressed:
 					paint.FillShape(gtx.Ops, activeBg, segRR.Op(gtx.Ops))
 				case hovered:
@@ -211,6 +218,19 @@ func segmentedControlPtrs(
 	rr := clip.UniformRRect(rect, radius)
 	paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
 	outerClip := rr.Push(gtx.Ops)
+	if activeW > 0 {
+		drawX, drawW := stepPillSlide(gtx, animKey, activeIdx, activeX, activeW)
+		inPx := gtx.Dp(insetDp)
+		pillRect := image.Rect(inPx+drawX, inPx, inPx+drawX+drawW, inPx+innerH)
+		pillR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), pillRect.Dx(), pillRect.Dy())
+		pillRR := clip.UniformRRect(pillRect, pillR)
+		fill := activeBg
+		if activeHovered {
+			fill = liftGlassFill(fill, th.Dark)
+		}
+		paint.FillShape(gtx.Ops, fill, pillRR.Op(gtx.Ops))
+		drawActivePillTopEdge(gtx.Ops, th, pillRect, pillR)
+	}
 	call.Add(gtx.Ops)
 	outerClip.Pop()
 	return layout.Dimensions{Size: rect.Max}

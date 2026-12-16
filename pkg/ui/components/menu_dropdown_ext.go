@@ -2,6 +2,7 @@ package components
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/font"
 	"gioui.org/io/event"
@@ -254,9 +255,14 @@ func MenuDropdownWithState(
 	box := image.Rect(0, 0, w, boxH)
 	glassGtx := gtx
 	glassGtx.Constraints = layout.Exact(image.Pt(w, boxH))
+	menuFill := color.NRGBA{R: 0x16, G: 0x18, B: 0x20, A: 0xF2}
+	if !th.Dark {
+		menuFill = color.NRGBA{R: 0xF8, G: 0xFA, B: 0xFF, A: 0xF5}
+	}
 	GlassSurface(glassGtx, th, GlassOpts{
-		Radius:   th.RadiusCard,
-		Elevated: true,
+		Radius:       unit.Dp(16),
+		Elevated:     true,
+		FillOverride: menuFill,
 	}, func(gtx layout.Context) layout.Dimensions {
 		blocker := clip.Rect(box).Push(gtx.Ops)
 		event.Op(gtx.Ops, &state.blockerTag)
