@@ -482,9 +482,12 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 					aRect := image.Rect(ax, pillPadY, ax+aw, pillPadY+pillH)
 					aRR := clip.UniformRRect(aRect, pillRad)
 					paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
-					topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+1)}.Push(gtx.Ops)
+					topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+max(2, aRect.Dy()/3))}.Push(gtx.Ops)
 					paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
 					topEdge.Pop()
+					botEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Max.Y-max(2, aRect.Dy()/4)), Max: aRect.Max}.Push(gtx.Ops)
+					paint.FillShape(gtx.Ops, th.Pal.GlassInnerHighlight, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
+					botEdge.Pop()
 				}
 			}
 

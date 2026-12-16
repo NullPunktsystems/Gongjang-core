@@ -54,9 +54,11 @@ func TestFloatingOverlayFullBleedAndBackdropOrder(t *testing.T) {
 				order = append(order, "center")
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			},
-			BackdropRGBAProvider: func() (*image.RGBA, uint64, image.Point) {
+			BackdropSourcesProvider: func() (*image.RGBA, *image.RGBA, uint64, image.Point) {
 				order = append(order, "backdrop")
-				return image.NewRGBA(image.Rect(0, 0, 360, 213)), 7, image.Pt(1440, 852)
+				sharp := image.NewRGBA(image.Rect(0, 0, 1440, 852))
+				frosted := image.NewRGBA(image.Rect(0, 0, 720, 426))
+				return sharp, frosted, 7, image.Pt(1440, 852)
 			},
 			Left:   noopSlot,
 			Right:  noopSlot,

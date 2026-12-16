@@ -31,14 +31,20 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	metrics.Center = image.Rect(0, originY, totalW, originY+totalH)
 	layoutDockPane(gtx, th, image.Point{}, image.Pt(totalW, totalH), th.Pal.BgCanvas, frame.Center)
 
-	// 2. Fetch live same-frame blurred backdrop (0ms idle overhead).
+	// 2. Fetch live same-frame backdrop sources (0ms idle overhead).
 	var backdropOp paint.ImageOp
-	var backdropImg *image.RGBA
+	var sharpImg, frostedImg *image.RGBA
 	var backdropVer uint64
 	backdropSize := image.Pt(totalW, totalH)
-	if frame.BackdropRGBAProvider != nil {
+	if frame.BackdropSourcesProvider != nil {
 		var sz image.Point
-		backdropImg, backdropVer, sz = frame.BackdropRGBAProvider()
+		sharpImg, frostedImg, backdropVer, sz = frame.BackdropSourcesProvider()
+		if sz.X > 0 && sz.Y > 0 {
+			backdropSize = sz
+		}
+	} else if frame.BackdropRGBAProvider != nil {
+		var sz image.Point
+		frostedImg, backdropVer, sz = frame.BackdropRGBAProvider()
 		if sz.X > 0 && sz.Y > 0 {
 			backdropSize = sz
 		}
@@ -46,13 +52,14 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	if frame.BackdropProvider != nil {
 		var sz image.Point
 		backdropOp, sz = frame.BackdropProvider()
-		if backdropImg == nil && sz.X > 0 && sz.Y > 0 {
+		if sharpImg == nil && frostedImg == nil && sz.X > 0 && sz.Y > 0 {
 			backdropSize = sz
 		}
 	}
 	lens := floatingBackdrop{
 		op:       backdropOp,
-		img:      backdropImg,
+		sharp:    sharpImg,
+		img:      frostedImg,
 		version:  backdropVer,
 		fullSize: backdropSize,
 	}
@@ -492,9 +499,12 @@ func (s *Shell) layoutFloatingTopBar(
 				aRect := image.Rect(ax, innerPadY, ax+aw, innerPadY+innerH)
 				aRR := clip.UniformRRect(aRect, innerRad)
 				paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
-				topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+1)}.Push(gtx.Ops)
+				topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+max(2, aRect.Dy()/3))}.Push(gtx.Ops)
 				paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
 				topEdge.Pop()
+				botEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Max.Y-max(2, aRect.Dy()/4)), Max: aRect.Max}.Push(gtx.Ops)
+				paint.FillShape(gtx.Ops, th.Pal.GlassInnerHighlight, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
+				botEdge.Pop()
 			}
 		}
 
@@ -582,6 +592,7 @@ func (s *Shell) layoutFloatingTopBar(
 
 type floatingBackdrop struct {
 	op       paint.ImageOp
+	sharp    *image.RGBA
 	img      *image.RGBA
 	version  uint64
 	fullSize image.Point
@@ -597,13 +608,17 @@ func (s *Shell) layoutFloatingGlassSheet(
 	if size.X <= 0 || size.Y <= 0 {
 		return
 	}
+	sheetImg := lens.img
+	if sheetImg == nil {
+		sheetImg = lens.sharp
+	}
 	off := op.Offset(pos).Push(gtx.Ops)
 	pgtx := gtx
 	pgtx.Constraints = layout.Exact(size)
 	components.GlassSurface(pgtx, th, components.GlassOpts{
 		Radius:           th.RadiusDock,
 		BackdropOp:       lens.op,
-		BackdropImg:      lens.img,
+		BackdropImg:      sheetImg,
 		BackdropVersion:  lens.version,
 		BackdropFullSize: lens.fullSize,
 		BackdropOffset:   pos,
@@ -635,6 +650,7 @@ func (s *Shell) layoutFloatingPill(
 		Radius:           th.RadiusPill,
 		Clear:            true,
 		BackdropOp:       lens.op,
+		SharpBackdropImg: lens.sharp,
 		BackdropImg:      lens.img,
 		BackdropVersion:  lens.version,
 		BackdropFullSize: lens.fullSize,
