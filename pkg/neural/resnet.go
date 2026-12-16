@@ -50,7 +50,7 @@ type ResNetMember struct {
 }
 
 // ResNetCheckpoint is the versioned JSON / JSON.GZ schema exchanged between
-// scripts/train_surrogates_colab.py (PyTorch on Colab L4 GPU) and Aperture's
+// NullPunktsystems/Docs/ai/training/ (PyTorch on Colab GPU) and the
 // pure-Go forward inference & online fine-tuning engine.
 type ResNetCheckpoint struct {
 	Name            string         `json:"name"`
