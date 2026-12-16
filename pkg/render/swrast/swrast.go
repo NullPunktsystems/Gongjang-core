@@ -499,7 +499,7 @@ func clearBackgroundWithPitch(fb *Framebuffer, dark bool, _ float64) {
 			for y := y0; y < y1; y++ {
 				row := pix[y*stride : y*stride+rowBytes]
 				if dark {
-					// Pure OLED black (#000000) outer clear with ultra-subtle radial #07070A center lift.
+					// Pure OLED black (#000000) outer clear with ultra-subtle radial #090A0E center lift.
 					dy := (float32(y)*invH - 0.5) * 2.0
 					dy2 := dy * dy
 					for x := 0; x < w; x++ {
@@ -516,9 +516,9 @@ func clearBackgroundWithPitch(fb *Framebuffer, dark bool, _ float64) {
 						r := float32(math.Sqrt(float64(r2)))
 						s := r * r * (3.0 - 2.0*r)
 						lift := (1.0 - s) * (1.0 - s)
-						row[off] = uint8(7.0*lift + 0.5)
-						row[off+1] = uint8(7.0*lift + 0.5)
-						row[off+2] = uint8(10.0*lift + 0.5)
+						row[off] = uint8(9.0*lift + 0.5)
+						row[off+1] = uint8(10.0*lift + 0.5)
+						row[off+2] = uint8(14.0*lift + 0.5)
 						row[off+3] = 255
 					}
 				} else {

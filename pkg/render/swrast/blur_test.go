@@ -21,10 +21,10 @@ func TestClearBackgroundPureBlackRadialAndDaylightVellum(t *testing.T) {
 	if corner != (color.RGBA{R: 0, G: 0, B: 0, A: 255}) {
 		t.Fatalf("dark corner = %+v, want pure #000000FF", corner)
 	}
-	// Center must have subtle #07070A radial lift.
+	// Center must have subtle #090A0E radial lift.
 	center := fbDark.Image.RGBAAt(32, 32)
-	if center.R < 5 || center.R > 7 || center.G < 5 || center.G > 7 || center.B < 8 || center.B > 10 || center.A != 255 {
-		t.Fatalf("dark center = %+v, want ~#07070AFF", center)
+	if center.R < 7 || center.R > 9 || center.G < 8 || center.G > 10 || center.B < 12 || center.B > 14 || center.A != 255 {
+		t.Fatalf("dark center = %+v, want ~#090A0EFF", center)
 	}
 
 	fbLight := swrast.NewFramebuffer(64, 64)

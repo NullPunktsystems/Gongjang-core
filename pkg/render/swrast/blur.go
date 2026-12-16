@@ -5,8 +5,8 @@ import (
 	"sync"
 )
 
-// BlurredBackdropImage downsamples src (1/4 res) and runs a fast 2-pass Kawase/box blur
-// suitable for compositing real frosted Liquid Glass behind floating viewport overlays.
+// BlurredBackdropImage downsamples src (1/4 res) and runs a creamy 3-pass Kawase blur
+// (radius offsets 1, 2, 3) suitable for compositing real frosted Liquid Glass behind floating overlays.
 func BlurredBackdropImage(src *image.RGBA) *image.RGBA {
 	if src == nil || src.Bounds().Empty() {
 		return nil
@@ -51,17 +51,18 @@ func (c *BackdropBlurCache) Get(src *image.RGBA, sceneVersion uint64) *image.RGB
 		c.cached = image.NewRGBA(image.Rect(0, 0, dw, dh))
 		c.scratch = image.NewRGBA(image.Rect(0, 0, dw, dh))
 	}
-	c.cached = computeBlurredBackdrop(src, c.cached, c.scratch)
+	c.cached = computeBlurredBackdrop(src, c.scratch, c.cached)
 	c.lastVersion = sceneVersion
 	c.lastBounds = b
 	return c.cached
 }
 
-func computeBlurredBackdrop(src, bufA, bufB *image.RGBA) *image.RGBA {
-	downsampleQuarter(src, bufA)
-	kawasePass(bufA, bufB, 1)
-	kawasePass(bufB, bufA, 2)
-	return bufA
+func computeBlurredBackdrop(src, scratch, dst *image.RGBA) *image.RGBA {
+	downsampleQuarter(src, scratch)
+	kawasePass(scratch, dst, 1)
+	kawasePass(dst, scratch, 2)
+	kawasePass(scratch, dst, 3)
+	return dst
 }
 
 func downsampleQuarter(src, dst *image.RGBA) {

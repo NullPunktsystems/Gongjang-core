@@ -1,7 +1,7 @@
 #version 450
 
 layout(push_constant) uniform BgPC {
-    vec4 topColor; // rgb = radial center lift color (dark: #07070A, light: #E8E6DF), a = unused
+    vec4 topColor; // rgb = radial center lift color (dark: #090A0E, light: #E8E6DF), a = unused
     vec4 midColor; // rgb = unused, a = isDark (1.0 dark, 0.0 light)
     vec4 botColor; // rgb = outer backdrop color (dark: #000000, light: #E8E6DF), a = aspect (w/h)
 } pc;
