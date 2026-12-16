@@ -7,7 +7,6 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -55,9 +54,9 @@ func TestFloatingOverlayFullBleedAndBackdropOrder(t *testing.T) {
 				order = append(order, "center")
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			},
-			BackdropProvider: func() (paint.ImageOp, image.Point) {
+			BackdropRGBAProvider: func() (*image.RGBA, uint64, image.Point) {
 				order = append(order, "backdrop")
-				return paint.ImageOp{}, image.Pt(1440, 852)
+				return image.NewRGBA(image.Rect(0, 0, 360, 213)), 7, image.Pt(1440, 852)
 			},
 			Left:   noopSlot,
 			Right:  noopSlot,

@@ -139,8 +139,9 @@ type Frame struct {
 	StatusItems   []StatusItem
 	Popover          SlotFunc
 	Modal            SlotFunc
-	FloatingOverlay  bool                                // When true, Center renders full-bleed edge-to-edge behind floating glass docks & pills.
-	BackdropProvider func() (paint.ImageOp, image.Point) // Called AFTER Center lays out so overlays get live same-frame blurred 3D backdrop.
+	FloatingOverlay      bool                                       // When true, Center renders full-bleed edge-to-edge behind floating glass docks & pills.
+	BackdropProvider     func() (paint.ImageOp, image.Point)        // Called AFTER Center lays out so overlays get live same-frame blurred 3D backdrop.
+	BackdropRGBAProvider func() (*image.RGBA, uint64, image.Point)  // Optional RGBA+version provider for Snell's Law LiquidLens optics (0ms idle cache hit).
 	TopLeftSlot      SlotFunc                            // Optional floating pill anchored top-left over viewport (12dp inset).
 	TopRightSlot     SlotFunc                            // Optional floating pill anchored top-right over viewport (12dp inset).
 	LeftRailSlot        SlotFunc                            // Optional sleek 42dp vertical floating tool rail pill (12dp from left).
