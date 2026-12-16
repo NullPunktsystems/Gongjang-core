@@ -65,7 +65,7 @@ func PrecisionDark() Palette {
 		BgCanvas:       hex(0x000000),
 		BgPanel:        hexA(0x1E2028, 0xB8),
 		BgElevated:     hexA(0x2A2D38, 0xC8),
-		BgCardInset:    hexA(0xFFFFFF, 0x0E),
+		BgCardInset:    hexA(0xFFFFFF, 0x0B),
 		BgControl:      hexA(0xFFFFFF, 0x14),
 		BgHeader:       hexA(0x1E2028, 0xB8),
 		BgHover:        hexA(0xFFFFFF, 0x26),
@@ -88,12 +88,12 @@ func PrecisionDark() Palette {
 		AxisY:          hex(0x4CA86B),
 		AxisZ:          hex(0x5288CC),
 
-		GlassFill:           hexA(0x1E2028, 0xB8),
+		GlassFill:           hexA(0x181A22, 0x9E),
 		GlassFillElevated:   hexA(0x2C303D, 0xC8),
-		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 71},
+		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 56},
 		GlassRimSide:        color.NRGBA{R: 255, G: 255, B: 255, A: 20},
 		GlassRimBottom:      color.NRGBA{R: 255, G: 255, B: 255, A: 10},
-		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 20},
+		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 12},
 		GlassShadow:         color.NRGBA{R: 0, G: 0, B: 0, A: 153},
 	}
 }
