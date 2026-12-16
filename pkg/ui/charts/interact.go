@@ -5,12 +5,14 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
+	"gioui.org/widget"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	"image"
 	"image/color"
 	"math"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -21,6 +23,9 @@ const (
 	minZoomFactor = 0.82
 	maxZoomFactor = 1.22
 	minViewSpan   = 1e-9
+
+	doubleClickMaxInterval = 400 * time.Millisecond
+	doubleClickMaxDistPx   = 8.0
 )
 
 // SnappedPoint is one finite data sample matched to a hover cursor or pin.
@@ -73,8 +78,9 @@ func (v ViewRange) valid() bool {
 // State retains hover, click-to-pin, and pan/zoom interaction state for a single chart.
 // Store State directly on the owning panel struct; its zero value is ready to use.
 //
-// Pointer bindings: move = hover crosshair, left-click = pin / unpin, right-click =
-// clear pin, wheel = zoom about the cursor, middle-drag = pan.
+// Pointer bindings: move = hover crosshair, left-click = focus & pin / unpin,
+// double-click = reset zoom, right-click = clear pin, Ctrl+wheel (or wheel while
+// click-focused) = zoom about the cursor, middle-drag = pan.
 type State struct {
 	mu sync.Mutex
 
@@ -93,6 +99,15 @@ type State struct {
 	view       ViewRange
 	panning    bool
 	panLast    f32.Point
+
+	zoomFocused         bool
+	hasLastPrimaryClick bool
+	lastClickTime       time.Duration
+	lastClickWall       time.Time
+	lastClickPos        f32.Point
+
+	resetZoomClk     widget.Clickable
+	resetZoomHovered bool
 }
 
 // Snapshot returns a race-safe copy of the current hover and pin state.
@@ -182,6 +197,28 @@ func (s *State) ResetView() {
 	s.viewActive = false
 	s.view = ViewRange{}
 	s.panning = false
+	s.zoomFocused = false
+	s.hasLastPrimaryClick = false
+	s.mu.Unlock()
+}
+
+// Focused reports whether the chart has explicit click-focus for wheel zoom.
+func (s *State) Focused() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.zoomFocused
+}
+
+// SetFocused sets explicit click-focus for wheel zoom.
+func (s *State) SetFocused(focused bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.zoomFocused = focused
 	s.mu.Unlock()
 }
 

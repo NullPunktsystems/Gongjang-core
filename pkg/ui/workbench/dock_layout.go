@@ -149,7 +149,10 @@ func (s *Shell) layoutDockWorkspace(
 		var delta int
 		s.left.splitter.LayoutVertical(sgtx, th, &delta)
 		off.Pop()
-		if delta != 0 {
+		if s.left.splitter.ResetRequested() {
+			s.left.setSizeDp(s.left.spec.DefaultDp)
+			gtx.Execute(op.InvalidateCmd{})
+		} else if delta != 0 {
 			s.applyLeftDrag(gtx, delta, totalW, splitPx, showRight)
 		}
 		curX += splitPx
@@ -170,7 +173,10 @@ func (s *Shell) layoutDockWorkspace(
 			var delta int
 			s.bottom.splitter.LayoutHorizontal(sgtx, th, &delta)
 			off.Pop()
-			if delta != 0 {
+			if s.bottom.splitter.ResetRequested() {
+				s.bottom.setSizeDp(s.bottom.spec.DefaultDp)
+				gtx.Execute(op.InvalidateCmd{})
+			} else if delta != 0 {
 				s.applyBottomDrag(gtx, delta, totalH, splitPx)
 			}
 			botY := splitY + splitPx
@@ -189,7 +195,10 @@ func (s *Shell) layoutDockWorkspace(
 		var delta int
 		s.right.splitter.LayoutVertical(sgtx, th, &delta)
 		off.Pop()
-		if delta != 0 {
+		if s.right.splitter.ResetRequested() {
+			s.right.setSizeDp(s.right.spec.DefaultDp)
+			gtx.Execute(op.InvalidateCmd{})
+		} else if delta != 0 {
 			s.applyRightDrag(gtx, delta, totalW, splitPx, showLeft)
 		}
 		curX += splitPx

@@ -29,10 +29,16 @@ type Shell struct {
 	menuClicks    []widget.Clickable
 	menuOffsets   []int
 	dropClicks    []widget.Clickable
+	menuDropState components.MenuDropdownState
 	backdropClick widget.Clickable
 
-	tabClicks  []widget.Clickable
-	tabHovered []bool
+	tabClicks         []widget.Clickable
+	tabHovered        []bool
+	tabOverflow       components.TabOverflowState
+	tabOverflowDrop   widget.Clickable
+	tabOverflowItems  []components.MenuItem
+	tabOverflowAnchor int
+	tabOverflowActive bool
 
 	statusClicks  []widget.Clickable
 	statusHovered []bool
@@ -95,6 +101,7 @@ func (s *Shell) SetOpenMenu(idx int) {
 		return
 	}
 	s.openMenu = idx
+	s.menuDropState.Reset()
 	if s.cfg.OnMenuStateChange != nil {
 		s.cfg.OnMenuStateChange(s.openMenu)
 	}
@@ -130,6 +137,9 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 	s.modalOpen = frame.Modal != nil
 	if s.modalOpen && s.openMenu >= 0 {
 		s.CloseMenu()
+	}
+	if s.modalOpen && s.tabOverflow.Open {
+		s.tabOverflow.Close()
 	}
 	if s.openMenu >= len(frame.Menus) {
 		s.CloseMenu()
@@ -213,13 +223,20 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 
 	// Layer 2: Dropdowns / Popovers (strictly suppressed while modal is open).
 	if !s.modalOpen {
+		if len(frame.Menus) > 0 {
+			s.handleMenuBarGlobalKeys(gtx, frame.Menus)
+		}
 		hasDropdown := s.openMenu >= 0 && s.openMenu < len(frame.Menus)
-		if hasDropdown || frame.Popover != nil {
+		hasTabOverflow := !hasDropdown && s.tabOverflow.Open && s.tabOverflowActive && len(s.tabOverflowItems) > 0
+		if hasDropdown || hasTabOverflow || frame.Popover != nil {
 			metrics.LayerOrder = append(metrics.LayerOrder, "overlay")
 		}
 		if hasDropdown {
+			s.tabOverflow.Close()
 			metrics.MenuDropdownOpen = true
-			s.layoutMenuOverlay(gtx, th, menuH, frame.Menus[s.openMenu], s.openMenu)
+			s.layoutMenuOverlay(gtx, th, menuH, frame.Menus, s.openMenu)
+		} else if hasTabOverflow {
+			s.layoutTabOverflowOverlay(gtx, th, menuH+tabH)
 		}
 		if frame.Popover != nil {
 			metrics.PopoverRendered = true
@@ -371,13 +388,26 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 	}
 	tabsMaxW := max(0, totalW-rightClusterW)
 
-	// Window tabs around active tab if tabs exceed tabsMaxW.
-	startIdx, endIdx := visibleTabWindow(tabWidths, frame.ActiveTab, tabsMaxW)
+	// Window tabs around active tab if tabs exceed tabsMaxW, reserving room for
+	// the "..." overflow trigger button when tabs clip horizontally.
+	overflowBtnW := gtx.Dp(components.TabOverflowButtonWidthDp)
+	hasOverflow := tabsTotalW > tabsMaxW && tabsMaxW > overflowBtnW
+	tabAreaW := tabsMaxW
+	if hasOverflow {
+		tabAreaW = max(0, tabsMaxW-overflowBtnW)
+	}
+	startIdx, endIdx := visibleTabWindow(tabWidths, frame.ActiveTab, tabAreaW)
+	hasOverflow = hasOverflow && (startIdx > 0 || endIdx < len(frame.Tabs))
+	s.tabOverflowActive = hasOverflow
+	s.tabOverflowItems = nil
+	if !hasOverflow {
+		s.tabOverflow.Close()
+	}
 
 	// Render tabs clipped to [0, tabsMaxW].
+	curX := 0
 	if tabsMaxW > 0 && startIdx < endIdx {
-		cl := clip.Rect{Max: image.Pt(tabsMaxW, h)}.Push(gtx.Ops)
-		curX := 0
+		cl := clip.Rect{Max: image.Pt(tabAreaW, h)}.Push(gtx.Ops)
 		for i := startIdx; i < endIdx; i++ {
 			tab := frame.Tabs[i]
 			clk := &s.tabClicks[i]
@@ -389,7 +419,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 				}
 			}
 			isActive := i == frame.ActiveTab
-			tw := min(tabWidths[i], max(0, tabsMaxW-curX))
+			tw := min(tabWidths[i], max(0, tabAreaW-curX))
 			if tw <= 0 {
 				break
 			}
@@ -447,6 +477,24 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 			curX += tw
 		}
 		cl.Pop()
+	}
+
+	if hasOverflow {
+		btnX := min(curX, max(0, tabsMaxW-overflowBtnW))
+		s.tabOverflowAnchor = btnX
+		off := op.Offset(image.Pt(btnX, 0)).Push(gtx.Ops)
+		bgtx := gtx
+		bgtx.Constraints = layout.Exact(image.Pt(overflowBtnW, h))
+		components.LayoutTabOverflowButton(bgtx, th, &s.tabOverflow, h)
+		off.Pop()
+
+		disabled := make([]bool, len(frame.Tabs))
+		for i, tab := range frame.Tabs {
+			disabled[i] = tab.Disabled
+		}
+		s.tabOverflowItems = components.BuildTabOverflowItems(
+			&s.tabOverflow, tabLabels, frame.ActiveTab, startIdx, endIdx, disabled, frame.OnSelectTab,
+		)
 	}
 
 	// Render right-aligned HeaderActions (in declaration order) + HeaderRight.

@@ -88,21 +88,192 @@ func (s *Shell) layoutMenuBar(gtx layout.Context, th *theme.Theme, menus []MenuS
 	return layout.Dimensions{Size: image.Pt(totalW, h)}
 }
 
-func (s *Shell) layoutMenuOverlay(gtx layout.Context, th *theme.Theme, menuBarH int, menu MenuSpec, menuIdx int) {
-	// Escape key dismisses the active dropdown immediately.
-	escDismissed := false
+func (s *Shell) handleMenuBarGlobalKeys(gtx layout.Context, menus []MenuSpec) {
+	if len(menus) == 0 || components.AnyTextInputFocused() {
+		return
+	}
+	toggled := false
 	for {
-		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		ev, ok := gtx.Event(
+			key.Filter{Name: key.NameAlt},
+			key.Filter{Name: key.NameF10},
+		)
 		if !ok {
 			break
 		}
-		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-			escDismissed = true
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press {
+			continue
+		}
+		if s.openMenu >= 0 {
+			s.CloseMenu()
+		} else {
+			s.SetOpenMenu(0)
+			if len(menus[0].Items) > 0 {
+				s.menuDropState.MoveFocus(s.buildMenuItems(menus[0].Items), +1)
+			}
+		}
+		toggled = true
+	}
+	if toggled {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}
+
+func countMenuSpecs(specs []MenuItemSpec) int {
+	total := len(specs)
+	for _, sp := range specs {
+		if len(sp.Submenu) > 0 {
+			total += countMenuSpecs(sp.Submenu)
 		}
 	}
-	if escDismissed {
-		s.CloseMenu()
+	return total
+}
+
+func (s *Shell) buildMenuItems(specs []MenuItemSpec) []components.MenuItem {
+	s.ensureDropClicks(countMenuSpecs(specs))
+	idx := 0
+	return s.buildMenuItemsRec(specs, &idx)
+}
+
+func (s *Shell) buildMenuItemsRec(specs []MenuItemSpec, clickIdx *int) []components.MenuItem {
+	items := make([]components.MenuItem, 0, len(specs))
+	for _, spec := range specs {
+		ci := *clickIdx
+		*clickIdx++
+		it := components.MenuItem{
+			Label:    spec.Label,
+			Shortcut: spec.Shortcut,
+			Checked:  spec.Checked,
+			Disabled: spec.Disabled,
+			Divider:  spec.Separator,
+			IsHeader: spec.IsHeader,
+		}
+		if len(spec.Submenu) > 0 {
+			it.Submenu = s.buildMenuItemsRec(spec.Submenu, clickIdx)
+		}
+		if !spec.Disabled && !spec.Separator && !spec.IsHeader {
+			onClick := spec.OnClick
+			it.Click = &s.dropClicks[ci]
+			if len(it.Submenu) == 0 {
+				it.OnClick = func() {
+					s.CloseMenu()
+					if onClick != nil {
+						onClick()
+					}
+				}
+			}
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
+func (s *Shell) layoutMenuOverlay(gtx layout.Context, th *theme.Theme, menuBarH int, menus []MenuSpec, menuIdx int) {
+	if menuIdx < 0 || menuIdx >= len(menus) {
+		return
+	}
+	menu := menus[menuIdx]
+	var items []components.MenuItem
+	if menu.CustomDropdown == nil {
+		items = s.buildMenuItems(menu.Items)
+	}
+
+	// Full keyboard navigation while a menu dropdown is open:
+	// Esc closes submenu first then menu; Up/Down moves item focus;
+	// Right opens submenu or advances to next menu; Left closes submenu or
+	// moves to previous menu; Enter/Return activates focused item.
+	navDirty := false
+	menuClosed := false
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Name: key.NameEscape},
+			key.Filter{Name: key.NameUpArrow},
+			key.Filter{Name: key.NameDownArrow},
+			key.Filter{Name: key.NameLeftArrow},
+			key.Filter{Name: key.NameRightArrow},
+			key.Filter{Name: key.NameReturn},
+			key.Filter{Name: key.NameEnter},
+		)
+		if !ok {
+			break
+		}
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press {
+			continue
+		}
+		switch ke.Name {
+		case key.NameEscape:
+			if s.menuDropState.CloseSubmenu() {
+				navDirty = true
+				continue
+			}
+			s.CloseMenu()
+			navDirty = true
+			menuClosed = true
+		case key.NameDownArrow:
+			if len(items) > 0 && s.menuDropState.MoveFocus(items, +1) {
+				navDirty = true
+			}
+		case key.NameUpArrow:
+			if len(items) > 0 && s.menuDropState.MoveFocus(items, -1) {
+				navDirty = true
+			}
+		case key.NameRightArrow:
+			if len(items) > 0 && s.menuDropState.OpenSubmenu(items) {
+				navDirty = true
+				continue
+			}
+			if len(menus) > 1 {
+				next := (menuIdx + 1) % len(menus)
+				s.SetOpenMenu(next)
+				menuIdx = next
+				menu = menus[menuIdx]
+				if menu.CustomDropdown == nil {
+					items = s.buildMenuItems(menu.Items)
+					s.menuDropState.MoveFocus(items, +1)
+				} else {
+					items = nil
+				}
+				navDirty = true
+			}
+		case key.NameLeftArrow:
+			if s.menuDropState.CloseSubmenu() {
+				navDirty = true
+				continue
+			}
+			if len(menus) > 1 {
+				prev := (menuIdx - 1 + len(menus)) % len(menus)
+				s.SetOpenMenu(prev)
+				menuIdx = prev
+				menu = menus[menuIdx]
+				if menu.CustomDropdown == nil {
+					items = s.buildMenuItems(menu.Items)
+					s.menuDropState.MoveFocus(items, +1)
+				} else {
+					items = nil
+				}
+				navDirty = true
+			}
+		case key.NameReturn, key.NameEnter:
+			if len(items) > 0 {
+				executed, openedSub := s.menuDropState.ActivateFocused(items)
+				if executed || openedSub {
+					navDirty = true
+				}
+				if s.openMenu < 0 {
+					menuClosed = true
+				}
+			}
+		}
+		if menuClosed {
+			break
+		}
+	}
+	if navDirty {
 		gtx.Execute(op.InvalidateCmd{})
+	}
+	if menuClosed {
 		return
 	}
 
@@ -137,29 +308,46 @@ func (s *Shell) layoutMenuOverlay(gtx layout.Context, th *theme.Theme, menuBarH 
 	if menu.CustomDropdown != nil {
 		menu.CustomDropdown(dgtx, th, s.CloseMenu)
 	} else {
-		s.ensureDropClicks(len(menu.Items))
-		items := make([]components.MenuItem, 0, len(menu.Items))
-		for i, spec := range menu.Items {
-			it := components.MenuItem{
-				Label:    spec.Label,
-				Shortcut: spec.Shortcut,
-				Checked:  spec.Checked,
-				Divider:  spec.Separator,
-				IsHeader: spec.IsHeader,
-			}
-			if !spec.Disabled && !spec.Separator && !spec.IsHeader {
-				onClick := spec.OnClick
-				it.Click = &s.dropClicks[i]
-				it.OnClick = func() {
-					s.CloseMenu()
-					if onClick != nil {
-						onClick()
-					}
-				}
-			}
-			items = append(items, it)
-		}
-		components.MenuDropdown(dgtx, th, widthDp, items)
+		components.MenuDropdownWithState(dgtx, th, widthDp, items, &s.menuDropState)
 	}
+	st.Pop()
+}
+
+func (s *Shell) layoutTabOverflowOverlay(gtx layout.Context, th *theme.Theme, topOffsetPx int) {
+	escClosed := false
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+			escClosed = true
+		}
+	}
+	if escClosed {
+		s.tabOverflow.Close()
+		gtx.Execute(op.InvalidateCmd{})
+		return
+	}
+
+	components.MenuDismissBackdrop(gtx, topOffsetPx, &s.tabOverflowDrop, func() {
+		s.tabOverflow.Close()
+	})
+	if !s.tabOverflow.Open || len(s.tabOverflowItems) == 0 {
+		return
+	}
+
+	const widthDp = 200
+	full := gtx.Constraints.Max
+	dropW := min(gtx.Dp(unit.Dp(widthDp)), max(0, full.X))
+	dropX := s.tabOverflowAnchor
+	if dropX+dropW > full.X {
+		dropX = max(0, full.X-dropW)
+	}
+	st := op.Offset(image.Pt(dropX, topOffsetPx)).Push(gtx.Ops)
+	dgtx := gtx
+	dgtx.Constraints.Min = image.Point{}
+	dgtx.Constraints.Max = image.Pt(max(0, full.X-dropX), max(0, full.Y-topOffsetPx))
+	components.MenuDropdownWithState(dgtx, th, widthDp, s.tabOverflowItems, &s.tabOverflow.DropState)
 	st.Pop()
 }

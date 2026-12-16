@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -15,6 +16,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"time"
 )
 
 // processChartPointerEvents registers the plotBox pointer hit area, drains pointer
@@ -94,10 +96,16 @@ func processChartPointerEvents(
 		case pointer.Leave, pointer.Cancel:
 			state.hovering = false
 			state.hoverSnap = SnapResult{}
+			state.zoomFocused = false
+			state.hasLastPrimaryClick = false
 			if pe.Kind == pointer.Cancel {
 				state.panning = false
 			}
 		case pointer.Scroll:
+			ctrlHeld := pe.Modifiers.Contain(key.ModCtrl) || pe.Modifiers.Contain(key.ModCommand)
+			if !ctrlHeld && !state.zoomFocused {
+				continue
+			}
 			factor := scrollZoomFactor(pe.Scroll.Y)
 			if factor == 1.0 {
 				continue
@@ -117,14 +125,32 @@ func processChartPointerEvents(
 			if pe.Buttons.Contain(pointer.ButtonTertiary) {
 				state.panning = true
 				state.panLast = chartPos
+				state.hasLastPrimaryClick = false
 				continue
 			}
 			if pe.Buttons.Contain(pointer.ButtonSecondary) {
 				state.pinned = false
 				state.pinSnap = SnapResult{}
+				state.hasLastPrimaryClick = false
 				continue
 			}
 			if pe.Buttons.Contain(pointer.ButtonPrimary) {
+				state.zoomFocused = true
+				if state.isDoubleClick(pe.Time, gtx.Now, chartPos) {
+					state.hasLastPrimaryClick = false
+					if state.viewActive {
+						state.viewActive = false
+						state.view = ViewRange{}
+						state.panning = false
+						viewChanged = false
+						gtx.Execute(op.InvalidateCmd{})
+						continue
+					}
+				}
+				state.hasLastPrimaryClick = true
+				state.lastClickTime = pe.Time
+				state.lastClickWall = gtx.Now
+				state.lastClickPos = chartPos
 				state.handlePrimaryPress(chartPos, spec, lay, headerH, palette)
 			}
 		}
@@ -456,4 +482,95 @@ func drawTooltipCard(
 	}
 
 	cardClip.Pop()
+}
+
+// isDoubleClick reports whether a primary press at (evTime, now, pos) completes
+// a double-click relative to the previous primary press. Caller holds s.mu.
+func (s *State) isDoubleClick(evTime time.Duration, now time.Time, pos f32.Point) bool {
+	if !s.hasLastPrimaryClick {
+		return false
+	}
+	dist := math.Hypot(float64(pos.X-s.lastClickPos.X), float64(pos.Y-s.lastClickPos.Y))
+	if dist > doubleClickMaxDistPx {
+		return false
+	}
+	if evTime > 0 && s.lastClickTime > 0 {
+		dt := evTime - s.lastClickTime
+		return dt >= 0 && dt <= doubleClickMaxInterval
+	}
+	if !now.IsZero() && !s.lastClickWall.IsZero() {
+		dt := now.Sub(s.lastClickWall)
+		return dt >= 0 && dt <= doubleClickMaxInterval
+	}
+	return false
+}
+
+// drawResetZoomPill renders a compact interactive "Reset Zoom" pill in the
+// top-right corner of plotBox whenever a pan/zoom view is active.
+func drawResetZoomPill(gtx layout.Context, th *theme.Theme, state *State, plotBox image.Rectangle) {
+	if state == nil || th == nil || plotBox.Dx() < 110 || plotBox.Dy() < 36 {
+		return
+	}
+	if _, active := state.View(); !active {
+		return
+	}
+
+	const pillLabel = "Reset Zoom"
+	padX := gtx.Dp(unit.Dp(8))
+	pillH := gtx.Dp(unit.Dp(22))
+	textW := measureTextWidth(gtx, th, pillLabel, unit.Sp(12))
+	pillW := min(textW+padX*2, plotBox.Dx()-12)
+	if pillW <= 0 || pillH <= 0 {
+		return
+	}
+
+	margin := gtx.Dp(unit.Dp(6))
+	pos := image.Pt(plotBox.Max.X-pillW-margin, plotBox.Min.Y+margin)
+	if pos.X < plotBox.Min.X+2 {
+		pos.X = plotBox.Min.X + 2
+	}
+
+	off := op.Offset(pos).Push(gtx.Ops)
+	pgtx := gtx
+	pgtx.Constraints = layout.Exact(image.Pt(pillW, pillH))
+
+	clicked := false
+	for state.resetZoomClk.Clicked(pgtx) {
+		clicked = true
+	}
+
+	state.resetZoomClk.Layout(pgtx, func(gtx layout.Context) layout.Dimensions {
+		state.resetZoomClk.Update(gtx)
+		hovered := state.resetZoomClk.Hovered()
+		if hovered != state.resetZoomHovered {
+			state.resetZoomHovered = hovered
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		rect := image.Rect(0, 0, pillW, pillH)
+		rad := gtx.Dp(unit.Dp(2))
+		rr := clip.RRect{Rect: rect, NE: rad, NW: rad, SE: rad, SW: rad}
+		bg := th.Pal.BgElevated
+		border := th.Pal.BorderStrong
+		if hovered {
+			bg = th.Pal.BgHover
+			border = th.Pal.AccentPrimary
+		}
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.0}.Op())
+
+		st := clip.Rect(rect).Push(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		st.Pop()
+
+		txtX := max(padX/2, (pillW-textW)/2)
+		txtY := max(1, (pillH-gtx.Dp(unit.Dp(14)))/2)
+		drawTextAt(gtx, th, pillLabel, txtX, txtY, unit.Sp(12), th.Pal.TextPrimary)
+		return layout.Dimensions{Size: image.Pt(pillW, pillH)}
+	})
+	off.Pop()
+
+	if clicked {
+		state.ResetView()
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }

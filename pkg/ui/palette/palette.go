@@ -48,15 +48,17 @@ type CommandPalette struct {
 	Placeholder string
 	MaxVisible  int
 
-	open        bool
-	needFocus   bool
-	queryEd     widget.Editor
-	list        widget.List
-	backdropClk widget.Clickable
-	closeClk    widget.Clickable
-	rowClicks   map[string]*widget.Clickable
-	selectedIdx int
-	prevQuery   string
+	open            bool
+	needFocus       bool
+	needSelectAll   bool
+	queryEd         widget.Editor
+	list            widget.List
+	backdropClk     widget.Clickable
+	closeClk        widget.Clickable
+	rowClicks       map[string]*widget.Clickable
+	selectedIdx     int
+	prevQuery       string
+	lastListHeight  int
 
 	mruSeq  uint64
 	mruRank map[string]uint64
@@ -79,12 +81,17 @@ func New() *CommandPalette {
 // IsOpen reports whether the command palette modal is currently visible.
 func (p *CommandPalette) IsOpen() bool { return p.open }
 
-// Open displays the palette, resets selection to the top match, and requests
-// keyboard focus on the search input.
+// Open displays the palette, resets selection to the top match, selects all
+// existing query text for immediate replacement, and requests keyboard focus.
 func (p *CommandPalette) Open() {
 	p.open = true
 	p.needFocus = true
+	p.needSelectAll = true
 	p.selectedIdx = 0
+	p.list.Position = layout.Position{}
+	if n := len([]rune(p.queryEd.Text())); n > 0 {
+		p.queryEd.SetCaret(n, 0)
+	}
 }
 
 // Close hides the palette.
@@ -301,6 +308,8 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 	}
 
 	// Process keyboard navigation (Escape, Up, Down, Enter).
+	rowH := gtx.Dp(unit.Dp(30))
+	navMoved := false
 	for {
 		ev, ok := gtx.Event(
 			key.Filter{Name: key.NameEscape},
@@ -323,10 +332,12 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 		case key.NameUpArrow:
 			if len(results) > 0 {
 				p.selectedIdx = (p.selectedIdx - 1 + len(results)) % len(results)
+				navMoved = true
 			}
 		case key.NameDownArrow:
 			if len(results) > 0 {
 				p.selectedIdx = (p.selectedIdx + 1) % len(results)
+				navMoved = true
 			}
 		case key.NameReturn, key.NameEnter:
 			if p.selectedIdx >= 0 && p.selectedIdx < len(results) {
@@ -334,6 +345,10 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 				return layout.Dimensions{}
 			}
 		}
+	}
+	if navMoved {
+		p.ensureSelectedVisible(len(results), rowH)
+		gtx.Execute(op.InvalidateCmd{})
 	}
 
 	// Handle Enter submitted directly from widget.Editor.
@@ -358,6 +373,12 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 	if p.needFocus {
 		p.needFocus = false
 		gtx.Execute(key.FocusCmd{Tag: &p.queryEd})
+	}
+	if p.needSelectAll {
+		p.needSelectAll = false
+		if n := len([]rune(p.queryEd.Text())); n > 0 {
+			p.queryEd.SetCaret(n, 0)
+		}
 	}
 
 	winW := gtx.Constraints.Max.X
@@ -412,6 +433,7 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *theme.Theme, items []Com
 						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						p.lastListHeight = gtx.Constraints.Max.Y
 						if len(results) == 0 {
 							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								lbl := material.Body2(th.Mat, "No matching commands.")
@@ -596,4 +618,42 @@ func (p *CommandPalette) layoutFooter(gtx layout.Context, th *theme.Theme, shown
 			return components.CenteredLabel(gtx, h, layout.E, lbl)
 		}),
 	)
+}
+
+// ensureSelectedVisible adjusts p.list.Position so p.selectedIdx remains inside
+// the visible viewport window when navigating past the top or bottom row.
+func (p *CommandPalette) ensureSelectedVisible(total, rowH int) {
+	if total <= 0 {
+		p.list.Position = layout.Position{}
+		return
+	}
+	visRows := 0
+	if p.lastListHeight > 0 && rowH > 0 {
+		visRows = p.lastListHeight / rowH
+	}
+	if visRows <= 0 {
+		if p.list.Position.Count > 1 {
+			visRows = p.list.Position.Count - 1
+		} else if p.list.Position.Count == 1 {
+			visRows = 1
+		} else {
+			visRows = 10
+		}
+	}
+	first := p.list.Position.First
+	if p.selectedIdx < first {
+		p.list.Position.First = p.selectedIdx
+		p.list.Position.Offset = 0
+		p.list.Position.BeforeEnd = p.selectedIdx < total-1
+		return
+	}
+	if p.selectedIdx >= first+visRows {
+		newFirst := p.selectedIdx - visRows + 1
+		if newFirst < 0 {
+			newFirst = 0
+		}
+		p.list.Position.First = newFirst
+		p.list.Position.Offset = 0
+		p.list.Position.BeforeEnd = newFirst+visRows < total
+	}
 }

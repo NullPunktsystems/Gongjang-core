@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -50,7 +51,12 @@ type Node struct {
 	Tabs          []PanelID `json:"tabs,omitempty"`
 	Active        int       `json:"active_tab,omitempty"`
 
-	tabClicks []widget.Clickable `json:"-"`
+	tabClicks        []widget.Clickable      `json:"-"`
+	splitter         components.DragSplitter `json:"-"`
+	defaultRatio     float32                 `json:"-"`
+	defaultFirstDp   float32                 `json:"-"`
+	defaultSecondDp  float32                 `json:"-"`
+	defaultsCaptured bool                    `json:"-"`
 }
 
 // WorkspaceLayout is a serializable docking tree for one engineering mode.
@@ -223,25 +229,40 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
 	if n.IsSplit && n.First != nil && n.Second != nil {
+		if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.Y <= 0 {
+			return layout.Dimensions{Size: image.Pt(max(0, gtx.Constraints.Max.X), max(0, gtx.Constraints.Max.Y))}
+		}
+		if !n.defaultsCaptured {
+			n.defaultRatio = n.Ratio
+			n.defaultFirstDp = n.FixedFirstDp
+			n.defaultSecondDp = n.FixedSecondDp
+			n.defaultsCaptured = true
+		}
 		flexAxis := layout.Horizontal
+		avail := gtx.Constraints.Max.X
 		if n.Axis == AxisVertical {
 			flexAxis = layout.Vertical
+			avail = gtx.Constraints.Max.Y
 		}
+		var deltaPx int
 		divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			sz := image.Pt(1, gtx.Constraints.Max.Y)
-			if n.Axis == AxisVertical {
-				sz = image.Pt(gtx.Constraints.Max.X, 1)
+			if avail <= 6 {
+				sz := image.Pt(min(1, gtx.Constraints.Max.X), gtx.Constraints.Max.Y)
+				if n.Axis == AxisVertical {
+					sz = image.Pt(gtx.Constraints.Max.X, min(1, gtx.Constraints.Max.Y))
+				}
+				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+				return layout.Dimensions{Size: sz}
 			}
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-			return layout.Dimensions{Size: sz}
+			if n.Axis == AxisVertical {
+				return n.splitter.LayoutHorizontal(gtx, th, &deltaPx)
+			}
+			return n.splitter.LayoutVertical(gtx, th, &deltaPx)
 		})
+		var dims layout.Dimensions
 		if n.FixedFirstDp > 0 {
-			avail := gtx.Constraints.Max.X
-			if n.Axis == AxisVertical {
-				avail = gtx.Constraints.Max.Y
-			}
 			sizePx := clampFixedPx(gtx.Dp(unit.Dp(n.FixedFirstDp)), avail)
-			return layout.Flex{Axis: flexAxis}.Layout(gtx,
+			dims = layout.Flex{Axis: flexAxis}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if n.Axis == AxisVertical {
 						gtx.Constraints.Min.Y = sizePx
@@ -257,14 +278,9 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 					return n.Second.Layout(gtx, th, registry)
 				}),
 			)
-		}
-		if n.FixedSecondDp > 0 {
-			avail := gtx.Constraints.Max.X
-			if n.Axis == AxisVertical {
-				avail = gtx.Constraints.Max.Y
-			}
+		} else if n.FixedSecondDp > 0 {
 			sizePx := clampFixedPx(gtx.Dp(unit.Dp(n.FixedSecondDp)), avail)
-			return layout.Flex{Axis: flexAxis}.Layout(gtx,
+			dims = layout.Flex{Axis: flexAxis}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return n.First.Layout(gtx, th, registry)
 				}),
@@ -280,23 +296,34 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 					return n.Second.Layout(gtx, th, registry)
 				}),
 			)
+		} else {
+			ratio := n.Ratio
+			if ratio < 0.08 {
+				ratio = 0.08
+			}
+			if ratio > 0.92 {
+				ratio = 0.92
+			}
+			dims = layout.Flex{Axis: flexAxis}.Layout(gtx,
+				layout.Flexed(ratio, func(gtx layout.Context) layout.Dimensions {
+					return n.First.Layout(gtx, th, registry)
+				}),
+				divider,
+				layout.Flexed(1.0-ratio, func(gtx layout.Context) layout.Dimensions {
+					return n.Second.Layout(gtx, th, registry)
+				}),
+			)
 		}
-		ratio := n.Ratio
-		if ratio < 0.08 {
-			ratio = 0.08
+		if n.splitter.ResetRequested() {
+			n.Ratio = n.defaultRatio
+			n.FixedFirstDp = n.defaultFirstDp
+			n.FixedSecondDp = n.defaultSecondDp
+			gtx.Execute(op.InvalidateCmd{})
+		} else if deltaPx != 0 && avail > 6 {
+			n.applySplitDrag(gtx, deltaPx, avail)
+			gtx.Execute(op.InvalidateCmd{})
 		}
-		if ratio > 0.92 {
-			ratio = 0.92
-		}
-		return layout.Flex{Axis: flexAxis}.Layout(gtx,
-			layout.Flexed(ratio, func(gtx layout.Context) layout.Dimensions {
-				return n.First.Layout(gtx, th, registry)
-			}),
-			divider,
-			layout.Flexed(1.0-ratio, func(gtx layout.Context) layout.Dimensions {
-				return n.Second.Layout(gtx, th, registry)
-			}),
-		)
+		return dims
 	}
 
 	// Leaf TabGroupNode
@@ -340,6 +367,48 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 	)
+}
+
+func (n *Node) applySplitDrag(gtx layout.Context, deltaPx, avail int) {
+	scale := gtx.Metric.PxPerDp
+	if scale <= 0 {
+		scale = 1
+	}
+	availDp := float32(avail) / scale
+	minPaneDp := float32(80)
+	maxPaneDp := max(minPaneDp, availDp*0.75)
+	deltaDp := float32(deltaPx) / scale
+
+	if n.FixedFirstDp > 0 {
+		next := n.FixedFirstDp + deltaDp
+		if next < minPaneDp {
+			next = minPaneDp
+		}
+		if next > maxPaneDp {
+			next = maxPaneDp
+		}
+		n.FixedFirstDp = next
+		return
+	}
+	if n.FixedSecondDp > 0 {
+		next := n.FixedSecondDp - deltaDp
+		if next < minPaneDp {
+			next = minPaneDp
+		}
+		if next > maxPaneDp {
+			next = maxPaneDp
+		}
+		n.FixedSecondDp = next
+		return
+	}
+	ratio := n.Ratio + float32(deltaPx)/float32(avail)
+	if ratio < 0.08 {
+		ratio = 0.08
+	}
+	if ratio > 0.92 {
+		ratio = 0.92
+	}
+	n.Ratio = ratio
 }
 
 func clampFixedPx(desired, avail int) int {

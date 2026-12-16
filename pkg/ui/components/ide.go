@@ -154,8 +154,10 @@ type MenuItem struct {
 	Label    string
 	Shortcut string
 	Checked  bool
+	Disabled bool
 	Divider  bool
 	IsHeader bool
+	Submenu  []MenuItem
 	Click    *widget.Clickable
 	OnClick  func()
 }
@@ -330,150 +332,11 @@ func MenuDismissBackdrop(
 }
 
 // MenuDropdown renders a flat 1px-bordered crisp desktop dropdown menu.
+// When height exceeds available viewport space (e.g. at 720p), it clamps and
+// scrolls cleanly. For retained scroll, keyboard focus, and submenu state,
+// call MenuDropdownWithState.
 func MenuDropdown(gtx layout.Context, th *theme.Theme, widthDp int, items []MenuItem) layout.Dimensions {
-	if widthDp <= 0 {
-		widthDp = 210
-	}
-	w := gtx.Dp(unit.Dp(widthDp))
-	if gtx.Constraints.Max.X > 0 && w > gtx.Constraints.Max.X {
-		w = gtx.Constraints.Max.X
-	}
-	rowH := gtx.Dp(unit.Dp(26))
-	hdrH := gtx.Dp(unit.Dp(22))
-	hasAnyCheck := false
-	for _, it := range items {
-		if it.Checked {
-			hasAnyCheck = true
-			break
-		}
-	}
-	checkW := gtx.Dp(unit.Dp(18))
-
-	macro := op.Record(gtx.Ops)
-	innerGtx := gtx
-	innerGtx.Constraints.Min = image.Pt(w, 0)
-	innerGtx.Constraints.Max.X = w
-
-	dims := layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
-		var list layout.List
-		list.Axis = layout.Vertical
-		return list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-			it := items[i]
-			if it.Divider {
-				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					sz := image.Pt(max(0, w-gtx.Dp(unit.Dp(20))), 1)
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-					return layout.Dimensions{Size: sz}
-				})
-			}
-			if it.IsHeader {
-				rect := image.Rect(0, 0, w, hdrH)
-				hgtx := gtx
-				hgtx.Constraints = layout.Exact(rect.Max)
-				layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, it.Label)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextMuted
-					return CenteredLabel(gtx, hdrH, layout.W, lbl)
-				})
-				return layout.Dimensions{Size: rect.Max}
-			}
-			if it.Click != nil {
-				rowClicked := false
-				for it.Click.Clicked(gtx) {
-					rowClicked = true
-					if it.OnClick != nil {
-						it.OnClick()
-					}
-				}
-				if rowClicked {
-					gtx.Execute(op.InvalidateCmd{})
-				}
-			}
-			drawRow := func(gtx layout.Context) layout.Dimensions {
-				hovered, _ := trackHover(gtx, it.Click)
-				rect := image.Rect(0, 0, w, rowH)
-				if hovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-				}
-				if it.Click != nil {
-					addPointerCursor(gtx, rect)
-				}
-				rowGtx := gtx
-				rowGtx.Constraints = layout.Exact(rect.Max)
-				layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(rowGtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-						rowCols := make([]layout.FlexChild, 0, 3)
-						if hasAnyCheck {
-							rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								sz := float32(gtx.Dp(unit.Dp(12)))
-								if it.Checked {
-									drawVectorCheck(gtx.Ops, 0, 0, sz, th.Pal.AccentPrimary)
-								}
-								return layout.Dimensions{Size: image.Pt(checkW, int(sz))}
-							}))
-						}
-						rowCols = append(rowCols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, it.Label)
-							lbl.TextSize = unit.Sp(12)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextPrimary
-							return CenteredLabel(gtx, rowH, layout.W, lbl)
-						}))
-						if it.Shortcut != "" {
-							rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Left: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									lbl := material.Body2(th.Mat, it.Shortcut)
-									lbl.TextSize = unit.Sp(12)
-									lbl.MaxLines = 1
-									lbl.Color = th.Pal.TextMuted
-									return CenteredLabel(gtx, rowH, layout.E, lbl)
-								})
-							}))
-						}
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, rowCols...)
-					})
-				})
-				return layout.Dimensions{Size: rect.Max}
-			}
-			if it.Click == nil {
-				return drawRow(gtx)
-			}
-			return it.Click.Layout(gtx, drawRow)
-		})
-	})
-	call := macro.Stop()
-
-	box := image.Rect(0, 0, w, dims.Size.Y)
-	if th.Dark {
-		halo := image.Rect(-1, -1, w+1, dims.Size.Y+1)
-		paint.FillShape(gtx.Ops, color.NRGBA{A: 72}, clip.Rect(halo).Op())
-	}
-	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
-	blocker := clip.Rect(box).Push(gtx.Ops)
-	event.Op(gtx.Ops, &menuDropdownBlockerTag)
-	for {
-		ev, ok := gtx.Event(pointer.Filter{
-			Target: &menuDropdownBlockerTag,
-			Kinds:  pointer.Press | pointer.Release | pointer.Move | pointer.Enter | pointer.Leave,
-		})
-		if !ok {
-			break
-		}
-		if pe, ok := ev.(pointer.Event); ok {
-			if pe.Kind == pointer.Move || pe.Kind == pointer.Enter || pe.Kind == pointer.Leave {
-				gtx.Execute(op.InvalidateCmd{})
-			}
-		}
-	}
-	blocker.Pop()
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: box.Max}
+	return MenuDropdownWithState(gtx, th, widthDp, items, nil)
 }
 
 // DocTabBar renders a classic 25dp desktop IDE document tab strip. The active
@@ -500,60 +363,31 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 
 	// Measure each tab's natural width using a scratch ops buffer
 	padX := gtx.Dp(unit.Dp(10))
-	tabWidths := make([]int, len(tabs))
-	sumW := 0
-	var scratch op.Ops
-	for i, title := range tabs {
-		sgtx := gtx
-		sgtx.Ops = &scratch
-		sgtx.Constraints.Min = image.Pt(0, 0)
-		sgtx.Constraints.Max = image.Pt(totalW, h)
-		lbl := material.Body2(th.Mat, title)
-		lbl.TextSize = unit.Sp(12)
-		lbl.MaxLines = 1
-		if i == activeIdx {
-			lbl.Font.Weight = font.SemiBold
-		}
-		d := lbl.Layout(sgtx)
-		tw := d.Size.X + padX*2
-		tabWidths[i] = tw
-		sumW += tw
-	}
+	tabWidths, sumW := measureTabWidths(gtx, th, tabs, activeIdx, totalW, h, padX)
 
-	// Determine visible range [startIdx..endIdx) ensuring activeIdx is ALWAYS inside
-	startIdx := 0
-	endIdx := len(tabs)
-	if sumW > totalW {
-		// Expand outward from activeIdx until we fill totalW
-		startIdx = activeIdx
-		endIdx = activeIdx + 1
-		used := tabWidths[activeIdx]
-		for {
-			progressed := false
-			if endIdx < len(tabs) && used+tabWidths[endIdx] <= totalW {
-				used += tabWidths[endIdx]
-				endIdx++
-				progressed = true
-			}
-			if startIdx > 0 && used+tabWidths[startIdx-1] <= totalW {
-				startIdx--
-				used += tabWidths[startIdx]
-				progressed = true
-			}
-			if !progressed {
-				break
-			}
-		}
+	overflowState := tabOverflowStateFor(clicks)
+	overflowBtnW := gtx.Dp(TabOverflowButtonWidthDp)
+	hasOverflow := sumW > totalW && overflowState != nil && totalW > overflowBtnW
+	availW := totalW
+	if hasOverflow {
+		availW = max(0, totalW-overflowBtnW)
+	}
+	startIdx, endIdx := VisibleTabWindow(tabWidths, activeIdx, availW)
+	hasOverflow = hasOverflow && (startIdx > 0 || endIdx < len(tabs))
+	if !hasOverflow && overflowState != nil {
+		overflowState.Close()
 	}
 
 	barGtx := gtx
 	barGtx.Constraints.Min = image.Pt(totalW, h)
 	barGtx.Constraints.Max = image.Pt(totalW, h)
 
-	children := make([]layout.FlexChild, 0, endIdx-startIdx)
+	children := make([]layout.FlexChild, 0, endIdx-startIdx+1)
+	usedTabsW := 0
 	for i := startIdx; i < endIdx; i++ {
 		idx := i
 		txt := tabs[i]
+		usedTabsW += tabWidths[i]
 		var clk *widget.Clickable
 		if idx < len(clicks) {
 			clk = &clicks[idx]
@@ -614,7 +448,17 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 		}))
 	}
 
+	if hasOverflow {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return LayoutTabOverflowButton(gtx, th, overflowState, h)
+		}))
+	}
+
 	layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(barGtx, children...)
+	if hasOverflow && overflowState.Open {
+		overflowItems := BuildTabOverflowItems(overflowState, tabs, activeIdx, startIdx, endIdx, nil, onSelect)
+		deferTabOverflowPopup(gtx, th, overflowState, min(usedTabsW, max(0, totalW-overflowBtnW)), h, totalW, false, overflowItems)
+	}
 	return layout.Dimensions{Size: image.Pt(totalW, h)}
 }
 
@@ -659,69 +503,106 @@ func BottomTabStrip(gtx layout.Context, th *theme.Theme, tabs []string, activeId
 	// 1px top hairline across the strip
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
 
+	if len(tabs) == 0 || totalW <= 0 {
+		return layout.Dimensions{Size: image.Pt(totalW, h)}
+	}
+	if activeIdx < 0 || activeIdx >= len(tabs) {
+		activeIdx = 0
+	}
+
+	padX := gtx.Dp(unit.Dp(10))
+	tabWidths, sumW := measureTabWidths(gtx, th, tabs, activeIdx, totalW, h, padX)
+	overflowState := tabOverflowStateFor(clicks)
+	overflowBtnW := gtx.Dp(TabOverflowButtonWidthDp)
+	hasOverflow := sumW > totalW && overflowState != nil && totalW > overflowBtnW
+	availW := totalW
+	if hasOverflow {
+		availW = max(0, totalW-overflowBtnW)
+	}
+	startIdx, endIdx := VisibleTabWindow(tabWidths, activeIdx, availW)
+	hasOverflow = hasOverflow && (startIdx > 0 || endIdx < len(tabs))
+	if !hasOverflow && overflowState != nil {
+		overflowState.Close()
+	}
+
 	barGtx := gtx
 	barGtx.Constraints.Min = image.Pt(totalW, h)
 	barGtx.Constraints.Max = image.Pt(totalW, h)
 
-	var list layout.List
-	list.Axis = layout.Horizontal
-	list.Layout(barGtx, len(tabs), func(gtx layout.Context, idx int) layout.Dimensions {
-		txt := tabs[idx]
+	children := make([]layout.FlexChild, 0, endIdx-startIdx+1)
+	usedTabsW := 0
+	for i := startIdx; i < endIdx; i++ {
+		idx := i
+		txt := tabs[i]
+		usedTabsW += tabWidths[i]
 		var clk *widget.Clickable
 		if idx < len(clicks) {
 			clk = &clicks[idx]
 		}
-		if clk != nil {
-			for clk.Clicked(gtx) {
-				if onSelect != nil {
-					onSelect(idx)
-				}
-			}
-		}
-		isActive := idx == activeIdx
-		drawTab := func(gtx layout.Context) layout.Dimensions {
-			hovered, _ := trackHover(gtx, clk)
-			macro := op.Record(gtx.Ops)
-			tgtx := gtx
-			tgtx.Constraints.Min = image.Point{}
-			tgtx.Constraints.Max.Y = h
-			dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, txt)
-				lbl.TextSize = unit.Sp(12)
-				lbl.MaxLines = 1
-				if isActive {
-					lbl.Font.Weight = font.SemiBold
-					lbl.Color = th.Pal.TextPrimary
-				} else {
-					lbl.Color = th.Pal.TextSecondary
-					if hovered {
-						lbl.Color = th.Pal.TextPrimary
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if clk != nil {
+				for clk.Clicked(gtx) {
+					if onSelect != nil {
+						onSelect(idx)
 					}
 				}
-				return CenteredLabel(gtx, h, layout.Center, lbl)
-			})
-			call := macro.Stop()
+			}
+			isActive := idx == activeIdx
+			drawTab := func(gtx layout.Context) layout.Dimensions {
+				hovered, _ := trackHover(gtx, clk)
+				macro := op.Record(gtx.Ops)
+				tgtx := gtx
+				tgtx.Constraints.Min = image.Point{}
+				tgtx.Constraints.Max.Y = h
+				dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, txt)
+					lbl.TextSize = unit.Sp(12)
+					lbl.MaxLines = 1
+					if isActive {
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+					} else {
+						lbl.Color = th.Pal.TextSecondary
+						if hovered {
+							lbl.Color = th.Pal.TextPrimary
+						}
+					}
+					return CenteredLabel(gtx, h, layout.Center, lbl)
+				})
+				call := macro.Stop()
 
-			tw := dims.Size.X
-			if isActive {
-				paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(tw, h)}.Op())
-				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(tw, h)}.Op())
-			} else if hovered {
-				hoverRect := image.Rect(0, 1, tw, h)
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
-				paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
+				tw := dims.Size.X
+				if isActive {
+					paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(tw, h)}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Min: image.Pt(0, h-2), Max: image.Pt(tw, h)}.Op())
+				} else if hovered {
+					hoverRect := image.Rect(0, 1, tw, h)
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
+				}
+				if clk != nil {
+					addPointerCursor(gtx, image.Rect(0, 0, tw, h))
+				}
+				call.Add(gtx.Ops)
+				return layout.Dimensions{Size: image.Pt(tw, h)}
 			}
-			if clk != nil {
-				addPointerCursor(gtx, image.Rect(0, 0, tw, h))
+			if clk == nil {
+				return drawTab(gtx)
 			}
-			call.Add(gtx.Ops)
-			return layout.Dimensions{Size: image.Pt(tw, h)}
-		}
-		if clk == nil {
-			return drawTab(gtx)
-		}
-		return clk.Layout(gtx, drawTab)
-	})
+			return clk.Layout(gtx, drawTab)
+		}))
+	}
+	if hasOverflow {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return LayoutTabOverflowButton(gtx, th, overflowState, h)
+		}))
+	}
+
+	layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(barGtx, children...)
+	if hasOverflow && overflowState.Open {
+		overflowItems := BuildTabOverflowItems(overflowState, tabs, activeIdx, startIdx, endIdx, nil, onSelect)
+		deferTabOverflowPopup(gtx, th, overflowState, min(usedTabsW, max(0, totalW-overflowBtnW)), h, totalW, true, overflowItems)
+	}
 	return layout.Dimensions{Size: image.Pt(totalW, h)}
 }
 
