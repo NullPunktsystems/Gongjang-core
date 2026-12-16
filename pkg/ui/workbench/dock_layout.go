@@ -140,7 +140,9 @@ func (s *Shell) layoutDockWorkspace(
 	if showLeft {
 		if leftPx > 0 {
 			metrics.LeftDock = image.Rect(curX, originY, curX+leftPx, originY+totalH)
-			layoutDockPane(gtx, th, image.Pt(curX, 0), image.Pt(leftPx, totalH), th.Pal.BgPanel, frame.Left)
+			layoutFloatingDockPane(gtx, th, image.Pt(curX, 0), image.Pt(leftPx, totalH), layout.Inset{
+				Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(12), Right: unit.Dp(0),
+			}, frame.Left)
 			curX += leftPx
 		}
 		off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
@@ -182,7 +184,9 @@ func (s *Shell) layoutDockWorkspace(
 			botY := splitY + splitPx
 			if bottomPx > 0 {
 				metrics.BottomDock = image.Rect(centerX, originY+botY, centerX+centerW, originY+botY+bottomPx)
-				layoutDockPane(gtx, th, image.Pt(centerX, botY), image.Pt(centerW, bottomPx), th.Pal.BgPanel, frame.Bottom)
+				layoutFloatingDockPane(gtx, th, image.Pt(centerX, botY), image.Pt(centerW, bottomPx), layout.Inset{
+					Top: unit.Dp(0), Bottom: unit.Dp(12), Left: unit.Dp(4), Right: unit.Dp(4),
+				}, frame.Bottom)
 			}
 		}
 		curX += centerW
@@ -204,7 +208,9 @@ func (s *Shell) layoutDockWorkspace(
 		curX += splitPx
 		if rightPx > 0 {
 			metrics.RightDock = image.Rect(curX, originY, curX+rightPx, originY+totalH)
-			layoutDockPane(gtx, th, image.Pt(curX, 0), image.Pt(rightPx, totalH), th.Pal.BgPanel, frame.Right)
+			layoutFloatingDockPane(gtx, th, image.Pt(curX, 0), image.Pt(rightPx, totalH), layout.Inset{
+				Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(0), Right: unit.Dp(12),
+			}, frame.Right)
 		}
 	}
 
@@ -315,6 +321,42 @@ func (s *Shell) applyBottomDrag(gtx layout.Context, deltaPx, totalH, splitPx int
 	maxPx := min(gtx.Dp(unit.Dp(s.bottom.spec.MaxDp)), maxAvailPx)
 	clampedPx := clampInt(nextPx, minPx, maxPx)
 	s.bottom.setSizeDp(pxToDpRound(gtx, clampedPx))
+}
+
+func layoutFloatingDockPane(gtx layout.Context, th *theme.Theme, pos, size image.Point, margin layout.Inset, slot SlotFunc) {
+	if size.X <= 0 || size.Y <= 0 {
+		return
+	}
+	off := op.Offset(pos).Push(gtx.Ops)
+	cl := clip.Rect{Max: size}.Push(gtx.Ops)
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: size}.Op())
+	padL := gtx.Dp(margin.Left)
+	padR := gtx.Dp(margin.Right)
+	padT := gtx.Dp(margin.Top)
+	padB := gtx.Dp(margin.Bottom)
+	if padL+padR >= size.X {
+		padL, padR = 0, 0
+	}
+	if padT+padB >= size.Y {
+		padT, padB = 0, 0
+	}
+	innerSize := image.Pt(max(1, size.X-padL-padR), max(1, size.Y-padT-padB))
+	innerOff := op.Offset(image.Pt(padL, padT)).Push(gtx.Ops)
+	pgtx := gtx
+	pgtx.Constraints = layout.Exact(innerSize)
+	components.GlassSurface(pgtx, th, components.GlassOpts{
+		Radius: th.RadiusDock,
+	}, func(gtx layout.Context) layout.Dimensions {
+		if slot != nil {
+			sgtx := gtx
+			sgtx.Constraints = layout.Exact(innerSize)
+			slot(sgtx, th)
+		}
+		return layout.Dimensions{Size: innerSize}
+	})
+	innerOff.Pop()
+	cl.Pop()
+	off.Pop()
 }
 
 func layoutDockPane(gtx layout.Context, th *theme.Theme, pos, size image.Point, bg color.NRGBA, slot SlotFunc) {

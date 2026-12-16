@@ -449,7 +449,9 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	hAxisCol := th.Pal.AxisX
 
 	rect := image.Rect(0, 0, sz.X, sz.Y)
-	paint.FillShape(gtx.Ops, bgCol, clip.Rect(rect).Op())
+	canvasRR := clip.UniformRRect(rect, gtx.Dp(th.RadiusCard))
+	canvasClip := canvasRR.Push(gtx.Ops)
+	paint.FillShape(gtx.Ops, bgCol, canvasRR.Op(gtx.Ops))
 
 	originPt := toScreen(0, 0)
 	gridStepPx := float32(math.Max(18, pxPerM*0.25))
@@ -507,7 +509,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		lx := clampInt(px, 4, max(4, sz.X-d.Size.X-4))
 		ly := clampInt(py, 4, max(4, sz.Y-d.Size.Y-4))
 		st := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
-		paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(image.Rect(0, 0, d.Size.X, d.Size.Y), gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.Pal.GlassFill, clip.UniformRRect(image.Rect(0, 0, d.Size.X, d.Size.Y), gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
 		c.Add(gtx.Ops)
 		st.Pop()
 	}
@@ -640,7 +642,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		lx = clampInt(lx, 4, max(4, sz.X-numDims.Size.X-4))
 		ly = clampInt(ly, 4, max(4, sz.Y-numDims.Size.Y-gtx.Dp(unit.Dp(26))))
 		off := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
-		paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(image.Rect(0, 0, numDims.Size.X, numDims.Size.Y), gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.Pal.GlassFill, clip.UniformRRect(image.Rect(0, 0, numDims.Size.X, numDims.Size.Y), gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
 		numCall.Add(gtx.Ops)
 		off.Pop()
 	}
@@ -661,9 +663,10 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		return cLbl.Layout(gtx, th)
 	})
 	cCall := cMacro.Stop()
-	off := op.Offset(image.Pt(6, sz.Y-cDims.Size.Y-4)).Push(gtx.Ops)
+	off := op.Offset(image.Pt(8, sz.Y-cDims.Size.Y-6)).Push(gtx.Ops)
 	cRect := image.Rect(0, 0, cDims.Size.X, cDims.Size.Y)
-	paint.FillShape(gtx.Ops, bgCol, clip.UniformRRect(cRect, gtx.Dp(unit.Dp(1))).Op(gtx.Ops))
+	cRR := clip.UniformRRect(cRect, min(gtx.Dp(th.RadiusPill), cDims.Size.Y/2))
+	paint.FillShape(gtx.Ops, th.Pal.GlassFill, cRR.Op(gtx.Ops))
 	cCall.Add(gtx.Ops)
 	off.Pop()
 
@@ -682,8 +685,9 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		}
 	}
 
-	// Outer 1px hairline border.
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+	// Outer rounded hairline border.
+	canvasClip.Pop()
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: canvasRR.Path(gtx.Ops), Width: 1}.Op())
 	area.Pop()
 
 	// Top-right "Fit" reset pill laid out above the canvas pointer area (#60).
@@ -817,18 +821,15 @@ func compactCheckbox(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxSz, boxSz)
-					bgCol := th.Pal.BgElevated
-					borderCol := th.Pal.BorderStrong
+					bgCol := th.Pal.BgControl
 					if hovered {
 						bgCol = th.Pal.BgHover
-						borderCol = th.Pal.AccentPrimary
 					}
 					if checked {
 						bgCol = th.Pal.AccentPrimary
-						borderCol = th.Pal.AccentPrimary
 					}
-					paint.FillShape(gtx.Ops, bgCol, clip.Rect(rect).Op())
-					paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+					chkRR := clip.UniformRRect(rect, gtx.Dp(unit.Dp(4)))
+					paint.FillShape(gtx.Ops, bgCol, chkRR.Op(gtx.Ops))
 					if checked {
 						checkCol := th.Pal.TextPrimary
 						if !th.Dark {

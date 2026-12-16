@@ -68,18 +68,75 @@ func TestAIGhostAccentNeutralSteel(t *testing.T) {
 	}
 }
 
-func TestPrecisionDarkFourTierElevation(t *testing.T) {
+func TestPrecisionDarkLiquidGlassTokens(t *testing.T) {
 	p := theme.PrecisionDark()
-	if p.BgCanvas.R != 0x0B || p.BgCanvas.G != 0x0D || p.BgCanvas.B != 0x11 {
-		t.Fatalf("Tier 0 BgCanvas = %#v, want #0B0D11", p.BgCanvas)
+	if p.BgWindow.R != 0 || p.BgWindow.G != 0 || p.BgWindow.B != 0 || p.BgWindow.A != 0xFF {
+		t.Fatalf("PrecisionDark BgWindow = %#v, want #000000FF", p.BgWindow)
 	}
-	if p.BgPanel.R != 0x16 || p.BgPanel.G != 0x19 || p.BgPanel.B != 0x20 {
-		t.Fatalf("Tier 1 BgPanel = %#v, want #161920", p.BgPanel)
+	if p.BgCanvas != p.BgWindow {
+		t.Fatalf("PrecisionDark BgCanvas = %#v, want %#v", p.BgCanvas, p.BgWindow)
 	}
-	if p.BgHeader.R != 0x1D || p.BgHeader.G != 0x21 || p.BgHeader.B != 0x2A {
-		t.Fatalf("Tier 2 BgHeader = %#v, want #1D212A", p.BgHeader)
+	if p.BgPanel.R != 0x12 || p.BgPanel.G != 0x14 || p.BgPanel.B != 0x1B || p.BgPanel.A != 0x8A {
+		t.Fatalf("PrecisionDark BgPanel = %#v, want #12141B8A", p.BgPanel)
 	}
-	if p.BgElevated.R != 0x25 || p.BgElevated.G != 0x2A || p.BgElevated.B != 0x36 {
-		t.Fatalf("Tier 3 BgElevated = %#v, want #252A36", p.BgElevated)
+	if p.BgElevated.R != 0x2A || p.BgElevated.G != 0x2D || p.BgElevated.B != 0x38 || p.BgElevated.A != 0xC8 {
+		t.Fatalf("PrecisionDark BgElevated = %#v, want #2A2D38C8", p.BgElevated)
+	}
+	if p.BgCardInset.R != 52 || p.BgCardInset.G != 56 || p.BgCardInset.B != 68 || p.BgCardInset.A != 55 {
+		t.Fatalf("PrecisionDark BgCardInset = %#v, want {52,56,68,55}", p.BgCardInset)
+	}
+	if p.BgControl.R != 60 || p.BgControl.G != 65 || p.BgControl.B != 78 || p.BgControl.A != 72 {
+		t.Fatalf("PrecisionDark BgControl = %#v, want {60,65,78,72}", p.BgControl)
+	}
+	if p.BgHover.R != 92 || p.BgHover.G != 98 || p.BgHover.B != 114 || p.BgHover.A != 96 {
+		t.Fatalf("PrecisionDark BgHover = %#v, want {92,98,114,96}", p.BgHover)
+	}
+	if p.BgActive.R != 88 || p.BgActive.G != 94 || p.BgActive.B != 110 || p.BgActive.A != 115 {
+		t.Fatalf("PrecisionDark BgActive = %#v, want {88,94,110,115}", p.BgActive)
+	}
+	if p.BgSelection.R != 84 || p.BgSelection.G != 90 || p.BgSelection.B != 106 || p.BgSelection.A != 105 {
+		t.Fatalf("PrecisionDark BgSelection = %#v, want {84,90,106,105}", p.BgSelection)
+	}
+	if p.TextSecondary.R != 0xC8 || p.TextSecondary.G != 0xCD || p.TextSecondary.B != 0xD8 ||
+		p.TextMuted.R != 0x8E || p.TextMuted.G != 0x95 || p.TextMuted.B != 0xA5 {
+		t.Fatalf("PrecisionDark inks unexpected: secondary=%#v muted=%#v", p.TextSecondary, p.TextMuted)
+	}
+	if p.AccentPrimary.R != 0xFF || p.AccentPrimary.G != 0x6B || p.AccentPrimary.B != 0x2B {
+		t.Fatalf("PrecisionDark AccentPrimary = %#v, want #FF6B2B", p.AccentPrimary)
+	}
+	if p.GlassFill.R != 18 || p.GlassFill.G != 20 || p.GlassFill.B != 27 || p.GlassFill.A != 138 ||
+		p.GlassFillClear.R != 18 || p.GlassFillClear.G != 21 || p.GlassFillClear.B != 28 || p.GlassFillClear.A != 107 ||
+		p.GlassFillElevated.R != 0x2C || p.GlassFillElevated.G != 0x30 || p.GlassFillElevated.B != 0x3D || p.GlassFillElevated.A != 0xC8 {
+		t.Fatalf("PrecisionDark glass fills = (%#v, %#v, %#v)", p.GlassFill, p.GlassFillClear, p.GlassFillElevated)
+	}
+	if p.GlassRimTop.A != 24 || p.GlassRimSide.A != 7 || p.GlassRimBottom.A != 4 || p.GlassInnerHighlight.A != 8 || p.GlassShadow.A != 153 {
+		t.Fatalf("PrecisionDark glass rim/shadow alphas unexpected: top=%d side=%d bot=%d inner=%d shadow=%d",
+			p.GlassRimTop.A, p.GlassRimSide.A, p.GlassRimBottom.A, p.GlassInnerHighlight.A, p.GlassShadow.A)
+	}
+}
+
+func TestTechnicalDaylightFrostedGlassTokens(t *testing.T) {
+	p := theme.TechnicalDaylight()
+	if p.BgWindow.R != 0xF2 || p.BgWindow.G != 0xF1 || p.BgWindow.B != 0xEC || p.BgWindow.A != 0xFF {
+		t.Fatalf("TechnicalDaylight BgWindow = %#v, want #F2F1ECFF", p.BgWindow)
+	}
+	if p.BgCardInset.A != 12 || p.BgControl.A != 18 || p.BgHover.A != 28 || p.BgActive.A != 41 {
+		t.Fatalf("TechnicalDaylight tonal alphas unexpected: card=%d ctrl=%d hover=%d active=%d",
+			p.BgCardInset.A, p.BgControl.A, p.BgHover.A, p.BgActive.A)
+	}
+	if p.GlassFill.A != 184 || p.GlassFillClear.A != 148 || p.GlassFillElevated.A != 224 {
+		t.Fatalf("TechnicalDaylight glass fills = (%#v, %#v, %#v)", p.GlassFill, p.GlassFillClear, p.GlassFillElevated)
+	}
+	if p.GlassRimTop.A != 242 || p.GlassRimSide.A != 23 || p.GlassRimBottom.A != 36 || p.GlassInnerHighlight.A != 179 || p.GlassShadow.A != 41 {
+		t.Fatalf("TechnicalDaylight glass rim/shadow alphas unexpected: top=%d side=%d bot=%d inner=%d shadow=%d",
+			p.GlassRimTop.A, p.GlassRimSide.A, p.GlassRimBottom.A, p.GlassInnerHighlight.A, p.GlassShadow.A)
+	}
+}
+
+func TestThemeSemanticRadii(t *testing.T) {
+	th := theme.New()
+	if th.RadiusPill != 999 || th.RadiusDock != 20 || th.RadiusCard != 12 || th.RadiusButton != 10 || th.RadiusInput != 8 || th.RadiusRow != 8 {
+		t.Fatalf("unexpected theme radii: pill=%v dock=%v card=%v btn=%v input=%v row=%v",
+			th.RadiusPill, th.RadiusDock, th.RadiusCard, th.RadiusButton, th.RadiusInput, th.RadiusRow)
 	}
 }

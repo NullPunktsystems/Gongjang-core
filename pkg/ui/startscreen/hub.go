@@ -410,7 +410,7 @@ func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return h.layoutTitleBar(gtx, th)
@@ -440,8 +440,7 @@ func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	barH := gtx.Dp(unit.Dp(48))
 	totalW := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 
 	themeLabel := "Daylight"
 	if !th.Dark {
@@ -519,17 +518,30 @@ func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensi
 	}
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return industrialButton(gtx, th, &h.themeBtn, themeLabel, false, false, 30)
+			return components.GlassSurface(gtx, th, components.GlassOpts{
+				Radius:   th.RadiusPill,
+				Clear:    true,
+				NoShadow: true,
+			}, func(gtx layout.Context) layout.Dimensions {
+				items := []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &h.themeBtn, themeLabel, components.ButtonGhost, components.ButtonStandard, false, nil)
+					}),
+				}
+				if h.cfg.OnBlankWorkspace != nil {
+					items = append(items,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.Button(gtx, th, &h.blankBtn, "Blank Workspace", components.ButtonGhost, components.ButtonStandard, false, nil, components.ButtonOpts{Disabled: h.busy.Load()})
+						}),
+					)
+				}
+				return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
+				})
+			})
 		}),
 	)
-	if h.cfg.OnBlankWorkspace != nil {
-		children = append(children,
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return industrialButton(gtx, th, &h.blankBtn, "Blank Workspace", false, h.busy.Load(), 30)
-			}),
-		)
-	}
 	return components.HRow(gtx, barH, unit.Dp(16), children...)
 }
 
@@ -603,48 +615,38 @@ func (h *Hub) layoutBrowserCard(gtx layout.Context, th *theme.Theme) layout.Dime
 	w := gtx.Constraints.Max.X
 	minH := gtx.Constraints.Min.Y
 	maxH := gtx.Constraints.Max.Y
-	rad := gtx.Dp(unit.Dp(2))
 
 	h.mu.Lock()
 	projCount := len(h.projects)
 	h.mu.Unlock()
 	active := h.ActiveSection()
 
-	macro := op.Record(gtx.Ops)
 	igtx := gtx
 	igtx.Constraints.Min = image.Pt(w, minH)
 	igtx.Constraints.Max = image.Pt(w, maxH)
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(igtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.layoutBrowserHeader(gtx, th, projCount, len(h.cfg.Templates), active)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if active == SectionTemplates {
-				return h.layoutTemplatesView(gtx, th)
-			}
-			return h.layoutProjectsView(gtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.layoutBrowserFooter(gtx, th)
-		}),
-	)
-	call := macro.Stop()
-
-	box := image.Rect(0, 0, w, dims.Size.Y)
-	rr := clip.UniformRRect(box, rad)
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	cStack := rr.Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	cStack.Pop()
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	return layout.Dimensions{Size: box.Max}
+	return components.GlassSurface(igtx, th, components.GlassOpts{
+		Radius: th.RadiusDock,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.layoutBrowserHeader(gtx, th, projCount, len(h.cfg.Templates), active)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if active == SectionTemplates {
+					return h.layoutTemplatesView(gtx, th)
+				}
+				return h.layoutProjectsView(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.layoutBrowserFooter(gtx, th)
+			}),
+		)
+	})
 }
 
 func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount, tmplCount, active int) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(46))
+	barH := gtx.Dp(unit.Dp(54))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(w, barH)}.Op())
 
 	for h.refreshBtn.Clicked(gtx) {
 		if h.cfg.OnRefresh != nil {
@@ -661,7 +663,7 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 	}
 
 	hasOpenFile := h.cfg.OnOpenFile != nil
-	filterW := gtx.Dp(unit.Dp(210))
+	filterW := gtx.Dp(unit.Dp(200))
 	if hasOpenFile {
 		switch {
 		case w < gtx.Dp(unit.Dp(540)):
@@ -673,16 +675,14 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 		filterW = max(gtx.Dp(unit.Dp(110)), w/4)
 	}
 
+	tabLabels := []string{
+		fmt.Sprintf("Projects (%d)", projCount),
+		fmt.Sprintf("Templates (%d)", tmplCount),
+	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layoutHeaderTab(gtx, th, &h.tabClicks[SectionProjects], fmt.Sprintf("Projects (%d)", projCount), active == SectionProjects, barH, func() {
-				h.SetActiveSection(SectionProjects)
-			})
-		}),
-		layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layoutHeaderTab(gtx, th, &h.tabClicks[SectionTemplates], fmt.Sprintf("Templates (%d)", tmplCount), active == SectionTemplates, barH, func() {
-				h.SetActiveSection(SectionTemplates)
+			return components.SegmentedControl(gtx, th, tabLabels, active, h.tabClicks[:], components.SegmentedOpts{HeightDp: 32}, func(idx int) {
+				h.SetActiveSection(idx)
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -692,32 +692,29 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 			egtx := gtx
 			egtx.Constraints.Min.X = filterW
 			egtx.Constraints.Max.X = filterW
-			return industrialInput(egtx, th, &h.filterEd, "Filter...", 30)
+			return pillInput(egtx, th, &h.filterEd, "Filter...", 32)
 		}),
 	}
 	if hasOpenFile {
 		children = append(children,
 			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return industrialButton(gtx, th, &h.openFileBtn, "Open File...", false, false, 30)
+				return industrialButton(gtx, th, &h.openFileBtn, "Open File...", false, false, 32)
 			}),
 		)
 	}
 	children = append(children,
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 30)
+			return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 32)
 		}),
 	)
 
-	return components.HRow(gtx, barH, unit.Dp(12), children...)
+	return components.HRow(gtx, barH, unit.Dp(16), children...)
 }
 
 func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(32))
-	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
+	barH := gtx.Dp(unit.Dp(40))
 
 	leftTxt := "Local workspace storage"
 	if strings.TrimSpace(h.cfg.StorageDir) != "" {
@@ -728,23 +725,26 @@ func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Di
 		rightTxt = "Select a template for New Project"
 	}
 
-	return components.HRow(gtx, barH, unit.Dp(16),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, leftTxt)
-			lbl.TextSize = unit.Sp(11.5)
-			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextMuted
-			return components.CenteredLabel(gtx, barH, layout.W, lbl)
-		}),
-		layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, rightTxt)
-			lbl.TextSize = unit.Sp(11.5)
-			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextMuted
-			return components.CenteredLabel(gtx, barH, layout.E, lbl)
-		}),
-	)
+	return layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16), Bottom: unit.Dp(6), Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		innerH := max(1, barH-gtx.Dp(unit.Dp(10)))
+		return components.HRow(gtx, innerH, 0,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, leftTxt)
+				lbl.TextSize = unit.Sp(11.5)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextMuted
+				return components.CenteredLabel(gtx, innerH, layout.W, lbl)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, rightTxt)
+				lbl.TextSize = unit.Sp(11.5)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextMuted
+				return components.CenteredLabel(gtx, innerH, layout.E, lbl)
+			}),
+		)
+	})
 }
 
 func (h *Hub) layoutProjectsView(gtx layout.Context, th *theme.Theme) layout.Dimensions {

@@ -169,10 +169,10 @@ func (m *ActivationModal) dismiss(allowFree bool) {
 
 func modalBackdropColor(th *theme.Theme, blocking bool) color.NRGBA {
 	if blocking {
-		return th.Pal.BgCanvas
+		return th.Pal.BgWindow
 	}
 	if th.Dark {
-		return withAlpha(th.Pal.BgCanvas, 0x96)
+		return withAlpha(th.Pal.BgWindow, 0x96)
 	}
 	return withAlpha(th.Pal.TextPrimary, 0x5A)
 }
@@ -264,38 +264,31 @@ func (m *ActivationModal) layoutCard(
 	feedbackErr bool,
 ) layout.Dimensions {
 	st := currentStatus(m.cfg)
-	radius := gtx.Dp(unit.Dp(2))
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.layoutHeader(gtx, th, blocking, allowFree, manualView)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.bodyList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-				return layout.UniformInset(unit.Dp(28)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					if manualView {
-						return m.layoutManualView(gtx, th, pickingFile, feedback, feedbackErr)
-					}
-					return m.layoutSignInView(gtx, th, st, allowFree, signingIn, feedback, feedbackErr)
+	return components.GlassSurface(gtx, th, components.GlassOpts{
+		Radius:   th.RadiusDock,
+		Elevated: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return m.layoutHeader(gtx, th, blocking, allowFree, manualView)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return m.bodyList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+					return layout.UniformInset(unit.Dp(28)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if manualView {
+							return m.layoutManualView(gtx, th, pickingFile, feedback, feedbackErr)
+						}
+						return m.layoutSignInView(gtx, th, st, allowFree, signingIn, feedback, feedbackErr)
+					})
 				})
-			})
-		}),
-	)
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, radius)
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: rect.Max}
+			}),
+		)
+	})
 }
 
 func (m *ActivationModal) layoutHeader(gtx layout.Context, th *theme.Theme, blocking, allowFree, manualView bool) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(52))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, max(0, h-1)), Max: image.Pt(w, h)}.Op())
 
 	title := "Sign In & Activation"
@@ -497,7 +490,6 @@ func (m *ActivationModal) layoutStatusSummary(gtx layout.Context, th *theme.Them
 }
 
 func (m *ActivationModal) layoutBannerBox(gtx layout.Context, th *theme.Theme, title, subtitle string, tone components.Tone) layout.Dimensions {
-	_, border, accent, _ := components.IndustrialToneStyle(th, tone)
 	macro := op.Record(gtx.Ops)
 	dims := layout.Inset{Top: unit.Dp(14), Bottom: unit.Dp(14), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -521,12 +513,13 @@ func (m *ActivationModal) layoutBannerBox(gtx layout.Context, th *theme.Theme, t
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	if accent.A > 0 {
-		paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(2, dims.Size.Y)}.Op())
+	rr := clip.UniformRRect(rect, gtx.Dp(th.RadiusCard))
+	bg := th.Pal.BgCardInset
+	if tone == components.ToneCritical || tone == components.ToneCaution {
+		toneBg, _, _, _ := components.IndustrialToneStyle(th, tone)
+		bg = toneBg
 	}
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }

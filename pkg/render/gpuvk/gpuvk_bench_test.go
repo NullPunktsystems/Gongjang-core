@@ -63,6 +63,41 @@ func BenchmarkRender1440x900(b *testing.B)  { benchRenderResolution(b, 1440, 900
 func BenchmarkRender1920x1080(b *testing.B) { benchRenderResolution(b, 1920, 1080) }
 func BenchmarkRender2560x1440(b *testing.B) { benchRenderResolution(b, 2560, 1440) }
 
+func BenchmarkRenderThemeToggle1440x900(b *testing.B) {
+	if !Available() {
+		b.Skip("Vulkan unavailable")
+	}
+	r, err := New()
+	if err != nil {
+		b.Fatalf("gpuvk.New: %v", err)
+	}
+	defer r.Close()
+
+	sc := buildBenchScene32k()
+	opts := swrast.Options{
+		Width:       1440,
+		Height:      900,
+		Camera:      camera.DefaultIso(),
+		Shading:     swrast.ShadingMatte,
+		DarkTheme:   true,
+		ShowTriad:   true,
+		ShowMarkers: true,
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, 1440, 900))
+	if _, err := r.Render(dst, sc, opts, 1); err != nil {
+		b.Fatalf("warmup Render: %v", err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		opts.DarkTheme = !opts.DarkTheme
+		if _, err := r.Render(dst, sc, opts, 1); err != nil {
+			b.Fatalf("Render: %v", err)
+		}
+	}
+}
+
 func BenchmarkBuildSceneGeometry32k(b *testing.B) {
 	sc := buildBenchScene32k()
 	opts := swrast.Options{

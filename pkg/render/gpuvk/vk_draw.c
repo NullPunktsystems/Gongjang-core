@@ -210,6 +210,19 @@ int vk_engine_upload_scene(
     return 0;
 }
 
+int vk_engine_upload_theme_buffers(
+    VkEngine *eng,
+    const VkMeshVertex *translucentVerts, size_t translucentCount,
+    const VkLineVertex *gridLines, size_t gridCount,
+    const VkLineVertex *overlayLines, size_t overlayCount
+) {
+    if (!eng) return -1;
+    if (upload_vbo(eng, &eng->vbTranslucent, translucentVerts, translucentCount, sizeof(VkMeshVertex)) != 0) return -1;
+    if (upload_vbo(eng, &eng->vbGridLines, gridLines, gridCount, sizeof(VkLineVertex)) != 0) return -1;
+    if (upload_vbo(eng, &eng->vbOverlayLines, overlayLines, overlayCount, sizeof(VkLineVertex)) != 0) return -1;
+    return 0;
+}
+
 int vk_engine_upload_decals(
     VkEngine *eng,
     const VkDecalUBO *ubo,

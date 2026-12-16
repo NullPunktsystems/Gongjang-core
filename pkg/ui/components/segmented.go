@@ -2,6 +2,7 @@ package components
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -91,22 +92,37 @@ func segmentedControlPtrs(
 	if hDp <= 0 {
 		hDp = unit.Dp(26)
 	}
-	// Outer 1dp border inset on top and bottom yields total height == hDp.
-	innerH := max(1, gtx.Dp(hDp)-2*gtx.Dp(unit.Dp(1)))
-	radius := gtx.Dp(unit.Dp(2))
-	padX := unit.Dp(10)
+	insetDp := unit.Dp(1)
+	innerH := max(1, gtx.Dp(hDp)-2*gtx.Dp(insetDp))
+	padX := unit.Dp(12)
 	if opts.FullWidth {
-		padX = unit.Dp(6)
+		padX = unit.Dp(8)
 	}
 
-	trackBg := th.Pal.BgHeader
-	activeBg := th.Pal.BgSelection
+	trackBg := color.NRGBA{R: 0, G: 0, B: 0, A: 90}
 	if !th.Dark {
-		activeBg = th.Pal.BgElevated
+		trackBg = th.Pal.BgCardInset
+		if trackBg.A == 0 {
+			trackBg = th.Pal.BgControl
+		}
+	}
+	activeBg := th.Pal.BgActive
+	if activeBg.A == 0 {
+		activeBg = th.Pal.GlassFillElevated
+	}
+
+	var activeX, activeW int
+	var activeHovered bool
+	var animKey *widget.Clickable
+	for _, c := range clicks[:n] {
+		if c != nil {
+			animKey = c
+			break
+		}
 	}
 
 	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(1)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.UniformInset(insetDp).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		totalW := gtx.Constraints.Max.X
 		curX := 0
 		for idx := 0; idx < n; idx++ {
@@ -162,35 +178,20 @@ func segmentedControlPtrs(
 					segW = fixedW
 				}
 				segRect := image.Rect(0, 0, segW, innerH)
-				cl := clip.Rect(segRect).Push(gtx.Ops)
+				segR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), segW, innerH)
+				segRR := clip.UniformRRect(segRect, segR)
 				switch {
 				case isActive:
-					paint.FillShape(gtx.Ops, activeBg, clip.Rect(segRect).Op())
-					borderCol := withAlpha(th.Pal.AccentPrimary, 140)
-					if hovered {
-						borderCol = th.Pal.AccentPrimary
-					}
-					paint.FillShape(gtx.Ops, borderCol, clip.Stroke{
-						Path:  clip.Rect(segRect).Path(),
-						Width: 1,
-					}.Op())
+					activeX = curX
+					activeW = segW
+					activeHovered = hovered
 				case pressed:
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(segRect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
-						Path:  clip.Rect(segRect).Path(),
-						Width: 1,
-					}.Op())
+					paint.FillShape(gtx.Ops, activeBg, segRR.Op(gtx.Ops))
 				case hovered:
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(segRect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{
-						Path:  clip.Rect(segRect).Path(),
-						Width: 1,
-					}.Op())
-				}
-				if idx > 0 && !isActive && idx-1 != activeIdx {
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(1, innerH)}.Op())
+					paint.FillShape(gtx.Ops, th.Pal.BgHover, segRR.Op(gtx.Ops))
 				}
 				addPointerCursor(gtx, segRect)
+				cl := segRR.Push(gtx.Ops)
 				offX := max(0, (segW-innerDims.Size.X)/2)
 				st := op.Offset(image.Pt(offX, 0)).Push(gtx.Ops)
 				innerCall.Add(gtx.Ops)
@@ -213,11 +214,24 @@ func segmentedControlPtrs(
 		outW = max(dims.Size.X, gtx.Constraints.Max.X)
 	}
 	rect := image.Rect(0, 0, outW, dims.Size.Y)
+	radius := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), rect.Dx(), rect.Dy())
 	rr := clip.UniformRRect(rect, radius)
 	paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
 	outerClip := rr.Push(gtx.Ops)
+	if activeW > 0 {
+		drawX, drawW := stepPillSlide(gtx, animKey, activeIdx, activeX, activeW)
+		inPx := gtx.Dp(insetDp)
+		pillRect := image.Rect(inPx+drawX, inPx, inPx+drawX+drawW, inPx+innerH)
+		pillR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), pillRect.Dx(), pillRect.Dy())
+		pillRR := clip.UniformRRect(pillRect, pillR)
+		fill := activeBg
+		if activeHovered {
+			fill = liftGlassFill(fill, th.Dark)
+		}
+		paint.FillShape(gtx.Ops, fill, pillRR.Op(gtx.Ops))
+		drawActivePillTopEdge(gtx.Ops, th, pillRect, pillR)
+	}
 	call.Add(gtx.Ops)
 	outerClip.Pop()
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	return layout.Dimensions{Size: rect.Max}
 }

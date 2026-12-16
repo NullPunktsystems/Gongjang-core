@@ -18,13 +18,17 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
-// Palette holds exact industrial CAD/CAE color tokens (WCAG AA+ contrast).
+// Palette holds exact Pure Black + Liquid Glass and Technical Daylight color tokens (WCAG AA+ contrast).
 type Palette struct {
+	BgWindow       color.NRGBA
 	BgCanvas       color.NRGBA
 	BgPanel        color.NRGBA
 	BgElevated     color.NRGBA
+	BgCardInset    color.NRGBA
+	BgControl      color.NRGBA
 	BgHeader       color.NRGBA
 	BgHover        color.NRGBA
+	BgActive       color.NRGBA
 	BgSelection    color.NRGBA
 	BgRowAlt       color.NRGBA
 	BgCategory     color.NRGBA
@@ -42,28 +46,41 @@ type Palette struct {
 	AxisX          color.NRGBA
 	AxisY          color.NRGBA
 	AxisZ          color.NRGBA
+
+	// Specular Liquid Glass tokens
+	GlassFill           color.NRGBA
+	GlassFillClear      color.NRGBA
+	GlassFillElevated   color.NRGBA
+	GlassRimTop         color.NRGBA
+	GlassRimSide        color.NRGBA
+	GlassRimBottom      color.NRGBA
+	GlassInnerHighlight color.NRGBA
+	GlassShadow         color.NRGBA
 }
 
-// PrecisionDark returns the default 4-tier industrial CAD dark palette:
-// Tier 0 canvas (#0B0D11), Tier 1 dock panels (#161920), Tier 2 bars/headers (#1D212A),
-// Tier 3 interactive controls/menus (#252A36), with #E86F3A signal accent.
+// PrecisionDark returns the Smoked Frosted Graphite + Pure OLED Black dark palette:
+// #000000 window/canvas, smoked translucent glass islands, tonal controls, and #FF6B2B signal accent.
 func PrecisionDark() Palette {
 	return Palette{
-		BgCanvas:       hex(0x0B0D11),
-		BgPanel:        hex(0x161920),
-		BgElevated:     hex(0x252A36),
-		BgHeader:       hex(0x1D212A),
-		BgHover:        hex(0x2E3545),
-		BgSelection:    hex(0x2A3140),
-		BgRowAlt:       hex(0x191D25),
-		BgCategory:     hex(0x1E232D),
-		BorderSubtle:   hex(0x2D3342),
-		BorderStrong:   hex(0x3D4659),
-		TextPrimary:    hex(0xF3F5F8),
-		TextSecondary:  hex(0xB0B8C8),
-		TextMuted:      hex(0x8892A4),
-		AccentPrimary:  hex(0xE86F3A),
-		SelectionCAD:   hex(0xF08A5D),
+		BgWindow:       hex(0x000000),
+		BgCanvas:       hex(0x000000),
+		BgPanel:        hexA(0x12141B, 0x8A),
+		BgElevated:     hexA(0x2A2D38, 0xC8),
+		BgCardInset:    color.NRGBA{R: 52, G: 56, B: 68, A: 55},
+		BgControl:      color.NRGBA{R: 60, G: 65, B: 78, A: 72},
+		BgHeader:       hexA(0x12141B, 0x8A),
+		BgHover:        color.NRGBA{R: 92, G: 98, B: 114, A: 96},
+		BgActive:       color.NRGBA{R: 88, G: 94, B: 110, A: 115},
+		BgSelection:    color.NRGBA{R: 84, G: 90, B: 106, A: 105},
+		BgRowAlt:       color.NRGBA{R: 40, G: 44, B: 54, A: 48},
+		BgCategory:     color.NRGBA{R: 52, G: 56, B: 68, A: 55},
+		BorderSubtle:   color.NRGBA{R: 255, G: 255, B: 255, A: 18},
+		BorderStrong:   color.NRGBA{R: 255, G: 255, B: 255, A: 41},
+		TextPrimary:    hex(0xF5F7FA),
+		TextSecondary:  hex(0xC8CDD8),
+		TextMuted:      hex(0x8E95A5),
+		AccentPrimary:  hex(0xFF6B2B),
+		SelectionCAD:   hex(0xFF8552),
 		StatusNominal:  hex(0x3DA86A),
 		StatusCaution:  hex(0xD99B38),
 		StatusCritical: hex(0xD45858),
@@ -71,22 +88,34 @@ func PrecisionDark() Palette {
 		AxisX:          hex(0xD95B5B),
 		AxisY:          hex(0x4CA86B),
 		AxisZ:          hex(0x5288CC),
+
+		GlassFill:           color.NRGBA{R: 18, G: 20, B: 27, A: 138},
+		GlassFillClear:      color.NRGBA{R: 18, G: 21, B: 28, A: 107},
+		GlassFillElevated:   hexA(0x2C303D, 0xC8),
+		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 24},
+		GlassRimSide:        color.NRGBA{R: 255, G: 255, B: 255, A: 7},
+		GlassRimBottom:      color.NRGBA{R: 255, G: 255, B: 255, A: 4},
+		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 8},
+		GlassShadow:         color.NRGBA{R: 0, G: 0, B: 0, A: 153},
 	}
 }
 
-// TechnicalDaylight returns the crisp warm drafting-vellum industrial CAD palette
-// (matching Ingenium's Technical Daylight system: #F2F1EC vellum, #FFFFFF surfaces, #B84316 accent,
-// high-contrast ink typography, and neutral machined selection surfaces).
+// TechnicalDaylight returns the crisp warm drafting-vellum frosted light glass palette
+// (#F2F1EC vellum canvas, frosted white glass surfaces, #B84316 accent, and high-contrast ink typography).
 func TechnicalDaylight() Palette {
 	return Palette{
+		BgWindow:       hex(0xF2F1EC),
 		BgCanvas:       hex(0xF2F1EC),
-		BgPanel:        hex(0xFFFFFF),
-		BgElevated:     hex(0xE7E5DD),
-		BgHeader:       hex(0xECEAE2),
-		BgHover:        hex(0xDFDDD4),
-		BgSelection:    hex(0xE5E2D9),
-		BgRowAlt:       hex(0xF7F6F1),
-		BgCategory:     hex(0xE5E3DB),
+		BgPanel:        color.NRGBA{R: 248, G: 250, B: 255, A: 199},
+		BgElevated:     color.NRGBA{R: 255, G: 255, B: 255, A: 224},
+		BgCardInset:    color.NRGBA{R: 17, G: 19, B: 21, A: 12},
+		BgControl:      color.NRGBA{R: 17, G: 19, B: 21, A: 18},
+		BgHeader:       hexA(0xECEAE2, 0xE0),
+		BgHover:        color.NRGBA{R: 17, G: 19, B: 21, A: 28},
+		BgActive:       color.NRGBA{R: 17, G: 19, B: 21, A: 41},
+		BgSelection:    hexA(0xE5E2D9, 0xEB),
+		BgRowAlt:       hexA(0xF7F6F1, 0xE0),
+		BgCategory:     hexA(0xE5E3DB, 0xE0),
 		BorderSubtle:   hex(0xC9C5BC),
 		BorderStrong:   hex(0x948F85),
 		TextPrimary:    hex(0x111315),
@@ -101,24 +130,44 @@ func TechnicalDaylight() Palette {
 		AxisX:          hex(0xC92A2A),
 		AxisY:          hex(0x16A34A),
 		AxisZ:          hex(0x2563EB),
+
+		GlassFill:           color.NRGBA{R: 248, G: 250, B: 255, A: 184},
+		GlassFillClear:      color.NRGBA{R: 248, G: 250, B: 255, A: 148},
+		GlassFillElevated:   color.NRGBA{R: 255, G: 255, B: 255, A: 224},
+		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 242},
+		GlassRimSide:        color.NRGBA{R: 17, G: 19, B: 21, A: 23},
+		GlassRimBottom:      color.NRGBA{R: 17, G: 19, B: 21, A: 36},
+		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 179},
+		GlassShadow:         color.NRGBA{R: 17, G: 19, B: 21, A: 41},
 	}
 }
 
 func hex(v uint32) color.NRGBA {
+	return hexA(v, 0xFF)
+}
+
+func hexA(v uint32, a uint8) color.NRGBA {
 	return color.NRGBA{
 		R: uint8((v >> 16) & 0xFF),
 		G: uint8((v >> 8) & 0xFF),
 		B: uint8(v & 0xFF),
-		A: 0xFF,
+		A: a,
 	}
 }
 
-// Theme wraps Gio's material.Theme with Aperture's palette and unit profile.
+// Theme wraps Gio's material.Theme with Aperture's palette, semantic corner radii, and unit profile.
 type Theme struct {
 	Mat   *material.Theme
 	Pal   Palette
 	Dark  bool
 	Units units.UnitSystem
+
+	RadiusPill   unit.Dp
+	RadiusDock   unit.Dp
+	RadiusCard   unit.Dp
+	RadiusButton unit.Dp
+	RadiusInput  unit.Dp
+	RadiusRow    unit.Dp
 }
 
 // New constructs the default Precision Dark SI engineering theme.
@@ -128,10 +177,16 @@ func New() *Theme {
 	mt.TextSize = unit.Sp(12)
 	mt.FingerSize = unit.Dp(24)
 	t := &Theme{
-		Mat:   mt,
-		Pal:   PrecisionDark(),
-		Dark:  true,
-		Units: units.SystemSI,
+		Mat:          mt,
+		Pal:          PrecisionDark(),
+		Dark:         true,
+		Units:        units.SystemSI,
+		RadiusPill:   unit.Dp(999),
+		RadiusDock:   unit.Dp(20),
+		RadiusCard:   unit.Dp(12),
+		RadiusButton: unit.Dp(10),
+		RadiusInput:  unit.Dp(8),
+		RadiusRow:    unit.Dp(8),
 	}
 	t.syncMaterial()
 	return t

@@ -138,93 +138,93 @@ func (m *ConfirmModal) Layout(gtx layout.Context, th *theme.Theme, opts ConfirmM
 			mgtx.Constraints.Min = image.Pt(modalW, 0)
 			mgtx.Constraints.Max.X = modalW
 
-			macro := op.Record(mgtx.Ops)
-			cardDims := layout.Flex{Axis: layout.Vertical}.Layout(mgtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					var badgeFn layout.Widget
-					if strings.TrimSpace(opts.BadgeLabel) != "" {
-						badgeFn = func(gtx layout.Context) layout.Dimensions {
-							return Badge(gtx, th, opts.BadgeLabel, badgeTone)
-						}
-					}
-					return DockHeader(gtx, th, headerTitle, badgeFn)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{
-						Left:   unit.Dp(18),
-						Right:  unit.Dp(18),
-						Top:    unit.Dp(16),
-						Bottom: unit.Dp(16),
-					}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						children := make([]layout.FlexChild, 0, 7)
-						if strings.TrimSpace(opts.Title) != "" {
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body1(th.Mat, opts.Title)
-								lbl.TextSize = unit.Sp(14)
-								lbl.Font.Weight = font.SemiBold
-								lbl.Color = th.Pal.TextPrimary
-								return lbl.Layout(gtx)
-							}))
-						}
-						if strings.TrimSpace(opts.Body) != "" {
-							if len(children) > 0 {
-								children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout))
+			return GlassSurface(mgtx, th, GlassOpts{
+				Radius:   th.RadiusCard,
+				Elevated: true,
+			}, func(gtx layout.Context) layout.Dimensions {
+				macro := op.Record(gtx.Ops)
+				cardDims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						var badgeFn layout.Widget
+						if strings.TrimSpace(opts.BadgeLabel) != "" {
+							badgeFn = func(gtx layout.Context) layout.Dimensions {
+								return Badge(gtx, th, opts.BadgeLabel, badgeTone)
 							}
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								lbl := material.Body2(th.Mat, opts.Body)
-								lbl.TextSize = unit.Sp(12.5)
-								lbl.Color = th.Pal.TextSecondary
-								return lbl.Layout(gtx)
-							}))
 						}
-						if strings.TrimSpace(opts.ErrorText) != "" {
-							children = append(children,
-								layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layoutConfirmErrorBanner(gtx, th, opts.ErrorText)
-								}),
-							)
-						}
-						children = append(children,
-							layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-									}),
+						return DockHeader(gtx, th, headerTitle, badgeFn)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{
+							Left:   unit.Dp(18),
+							Right:  unit.Dp(18),
+							Top:    unit.Dp(16),
+							Bottom: unit.Dp(16),
+						}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							children := make([]layout.FlexChild, 0, 7)
+							if strings.TrimSpace(opts.Title) != "" {
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									lbl := material.Body1(th.Mat, opts.Title)
+									lbl.TextSize = unit.Sp(14)
+									lbl.Font.Weight = font.SemiBold
+									lbl.Color = th.Pal.TextPrimary
+									return lbl.Layout(gtx)
+								}))
+							}
+							if strings.TrimSpace(opts.Body) != "" {
+								if len(children) > 0 {
+									children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout))
+								}
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									lbl := material.Body2(th.Mat, opts.Body)
+									lbl.TextSize = unit.Sp(12.5)
+									lbl.Color = th.Pal.TextSecondary
+									return lbl.Layout(gtx)
+								}))
+							}
+							if strings.TrimSpace(opts.ErrorText) != "" {
+								children = append(children,
+									layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return Button(gtx, th, &m.cancelClk, cancelLbl, ButtonSecondary, ButtonStandard, false, nil)
-									}),
-									layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return Button(gtx, th, &m.confirmClk, confirmLbl, confirmVariant, ButtonStandard, false, nil, ButtonOpts{Disabled: opts.Busy})
+										return layoutConfirmErrorBanner(gtx, th, opts.ErrorText)
 									}),
 								)
-							}),
-						)
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-					})
-				}),
-			)
-			call := macro.Stop()
-
-			rad := gtx.Dp(unit.Dp(2))
-			box := image.Rect(0, 0, modalW, cardDims.Size.Y)
-			rr := clip.UniformRRect(box, rad)
-			paint.FillShape(mgtx.Ops, th.Pal.BgPanel, rr.Op(mgtx.Ops))
-			cStack := clip.Rect(box).Push(mgtx.Ops)
-			event.Op(mgtx.Ops, &m.cardTag)
-			cStack.Pop()
-			call.Add(mgtx.Ops)
-			paint.FillShape(mgtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(mgtx.Ops), Width: 1}.Op())
-			return layout.Dimensions{Size: box.Max}
+							}
+							children = append(children,
+								layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+											return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+										}),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return Button(gtx, th, &m.cancelClk, cancelLbl, ButtonSecondary, ButtonStandard, false, nil)
+										}),
+										layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return Button(gtx, th, &m.confirmClk, confirmLbl, confirmVariant, ButtonStandard, false, nil, ButtonOpts{Disabled: opts.Busy})
+										}),
+									)
+								}),
+							)
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+						})
+					}),
+				)
+				call := macro.Stop()
+				box := image.Rect(0, 0, modalW, cardDims.Size.Y)
+				cStack := clip.Rect(box).Push(gtx.Ops)
+				event.Op(gtx.Ops, &m.cardTag)
+				cStack.Pop()
+				call.Add(gtx.Ops)
+				return layout.Dimensions{Size: box.Max}
+			})
 		}),
 	)
 	return dims, action
 }
 
 func layoutConfirmErrorBanner(gtx layout.Context, th *theme.Theme, msg string) layout.Dimensions {
-	bg, border, accent, fg := IndustrialToneStyle(th, ToneCritical)
+	bg, border, _, fg := IndustrialToneStyle(th, ToneCritical)
 	macro := op.Record(gtx.Ops)
 	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, msg)
@@ -235,11 +235,10 @@ func layoutConfirmErrorBanner(gtx layout.Context, th *theme.Theme, msg string) l
 	call := macro.Stop()
 	w := max(dims.Size.X, gtx.Constraints.Max.X)
 	box := image.Rect(0, 0, w, dims.Size.Y)
-	paint.FillShape(gtx.Ops, bg, clip.Rect(box).Op())
-	if accent.A > 0 {
-		paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(max(2, gtx.Dp(unit.Dp(2))), dims.Size.Y)}.Op())
-	}
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
+	r := themeRadiusPx(gtx, th.RadiusInput, unit.Dp(8), w, dims.Size.Y)
+	rr := clip.UniformRRect(box, r)
+	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: box.Max}
 }

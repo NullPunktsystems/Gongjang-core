@@ -518,8 +518,8 @@ func TestWorkbenchSmokeDarkAndDaylightViewports(t *testing.T) {
 			if m.Center.Dx() <= 0 || m.Center.Dy() <= 0 {
 				t.Fatalf("dark=%v size=%v: invalid center rect %v", dark, sz, m.Center)
 			}
-			if m.MenuBar.Dy() != 26 || m.TabStrip.Dy() != 30 || m.StatusBar.Dy() != 24 {
-				t.Fatalf("dark=%v size=%v: chrome heights menu=%d tab=%d status=%d, want 26/30/24",
+			if m.MenuBar.Dy() != 26 || m.TabStrip.Dy() != 54 || m.StatusBar.Dy() != 24 {
+				t.Fatalf("dark=%v size=%v: chrome heights menu=%d tab=%d status=%d, want 26/54/24",
 					dark, sz, m.MenuBar.Dy(), m.TabStrip.Dy(), m.StatusBar.Dy())
 			}
 		}
@@ -562,7 +562,7 @@ func TestHeaderRightVerticallyCenteredInTabStrip(t *testing.T) {
 		render()
 	}
 
-	// Register hit area: 30dp tab strip, 22dp ButtonCompact centered at y = 4..26.
+	// Register hit area: 54dp tab strip, 22dp ButtonCompact centered at y = 16..38.
 	render()
 
 	// Clicking y=1 (top margin above centered 22dp pill) must miss.
@@ -571,9 +571,9 @@ func TestHeaderRightVerticallyCenteredInTabStrip(t *testing.T) {
 		t.Fatalf("expected click at y=1 above centered HeaderRight to miss, got %d hits", hits)
 	}
 
-	// Clicking y=15 (vertical center of 30dp strip) must hit.
-	clickAt(780, 15)
+	// Clicking y=27 (vertical center of 54dp strip) must hit.
+	clickAt(780, 27)
 	if hits != 1 {
-		t.Fatalf("expected click at y=15 in centered HeaderRight to hit once, got %d", hits)
+		t.Fatalf("expected click at y=27 in centered HeaderRight to hit once, got %d", hits)
 	}
 }

@@ -2,6 +2,7 @@ package gpuvk
 
 import (
 	"bytes"
+	"image"
 	"image/color"
 	"math"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/livery"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
@@ -314,5 +316,97 @@ func TestMeshFragSelectionRimZeroAmberWashoutAndSPIRVUpToDate(t *testing.T) {
 		if !bytes.Equal(compiled, spvBytes) {
 			t.Fatalf("%s is out of date with %s (compiled %d bytes != checked-in %d bytes)", spvPath, srcPath, len(compiled), len(spvBytes))
 		}
+	}
+}
+
+func TestBgFragSPIRVUpToDateAndBlurredBackdropAlias(t *testing.T) {
+	t.Parallel()
+
+	srcPath := filepath.Join("shaders", "bg.frag")
+	spvPath := filepath.Join("shaders", "bg.frag.spv")
+	spvBytes, err := os.ReadFile(spvPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", spvPath, err)
+	}
+	wantMagic := []byte{0x03, 0x02, 0x23, 0x07}
+	if len(spvBytes) < 20 || len(spvBytes)%4 != 0 || !bytes.Equal(spvBytes[:4], wantMagic) {
+		t.Fatalf("%s invalid SPIR-V header/length (%d bytes)", spvPath, len(spvBytes))
+	}
+	if glslang, err := exec.LookPath("glslangValidator"); err == nil {
+		outPath := filepath.Join(t.TempDir(), "bg.frag.spv")
+		cmd := exec.Command(glslang, "-V", srcPath, "-o", outPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("glslangValidator failed: %v\n%s", err, string(out))
+		}
+		compiled, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read compiled SPIR-V: %v", err)
+		}
+		if !bytes.Equal(compiled, spvBytes) {
+			t.Fatalf("%s is out of date with %s (compiled %d bytes != checked-in %d bytes)", spvPath, srcPath, len(compiled), len(spvBytes))
+		}
+	}
+
+	src := image.NewRGBA(image.Rect(0, 0, 64, 32))
+	blur := BlurredBackdropImage(src)
+	if blur == nil || blur.Bounds().Dx() != 16 || blur.Bounds().Dy() != 8 {
+		t.Fatalf("gpuvk.BlurredBackdropImage bounds = %v, want 16x8", blur)
+	}
+}
+
+func TestRenderThemeToggleMatchesFreshRebuild(t *testing.T) {
+	if !Available() {
+		t.Skip("Vulkan unavailable")
+	}
+	rFast, err := New()
+	if err != nil {
+		t.Fatalf("New rFast: %v", err)
+	}
+	defer rFast.Close()
+
+	rFresh, err := New()
+	if err != nil {
+		t.Fatalf("New rFresh: %v", err)
+	}
+	defer rFresh.Close()
+
+	sc := buildBenchScene32k()
+	opts := swrast.Options{
+		Width:     320,
+		Height:    200,
+		Camera:    camera.DefaultIso(),
+		Shading:   swrast.ShadingMatte,
+		DarkTheme: true,
+	}
+	if _, err := rFast.Render(nil, sc, opts, 1); err != nil {
+		t.Fatalf("rFast warmup dark: %v", err)
+	}
+
+	// Fast theme toggle to TechnicalDaylight must match a fresh full build pixel-for-pixel.
+	opts.DarkTheme = false
+	fastLight, err := rFast.Render(nil, sc, opts, 1)
+	if err != nil {
+		t.Fatalf("rFast toggle light: %v", err)
+	}
+	freshLight, err := rFresh.Render(nil, sc, opts, 1)
+	if err != nil {
+		t.Fatalf("rFresh light: %v", err)
+	}
+	if !bytes.Equal(fastLight.Pix, freshLight.Pix) {
+		t.Fatalf("fast theme toggle to Daylight diverged from fresh rebuild")
+	}
+
+	// Toggle back to PrecisionDark and verify byte-exact parity.
+	opts.DarkTheme = true
+	fastDark, err := rFast.Render(nil, sc, opts, 1)
+	if err != nil {
+		t.Fatalf("rFast toggle dark: %v", err)
+	}
+	freshDark, err := rFresh.Render(nil, sc, opts, 2)
+	if err != nil {
+		t.Fatalf("rFresh dark: %v", err)
+	}
+	if !bytes.Equal(fastDark.Pix, freshDark.Pix) {
+		t.Fatalf("fast theme toggle back to Dark diverged from fresh rebuild")
 	}
 }

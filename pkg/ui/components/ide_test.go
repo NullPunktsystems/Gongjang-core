@@ -82,17 +82,17 @@ func TestIDEWidgetsDarkAndLight(t *testing.T) {
 		if d := components.PropCategoryHeader(gtx, th, &clk, "Planform Geometry", true, nil); d.Size.Y != 28 {
 			t.Fatalf("PropCategoryHeader alias height = %d, want 28", d.Size.Y)
 		}
-		if d := components.PropRowText(gtx, th, "Airfoil", "NACA 2412", false); d.Size.Y != 26 {
-			t.Fatalf("PropRowText height = %d, want 26", d.Size.Y)
+		if d := components.PropRowText(gtx, th, "Airfoil", "NACA 2412", false); d.Size.Y != 32 {
+			t.Fatalf("PropRowText height = %d, want 32", d.Size.Y)
 		}
-		if d := components.PropRowStepper(gtx, th, "Stations", "14", true, &clk, &clk2, nil, nil); d.Size.Y != 26 {
-			t.Fatalf("PropRowStepper height = %d, want 26", d.Size.Y)
+		if d := components.PropRowStepper(gtx, th, "Stations", "14", true, &clk, &clk2, nil, nil); d.Size.Y != 32 {
+			t.Fatalf("PropRowStepper height = %d, want 32", d.Size.Y)
 		}
 		if d, _ := components.FlyoutSliderRowCoalesced(gtx, th, "Fuel Fraction", "100%", &fl, 1.0, 0.0, 1.0); d.Size.Y != 52 {
 			t.Fatalf("FlyoutSliderRowCoalesced height = %d, want 52", d.Size.Y)
 		}
-		if d := components.PropRowToggle(gtx, th, "Symmetric", true, true, &clk, nil); d.Size.Y != 26 {
-			t.Fatalf("PropRowToggle height = %d, want 26", d.Size.Y)
+		if d := components.PropRowToggle(gtx, th, "Symmetric", true, true, &clk, nil); d.Size.Y != 32 {
+			t.Fatalf("PropRowToggle height = %d, want 32", d.Size.Y)
 		}
 		rows := [][]components.TableCell{
 			{{Text: "CLmax"}, {Text: "1.42"}, {Text: "PASS", IsBadge: true, Tone: components.ToneNominal}},

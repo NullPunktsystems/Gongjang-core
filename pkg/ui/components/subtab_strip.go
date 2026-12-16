@@ -2,6 +2,7 @@ package components
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -35,13 +36,7 @@ func SubTabStrip(
 		barW = 0
 	}
 
-	// Flush 0dp bar background and 1px bottom hairline.
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(barW, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, max(0, barH-1)),
-		Max: image.Pt(barW, barH),
-	}.Op())
-
+	// Dark recessed capsule track spanning the visible sub-tabs.
 	n := min(len(labels), len(clicks))
 	if n == 0 || barW <= 0 {
 		return layout.Dimensions{Size: image.Pt(barW, barH)}
@@ -50,14 +45,16 @@ func SubTabStrip(
 		activeIdx = 0
 	}
 
-	padX := gtx.Dp(unit.Dp(12))
-	tabWidths, sumW := measureTabWidths(gtx, th, labels[:n], activeIdx, barW, barH, padX)
+	padX := gtx.Dp(unit.Dp(7))
+	insetPx := gtx.Dp(unit.Dp(2))
+	pillH := max(1, barH-insetPx*2)
+	tabWidths, sumW := measureTabWidths(gtx, th, labels[:n], activeIdx, barW, pillH, padX)
 	overflowState := tabOverflowStateFor(clicks[:n])
 	overflowBtnW := gtx.Dp(TabOverflowButtonWidthDp)
-	hasOverflow := sumW > barW && overflowState != nil && barW > overflowBtnW
-	availW := barW
+	hasOverflow := sumW+insetPx*2 > barW && overflowState != nil && barW > overflowBtnW+insetPx*2
+	availW := max(0, barW-insetPx*2)
 	if hasOverflow {
-		availW = max(0, barW-overflowBtnW)
+		availW = max(0, availW-overflowBtnW)
 	}
 	startIdx, endIdx := VisibleTabWindow(tabWidths, activeIdx, availW)
 	hasOverflow = hasOverflow && (startIdx > 0 || endIdx < n)
@@ -65,7 +62,23 @@ func SubTabStrip(
 		overflowState.Close()
 	}
 
-	curX := 0
+	activeBg := th.Pal.BgActive
+	if activeBg.A == 0 {
+		activeBg = th.Pal.GlassFillElevated
+	}
+	trackBg := color.NRGBA{R: 0, G: 0, B: 0, A: 90}
+	if !th.Dark {
+		trackBg = th.Pal.BgCardInset
+		if trackBg.A == 0 {
+			trackBg = th.Pal.BgControl
+		}
+	}
+
+	var activeX, activeW int
+	var activeHovered bool
+
+	macro := op.Record(gtx.Ops)
+	curX := insetPx
 	for i := startIdx; i < endIdx; i++ {
 		lblText := labels[i]
 		for clicks[i].Clicked(gtx) {
@@ -73,20 +86,20 @@ func SubTabStrip(
 				onSelect(i)
 			}
 		}
-		if curX >= availW {
+		if curX >= insetPx+availW {
 			break
 		}
-		off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
+		off := op.Offset(image.Pt(curX, insetPx)).Push(gtx.Ops)
 		tabGtx := gtx
 		tabGtx.Constraints.Min = image.Point{}
-		tabGtx.Constraints.Max = image.Pt(max(0, availW-curX), barH)
+		tabGtx.Constraints.Max = image.Pt(max(0, insetPx+availW-curX), pillH)
 
 		d := clicks[i].Layout(tabGtx, func(gtx layout.Context) layout.Dimensions {
 			isActive := i == activeIdx
 			hovered, _ := trackHover(gtx, &clicks[i])
 
 			innerMacro := op.Record(gtx.Ops)
-			innerDims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			innerDims := layout.Inset{Left: unit.Dp(7), Right: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, lblText)
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1
@@ -99,43 +112,65 @@ func SubTabStrip(
 						lbl.Color = th.Pal.TextPrimary
 					}
 				}
-				return CenteredLabel(gtx, barH, layout.Center, lbl)
+				return CenteredLabel(gtx, pillH, layout.Center, lbl)
 			})
 			innerCall := innerMacro.Stop()
 
 			tabW := innerDims.Size.X
-			tabRect := image.Rect(0, 0, tabW, barH)
+			tabRect := image.Rect(0, 0, tabW, pillH)
+			tabR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), tabW, pillH)
+			tabRR := clip.UniformRRect(tabRect, tabR)
 			if isActive {
-				paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-					Min: image.Pt(0, max(0, barH-2)),
-					Max: image.Pt(tabW, barH),
-				}.Op())
+				activeX = curX
+				activeW = tabW
+				activeHovered = hovered
 			} else if hovered {
-				hoverRect := image.Rect(0, 0, tabW, max(0, barH-1))
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
-				paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
+				paint.FillShape(gtx.Ops, th.Pal.BgHover, tabRR.Op(gtx.Ops))
 			}
 			addPointerCursor(gtx, tabRect)
 
 			innerCall.Add(gtx.Ops)
-			return layout.Dimensions{Size: image.Pt(tabW, barH)}
+			return layout.Dimensions{Size: image.Pt(tabW, pillH)}
 		})
 		off.Pop()
 		curX += d.Size.X
 	}
 
 	if hasOverflow {
-		btnX := min(curX, max(0, barW-overflowBtnW))
-		off := op.Offset(image.Pt(btnX, 0)).Push(gtx.Ops)
+		btnX := min(curX, max(insetPx, barW-insetPx-overflowBtnW))
+		off := op.Offset(image.Pt(btnX, insetPx)).Push(gtx.Ops)
 		bgtx := gtx
-		bgtx.Constraints = layout.Exact(image.Pt(overflowBtnW, barH))
-		LayoutTabOverflowButton(bgtx, th, overflowState, barH)
+		bgtx.Constraints = layout.Exact(image.Pt(overflowBtnW, pillH))
+		LayoutTabOverflowButton(bgtx, th, overflowState, pillH)
 		off.Pop()
+		curX = btnX + overflowBtnW
 		if overflowState.Open {
 			overflowItems := BuildTabOverflowItems(overflowState, labels[:n], activeIdx, startIdx, endIdx, nil, onSelect)
 			deferTabOverflowPopup(gtx, th, overflowState, btnX, barH, barW, false, overflowItems)
 		}
 	}
+	call := macro.Stop()
+
+	trackW := min(barW, curX+insetPx)
+	trackRect := image.Rect(0, 0, trackW, barH)
+	trackR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), trackW, barH)
+	trackRR := clip.UniformRRect(trackRect, trackR)
+	paint.FillShape(gtx.Ops, trackBg, trackRR.Op(gtx.Ops))
+	trackClip := trackRR.Push(gtx.Ops)
+	if activeW > 0 {
+		drawX, drawW := stepPillSlide(gtx, &clicks[0], activeIdx, activeX, activeW)
+		pillRect := image.Rect(drawX, insetPx, drawX+drawW, insetPx+pillH)
+		pillR := themeRadiusPx(gtx, th.RadiusPill, unit.Dp(999), pillRect.Dx(), pillRect.Dy())
+		pillRR := clip.UniformRRect(pillRect, pillR)
+		fill := activeBg
+		if activeHovered {
+			fill = liftGlassFill(fill, th.Dark)
+		}
+		paint.FillShape(gtx.Ops, fill, pillRR.Op(gtx.Ops))
+		drawActivePillTopEdge(gtx.Ops, th, pillRect, pillR)
+	}
+	call.Add(gtx.Ops)
+	trackClip.Pop()
 
 	return layout.Dimensions{Size: image.Pt(barW, barH)}
 }

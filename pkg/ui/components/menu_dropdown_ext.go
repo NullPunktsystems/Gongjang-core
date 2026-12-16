@@ -2,6 +2,7 @@ package components
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/font"
 	"gioui.org/io/event"
@@ -252,197 +253,202 @@ func MenuDropdownWithState(
 	}
 
 	box := image.Rect(0, 0, w, boxH)
-	if th.Dark {
-		haloCol := th.Pal.BgCanvas
-		haloCol.A = 72
-		halo := image.Rect(-1, -1, w+1, boxH+1)
-		paint.FillShape(gtx.Ops, haloCol, clip.Rect(halo).Op())
+	glassGtx := gtx
+	glassGtx.Constraints = layout.Exact(image.Pt(w, boxH))
+	menuFill := color.NRGBA{R: 0x16, G: 0x18, B: 0x20, A: 0xF2}
+	if !th.Dark {
+		menuFill = color.NRGBA{R: 0xF8, G: 0xFA, B: 0xFF, A: 0xF5}
 	}
-	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
-
-	blocker := clip.Rect(box).Push(gtx.Ops)
-	event.Op(gtx.Ops, &state.blockerTag)
-	for {
-		ev, ok := gtx.Event(pointer.Filter{
-			Target: &state.blockerTag,
-			Kinds:  pointer.Press | pointer.Release | pointer.Move | pointer.Enter | pointer.Leave,
-		})
-		if !ok {
-			break
-		}
-		if pe, ok := ev.(pointer.Event); ok {
-			if pe.Kind == pointer.Move || pe.Kind == pointer.Enter || pe.Kind == pointer.Leave {
-				gtx.Execute(op.InvalidateCmd{})
+	GlassSurface(glassGtx, th, GlassOpts{
+		Radius:       unit.Dp(16),
+		Elevated:     true,
+		FillOverride: menuFill,
+	}, func(gtx layout.Context) layout.Dimensions {
+		blocker := clip.Rect(box).Push(gtx.Ops)
+		event.Op(gtx.Ops, &state.blockerTag)
+		for {
+			ev, ok := gtx.Event(pointer.Filter{
+				Target: &state.blockerTag,
+				Kinds:  pointer.Press | pointer.Release | pointer.Move | pointer.Enter | pointer.Leave,
+			})
+			if !ok {
+				break
 			}
-		}
-	}
-	blocker.Pop()
-
-	listClip := clip.Rect(box).Push(gtx.Ops)
-	innerGtx := gtx
-	innerGtx.Constraints = layout.Exact(image.Pt(w, boxH))
-
-	curItemY := padY
-	layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(innerGtx, func(gtx layout.Context) layout.Dimensions {
-		renderRow := func(gtx layout.Context, i int) layout.Dimensions {
-			it := items[i]
-			state.rowY[i] = curItemY
-			if it.Divider {
-				curItemY += divH
-				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					sz := image.Pt(max(0, w-gtx.Dp(unit.Dp(20))), 1)
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-					return layout.Dimensions{Size: sz}
-				})
-			}
-			if it.IsHeader {
-				curItemY += hdrH
-				rect := image.Rect(0, 0, w, hdrH)
-				hgtx := gtx
-				hgtx.Constraints = layout.Exact(rect.Max)
-				layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, it.Label)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Font.Weight = font.SemiBold
-					lbl.MaxLines = 1
-					lbl.Color = th.Pal.TextMuted
-					return CenteredLabel(gtx, hdrH, layout.W, lbl)
-				})
-				return layout.Dimensions{Size: rect.Max}
-			}
-			curItemY += rowH
-			hasSub := len(it.Submenu) > 0
-			clickable := !it.Disabled && it.Click != nil
-			if clickable {
-				rowClicked := false
-				for it.Click.Clicked(gtx) {
-					rowClicked = true
-					if hasSub {
-						state.OpenSubmenuIdx = i
-						state.FocusedIdx = i
-						if state.SubmenuState == nil {
-							state.SubmenuState = &MenuDropdownState{}
-						}
-						state.SubmenuState.Reset()
-					} else if it.OnClick != nil {
-						it.OnClick()
-					}
-				}
-				if rowClicked {
+			if pe, ok := ev.(pointer.Event); ok {
+				if pe.Kind == pointer.Move || pe.Kind == pointer.Enter || pe.Kind == pointer.Leave {
 					gtx.Execute(op.InvalidateCmd{})
 				}
 			}
+		}
+		blocker.Pop()
 
-			drawRow := func(gtx layout.Context) layout.Dimensions {
-				hovered := false
-				if clickable {
-					hovered, _ = trackHover(gtx, it.Click)
+		curItemY := padY
+		layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			renderRow := func(gtx layout.Context, i int) layout.Dimensions {
+				it := items[i]
+				state.rowY[i] = curItemY
+				if it.Divider {
+					curItemY += divH
+					return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						sz := image.Pt(max(0, w-gtx.Dp(unit.Dp(20))), 1)
+						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
+						return layout.Dimensions{Size: sz}
+					})
 				}
-				if hovered {
-					state.FocusedIdx = i
-					if hasSub {
-						if state.OpenSubmenuIdx != i {
+				if it.IsHeader {
+					curItemY += hdrH
+					rect := image.Rect(0, 0, w, hdrH)
+					hgtx := gtx
+					hgtx.Constraints = layout.Exact(rect.Max)
+					layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(hgtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, it.Label)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.MaxLines = 1
+						lbl.Color = th.Pal.TextMuted
+						return CenteredLabel(gtx, hdrH, layout.W, lbl)
+					})
+					return layout.Dimensions{Size: rect.Max}
+				}
+				curItemY += rowH
+				hasSub := len(it.Submenu) > 0
+				clickable := !it.Disabled && it.Click != nil
+				if clickable {
+					rowClicked := false
+					for it.Click.Clicked(gtx) {
+						rowClicked = true
+						if hasSub {
 							state.OpenSubmenuIdx = i
+							state.FocusedIdx = i
 							if state.SubmenuState == nil {
 								state.SubmenuState = &MenuDropdownState{}
 							}
 							state.SubmenuState.Reset()
-							gtx.Execute(op.InvalidateCmd{})
+						} else if it.OnClick != nil {
+							it.OnClick()
 						}
-					} else if state.OpenSubmenuIdx >= 0 {
-						state.OpenSubmenuIdx = -1
+					}
+					if rowClicked {
 						gtx.Execute(op.InvalidateCmd{})
 					}
 				}
 
-				focused := !it.Disabled && (state.FocusedIdx == i || state.OpenSubmenuIdx == i)
-				rect := image.Rect(0, 0, w, rowH)
-				if focused {
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(2, rowH)}.Op())
-				} else if hovered {
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-				}
-				if clickable {
-					addPointerCursor(gtx, rect)
-				}
-
-				rowGtx := gtx
-				rowGtx.Constraints = layout.Exact(rect.Max)
-				layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(rowGtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-						rowCols := make([]layout.FlexChild, 0, 4)
-						if hasAnyCheck {
-							rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								sz := float32(gtx.Dp(unit.Dp(12)))
-								if it.Checked {
-									drawVectorCheck(gtx.Ops, 0, 0, sz, th.Pal.AccentPrimary)
-								}
-								return layout.Dimensions{Size: image.Pt(checkW, int(sz))}
-							}))
-						}
-						rowCols = append(rowCols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, it.Label)
-							lbl.TextSize = unit.Sp(12)
-							lbl.MaxLines = 1
-							if it.Disabled {
-								lbl.Color = th.Pal.TextMuted
-							} else {
-								lbl.Color = th.Pal.TextPrimary
-							}
-							return CenteredLabel(gtx, rowH, layout.W, lbl)
-						}))
-						if it.Shortcut != "" && !hasSub {
-							rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Left: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									lbl := material.Body2(th.Mat, it.Shortcut)
-									lbl.TextSize = unit.Sp(12)
-									lbl.MaxLines = 1
-									lbl.Color = th.Pal.TextMuted
-									return CenteredLabel(gtx, rowH, layout.E, lbl)
-								})
-							}))
-						}
+				drawRow := func(gtx layout.Context) layout.Dimensions {
+					hovered := false
+					if clickable {
+						hovered, _ = trackHover(gtx, it.Click)
+					}
+					if hovered {
+						state.FocusedIdx = i
 						if hasSub {
-							rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									sz := gtx.Dp(unit.Dp(8))
-									col := th.Pal.TextSecondary
-									if it.Disabled {
-										col = th.Pal.TextMuted
-									} else if focused || hovered {
-										col = th.Pal.TextPrimary
-									}
-									drawDisclosureTriangle(gtx.Ops, float32(sz)/2, float32(rowH)/2, float32(sz), false, col)
-									return layout.Dimensions{Size: image.Pt(sz, rowH)}
-								})
-							}))
+							if state.OpenSubmenuIdx != i {
+								state.OpenSubmenuIdx = i
+								if state.SubmenuState == nil {
+									state.SubmenuState = &MenuDropdownState{}
+								}
+								state.SubmenuState.Reset()
+								gtx.Execute(op.InvalidateCmd{})
+							}
+						} else if state.OpenSubmenuIdx >= 0 {
+							state.OpenSubmenuIdx = -1
+							gtx.Execute(op.InvalidateCmd{})
 						}
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, rowCols...)
+					}
+
+					focused := !it.Disabled && (state.FocusedIdx == i || state.OpenSubmenuIdx == i)
+					rect := image.Rect(0, 0, w, rowH)
+					inX := min(gtx.Dp(unit.Dp(5)), max(0, w/8))
+					pillRect := image.Rect(inX, 1, max(inX, w-inX), max(1, rowH-1))
+					pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
+					pillRR := clip.UniformRRect(pillRect, pillR)
+					if focused {
+						selBg := th.Pal.BgActive
+						if selBg.A == 0 {
+							selBg = th.Pal.BgSelection
+						}
+						paint.FillShape(gtx.Ops, selBg, pillRR.Op(gtx.Ops))
+					} else if hovered {
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
+					}
+					if clickable {
+						addPointerCursor(gtx, rect)
+					}
+
+					rowGtx := gtx
+					rowGtx.Constraints = layout.Exact(rect.Max)
+					layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(rowGtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+							rowCols := make([]layout.FlexChild, 0, 4)
+							if hasAnyCheck {
+								rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									sz := float32(gtx.Dp(unit.Dp(12)))
+									if it.Checked {
+										drawVectorCheck(gtx.Ops, 0, 0, sz, th.Pal.AccentPrimary)
+									}
+									return layout.Dimensions{Size: image.Pt(checkW, int(sz))}
+								}))
+							}
+							rowCols = append(rowCols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, it.Label)
+								lbl.TextSize = unit.Sp(12)
+								lbl.MaxLines = 1
+								if it.Disabled {
+									lbl.Color = th.Pal.TextMuted
+								} else {
+									lbl.Color = th.Pal.TextPrimary
+								}
+								return CenteredLabel(gtx, rowH, layout.W, lbl)
+							}))
+							if it.Shortcut != "" && !hasSub {
+								rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										lbl := material.Body2(th.Mat, it.Shortcut)
+										lbl.TextSize = unit.Sp(12)
+										lbl.MaxLines = 1
+										lbl.Color = th.Pal.TextMuted
+										return CenteredLabel(gtx, rowH, layout.E, lbl)
+									})
+								}))
+							}
+							if hasSub {
+								rowCols = append(rowCols, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										sz := gtx.Dp(unit.Dp(8))
+										col := th.Pal.TextSecondary
+										if it.Disabled {
+											col = th.Pal.TextMuted
+										} else if focused || hovered {
+											col = th.Pal.TextPrimary
+										}
+										drawDisclosureTriangle(gtx.Ops, float32(sz)/2, float32(rowH)/2, float32(sz), false, col)
+										return layout.Dimensions{Size: image.Pt(sz, rowH)}
+									})
+								}))
+							}
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, rowCols...)
+						})
 					})
-				})
-				return layout.Dimensions{Size: rect.Max}
+					return layout.Dimensions{Size: rect.Max}
+				}
+
+				if !clickable {
+					return drawRow(gtx)
+				}
+				return it.Click.Layout(gtx, drawRow)
 			}
 
-			if !clickable {
-				return drawRow(gtx)
+			if scrollable {
+				ls := material.List(th.Mat, &state.List)
+				ls.AnchorStrategy = material.Overlay
+				ls.ScrollbarStyle.Indicator.Color = th.Pal.BorderStrong
+				ls.ScrollbarStyle.Indicator.HoverColor = th.Pal.AccentPrimary
+				return ls.Layout(gtx, len(items), renderRow)
 			}
-			return it.Click.Layout(gtx, drawRow)
-		}
-
-		if scrollable {
-			ls := material.List(th.Mat, &state.List)
-			ls.AnchorStrategy = material.Overlay
-			ls.ScrollbarStyle.Indicator.Color = th.Pal.BorderStrong
-			ls.ScrollbarStyle.Indicator.HoverColor = th.Pal.AccentPrimary
-			return ls.Layout(gtx, len(items), renderRow)
-		}
-		return state.List.List.Layout(gtx, len(items), renderRow)
+			return state.List.List.Layout(gtx, len(items), renderRow)
+		})
+		return layout.Dimensions{Size: box.Max}
 	})
-	listClip.Pop()
 
 	// Render active submenu flyout outside the parent dropdown clip so it can
 	// extend cleanly to the right (or flip left if near the right edge).

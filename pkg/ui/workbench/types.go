@@ -8,6 +8,7 @@ import (
 	"image"
 
 	"gioui.org/layout"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -17,10 +18,13 @@ import (
 const (
 	// MenuBarHeightDp is the canonical top menu bar height.
 	MenuBarHeightDp = components.MenuBarHeightDp
-	// TabStripHeightDp is the canonical workspace tab strip height.
-	TabStripHeightDp = unit.Dp(30)
+	// TabStripHeightDp is the canonical workspace tab strip height (10dp top + 34dp pill + 10dp bottom)
+	// so the floating workspace pill sits at the exact same Y (menuBarH + 10dp) in both floating and non-floating modes.
+	TabStripHeightDp = unit.Dp(54)
 	// StatusBarHeightDp is the canonical bottom status bar height.
 	StatusBarHeightDp = unit.Dp(24)
+	// MicroStatusBarHeightDp is the compact borderless status strip height in FloatingOverlay mode.
+	MicroStatusBarHeightDp = unit.Dp(22)
 
 	// DefaultMinCenterWidthDp is the default minimum horizontal width preserved
 	// for the central canvas so side docks never crush the viewport.
@@ -121,8 +125,9 @@ type ResolvedStatusItem struct {
 
 // Frame supplies the declarative per-frame contents and callbacks for Shell.Layout.
 type Frame struct {
-	Menus         []MenuSpec
-	Tabs          []TabSpec
+	Menus               []MenuSpec
+	AppIcon             func(gtx layout.Context, sizePx int) layout.Dimensions // Optional 16dp app icon rendered to the left of File in the top menu bar.
+	Tabs                []TabSpec
 	ActiveTab     int
 	OnSelectTab   func(idx int)
 	HeaderActions []HeaderActionSpec
@@ -132,8 +137,18 @@ type Frame struct {
 	Bottom        SlotFunc
 	Center        SlotFunc
 	StatusItems   []StatusItem
-	Popover       SlotFunc
-	Modal         SlotFunc
+	Popover          SlotFunc
+	Modal            SlotFunc
+	FloatingOverlay         bool                                                                            // When true, Center renders full-bleed edge-to-edge behind floating glass docks & pills.
+	BackdropProvider        func() (paint.ImageOp, image.Point)                                             // Called AFTER Center lays out so overlays get live same-frame blurred 3D backdrop.
+	BackdropRGBAProvider    func() (*image.RGBA, uint64, image.Point)                                       // Optional RGBA+version provider for Snell's Law LiquidLens optics (0ms idle cache hit).
+	BackdropSourcesProvider func() (sharp *image.RGBA, frosted *image.RGBA, version uint64, fullSize image.Point) // Optional dual sharp+frosted RGBA provider: sharp bends cleanly in Clear pills, frosted shines through Regular sheets.
+	TopLeftSlot      SlotFunc                            // Optional floating pill anchored top-left over viewport (12dp inset).
+	TopRightSlot     SlotFunc                            // Optional floating pill anchored top-right over viewport (12dp inset).
+	LeftRailSlot        SlotFunc                            // Optional sleek 42dp vertical floating tool rail pill (12dp from left).
+	BottomLeftSlot      SlotFunc                            // Optional bottom-left floating HUD pill anchored at the exact same bottomY and 34dp height.
+	BottomCenterSlot    SlotFunc                            // Optional primary floating bottom HUD pill anchored above micro status strip.
+	BottomSecondarySlot SlotFunc                            // Optional secondary floating bottom HUD pill grouped beside BottomCenterSlot (separate capsule).
 }
 
 // LayoutMetrics captures the pixel bounds and overlay stack state produced by

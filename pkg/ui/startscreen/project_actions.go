@@ -451,15 +451,19 @@ func (h *Hub) layoutContextMenuOverlay(gtx layout.Context, th *theme.Theme) layo
 			my := max(margin, min(pos.Y, gtx.Constraints.Max.Y-dims.Size.Y-margin))
 
 			off := op.Offset(image.Pt(mx, my)).Push(gtx.Ops)
-			rad := gtx.Dp(unit.Dp(2))
 			box := image.Rect(0, 0, menuW, dims.Size.Y)
-			rr := clip.UniformRRect(box, rad)
-			paint.FillShape(gtx.Ops, th.Pal.BgElevated, rr.Op(gtx.Ops))
-			cStack := clip.Rect(box).Push(gtx.Ops)
-			event.Op(gtx.Ops, &h.ctxCardTag)
-			cStack.Pop()
-			call.Add(gtx.Ops)
-			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+			cgtx := gtx
+			cgtx.Constraints = layout.Exact(box.Max)
+			components.GlassSurface(cgtx, th, components.GlassOpts{
+				Radius:   th.RadiusDock,
+				Elevated: true,
+			}, func(gtx layout.Context) layout.Dimensions {
+				cStack := clip.Rect(box).Push(gtx.Ops)
+				event.Op(gtx.Ops, &h.ctxCardTag)
+				cStack.Pop()
+				call.Add(gtx.Ops)
+				return layout.Dimensions{Size: box.Max}
+			})
 			off.Pop()
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),

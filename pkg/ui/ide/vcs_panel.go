@@ -140,7 +140,6 @@ func (p *VCSPanel) layoutHeader(gtx layout.Context, th *theme.Theme, head hwvcs.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			h := gtx.Dp(unit.Dp(26))
 			w := gtx.Constraints.Max.X
-			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 			return components.HRow(gtx, h, unit.Dp(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -161,7 +160,6 @@ func (p *VCSPanel) layoutHeader(gtx layout.Context, th *theme.Theme, head hwvcs.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			h := gtx.Dp(unit.Dp(26))
 			w := gtx.Constraints.Max.X
-			paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: image.Pt(w, h)}.Op())
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 			children := make([]layout.FlexChild, 0, 4)
 			for i := 0; i < 4; i++ {

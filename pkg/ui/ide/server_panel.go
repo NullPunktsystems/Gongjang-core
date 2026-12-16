@@ -132,7 +132,6 @@ func (p *ServerPanel) layoutHeader(gtx layout.Context, th *theme.Theme, data Ser
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			h := gtx.Dp(unit.Dp(26))
 			w := gtx.Constraints.Max.X
-			paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 			urlTxt := data.ServerURL
 			if urlTxt == "" {
@@ -163,7 +162,6 @@ func (p *ServerPanel) layoutHeader(gtx layout.Context, th *theme.Theme, data Ser
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			h := gtx.Dp(unit.Dp(26))
 			w := gtx.Constraints.Max.X
-			paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: image.Pt(w, h)}.Op())
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 			children := make([]layout.FlexChild, 0, 3)
 			for i := 0; i < 3; i++ {

@@ -213,12 +213,17 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 			w = gtx.Constraints.Max.X
 		}
 		rect := image.Rect(0, 0, w, h)
+		pillRect := image.Rect(0, gtx.Dp(unit.Dp(2)), w, max(gtx.Dp(unit.Dp(2)), h-gtx.Dp(unit.Dp(2))))
+		pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
+		pillRR := clip.UniformRRect(pillRect, pillR)
 		if open {
-			paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			bg := th.Pal.BgActive
+			if bg.A == 0 {
+				bg = th.Pal.BgSelection
+			}
+			paint.FillShape(gtx.Ops, bg, pillRR.Op(gtx.Ops))
 		} else if hovered {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(rect).Op())
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
 		}
 		if clk != nil {
 			addPointerCursor(gtx, rect)
@@ -462,17 +467,11 @@ func DocTabBar(gtx layout.Context, th *theme.Theme, tabs []string, activeIdx int
 	return layout.Dimensions{Size: image.Pt(totalW, h)}
 }
 
-// DockHeader renders the canonical flat 26dp IDE tool-window title bar with
-// BgHeader fill, 12sp SemiBold title, optional right widget, and 1px bottom hairline.
+// DockHeader renders the canonical borderless 26dp IDE tool-window title bar
+// with 12sp SemiBold title and optional right widget.
 func DockHeader(gtx layout.Context, th *theme.Theme, title string, rightExtra layout.Widget) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(26))
 	w := gtx.Constraints.Max.X
-
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, h-1),
-		Max: image.Pt(w, h),
-	}.Op())
 
 	hgtx := gtx
 	hgtx.Constraints = layout.Exact(image.Pt(w, h))

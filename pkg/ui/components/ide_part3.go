@@ -40,12 +40,6 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 		menuW = gtx.Constraints.Max.X
 	}
 	rowH := gtx.Dp(unit.Dp(26))
-	padV := gtx.Dp(unit.Dp(4))
-	r := gtx.Dp(unit.Dp(2))
-	rowR := gtx.Dp(unit.Dp(1))
-
-	bg := withAlpha(th.Pal.BgElevated, 0xFA)
-	border := th.Pal.BorderStrong
 	dangerCol := th.Pal.StatusCritical
 	if dangerCol.A == 0 {
 		dangerCol = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
@@ -57,9 +51,30 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 		Max: image.Pt(menuW, gtx.Constraints.Max.Y),
 	}
 
-	macro := op.Record(gtx.Ops)
-	dims := layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+	return GlassSurface(mgtx, th, GlassOpts{
+		Radius:   th.RadiusCard,
+		Elevated: true,
+		Padding:  layout.UniformInset(unit.Dp(4)),
+	}, func(gtx layout.Context) layout.Dimensions {
 		innerW := gtx.Constraints.Max.X
+		blocker := clip.Rect{Max: image.Pt(innerW, len(items)*rowH)}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &contextMenuBlockerTag)
+		for {
+			ev, ok := gtx.Event(pointer.Filter{
+				Target: &contextMenuBlockerTag,
+				Kinds:  pointer.Press | pointer.Release | pointer.Move | pointer.Enter | pointer.Leave,
+			})
+			if !ok {
+				break
+			}
+			if pe, ok := ev.(pointer.Event); ok {
+				if pe.Kind == pointer.Move || pe.Kind == pointer.Enter || pe.Kind == pointer.Leave {
+					gtx.Execute(op.InvalidateCmd{})
+				}
+			}
+		}
+		blocker.Pop()
+
 		var list layout.List
 		list.Axis = layout.Vertical
 		return list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
@@ -72,14 +87,12 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 				rowRect := image.Rect(0, 0, innerW, rowH)
 				if hovered {
 					hoverBg := th.Pal.BgHover
-					hoverBorder := th.Pal.BorderSubtle
 					if it.Danger {
 						hoverBg = withAlpha(dangerCol, 42)
-						hoverBorder = withAlpha(dangerCol, 140)
 					}
+					rowR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), rowRect.Dx(), rowRect.Dy())
 					rr := clip.UniformRRect(rowRect, rowR)
 					paint.FillShape(gtx.Ops, hoverBg, rr.Op(gtx.Ops))
-					paint.FillShape(gtx.Ops, hoverBorder, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 				}
 				if !it.Disabled && it.Click != nil {
 					addPointerCursor(gtx, rowRect)
@@ -110,37 +123,4 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 			return it.Click.Layout(gtx, drawRow)
 		})
 	})
-	call := macro.Stop()
-
-	totalH := dims.Size.Y
-	if totalH < len(items)*rowH+2*padV {
-		totalH = len(items)*rowH + 2*padV
-	}
-	rect := image.Rect(0, 0, menuW, totalH)
-	rr := clip.UniformRRect(rect, r)
-	if th.Dark {
-		shadowRect := image.Rect(-1, -1, menuW+1, totalH+1)
-		paint.FillShape(gtx.Ops, color.NRGBA{A: 72}, clip.UniformRRect(shadowRect, r+1).Op(gtx.Ops))
-	}
-	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	blocker := clip.Rect(rect).Push(gtx.Ops)
-	event.Op(gtx.Ops, &contextMenuBlockerTag)
-	for {
-		ev, ok := gtx.Event(pointer.Filter{
-			Target: &contextMenuBlockerTag,
-			Kinds:  pointer.Press | pointer.Release | pointer.Move | pointer.Enter | pointer.Leave,
-		})
-		if !ok {
-			break
-		}
-		if pe, ok := ev.(pointer.Event); ok {
-			if pe.Kind == pointer.Move || pe.Kind == pointer.Enter || pe.Kind == pointer.Leave {
-				gtx.Execute(op.InvalidateCmd{})
-			}
-		}
-	}
-	blocker.Pop()
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: rect.Max}
 }

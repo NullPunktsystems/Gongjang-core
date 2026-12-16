@@ -2,7 +2,9 @@ package workbench
 
 import (
 	"image"
+	"math"
 	"sync/atomic"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/pointer"
@@ -34,6 +36,15 @@ type Shell struct {
 
 	tabClicks         []widget.Clickable
 	tabHovered        []bool
+	tabWidths         []int
+	tabLabels         []string
+	tabVisOffsets     []int
+	tabVisWidths      []int
+	tabScratchOps     op.Ops
+	tabAnimFromIdx    int
+	tabAnimToIdx      int
+	tabAnimStart      time.Time
+	tabAnimInit       bool
 	tabOverflow       components.TabOverflowState
 	tabOverflowDrop   widget.Clickable
 	tabOverflowItems  []components.MenuItem
@@ -155,12 +166,16 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 		menuH = gtx.Dp(MenuBarHeightDp)
 	}
 	tabH := 0
-	if len(frame.Tabs) > 0 || len(frame.HeaderActions) > 0 || frame.HeaderRight != nil {
+	if !frame.FloatingOverlay && (len(frame.Tabs) > 0 || len(frame.HeaderActions) > 0 || frame.HeaderRight != nil) {
 		tabH = gtx.Dp(TabStripHeightDp)
 	}
 	statusH := 0
 	if len(frame.StatusItems) > 0 {
-		statusH = gtx.Dp(StatusBarHeightDp)
+		if frame.FloatingOverlay {
+			statusH = gtx.Dp(MicroStatusBarHeightDp)
+		} else {
+			statusH = gtx.Dp(StatusBarHeightDp)
+		}
 	}
 
 	// Guard against tiny windows where fixed chrome exceeds total height.
@@ -182,14 +197,14 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 
 	// Layer 1: Workspace (Menu Bar + Tab Strip + Docks/Center + Status Bar).
 	metrics.LayerOrder = append(metrics.LayerOrder, "workspace")
-	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: full}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: full}.Op())
 
 	curY := 0
 	if menuH > 0 {
 		metrics.MenuBar = image.Rect(0, curY, full.X, curY+menuH)
 		mgtx := gtx
 		mgtx.Constraints = layout.Exact(image.Pt(full.X, menuH))
-		s.layoutMenuBar(mgtx, th, frame.Menus, !s.modalOpen)
+		s.layoutMenuBar(mgtx, th, frame.AppIcon, frame.Menus, !s.modalOpen)
 		curY += menuH
 	}
 
@@ -207,7 +222,11 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 		off := op.Offset(image.Pt(0, curY)).Push(gtx.Ops)
 		wgtx := gtx
 		wgtx.Constraints = layout.Exact(image.Pt(full.X, workH))
-		s.layoutDockWorkspace(wgtx, th, frame, curY, &metrics)
+		if frame.FloatingOverlay {
+			s.layoutFloatingOverlayWorkspace(wgtx, th, frame, curY, &metrics)
+		} else {
+			s.layoutDockWorkspace(wgtx, th, frame, curY, &metrics)
+		}
 		off.Pop()
 		curY += workH
 	}
@@ -236,7 +255,11 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 			metrics.MenuDropdownOpen = true
 			s.layoutMenuOverlay(gtx, th, menuH, frame.Menus, s.openMenu)
 		} else if hasTabOverflow {
-			s.layoutTabOverflowOverlay(gtx, th, menuH+tabH)
+			overflowY := menuH + tabH
+			if frame.FloatingOverlay && metrics.TabStrip.Max.Y > 0 {
+				overflowY = metrics.TabStrip.Max.Y
+			}
+			s.layoutTabOverflowOverlay(gtx, th, overflowY)
 		}
 		if frame.Popover != nil {
 			metrics.PopoverRendered = true
@@ -266,11 +289,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		return layout.Dimensions{Size: image.Pt(max(0, totalW), max(0, h))}
 	}
 
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, max(0, h-1)),
-		Max: image.Pt(totalW, h),
-	}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 
 	windowWidthDp := pxToDp(gtx, totalW)
 	narrow := windowWidthDp < StatusNarrowWidthDp
@@ -404,79 +423,145 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		s.tabOverflow.Close()
 	}
 
-	// Render tabs clipped to [0, tabsMaxW].
+	// Render tabs inside a centered 34dp floating liquid-glass capsule switcher
+	// pinned at Y = 10dp (matching FloatingOverlay == true pixel-for-pixel).
 	curX := 0
 	if tabsMaxW > 0 && startIdx < endIdx {
-		cl := clip.Rect{Max: image.Pt(tabAreaW, h)}.Push(gtx.Ops)
+		visW := 0
 		for i := startIdx; i < endIdx; i++ {
-			tab := frame.Tabs[i]
-			clk := &s.tabClicks[i]
-			if !tab.Disabled {
-				for clk.Clicked(gtx) {
-					if frame.OnSelectTab != nil {
-						frame.OnSelectTab(i)
-					}
-				}
-			}
-			isActive := i == frame.ActiveTab
-			tw := min(tabWidths[i], max(0, tabAreaW-curX))
-			if tw <= 0 {
-				break
-			}
-			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
-			tgtx := gtx
-			tgtx.Constraints = layout.Exact(image.Pt(tw, h))
-			drawTab := func(gtx layout.Context) layout.Dimensions {
-				hovered := false
-				if !tab.Disabled {
-					hovered = updateHover(gtx, clk, &s.tabHovered[i])
-				}
-				rect := image.Rect(0, 0, tw, h)
-				if isActive {
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect{Max: image.Pt(tw, max(0, h-1))}.Op())
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-						Min: image.Pt(0, max(0, h-2)),
-						Max: image.Pt(tw, h),
-					}.Op())
-				} else if hovered {
-					hoverRect := image.Rect(0, 0, tw, max(0, h-1))
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
-				}
-				if !tab.Disabled {
-					addPointerCursor(gtx, rect)
-				}
-				igtx := gtx
-				igtx.Constraints.Min = image.Point{}
-				igtx.Constraints.Max = image.Pt(tw, h)
-				layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := components.Label(th, tabLabels[i])
-					lbl.TextSize = unit.Sp(12)
-					lbl.MaxLines = 1
-					switch {
-					case tab.Disabled:
-						lbl.Color = th.Pal.TextMuted
-					case isActive:
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-					case hovered:
-						lbl.Color = th.Pal.TextPrimary
-					default:
-						lbl.Color = th.Pal.TextSecondary
-					}
-					return components.CenteredText(gtx, th, h, layout.Center, lbl)
-				})
-				return layout.Dimensions{Size: image.Pt(tw, h)}
-			}
-			if tab.Disabled {
-				drawTab(tgtx)
-			} else {
-				clk.Layout(tgtx, drawTab)
-			}
-			off.Pop()
-			curX += tw
+			visW += tabWidths[i]
 		}
+		capPadX := gtx.Dp(unit.Dp(4))
+		wantCapH := gtx.Dp(unit.Dp(34))
+		capH := min(wantCapH, h)
+		capY := gtx.Dp(unit.Dp(10))
+		if capY+capH > h {
+			capY = max(0, (h-capH)/2)
+		}
+		capW := min(visW+capPadX*2, tabAreaW)
+		padLeft := gtx.Dp(unit.Dp(8))
+		capX := (totalW - capW) / 2
+		maxCapX := max(0, tabAreaW-capW)
+		if capX > maxCapX {
+			capX = maxCapX
+		}
+		if capX < padLeft && padLeft <= maxCapX {
+			capX = padLeft
+		}
+		if capX < 0 {
+			capX = 0
+		}
+
+		cl := clip.Rect{Max: image.Pt(tabAreaW, h)}.Push(gtx.Ops)
+		capOff := op.Offset(image.Pt(capX, capY)).Push(gtx.Ops)
+		cgtx := gtx
+		cgtx.Constraints = layout.Exact(image.Pt(capW, capH))
+		components.GlassSurface(cgtx, th, components.GlassOpts{
+			Radius:   th.RadiusPill,
+			Clear:    true,
+			NoShadow: true,
+		}, func(gtx layout.Context) layout.Dimensions {
+			innerW := max(0, capW-capPadX*2)
+			pillPadY := gtx.Dp(unit.Dp(4))
+			pillH := max(1, capH-pillPadY*2)
+			pillRad := min(gtx.Dp(th.RadiusPill), pillH/2)
+
+			visCount := endIdx - startIdx
+			visOffsets := make([]int, visCount)
+			visWidths := make([]int, visCount)
+			usedX := 0
+			activeVis := -1
+			for j := 0; j < visCount; j++ {
+				idx := startIdx + j
+				tw := min(tabWidths[idx], max(0, innerW-usedX))
+				visOffsets[j] = capPadX + usedX
+				visWidths[j] = tw
+				if idx == frame.ActiveTab {
+					activeVis = j
+				}
+				usedX += tw
+			}
+			if activeVis >= 0 {
+				ax, aw := s.updateTabAnim(gtx, frame.ActiveTab, startIdx, visOffsets, visWidths)
+				if aw > 0 {
+					aRect := image.Rect(ax, pillPadY, ax+aw, pillPadY+pillH)
+					aRR := clip.UniformRRect(aRect, pillRad)
+					paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
+					topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+max(2, aRect.Dy()/3))}.Push(gtx.Ops)
+					paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
+					topEdge.Pop()
+					botEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Max.Y-max(2, aRect.Dy()/4)), Max: aRect.Max}.Push(gtx.Ops)
+					paint.FillShape(gtx.Ops, th.Pal.GlassInnerHighlight, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
+					botEdge.Pop()
+				}
+			}
+
+			for j := 0; j < visCount; j++ {
+				i := startIdx + j
+				tw := visWidths[j]
+				if tw <= 0 {
+					break
+				}
+				tab := frame.Tabs[i]
+				clk := &s.tabClicks[i]
+				if !tab.Disabled {
+					for clk.Clicked(gtx) {
+						if frame.OnSelectTab != nil {
+							frame.OnSelectTab(i)
+						}
+					}
+				}
+				isActive := i == frame.ActiveTab
+				off := op.Offset(image.Pt(visOffsets[j], 0)).Push(gtx.Ops)
+				tgtx := gtx
+				tgtx.Constraints = layout.Exact(image.Pt(tw, capH))
+				drawTab := func(gtx layout.Context) layout.Dimensions {
+					hovered := false
+					if !tab.Disabled {
+						hovered = updateHover(gtx, clk, &s.tabHovered[i])
+					}
+					if !isActive && hovered {
+						pillRect := image.Rect(0, pillPadY, tw, pillPadY+pillH)
+						rr := clip.UniformRRect(pillRect, pillRad)
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+					}
+					if !tab.Disabled {
+						addPointerCursor(gtx, image.Rect(0, 0, tw, capH))
+					}
+					igtx := gtx
+					igtx.Constraints.Min = image.Point{}
+					igtx.Constraints.Max = image.Pt(tw, capH)
+					layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := components.Label(th, tabLabels[i])
+						lbl.TextSize = unit.Sp(12)
+						lbl.MaxLines = 1
+						switch {
+						case tab.Disabled:
+							lbl.Color = th.Pal.TextMuted
+						case isActive:
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+						case hovered:
+							lbl.Color = th.Pal.TextPrimary
+						default:
+							lbl.Color = th.Pal.TextSecondary
+						}
+						return components.CenteredText(gtx, th, capH, layout.Center, lbl)
+					})
+					return layout.Dimensions{Size: image.Pt(tw, capH)}
+				}
+				if tab.Disabled {
+					drawTab(tgtx)
+				} else {
+					clk.Layout(tgtx, drawTab)
+				}
+				off.Pop()
+			}
+			return layout.Dimensions{Size: image.Pt(capW, capH)}
+		})
+		capOff.Pop()
 		cl.Pop()
+		curX = capX + capW
 	}
 
 	if hasOverflow {
@@ -531,6 +616,55 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 	}
 
 	return layout.Dimensions{Size: image.Pt(totalW, h)}
+}
+
+func (s *Shell) updateTabAnim(gtx layout.Context, activeIdx, startIdx int, visOffsets, visWidths []int) (int, int) {
+	const animDur = 160 * time.Millisecond
+	if !s.tabAnimInit {
+		s.tabAnimFromIdx = activeIdx
+		s.tabAnimToIdx = activeIdx
+		s.tabAnimInit = true
+	}
+	if activeIdx != s.tabAnimToIdx {
+		if !gtx.Now.IsZero() {
+			s.tabAnimFromIdx = s.tabAnimToIdx
+			s.tabAnimToIdx = activeIdx
+			s.tabAnimStart = gtx.Now
+		} else {
+			s.tabAnimFromIdx = activeIdx
+			s.tabAnimToIdx = activeIdx
+		}
+	}
+	toJ := activeIdx - startIdx
+	if toJ < 0 || toJ >= len(visOffsets) {
+		return 0, 0
+	}
+	toX, toW := visOffsets[toJ], visWidths[toJ]
+	if s.tabAnimFromIdx == s.tabAnimToIdx || gtx.Now.IsZero() {
+		return toX, toW
+	}
+	fromJ := s.tabAnimFromIdx - startIdx
+	if fromJ < 0 || fromJ >= len(visOffsets) {
+		s.tabAnimFromIdx = s.tabAnimToIdx
+		return toX, toW
+	}
+	elapsed := gtx.Now.Sub(s.tabAnimStart)
+	if elapsed <= 0 {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(16 * time.Millisecond)})
+		return visOffsets[fromJ], visWidths[fromJ]
+	}
+	if elapsed >= animDur {
+		s.tabAnimFromIdx = s.tabAnimToIdx
+		return toX, toW
+	}
+	t := float64(elapsed) / float64(animDur)
+	inv := 1.0 - t
+	ease := 1.0 - inv*inv*inv // easeOutCubic
+	fromX, fromW := visOffsets[fromJ], visWidths[fromJ]
+	curX := int(math.Round(float64(fromX) + (float64(toX)-float64(fromX))*ease))
+	curW := int(math.Round(float64(fromW) + (float64(toW)-float64(fromW))*ease))
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(16 * time.Millisecond)})
+	return curX, curW
 }
 
 func (s *Shell) ensureTabState(n int) {

@@ -343,21 +343,7 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 	}
 	// Single-pane docks that render their own DockHeader or DocTabBar
 	if n.HideTabBar {
-		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
-		if len(n.Tabs) == 0 {
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		}
-		if p, ok := registry[n.Tabs[n.Active]]; ok && p != nil {
-			return p.Layout(gtx, th)
-		}
-		return layout.Dimensions{Size: gtx.Constraints.Max}
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return n.layoutTabBar(gtx, th, registry)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
+		return layoutFloatingDockLeaf(gtx, th, func(gtx layout.Context) layout.Dimensions {
 			if len(n.Tabs) == 0 {
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			}
@@ -365,8 +351,43 @@ func (n *Node) Layout(gtx layout.Context, th *theme.Theme, registry map[PanelID]
 				return p.Layout(gtx, th)
 			}
 			return layout.Dimensions{Size: gtx.Constraints.Max}
-		}),
-	)
+		})
+	}
+	return layoutFloatingDockLeaf(gtx, th, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return n.layoutTabBar(gtx, th, registry)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if len(n.Tabs) == 0 {
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				}
+				if p, ok := registry[n.Tabs[n.Active]]; ok && p != nil {
+					return p.Layout(gtx, th)
+				}
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			}),
+		)
+	})
+}
+
+func layoutFloatingDockLeaf(gtx layout.Context, th *theme.Theme, body layout.Widget) layout.Dimensions {
+	sz := gtx.Constraints.Max
+	if sz.X <= 0 || sz.Y <= 0 {
+		return layout.Dimensions{Size: image.Pt(max(0, sz.X), max(0, sz.Y))}
+	}
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: sz}.Op())
+	pgtx := gtx
+	pgtx.Constraints = layout.Exact(sz)
+	return components.GlassSurface(pgtx, th, components.GlassOpts{
+		Radius:   th.RadiusDock,
+		NoShadow: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		bgtx := gtx
+		bgtx.Constraints = layout.Exact(sz)
+		body(bgtx)
+		return layout.Dimensions{Size: sz}
+	})
 }
 
 func (n *Node) applySplitDrag(gtx layout.Context, deltaPx, avail int) {
@@ -443,8 +464,7 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 		return components.DockHeader(gtx, th, title, nil)
 	}
 
-	barH := min(gtx.Dp(unit.Dp(26)), gtx.Constraints.Max.Y)
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, barH)}.Op())
+	barH := min(gtx.Dp(unit.Dp(28)), gtx.Constraints.Max.Y)
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 		Min: image.Pt(0, max(0, barH-1)),
 		Max: image.Pt(gtx.Constraints.Max.X, barH),
@@ -455,22 +475,24 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 	gtx.Constraints.Max.Y = barH
 	var list layout.List
 	list.Axis = layout.Horizontal
-	return list.Layout(gtx, len(n.Tabs), func(gtx layout.Context, idx int) layout.Dimensions {
-		id := n.Tabs[idx]
-		for n.tabClicks[idx].Clicked(gtx) {
-			n.Active = idx
-		}
-		title := string(id)
-		if p, ok := registry[id]; ok && p != nil {
-			title = p.Title()
-		}
-		return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Stack{Alignment: layout.S}.Layout(gtx,
-				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return list.Layout(gtx, len(n.Tabs), func(gtx layout.Context, idx int) layout.Dimensions {
+			id := n.Tabs[idx]
+			for n.tabClicks[idx].Clicked(gtx) {
+				n.Active = idx
+			}
+			title := string(id)
+			if p, ok := registry[id]; ok && p != nil {
+				title = p.Title()
+			}
+			return layout.Inset{Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				pillH := max(1, barH-gtx.Dp(unit.Dp(6)))
+				return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					macro := op.Record(gtx.Ops)
 					tgtx := gtx
 					tgtx.Constraints.Min = image.Point{}
-					tgtx.Constraints.Max.Y = barH
-					return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
+					tgtx.Constraints.Max.Y = pillH
+					inner := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
 						lbl := material.Body2(th.Mat, title)
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
@@ -480,19 +502,21 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 						} else {
 							lbl.Color = th.Pal.TextSecondary
 						}
-						return components.CenteredLabel(gtx, barH, layout.Center, lbl)
+						return components.CenteredLabel(gtx, pillH, layout.Center, lbl)
 					})
-				}),
-				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+					call := macro.Stop()
+					rect := image.Rect(0, 0, inner.Size.X, pillH)
+					rad := min(gtx.Dp(th.RadiusPill), pillH/2)
+					rr := clip.UniformRRect(rect, rad)
 					if idx == n.Active {
-						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-							Min: image.Pt(0, max(0, gtx.Constraints.Min.Y-2)),
-							Max: image.Pt(gtx.Constraints.Min.X, gtx.Constraints.Min.Y),
-						}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
+					} else if n.tabClicks[idx].Hovered() {
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 					}
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				}),
-			)
+					call.Add(gtx.Ops)
+					return layout.Dimensions{Size: rect.Max}
+				})
+			})
 		})
 	})
 }
