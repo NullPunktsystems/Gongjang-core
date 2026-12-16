@@ -18,11 +18,13 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
-// Palette holds exact industrial CAD/CAE color tokens (WCAG AA+ contrast).
+// Palette holds exact Pure Black + Liquid Glass and Technical Daylight color tokens (WCAG AA+ contrast).
 type Palette struct {
+	BgWindow       color.NRGBA
 	BgCanvas       color.NRGBA
 	BgPanel        color.NRGBA
 	BgElevated     color.NRGBA
+	BgControl      color.NRGBA
 	BgHeader       color.NRGBA
 	BgHover        color.NRGBA
 	BgSelection    color.NRGBA
@@ -42,28 +44,38 @@ type Palette struct {
 	AxisX          color.NRGBA
 	AxisY          color.NRGBA
 	AxisZ          color.NRGBA
+
+	// Specular Liquid Glass tokens
+	GlassFill           color.NRGBA
+	GlassFillElevated   color.NRGBA
+	GlassRimTop         color.NRGBA
+	GlassRimSide        color.NRGBA
+	GlassRimBottom      color.NRGBA
+	GlassInnerHighlight color.NRGBA
+	GlassShadow         color.NRGBA
 }
 
-// PrecisionDark returns the default 4-tier industrial CAD dark palette:
-// Tier 0 canvas (#0B0D11), Tier 1 dock panels (#161920), Tier 2 bars/headers (#1D212A),
-// Tier 3 interactive controls/menus (#252A36), with #E86F3A signal accent.
+// PrecisionDark returns the Pure OLED Black + Liquid Glass dark palette:
+// #000000 window/canvas, translucent layered dark glass panels, specular rims, and #FF6B2B signal accent.
 func PrecisionDark() Palette {
 	return Palette{
-		BgCanvas:       hex(0x0B0D11),
-		BgPanel:        hex(0x161920),
-		BgElevated:     hex(0x252A36),
-		BgHeader:       hex(0x1D212A),
-		BgHover:        hex(0x2E3545),
-		BgSelection:    hex(0x2A3140),
-		BgRowAlt:       hex(0x191D25),
-		BgCategory:     hex(0x1E232D),
-		BorderSubtle:   hex(0x2D3342),
-		BorderStrong:   hex(0x3D4659),
-		TextPrimary:    hex(0xF3F5F8),
-		TextSecondary:  hex(0xB0B8C8),
-		TextMuted:      hex(0x8892A4),
-		AccentPrimary:  hex(0xE86F3A),
-		SelectionCAD:   hex(0xF08A5D),
+		BgWindow:       hex(0x000000),
+		BgCanvas:       hex(0x000000),
+		BgPanel:        hexA(0x0D0D10, 0xE0),
+		BgElevated:     hexA(0x16161C, 0xE6),
+		BgControl:      hexA(0x1F1F26, 0xE0),
+		BgHeader:       hexA(0x0D0D10, 0xE0),
+		BgHover:        hexA(0x2A2A34, 0xEB),
+		BgSelection:    hexA(0x262632, 0xEB),
+		BgRowAlt:       hexA(0x0A0A0D, 0xE0),
+		BgCategory:     hexA(0x14141A, 0xE0),
+		BorderSubtle:   color.NRGBA{R: 255, G: 255, B: 255, A: 23},
+		BorderStrong:   color.NRGBA{R: 255, G: 255, B: 255, A: 46},
+		TextPrimary:    hex(0xF5F5F7),
+		TextSecondary:  hex(0xA1A1AA),
+		TextMuted:      hex(0x71717A),
+		AccentPrimary:  hex(0xFF6B2B),
+		SelectionCAD:   hex(0xFF8552),
 		StatusNominal:  hex(0x3DA86A),
 		StatusCaution:  hex(0xD99B38),
 		StatusCritical: hex(0xD45858),
@@ -71,22 +83,31 @@ func PrecisionDark() Palette {
 		AxisX:          hex(0xD95B5B),
 		AxisY:          hex(0x4CA86B),
 		AxisZ:          hex(0x5288CC),
+
+		GlassFill:           hexA(0x121218, 0xD9),
+		GlassFillElevated:   hexA(0x1D1D25, 0xE6),
+		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 56},
+		GlassRimSide:        color.NRGBA{R: 255, G: 255, B: 255, A: 23},
+		GlassRimBottom:      color.NRGBA{R: 255, G: 255, B: 255, A: 13},
+		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 20},
+		GlassShadow:         color.NRGBA{R: 0, G: 0, B: 0, A: 140},
 	}
 }
 
-// TechnicalDaylight returns the crisp warm drafting-vellum industrial CAD palette
-// (matching Ingenium's Technical Daylight system: #F2F1EC vellum, #FFFFFF surfaces, #B84316 accent,
-// high-contrast ink typography, and neutral machined selection surfaces).
+// TechnicalDaylight returns the crisp warm drafting-vellum frosted light glass palette
+// (#F2F1EC vellum canvas, frosted white glass surfaces, #B84316 accent, and high-contrast ink typography).
 func TechnicalDaylight() Palette {
 	return Palette{
+		BgWindow:       hex(0xF2F1EC),
 		BgCanvas:       hex(0xF2F1EC),
-		BgPanel:        hex(0xFFFFFF),
-		BgElevated:     hex(0xE7E5DD),
-		BgHeader:       hex(0xECEAE2),
-		BgHover:        hex(0xDFDDD4),
-		BgSelection:    hex(0xE5E2D9),
-		BgRowAlt:       hex(0xF7F6F1),
-		BgCategory:     hex(0xE5E3DB),
+		BgPanel:        hexA(0xFFFFFF, 0xC7),
+		BgElevated:     hexA(0xFFFFFF, 0xE6),
+		BgControl:      hexA(0xEAE8E0, 0xE6),
+		BgHeader:       hexA(0xECEAE2, 0xE0),
+		BgHover:        hexA(0xDFDDD4, 0xEB),
+		BgSelection:    hexA(0xE5E2D9, 0xEB),
+		BgRowAlt:       hexA(0xF7F6F1, 0xE0),
+		BgCategory:     hexA(0xE5E3DB, 0xE0),
 		BorderSubtle:   hex(0xC9C5BC),
 		BorderStrong:   hex(0x948F85),
 		TextPrimary:    hex(0x111315),
@@ -101,24 +122,43 @@ func TechnicalDaylight() Palette {
 		AxisX:          hex(0xC92A2A),
 		AxisY:          hex(0x16A34A),
 		AxisZ:          hex(0x2563EB),
+
+		GlassFill:           color.NRGBA{R: 255, G: 255, B: 255, A: 199},
+		GlassFillElevated:   color.NRGBA{R: 255, G: 255, B: 255, A: 230},
+		GlassRimTop:         color.NRGBA{R: 255, G: 255, B: 255, A: 235},
+		GlassRimSide:        color.NRGBA{R: 17, G: 19, B: 21, A: 31},
+		GlassRimBottom:      color.NRGBA{R: 17, G: 19, B: 21, A: 46},
+		GlassInnerHighlight: color.NRGBA{R: 255, G: 255, B: 255, A: 166},
+		GlassShadow:         color.NRGBA{R: 17, G: 19, B: 21, A: 36},
 	}
 }
 
 func hex(v uint32) color.NRGBA {
+	return hexA(v, 0xFF)
+}
+
+func hexA(v uint32, a uint8) color.NRGBA {
 	return color.NRGBA{
 		R: uint8((v >> 16) & 0xFF),
 		G: uint8((v >> 8) & 0xFF),
 		B: uint8(v & 0xFF),
-		A: 0xFF,
+		A: a,
 	}
 }
 
-// Theme wraps Gio's material.Theme with Aperture's palette and unit profile.
+// Theme wraps Gio's material.Theme with Aperture's palette, semantic corner radii, and unit profile.
 type Theme struct {
 	Mat   *material.Theme
 	Pal   Palette
 	Dark  bool
 	Units units.UnitSystem
+
+	RadiusPill   unit.Dp
+	RadiusDock   unit.Dp
+	RadiusCard   unit.Dp
+	RadiusButton unit.Dp
+	RadiusInput  unit.Dp
+	RadiusRow    unit.Dp
 }
 
 // New constructs the default Precision Dark SI engineering theme.
@@ -128,10 +168,16 @@ func New() *Theme {
 	mt.TextSize = unit.Sp(12)
 	mt.FingerSize = unit.Dp(24)
 	t := &Theme{
-		Mat:   mt,
-		Pal:   PrecisionDark(),
-		Dark:  true,
-		Units: units.SystemSI,
+		Mat:          mt,
+		Pal:          PrecisionDark(),
+		Dark:         true,
+		Units:        units.SystemSI,
+		RadiusPill:   unit.Dp(999),
+		RadiusDock:   unit.Dp(16),
+		RadiusCard:   unit.Dp(14),
+		RadiusButton: unit.Dp(10),
+		RadiusInput:  unit.Dp(8),
+		RadiusRow:    unit.Dp(8),
 	}
 	t.syncMaterial()
 	return t
