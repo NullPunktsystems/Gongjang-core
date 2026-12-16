@@ -34,11 +34,17 @@ func TestFloatingOverlayFullBleedAndBackdropOrder(t *testing.T) {
 		topLeftDrawn := false
 		topRightDrawn := false
 		leftRailDrawn := false
+		bottomLeftDrawn := false
 		bottomCenterDrawn := false
+		appIconDrawn := false
 
 		frame := workbench.Frame{
 			FloatingOverlay: true,
-			Menus:           []workbench.MenuSpec{{Label: "File", Items: []workbench.MenuItemSpec{{Label: "New"}}}},
+			AppIcon: func(gtx layout.Context, sizePx int) layout.Dimensions {
+				appIconDrawn = true
+				return layout.Dimensions{Size: image.Pt(sizePx, sizePx)}
+			},
+			Menus: []workbench.MenuSpec{{Label: "File", Items: []workbench.MenuItemSpec{{Label: "New"}}}},
 			Tabs: []workbench.TabSpec{
 				{ID: "design", Label: "Design"},
 				{ID: "studio", Label: "Studio"},
@@ -68,9 +74,13 @@ func TestFloatingOverlayFullBleedAndBackdropOrder(t *testing.T) {
 				leftRailDrawn = true
 				return layout.Dimensions{Size: image.Pt(gtx.Dp(unit.Dp(44)), gtx.Dp(unit.Dp(180)))}
 			},
+			BottomLeftSlot: func(gtx layout.Context, _ *theme.Theme) layout.Dimensions {
+				bottomLeftDrawn = true
+				return layout.Dimensions{Size: image.Pt(gtx.Dp(unit.Dp(120)), gtx.Dp(unit.Dp(26)))}
+			},
 			BottomCenterSlot: func(gtx layout.Context, _ *theme.Theme) layout.Dimensions {
 				bottomCenterDrawn = true
-				return layout.Dimensions{Size: image.Pt(gtx.Dp(unit.Dp(240)), gtx.Dp(unit.Dp(28)))}
+				return layout.Dimensions{Size: image.Pt(gtx.Dp(unit.Dp(240)), gtx.Dp(unit.Dp(26)))}
 			},
 			StatusItems: []workbench.StatusItem{
 				{Label: "READY", Priority: 0},
@@ -89,9 +99,9 @@ func TestFloatingOverlayFullBleedAndBackdropOrder(t *testing.T) {
 		if len(order) != 2 || order[0] != "center" || order[1] != "backdrop" {
 			t.Fatalf("dark=%v: expected Center before BackdropProvider, got %v", dark, order)
 		}
-		if !topLeftDrawn || !topRightDrawn || !leftRailDrawn || !bottomCenterDrawn {
-			t.Fatalf("dark=%v: missing floating slot draws: tl=%v tr=%v rail=%v bot=%v",
-				dark, topLeftDrawn, topRightDrawn, leftRailDrawn, bottomCenterDrawn)
+		if !appIconDrawn || !topLeftDrawn || !topRightDrawn || !leftRailDrawn || !bottomLeftDrawn || !bottomCenterDrawn {
+			t.Fatalf("dark=%v: missing floating slot draws: icon=%v tl=%v tr=%v rail=%v bl=%v bot=%v",
+				dark, appIconDrawn, topLeftDrawn, topRightDrawn, leftRailDrawn, bottomLeftDrawn, bottomCenterDrawn)
 		}
 
 		m := sh.LastMetrics()
@@ -108,8 +118,8 @@ func TestFloatingOverlayFullBleedAndBackdropOrder(t *testing.T) {
 		if m.RightDock.Max.X != 1440-12 {
 			t.Fatalf("dark=%v: RightDock.Max.X = %d, want %d", dark, m.RightDock.Max.X, 1440-12)
 		}
-		if m.TabStrip.Dy() != 34 {
-			t.Fatalf("dark=%v: floating workspace pill height = %d, want 34", dark, m.TabStrip.Dy())
+		if m.TabStrip.Min.Y != 26+10 || m.TabStrip.Dy() != 34 {
+			t.Fatalf("dark=%v: floating workspace pill Y=%d height=%d, want Y=36 height=34", dark, m.TabStrip.Min.Y, m.TabStrip.Dy())
 		}
 		if m.TabStrip.Min.X < m.LeftDock.Max.X || m.TabStrip.Max.X > m.RightDock.Min.X {
 			t.Fatalf("dark=%v: floating workspace pill %v overlaps docks left=%v right=%v",

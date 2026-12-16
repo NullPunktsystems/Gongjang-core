@@ -81,6 +81,11 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	sheetTop := margin
 	sheetH := max(0, totalH-margin*2)
 
+	// Floating splitters are completely invisible while idle (hover/drag reveals a subtle pill).
+	s.left.splitter.InvisibleIdle = true
+	s.right.splitter.InvisibleIdle = true
+	s.bottom.splitter.InvisibleIdle = true
+
 	// 3A. Left Floating Tool Rail (42dp vertical shrink-wrapped pill with 5dp concentric padding).
 	if frame.LeftRailSlot != nil && sheetH > 0 {
 		innerW := max(1, railW-railPad*2)
@@ -166,8 +171,9 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	}
 	availCenterW := max(0, availRightX-availLeftX)
 
-	// 3D. Top Floating Row: TopLeftSlot + Centered 36dp Workspace Pill + TopRightSlot.
-	s.layoutFloatingTopBar(gtx, th, frame, originY, totalW, availLeftX, availRightX, margin, gap, backdropOp, backdropSize, metrics)
+	// 3D. Top Floating Row: TopLeftSlot + Centered 34dp Workspace Pill (pinned at Y=10dp) + TopRightSlot.
+	topBarY := gtx.Dp(unit.Dp(10))
+	s.layoutFloatingTopBar(gtx, th, frame, originY, totalW, availLeftX, availRightX, topBarY, gap, backdropOp, backdropSize, metrics)
 
 	// 3E. Bottom Drawer Sheet (when expanded) + BottomCenterSlot Action Pill.
 	bottomPx, _ := s.computeVerticalSplit(gtx, totalH-margin*2, splitPx, showBottom)
@@ -197,7 +203,7 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 		}
 	}
 
-	if (frame.BottomCenterSlot != nil || frame.BottomSecondarySlot != nil) && availCenterW > 0 {
+	if (frame.BottomLeftSlot != nil || frame.BottomCenterSlot != nil || frame.BottomSecondarySlot != nil) && availCenterW > 0 {
 		padX := gtx.Dp(unit.Dp(4))
 		padY := gtx.Dp(unit.Dp(4))
 		pillMinH := gtx.Dp(unit.Dp(34))
@@ -205,26 +211,49 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 			w, h, innerH int
 			call         op.CallOp
 		}
-		var pills []botPill
-		for _, slot := range []SlotFunc{frame.BottomCenterSlot, frame.BottomSecondarySlot} {
-			if slot == nil {
-				continue
+		measurePill := func(slot SlotFunc, maxW int) (botPill, bool) {
+			if slot == nil || maxW <= padX*2 {
+				return botPill{}, false
 			}
 			m := op.Record(gtx.Ops)
 			bgtx := gtx
-			bgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(max(0, availCenterW-padX*2), max(1, pillMinH-padY*2))}
+			bgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(max(0, maxW-padX*2), max(1, pillMinH-padY*2))}
 			bd := slot(bgtx, th)
 			call := m.Stop()
-			if bd.Size.X > 0 && bd.Size.Y > 0 {
-				pills = append(pills, botPill{
-					w:      min(bd.Size.X+padX*2, availCenterW),
-					h:      max(pillMinH, bd.Size.Y+padY*2),
-					innerH: bd.Size.Y,
-					call:   call,
-				})
+			if bd.Size.X <= 0 || bd.Size.Y <= 0 {
+				return botPill{}, false
+			}
+			return botPill{
+				w:      min(bd.Size.X+padX*2, maxW),
+				h:      max(pillMinH, bd.Size.Y+padY*2),
+				innerH: bd.Size.Y,
+				call:   call,
+			}, true
+		}
+
+		// Anchored bottom-left floating HUD pill (same 34dp height & bottomY as center/secondary pills).
+		centerMinX := availLeftX
+		if lp, ok := measurePill(frame.BottomLeftSlot, availCenterW); ok {
+			pillY := max(margin, bottomClearY-lp.h)
+			innerOffY := max(padY, (lp.h-lp.innerH)/2)
+			call := lp.call
+			s.layoutFloatingPill(gtx, th, image.Pt(availLeftX, pillY), image.Pt(lp.w, lp.h), backdropOp, backdropSize, func(gtx layout.Context) layout.Dimensions {
+				off := op.Offset(image.Pt(padX, innerOffY)).Push(gtx.Ops)
+				call.Add(gtx.Ops)
+				off.Pop()
+				return layout.Dimensions{Size: image.Pt(lp.w, lp.h)}
+			})
+			centerMinX = availLeftX + lp.w + gap
+		}
+
+		var pills []botPill
+		remCenterW := max(0, availRightX-centerMinX)
+		for _, slot := range []SlotFunc{frame.BottomCenterSlot, frame.BottomSecondarySlot} {
+			if p, ok := measurePill(slot, remCenterW); ok {
+				pills = append(pills, p)
 			}
 		}
-		if len(pills) > 0 {
+		if len(pills) > 0 && remCenterW > 0 {
 			groupW := 0
 			for i, p := range pills {
 				if i > 0 {
@@ -232,7 +261,7 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 				}
 				groupW += p.w
 			}
-			curX := clampInt((totalW-groupW)/2, availLeftX, max(availLeftX, availRightX-groupW))
+			curX := clampInt((totalW-groupW)/2, centerMinX, max(centerMinX, availRightX-groupW))
 			for _, p := range pills {
 				if curX >= availRightX {
 					break
@@ -427,8 +456,40 @@ func (s *Shell) layoutFloatingTopBar(
 		innerPadY := gtx.Dp(unit.Dp(4))
 		innerH := max(1, pillH-innerPadY*2)
 		innerRad := min(gtx.Dp(th.RadiusPill), innerH/2)
+
+		visCount := endIdx - startIdx
+		visOffsets := make([]int, visCount)
+		visWidths := make([]int, visCount)
 		usedX := 0
-		for i := startIdx; i < endIdx; i++ {
+		activeVis := -1
+		for j := 0; j < visCount; j++ {
+			idx := startIdx + j
+			tw := min(tabWidths[idx], max(0, innerW-usedX))
+			visOffsets[j] = capPadX + usedX
+			visWidths[j] = tw
+			if idx == frame.ActiveTab {
+				activeVis = j
+			}
+			usedX += tw
+		}
+		if activeVis >= 0 {
+			ax, aw := s.updateTabAnim(gtx, frame.ActiveTab, startIdx, visOffsets, visWidths)
+			if aw > 0 {
+				aRect := image.Rect(ax, innerPadY, ax+aw, innerPadY+innerH)
+				aRR := clip.UniformRRect(aRect, innerRad)
+				paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
+				topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+1)}.Push(gtx.Ops)
+				paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
+				topEdge.Pop()
+			}
+		}
+
+		for j := 0; j < visCount; j++ {
+			i := startIdx + j
+			tw := visWidths[j]
+			if tw <= 0 {
+				break
+			}
 			tab := frame.Tabs[i]
 			clk := &s.tabClicks[i]
 			if !tab.Disabled {
@@ -439,11 +500,7 @@ func (s *Shell) layoutFloatingTopBar(
 				}
 			}
 			isActive := i == frame.ActiveTab
-			tw := min(tabWidths[i], max(0, innerW-usedX))
-			if tw <= 0 {
-				break
-			}
-			off := op.Offset(image.Pt(capPadX+usedX, 0)).Push(gtx.Ops)
+			off := op.Offset(image.Pt(visOffsets[j], 0)).Push(gtx.Ops)
 			tgtx := gtx
 			tgtx.Constraints = layout.Exact(image.Pt(tw, pillH))
 			drawTab := func(gtx layout.Context) layout.Dimensions {
@@ -451,14 +508,9 @@ func (s *Shell) layoutFloatingTopBar(
 				if !tab.Disabled {
 					hovered = updateHover(gtx, clk, &s.tabHovered[i])
 				}
-				pillRect := image.Rect(0, innerPadY, tw, innerPadY+innerH)
-				rr := clip.UniformRRect(pillRect, innerRad)
-				if isActive {
-					paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
-					topEdge := clip.Rect{Min: image.Pt(pillRect.Min.X, pillRect.Min.Y), Max: image.Pt(pillRect.Max.X, pillRect.Min.Y+1)}.Push(gtx.Ops)
-					paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-					topEdge.Pop()
-				} else if hovered {
+				if !isActive && hovered {
+					pillRect := image.Rect(0, innerPadY, tw, innerPadY+innerH)
+					rr := clip.UniformRRect(pillRect, innerRad)
 					paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 				}
 				if !tab.Disabled {
@@ -491,7 +543,6 @@ func (s *Shell) layoutFloatingTopBar(
 				clk.Layout(tgtx, drawTab)
 			}
 			off.Pop()
-			usedX += tw
 		}
 		return layout.Dimensions{Size: image.Pt(capW, pillH)}
 	})

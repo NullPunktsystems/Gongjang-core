@@ -213,13 +213,13 @@ func (p *AccountPopover) layoutCard(
 		Radius:   th.RadiusDock,
 		Elevated: true,
 	}, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							lbl := material.Body2(th.Mat, "Account & License")
-							lbl.TextSize = unit.Sp(13)
+							lbl.TextSize = unit.Sp(13.5)
 							lbl.Font.Weight = font.Bold
 							lbl.MaxLines = 1
 							lbl.Color = th.Pal.TextPrimary
@@ -234,37 +234,43 @@ func (p *AccountPopover) layoutCard(
 						}),
 					)
 				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layoutMetaRow(gtx, th, "Tier", formatTierTitle(st))
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layoutMetaRow(gtx, th, "Validity", formatValidityLine(st, gtx.Now))
-				}),
-				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layoutMetaRow(gtx, th, "Mode", formatModeLabel(st))
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if st.Payload == nil || (st.Payload.AccountID == "" && st.Payload.OrgID == "") {
-						return layout.Dimensions{}
-					}
-					idVal := st.Payload.AccountID
-					idKey := "Account"
-					if st.Payload.OrgID != "" {
-						idKey = "Org"
-						idVal = st.Payload.OrgID
-					}
-					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layoutMetaRow(gtx, th, idKey, idVal)
+					return components.TonalCard(gtx, th, layout.UniformInset(unit.Dp(12)), func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layoutMetaRow(gtx, th, "Tier", formatTierTitle(st))
+							}),
+							layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layoutMetaRow(gtx, th, "Validity", formatValidityLine(st, gtx.Now))
+							}),
+							layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layoutMetaRow(gtx, th, "Mode", formatModeLabel(st))
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if st.Payload == nil || (st.Payload.AccountID == "" && st.Payload.OrgID == "") {
+									return layout.Dimensions{}
+								}
+								idVal := st.Payload.AccountID
+								idKey := "Account"
+								if st.Payload.OrgID != "" {
+									idKey = "Org"
+									idVal = st.Payload.OrgID
+								}
+								return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return layoutMetaRow(gtx, th, idKey, idVal)
+								})
+							}),
+						)
 					})
 				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.Divider(gtx, th)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.refreshBtn, refreshLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
+					bgtx := gtx
+					bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(34))
+					return components.Button(bgtx, th, &p.refreshBtn, refreshLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
 						p.handleRefresh(st)
 					}, components.ButtonOpts{Disabled: refreshing})
 				}),
@@ -273,14 +279,18 @@ func (p *AccountPopover) layoutCard(
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.manageBtn, "Manage Account & Seats", components.ButtonSecondary, components.ButtonStandard, false, func() {
+						bgtx := gtx
+						bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(34))
+						return components.Button(bgtx, th, &p.manageBtn, "Manage Account & Seats", components.ButtonSecondary, components.ButtonStandard, false, func() {
 							p.handleManagePortal(st)
 						})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.loadOfflineBtn, loadLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
+						bgtx := gtx
+						bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(34))
+						return components.Button(bgtx, th, &p.loadOfflineBtn, loadLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
 							p.handleLoadOffline()
 						}, components.ButtonOpts{Disabled: pickingFile})
 					})
@@ -289,8 +299,10 @@ func (p *AccountPopover) layoutCard(
 					if !showSignOut {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.signOutBtn, "Sign Out", components.ButtonDanger, components.ButtonStandard, false, func() {
+					return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						bgtx := gtx
+						bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(34))
+						return components.Button(bgtx, th, &p.signOutBtn, "Sign Out", components.ButtonDanger, components.ButtonStandard, false, func() {
 							p.handleSignOut()
 						})
 					})

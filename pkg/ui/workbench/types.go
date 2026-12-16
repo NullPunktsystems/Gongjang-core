@@ -18,8 +18,9 @@ import (
 const (
 	// MenuBarHeightDp is the canonical top menu bar height.
 	MenuBarHeightDp = components.MenuBarHeightDp
-	// TabStripHeightDp is the canonical workspace tab strip height.
-	TabStripHeightDp = unit.Dp(30)
+	// TabStripHeightDp is the canonical workspace tab strip height (10dp top + 34dp pill + 10dp bottom)
+	// so the floating workspace pill sits at the exact same Y (menuBarH + 10dp) in both floating and non-floating modes.
+	TabStripHeightDp = unit.Dp(54)
 	// StatusBarHeightDp is the canonical bottom status bar height.
 	StatusBarHeightDp = unit.Dp(24)
 	// MicroStatusBarHeightDp is the compact borderless status strip height in FloatingOverlay mode.
@@ -124,8 +125,9 @@ type ResolvedStatusItem struct {
 
 // Frame supplies the declarative per-frame contents and callbacks for Shell.Layout.
 type Frame struct {
-	Menus         []MenuSpec
-	Tabs          []TabSpec
+	Menus               []MenuSpec
+	AppIcon             func(gtx layout.Context, sizePx int) layout.Dimensions // Optional 16dp app icon rendered to the left of File in the top menu bar.
+	Tabs                []TabSpec
 	ActiveTab     int
 	OnSelectTab   func(idx int)
 	HeaderActions []HeaderActionSpec
@@ -141,7 +143,8 @@ type Frame struct {
 	BackdropProvider func() (paint.ImageOp, image.Point) // Called AFTER Center lays out so overlays get live same-frame blurred 3D backdrop.
 	TopLeftSlot      SlotFunc                            // Optional floating pill anchored top-left over viewport (12dp inset).
 	TopRightSlot     SlotFunc                            // Optional floating pill anchored top-right over viewport (12dp inset).
-	LeftRailSlot        SlotFunc                            // Optional sleek 44dp vertical floating tool rail pill (12dp from left).
+	LeftRailSlot        SlotFunc                            // Optional sleek 42dp vertical floating tool rail pill (12dp from left).
+	BottomLeftSlot      SlotFunc                            // Optional bottom-left floating HUD pill anchored at the exact same bottomY and 34dp height.
 	BottomCenterSlot    SlotFunc                            // Optional primary floating bottom HUD pill anchored above micro status strip.
 	BottomSecondarySlot SlotFunc                            // Optional secondary floating bottom HUD pill grouped beside BottomCenterSlot (separate capsule).
 }

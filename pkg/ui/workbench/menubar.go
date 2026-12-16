@@ -36,7 +36,7 @@ func (s *Shell) ensureDropClicks(n int) {
 	}
 }
 
-func (s *Shell) layoutMenuBar(gtx layout.Context, th *theme.Theme, menus []MenuSpec, interactive bool) layout.Dimensions {
+func (s *Shell) layoutMenuBar(gtx layout.Context, th *theme.Theme, appIcon func(layout.Context, int) layout.Dimensions, menus []MenuSpec, interactive bool) layout.Dimensions {
 	totalW := gtx.Constraints.Max.X
 	h := gtx.Constraints.Max.Y
 	if totalW <= 0 || h <= 0 {
@@ -50,6 +50,18 @@ func (s *Shell) layoutMenuBar(gtx layout.Context, th *theme.Theme, menus []MenuS
 
 	cl := clip.Rect{Max: image.Pt(totalW, h)}.Push(gtx.Ops)
 	curX := 0
+	if appIcon != nil {
+		leftPad := gtx.Dp(unit.Dp(10))
+		iconSz := min(gtx.Dp(unit.Dp(16)), max(1, h-gtx.Dp(unit.Dp(4))))
+		iconGap := gtx.Dp(unit.Dp(8))
+		yOff := max(0, (h-iconSz)/2)
+		off := op.Offset(image.Pt(leftPad, yOff)).Push(gtx.Ops)
+		igtx := gtx
+		igtx.Constraints = layout.Exact(image.Pt(iconSz, iconSz))
+		appIcon(igtx, iconSz)
+		off.Pop()
+		curX = leftPad + iconSz + iconGap
+	}
 	for i, m := range menus {
 		s.menuOffsets[i] = curX
 		if curX >= totalW {
@@ -296,10 +308,11 @@ func (s *Shell) layoutMenuOverlay(gtx layout.Context, th *theme.Theme, menuBarH 
 		dropX = max(0, full.X-dropW)
 	}
 
-	st := op.Offset(image.Pt(dropX, menuBarH)).Push(gtx.Ops)
+	dropY := menuBarH + gtx.Dp(unit.Dp(4))
+	st := op.Offset(image.Pt(dropX, dropY)).Push(gtx.Ops)
 	dgtx := gtx
 	dgtx.Constraints.Min = image.Point{}
-	dgtx.Constraints.Max = image.Pt(max(0, full.X-dropX), max(0, full.Y-menuBarH))
+	dgtx.Constraints.Max = image.Pt(max(0, full.X-dropX), max(0, full.Y-dropY))
 
 	if menu.CustomDropdown != nil {
 		menu.CustomDropdown(dgtx, th, s.CloseMenu)
