@@ -1,0 +1,410 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dop251/goja"
+)
+
+// CallFunc invokes a registered host tool from inside EvalExecute.
+type CallFunc func(ctx context.Context, name string, args json.RawMessage) (any, error)
+
+// Result captures the JSON-normalized return value and execution telemetry.
+type Result struct {
+	Value      any             `json:"value"`
+	RawJSON    json.RawMessage `json:"-"`
+	Logs       []string        `json:"logs,omitempty"`
+	CallCount  int             `json:"call_count"`
+	DurationMs int64           `json:"duration_ms"`
+}
+
+type vmIntrinsics struct {
+	jsonParse     goja.Callable
+	jsonStringify goja.Callable
+	objectFreeze  goja.Callable
+}
+
+// EvalSearch runs JS code in a fresh, isolated VM with deep-cloned, recursively
+// frozen `spec` and `tools` globals and no `app` global.
+func EvalSearch(ctx context.Context, spec any, code string, limits ...Limits) (*Result, error) {
+	lim := resolveLimits(limits...)
+	rawSpec, err := json.Marshal(spec)
+	if err != nil {
+		return nil, fmt.Errorf("%w: marshal spec: %v", ErrScriptError, err)
+	}
+
+	return evalInVM(ctx, code, lim, func(vm *goja.Runtime, intr vmIntrinsics, _ context.Context, _ *int, _ *bool) error {
+		return injectFrozenSpec(vm, string(rawSpec))
+	})
+}
+
+// EvalExecute runs JS code in a fresh, isolated VM with a frozen `app.call`
+// binding and strict call-count, timeout, log, and output-size enforcement.
+func EvalExecute(ctx context.Context, callFn CallFunc, code string, limits ...Limits) (*Result, error) {
+	lim := resolveLimits(limits...)
+	return evalInVM(ctx, code, lim, func(vm *goja.Runtime, intr vmIntrinsics, evalCtx context.Context, callCount *int, callLimitHit *bool) error {
+		return injectFrozenApp(vm, intr, evalCtx, lim, callFn, callCount, callLimitHit)
+	})
+}
+
+type vmSetupFunc func(vm *goja.Runtime, intr vmIntrinsics, evalCtx context.Context, callCount *int, callLimitHit *bool) error
+
+func evalInVM(ctx context.Context, code string, lim Limits, setup vmSetupFunc) (res *Result, retErr error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTimeout, err)
+	}
+
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return nil, fmt.Errorf("%w: empty script", ErrScriptError)
+	}
+
+	prog, err := compileScript(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
+	}
+
+	start := time.Now()
+	vm := goja.New()
+	vm.SetMaxCallStackSize(maxCallStackSize)
+
+	intr, err := captureIntrinsics(vm)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
+	}
+
+	logs := newLogBuffer(lim.MaxLogBytes, lim.MaxLogLines)
+	if err := injectConsole(vm, intr, logs); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
+	}
+
+	evalCtx, cancel := context.WithTimeout(ctx, lim.Timeout)
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case <-done:
+			return
+		case <-evalCtx.Done():
+			vm.Interrupt(ErrTimeout)
+		}
+	}()
+	defer func() {
+		close(done)
+		cancel()
+		wg.Wait()
+	}()
+
+	var callCount int
+	var callLimitHit bool
+
+	defer func() {
+		if r := recover(); r != nil {
+			res = nil
+			retErr = fmt.Errorf("%w: panic: %v", ErrScriptError, r)
+		}
+	}()
+
+	if err := setup(vm, intr, evalCtx, &callCount, &callLimitHit); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
+	}
+
+	val, err := vm.RunProgram(prog)
+	if err != nil {
+		return nil, classifyEvalError(err, evalCtx, callLimitHit)
+	}
+
+	if fn, ok := goja.AssertFunction(val); ok {
+		val, err = fn(goja.Undefined())
+		if err != nil {
+			return nil, classifyEvalError(err, evalCtx, callLimitHit)
+		}
+	}
+
+	val, err = unwrapPromise(val)
+	if err != nil {
+		return nil, classifyEvalError(err, evalCtx, callLimitHit)
+	}
+
+	rawJSON, goVal, err := serializeResult(vm, intr, val, lim.MaxOutputBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Result{
+		Value:      goVal,
+		RawJSON:    rawJSON,
+		Logs:       logs.snapshot(),
+		CallCount:  callCount,
+		DurationMs: time.Since(start).Milliseconds(),
+	}, nil
+}
+
+func compileScript(trimmed string) (*goja.Program, error) {
+	if prog, err := goja.Compile("sandbox.js", "("+trimmed+")", false); err == nil {
+		return prog, nil
+	}
+	return goja.Compile("sandbox.js", trimmed, false)
+}
+
+func captureIntrinsics(vm *goja.Runtime) (vmIntrinsics, error) {
+	jsonObj := vm.Get("JSON").ToObject(vm)
+	parseFn, ok := goja.AssertFunction(jsonObj.Get("parse"))
+	if !ok {
+		return vmIntrinsics{}, errors.New("missing JSON.parse")
+	}
+	stringifyFn, ok := goja.AssertFunction(jsonObj.Get("stringify"))
+	if !ok {
+		return vmIntrinsics{}, errors.New("missing JSON.stringify")
+	}
+	objectObj := vm.Get("Object").ToObject(vm)
+	freezeFn, ok := goja.AssertFunction(objectObj.Get("freeze"))
+	if !ok {
+		return vmIntrinsics{}, errors.New("missing Object.freeze")
+	}
+	return vmIntrinsics{
+		jsonParse:     parseFn,
+		jsonStringify: stringifyFn,
+		objectFreeze:  freezeFn,
+	}, nil
+}
+
+func defineFrozenGlobal(vm *goja.Runtime, name string, val goja.Value) error {
+	return vm.GlobalObject().DefineDataProperty(name, val, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+}
+
+func injectConsole(vm *goja.Runtime, intr vmIntrinsics, logs *logBuffer) error {
+	consoleObj := vm.NewObject()
+	logFn := func(call goja.FunctionCall) goja.Value {
+		parts := make([]string, len(call.Arguments))
+		for i, arg := range call.Arguments {
+			parts[i] = formatLogArg(vm, intr, arg)
+		}
+		logs.append(strings.Join(parts, " "))
+		return goja.Undefined()
+	}
+	for _, method := range []string{"log", "info", "warn", "error"} {
+		if err := consoleObj.Set(method, logFn); err != nil {
+			return err
+		}
+	}
+	if _, err := intr.objectFreeze(goja.Undefined(), consoleObj); err != nil {
+		return err
+	}
+	return defineFrozenGlobal(vm, "console", consoleObj)
+}
+
+func formatLogArg(vm *goja.Runtime, intr vmIntrinsics, v goja.Value) string {
+	if v == nil || goja.IsUndefined(v) {
+		return "undefined"
+	}
+	if goja.IsNull(v) {
+		return "null"
+	}
+	if _, ok := v.(*goja.Object); ok {
+		if strVal, err := intr.jsonStringify(goja.Undefined(), v); err == nil && !goja.IsUndefined(strVal) {
+			return strVal.String()
+		}
+	}
+	return v.String()
+}
+
+const freezeSpecScript = `(function(raw) {
+  function deepFreeze(v) {
+    if (v === null || typeof v !== "object") {
+      return v;
+    }
+    Object.freeze(v);
+    var keys = Object.getOwnPropertyNames(v);
+    for (var i = 0; i < keys.length; i++) {
+      var child = v[keys[i]];
+      if (child !== null && typeof child === "object" && !Object.isFrozen(child)) {
+        deepFreeze(child);
+      }
+    }
+    return v;
+  }
+  var parsed = deepFreeze(JSON.parse(raw));
+  var toolsVal = (parsed !== null && typeof parsed === "object" && Object.prototype.hasOwnProperty.call(parsed, "tools"))
+    ? parsed.tools
+    : deepFreeze([]);
+  return { spec: parsed, tools: toolsVal };
+})`
+
+func injectFrozenSpec(vm *goja.Runtime, rawSpec string) error {
+	fnVal, err := vm.RunString(freezeSpecScript)
+	if err != nil {
+		return err
+	}
+	fn, ok := goja.AssertFunction(fnVal)
+	if !ok {
+		return errors.New("freeze spec helper is not callable")
+	}
+	pairVal, err := fn(goja.Undefined(), vm.ToValue(rawSpec))
+	if err != nil {
+		return err
+	}
+	pairObj := pairVal.ToObject(vm)
+	if err := defineFrozenGlobal(vm, "spec", pairObj.Get("spec")); err != nil {
+		return err
+	}
+	return defineFrozenGlobal(vm, "tools", pairObj.Get("tools"))
+}
+
+func injectFrozenApp(
+	vm *goja.Runtime,
+	intr vmIntrinsics,
+	evalCtx context.Context,
+	lim Limits,
+	callFn CallFunc,
+	callCount *int,
+	callLimitHit *bool,
+) error {
+	appObj := vm.NewObject()
+	err := appObj.Set("call", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 || goja.IsUndefined(call.Arguments[0]) || goja.IsNull(call.Arguments[0]) {
+			panic(vm.NewTypeError("app.call requires a tool name string"))
+		}
+		nameVal := call.Arguments[0]
+		if _, ok := nameVal.Export().(string); !ok {
+			panic(vm.NewTypeError("app.call tool name must be a string"))
+		}
+		name := strings.TrimSpace(nameVal.String())
+		if name == "" {
+			panic(vm.NewTypeError("app.call tool name must be non-empty"))
+		}
+
+		if *callCount >= lim.MaxCalls {
+			*callLimitHit = true
+			vm.Interrupt(ErrCallLimit)
+			return goja.Undefined()
+		}
+		*callCount++
+
+		if callFn == nil {
+			panic(vm.NewGoError(errors.New("no tool call handler configured")))
+		}
+
+		rawArgs := json.RawMessage("{}")
+		if len(call.Arguments) >= 2 && !goja.IsUndefined(call.Arguments[1]) && !goja.IsNull(call.Arguments[1]) {
+			strVal, err := intr.jsonStringify(goja.Undefined(), call.Arguments[1])
+			if err != nil {
+				panic(vm.NewTypeError("app.call args must be JSON-serializable: %v", err))
+			}
+			if !goja.IsUndefined(strVal) {
+				rawArgs = json.RawMessage(strVal.String())
+			}
+		}
+
+		out, err := callFn(evalCtx, name, rawArgs)
+		if evalCtx.Err() != nil {
+			vm.Interrupt(ErrTimeout)
+			return goja.Undefined()
+		}
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+
+		rawOut, err := json.Marshal(out)
+		if err != nil {
+			panic(vm.NewGoError(fmt.Errorf("marshal tool result: %w", err)))
+		}
+		jsVal, err := intr.jsonParse(goja.Undefined(), vm.ToValue(string(rawOut)))
+		if err != nil {
+			panic(vm.NewGoError(fmt.Errorf("parse tool result: %w", err)))
+		}
+		return jsVal
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := intr.objectFreeze(goja.Undefined(), appObj); err != nil {
+		return err
+	}
+	return defineFrozenGlobal(vm, "app", appObj)
+}
+
+func unwrapPromise(val goja.Value) (goja.Value, error) {
+	if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+		return val, nil
+	}
+	p, ok := val.Export().(*goja.Promise)
+	if !ok {
+		return val, nil
+	}
+	switch p.State() {
+	case goja.PromiseStateFulfilled:
+		return p.Result(), nil
+	case goja.PromiseStateRejected:
+		return nil, fmt.Errorf("unhandled promise rejection: %v", p.Result())
+	default:
+		return nil, errors.New("unresolved promise returned from sandbox")
+	}
+}
+
+func classifyEvalError(err error, evalCtx context.Context, callLimitHit bool) error {
+	if callLimitHit {
+		return ErrCallLimit
+	}
+	var interrupted *goja.InterruptedError
+	if errors.As(err, &interrupted) {
+		if v, ok := interrupted.Value().(error); ok {
+			if errors.Is(v, ErrCallLimit) {
+				return ErrCallLimit
+			}
+			if errors.Is(v, ErrTimeout) {
+				return ErrTimeout
+			}
+		}
+		return ErrTimeout
+	}
+	if evalCtx.Err() != nil {
+		return fmt.Errorf("%w: %v", ErrTimeout, evalCtx.Err())
+	}
+	return fmt.Errorf("%w: %v", ErrScriptError, err)
+}
+
+func serializeResult(vm *goja.Runtime, intr vmIntrinsics, val goja.Value, maxOutputBytes int) (json.RawMessage, any, error) {
+	if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+		raw := json.RawMessage("null")
+		if len(raw) > maxOutputBytes {
+			return nil, nil, fmt.Errorf("%w: %d bytes > %d", ErrOutputTooLarge, len(raw), maxOutputBytes)
+		}
+		return raw, nil, nil
+	}
+
+	strVal, err := intr.jsonStringify(goja.Undefined(), val)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: serialize result: %v", ErrScriptError, err)
+	}
+	if goja.IsUndefined(strVal) {
+		raw := json.RawMessage("null")
+		if len(raw) > maxOutputBytes {
+			return nil, nil, fmt.Errorf("%w: %d bytes > %d", ErrOutputTooLarge, len(raw), maxOutputBytes)
+		}
+		return raw, nil, nil
+	}
+
+	rawStr := strVal.String()
+	if len(rawStr) > maxOutputBytes {
+		return nil, nil, fmt.Errorf("%w: %d bytes > %d", ErrOutputTooLarge, len(rawStr), maxOutputBytes)
+	}
+
+	raw := json.RawMessage(rawStr)
+	var goVal any
+	if err := json.Unmarshal(raw, &goVal); err != nil {
+		return nil, nil, fmt.Errorf("%w: decode result: %v", ErrScriptError, err)
+	}
+	return raw, goVal, nil
+}
