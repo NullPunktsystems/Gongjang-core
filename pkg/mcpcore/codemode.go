@@ -100,6 +100,17 @@ func (s *Server) ToCodeModeRegistry(opts ...CodeModeOption) (*codemode.Registry,
 
 		origName := spec.Name
 		handler := func(ctx context.Context, input json.RawMessage) (any, error) {
+			s.mu.RLock()
+			before := s.beforeToolCall
+			s.mu.RUnlock()
+			if before != nil {
+				if rpcErr := before(ctx, origName, input); rpcErr != nil {
+					return nil, fmt.Errorf("%w: %w", codemode.ErrGateDenied, rpcErr)
+				}
+			}
+			if s.human != nil && !s.human.Allowed(origName, HumanModeRequested(input)) {
+				return nil, fmt.Errorf("%w: %w", codemode.ErrGateDenied, s.human.DisabledError(s.name))
+			}
 			res, rpcErr := s.invokeTool(ctx, origName, input)
 			if rpcErr != nil {
 				return nil, rpcErr
@@ -126,8 +137,9 @@ func (s *Server) ToCodeModeRegistry(opts ...CodeModeOption) (*codemode.Registry,
 }
 
 // NewCodeModeMCPServer builds a Code-Mode (or Classic) MCP server directly from s.
-// If s has a BeforeToolCall hook configured, it is automatically adapted into
-// cfg.GateChecker (chained before any caller-provided GateChecker).
+// Server-level BeforeToolCall and HumanMode policies are enforced inside the
+// bridged tool handlers returned by ToCodeModeRegistry; any caller-supplied
+// cfg.GateChecker is preserved intact.
 func (s *Server) NewCodeModeMCPServer(cfg codemodemcp.ServerConfig, opts ...CodeModeOption) (*codemodemcp.Server, error) {
 	reg, err := s.ToCodeModeRegistry(opts...)
 	if err != nil {
@@ -140,27 +152,7 @@ func (s *Server) NewCodeModeMCPServer(cfg codemodemcp.ServerConfig, opts ...Code
 		cfg.Version = s.version
 	}
 
-	userGate := cfg.GateChecker
-	cfg.GateChecker = s.buildAdaptedGateChecker(userGate)
-
 	return codemodemcp.NewServer(reg, cfg), nil
-}
-
-func (s *Server) buildAdaptedGateChecker(next codemode.GateChecker) codemode.GateChecker {
-	return func(ctx context.Context, feature string) error {
-		s.mu.RLock()
-		before := s.beforeToolCall
-		s.mu.RUnlock()
-		if before != nil {
-			if rpcErr := before(ctx, feature, json.RawMessage(`{}`)); rpcErr != nil {
-				return rpcErr
-			}
-		}
-		if next != nil {
-			return next(ctx, feature)
-		}
-		return nil
-	}
 }
 
 func (s *Server) inferReadOnly(spec ToolSpec) bool {
