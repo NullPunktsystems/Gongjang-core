@@ -82,17 +82,20 @@ func TestPrecisionDarkLiquidGlassTokens(t *testing.T) {
 	if p.BgElevated.R != 0x2A || p.BgElevated.G != 0x2D || p.BgElevated.B != 0x38 || p.BgElevated.A != 0xC8 {
 		t.Fatalf("PrecisionDark BgElevated = %#v, want #2A2D38C8", p.BgElevated)
 	}
-	if p.BgCardInset.R != 0xFF || p.BgCardInset.G != 0xFF || p.BgCardInset.B != 0xFF || p.BgCardInset.A != 0x0B {
-		t.Fatalf("PrecisionDark BgCardInset = %#v, want #FFFFFF0B", p.BgCardInset)
+	if p.BgCardInset.R != 52 || p.BgCardInset.G != 56 || p.BgCardInset.B != 68 || p.BgCardInset.A != 85 {
+		t.Fatalf("PrecisionDark BgCardInset = %#v, want {52,56,68,85}", p.BgCardInset)
 	}
-	if p.BgControl.R != 0xFF || p.BgControl.G != 0xFF || p.BgControl.B != 0xFF || p.BgControl.A != 0x0F {
-		t.Fatalf("PrecisionDark BgControl = %#v, want #FFFFFF0F", p.BgControl)
+	if p.BgControl.R != 60 || p.BgControl.G != 65 || p.BgControl.B != 78 || p.BgControl.A != 72 {
+		t.Fatalf("PrecisionDark BgControl = %#v, want {60,65,78,72}", p.BgControl)
 	}
-	if p.BgHover.R != 0xFF || p.BgHover.G != 0xFF || p.BgHover.B != 0xFF || p.BgHover.A != 0x1A {
-		t.Fatalf("PrecisionDark BgHover = %#v, want #FFFFFF1A", p.BgHover)
+	if p.BgHover.R != 92 || p.BgHover.G != 98 || p.BgHover.B != 114 || p.BgHover.A != 96 {
+		t.Fatalf("PrecisionDark BgHover = %#v, want {92,98,114,96}", p.BgHover)
 	}
-	if p.BgActive.R != 0xFF || p.BgActive.G != 0xFF || p.BgActive.B != 0xFF || p.BgActive.A != 0x2E {
-		t.Fatalf("PrecisionDark BgActive = %#v, want #FFFFFF2E", p.BgActive)
+	if p.BgActive.R != 88 || p.BgActive.G != 94 || p.BgActive.B != 110 || p.BgActive.A != 115 {
+		t.Fatalf("PrecisionDark BgActive = %#v, want {88,94,110,115}", p.BgActive)
+	}
+	if p.BgSelection.R != 84 || p.BgSelection.G != 90 || p.BgSelection.B != 106 || p.BgSelection.A != 105 {
+		t.Fatalf("PrecisionDark BgSelection = %#v, want {84,90,106,105}", p.BgSelection)
 	}
 	if p.TextSecondary.R != 0xC8 || p.TextSecondary.G != 0xCD || p.TextSecondary.B != 0xD8 ||
 		p.TextMuted.R != 0x8E || p.TextMuted.G != 0x95 || p.TextMuted.B != 0xA5 {
@@ -101,12 +104,12 @@ func TestPrecisionDarkLiquidGlassTokens(t *testing.T) {
 	if p.AccentPrimary.R != 0xFF || p.AccentPrimary.G != 0x6B || p.AccentPrimary.B != 0x2B {
 		t.Fatalf("PrecisionDark AccentPrimary = %#v, want #FF6B2B", p.AccentPrimary)
 	}
-	if p.GlassFill.R != 0x12 || p.GlassFill.G != 0x14 || p.GlassFill.B != 0x1A || p.GlassFill.A != 0xAD ||
-		p.GlassFillClear.R != 0x16 || p.GlassFillClear.G != 0x18 || p.GlassFillClear.B != 0x1E || p.GlassFillClear.A != 0x8F ||
+	if p.GlassFill.R != 18 || p.GlassFill.G != 20 || p.GlassFill.B != 26 || p.GlassFill.A != 173 ||
+		p.GlassFillClear.R != 20 || p.GlassFillClear.G != 22 || p.GlassFillClear.B != 28 || p.GlassFillClear.A != 140 ||
 		p.GlassFillElevated.R != 0x2C || p.GlassFillElevated.G != 0x30 || p.GlassFillElevated.B != 0x3D || p.GlassFillElevated.A != 0xC8 {
 		t.Fatalf("PrecisionDark glass fills = (%#v, %#v, %#v)", p.GlassFill, p.GlassFillClear, p.GlassFillElevated)
 	}
-	if p.GlassRimTop.A != 56 || p.GlassRimSide.A != 18 || p.GlassRimBottom.A != 10 || p.GlassInnerHighlight.A != 20 || p.GlassShadow.A != 153 {
+	if p.GlassRimTop.A != 24 || p.GlassRimSide.A != 7 || p.GlassRimBottom.A != 4 || p.GlassInnerHighlight.A != 8 || p.GlassShadow.A != 153 {
 		t.Fatalf("PrecisionDark glass rim/shadow alphas unexpected: top=%d side=%d bot=%d inner=%d shadow=%d",
 			p.GlassRimTop.A, p.GlassRimSide.A, p.GlassRimBottom.A, p.GlassInnerHighlight.A, p.GlassShadow.A)
 	}
