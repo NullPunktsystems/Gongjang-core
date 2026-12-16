@@ -121,3 +121,49 @@ func TestSchemaInspectorLayout(t *testing.T) {
 		}
 	}
 }
+
+type stubEnumPropStore struct {
+	stubPropStore
+	enumOpts map[string][]string
+}
+
+func (s *stubEnumPropStore) GetEnumOptions(key string) []string { return s.enumOpts[key] }
+func (s *stubEnumPropStore) SetEnum(key, val string)            { s.texts[key] = val }
+
+func TestSchemaInspectorUnitsAndPropEnum(t *testing.T) {
+	cats := []schema.PropCategoryDef{
+		{
+			Title:    "Units & Enum",
+			Expanded: true,
+			Rows: []schema.PropRowDef{
+				{Key: "wing.span", Label: "Semi-Span", Unit: "length", Editor: "stepper", Min: 0.5, Max: 60, Step: 0.25},
+				{Key: "mass.dry", Label: "Dry Mass", Unit: "mass", Editor: "slider", Min: 0, Max: 50, Step: 0.01},
+				{Key: "wing.airfoil", Label: "Airfoil", Editor: "PropEnum"},
+				{Key: "mass.total", Label: "Gross Mass", Unit: "mass", Editor: "readonly"},
+			},
+		},
+	}
+
+	store := &stubEnumPropStore{
+		stubPropStore: stubPropStore{
+			floats: map[string]float64{"wing.span": 12.0, "mass.dry": 0.45},
+			texts:  map[string]string{"wing.airfoil": "NACA 2412", "mass.total": "0.45"},
+		},
+		enumOpts: map[string][]string{
+			"wing.airfoil": {"NACA 0012", "NACA 2412", "NACA 4415"},
+		},
+	}
+
+	var state components.SchemaInspectorState
+	for u := 0; u < 3; u++ {
+		th := theme.New()
+		for k := 0; k < u; k++ {
+			th.CycleUnits()
+		}
+		gtx := newTestGtx(304, 480)
+		dims := components.SchemaInspector(gtx, th, &state, cats, store)
+		if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+			t.Fatalf("SchemaInspector(units=%v) returned empty dimensions: %+v", th.Units, dims.Size)
+		}
+	}
+}

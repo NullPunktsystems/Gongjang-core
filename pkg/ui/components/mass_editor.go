@@ -2,6 +2,7 @@ package components
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"gioui.org/layout"
@@ -67,18 +68,39 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 		})
 	})
 
+	massUnit := massUnitSuffix(th)
+	lenUnit := lengthUnitSuffix(th)
+
+	dynamicMassMax := func(cur float64) float64 {
+		switch {
+		case cur > 25.0:
+			return cur * 2.0
+		case cur > 0 && cur < 2.0:
+			return math.Max(5.0, cur*2.5)
+		default:
+			return 50.0
+		}
+	}
+	dynamicCGBounds := func(cur, baseLo, baseHi float64) (float64, float64) {
+		lo, hi := baseLo, baseHi
+		if cur < lo {
+			lo = cur - math.Max(10.0, math.Abs(cur)*0.5)
+		}
+		if cur > hi {
+			hi = cur + math.Max(10.0, math.Abs(cur)*0.5)
+		}
+		return lo, hi
+	}
+
 	for i, item := range items {
 		idx := i
 		it := item
 		key := fmt.Sprintf("mi_%d_%s", idx, strings.ReplaceAll(it.ID, " ", "_"))
-		maxKg := 50.0
-		if it.DryMassKg > 25.0 {
-			maxKg = it.DryMassKg * 2.0
-		}
-		maxFuelKg := 50.0
-		if it.FuelMassKg > 25.0 {
-			maxFuelKg = it.FuelMassKg * 2.0
-		}
+		maxKg := dynamicMassMax(it.DryMassKg)
+		maxFuelKg := dynamicMassMax(it.FuelMassKg)
+		cgXLo, cgXHi := dynamicCGBounds(it.CGCAD.X, -20.0, 100.0)
+		cgYLo, cgYHi := dynamicCGBounds(it.CGCAD.Y, -50.0, 50.0)
+		cgZLo, cgZHi := dynamicCGBounds(it.CGCAD.Z, -20.0, 20.0)
 
 		dispatch := func(next DiscreteMassEntry, commit bool) {
 			if commit {
@@ -99,7 +121,7 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceBetween, Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return PropRowText(gtx, th, it.Name, fmt.Sprintf("%.2f kg", it.DryMassKg+it.FuelMassKg), false)
+							return PropRowText(gtx, th, it.Name, FormatMassDisplay(th, it.DryMassKg+it.FuelMassKg), false)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return Button(gtx, th, hooks.Click(key+"_del"), "Delete", ButtonDanger, ButtonCompact, false, func() {
@@ -111,27 +133,27 @@ func BuildDiscreteMassRows(th *theme.Theme, items []DiscreteMassEntry, hooks Dis
 					)
 				})
 			},
-			makeSliderRow(key+"_dry", "Dry Mass (kg)", fmt.Sprintf("%.2f kg", it.DryMassKg), it.DryMassKg, 0.0, maxKg, true, func(v float64, commit bool) {
+			makeSliderRow(key+"_dry", fmt.Sprintf("Dry Mass (%s)", massUnit), FormatMassDisplay(th, it.DryMassKg), it.DryMassKg, 0.0, maxKg, true, func(v float64, commit bool) {
 				next := it
 				next.DryMassKg = v
 				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_fuel", "Fuel / Wet (kg)", fmt.Sprintf("%.2f kg", it.FuelMassKg), it.FuelMassKg, 0.0, maxFuelKg, false, func(v float64, commit bool) {
+			makeSliderRow(key+"_fuel", fmt.Sprintf("Fuel / Wet (%s)", massUnit), FormatMassDisplay(th, it.FuelMassKg), it.FuelMassKg, 0.0, maxFuelKg, false, func(v float64, commit bool) {
 				next := it
 				next.FuelMassKg = v
 				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_cgx", "CG X (m)", fmt.Sprintf("%+.2f m", it.CGCAD.X), it.CGCAD.X, -5.0, 25.0, true, func(v float64, commit bool) {
+			makeSliderRow(key+"_cgx", fmt.Sprintf("CG X (%s)", lenUnit), FormatLengthSignedDisplay(th, it.CGCAD.X), it.CGCAD.X, cgXLo, cgXHi, true, func(v float64, commit bool) {
 				next := it
 				next.CGCAD.X = v
 				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_cgy", "CG Y (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Y), it.CGCAD.Y, -10.0, 10.0, false, func(v float64, commit bool) {
+			makeSliderRow(key+"_cgy", fmt.Sprintf("CG Y (%s)", lenUnit), FormatLengthSignedDisplay(th, it.CGCAD.Y), it.CGCAD.Y, cgYLo, cgYHi, false, func(v float64, commit bool) {
 				next := it
 				next.CGCAD.Y = v
 				dispatch(next, commit)
 			}),
-			makeSliderRow(key+"_cgz", "CG Z (m)", fmt.Sprintf("%+.2f m", it.CGCAD.Z), it.CGCAD.Z, -5.0, 5.0, true, func(v float64, commit bool) {
+			makeSliderRow(key+"_cgz", fmt.Sprintf("CG Z (%s)", lenUnit), FormatLengthSignedDisplay(th, it.CGCAD.Z), it.CGCAD.Z, cgZLo, cgZHi, true, func(v float64, commit bool) {
 				next := it
 				next.CGCAD.Z = v
 				dispatch(next, commit)
