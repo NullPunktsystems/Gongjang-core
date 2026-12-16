@@ -3,8 +3,10 @@ package cse
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"math"
+	"sync"
+	"time"
+	"weak"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -17,10 +19,25 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
+
+const (
+	minCanvasPxPerM = 0.25
+	maxCanvasPxPerM = 50000.0
+	doubleClickGap  = 400 * time.Millisecond
+)
+
+func autoFitPxPerM(sz image.Point, sec Section) float64 {
+	maxHalf := math.Max(math.Max(sec.Width, sec.Height)*0.5, 0.08)
+	for _, pt := range sec.ContourYZ {
+		maxHalf = math.Max(maxHalf, math.Max(math.Abs(pt[0]), math.Abs(pt[1])))
+	}
+	maxHalf *= 1.46
+	return clampF64(float64(min(sz.X, sz.Y))*0.38/maxHalf, minCanvasPxPerM, maxCanvasPxPerM)
+}
 
 func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sIdx int, sec Section) layout.Dimensions {
 	sz := gtx.Constraints.Max
@@ -30,21 +47,26 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 
 	cx := float32(sz.X) * 0.5
 	cy := float32(sz.Y) * 0.48
-	maxHalf := math.Max(math.Max(sec.Width, sec.Height)*0.5, 0.08)
-	for _, pt := range sec.ContourYZ {
-		maxHalf = math.Max(maxHalf, math.Max(math.Abs(pt[0]), math.Abs(pt[1])))
+	if !e.viewInitialized || e.viewStationIdx != sIdx {
+		e.viewPxPerM = autoFitPxPerM(sz, sec)
+		e.viewPanY = 0
+		e.viewPanZ = 0
+		e.viewInitialized = true
+		e.viewStationIdx = sIdx
 	}
-	maxHalf *= 1.46
-	pxPerM := float64(min(sz.X, sz.Y)) * 0.38 / maxHalf
+	pxPerM := e.viewPxPerM
 	if e.dragVert >= 0 && e.dragPxPerM > 0 {
 		pxPerM = e.dragPxPerM
 	}
 
 	toScreen := func(yM, zM float64) f32.Point {
-		return f32.Pt(cx+float32(yM*pxPerM), cy-float32(zM*pxPerM))
+		return f32.Pt(
+			cx+float32((yM-e.viewPanY)*pxPerM),
+			cy-float32((zM-e.viewPanZ)*pxPerM),
+		)
 	}
 	toModel := func(pt f32.Point) (float64, float64) {
-		return float64(pt.X-cx) / pxPerM, float64(cy-pt.Y) / pxPerM
+		return e.viewPanY + float64(pt.X-cx)/pxPerM, e.viewPanZ + float64(cy-pt.Y)/pxPerM
 	}
 
 	open, startDeg, endDeg := sec.EffectiveOpenArc()
@@ -56,6 +78,12 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 
 	area := clip.Rect{Max: sz}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &e.canvasTag)
+	if e.panning {
+		pointer.CursorGrabbing.Add(gtx.Ops)
+	} else if e.hoverVert >= 0 || e.hoverEdge >= 0 {
+		pointer.CursorPointer.Add(gtx.Ops)
+	}
+
 	for {
 		ev, ok := gtx.Event(key.FocusFilter{Target: &e.canvasTag})
 		if !ok {
@@ -68,27 +96,97 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			}
 		}
 	}
+
+	// Escape cancels an active vertex drag or marquee and restores exact pre-drag coords (#20).
+	if e.focused || e.dragVert >= 0 || e.marqueeActive {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &e.canvasTag, Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				if e.CancelDrag() {
+					sec = e.currentSection(sIdx)
+					gtx.Execute(op.InvalidateCmd{})
+				}
+			}
+		}
+	}
+
 	if e.focused {
 		for {
 			ev, ok := gtx.Event(
 				key.Filter{Focus: &e.canvasTag, Name: key.NameDeleteForward},
 				key.Filter{Focus: &e.canvasTag, Name: key.NameDeleteBackward},
+				key.Filter{Focus: &e.canvasTag, Name: "I"},
 			)
 			if !ok {
 				break
 			}
-			if ke, ok := ev.(key.Event); ok && ke.State == key.Press && ke.Modifiers == 0 {
+			ke, ok := ev.(key.Event)
+			if !ok || ke.State != key.Press || ke.Modifiers != 0 {
+				continue
+			}
+			switch ke.Name {
+			case key.NameDeleteForward, key.NameDeleteBackward:
 				if e.DeleteSelectedVertices() {
 					sec = e.currentSection(sIdx)
+					gtx.Execute(op.InvalidateCmd{})
+				}
+			case "I":
+				if e.InsertVertex() {
+					sec = e.currentSection(sIdx)
+					gtx.Execute(op.InvalidateCmd{})
+				}
+			}
+		}
+
+		// Arrow-key vertex nudging (10 mm default, 1 mm with Shift) captured ONLY
+		// when vertices are selected so station stepping is never hijacked (#62).
+		if len(e.selectedVerts) > 0 {
+			for {
+				ev, ok := gtx.Event(
+					key.Filter{Focus: &e.canvasTag, Name: key.NameLeftArrow, Optional: key.ModShift},
+					key.Filter{Focus: &e.canvasTag, Name: key.NameRightArrow, Optional: key.ModShift},
+					key.Filter{Focus: &e.canvasTag, Name: key.NameUpArrow, Optional: key.ModShift},
+					key.Filter{Focus: &e.canvasTag, Name: key.NameDownArrow, Optional: key.ModShift},
+				)
+				if !ok {
+					break
+				}
+				ke, ok := ev.(key.Event)
+				if !ok || ke.State != key.Press {
+					continue
+				}
+				step := 0.010 // 10 mm
+				if ke.Modifiers.Contain(key.ModShift) {
+					step = 0.001 // 1 mm
+				}
+				var dy, dz float64
+				switch ke.Name {
+				case key.NameLeftArrow:
+					dy = -step
+				case key.NameRightArrow:
+					dy = step
+				case key.NameUpArrow:
+					dz = step
+				case key.NameDownArrow:
+					dz = -step
+				}
+				if e.NudgeSelected(dy, dz) {
+					sec = e.currentSection(sIdx)
+					gtx.Execute(op.InvalidateCmd{})
 				}
 			}
 		}
 	}
+
 	dragMoved := false
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
-			Target: &e.canvasTag,
-			Kinds:  pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Move,
+			Target:  &e.canvasTag,
+			Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Move | pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: -1000, Max: 1000},
 		})
 		if !ok {
 			break
@@ -101,17 +199,82 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		e.cursorYM, e.cursorZM, e.cursorValid = yM, zM, true
 
 		switch pe.Kind {
+		case pointer.Scroll:
+			if pe.Scroll.Y != 0 {
+				factor := clampF64(math.Pow(1.0018, -float64(pe.Scroll.Y)), 0.5, 2.0)
+				newPxPerM := clampF64(pxPerM*factor, minCanvasPxPerM, maxCanvasPxPerM)
+				e.viewPanY = yM - float64(pe.Position.X-cx)/newPxPerM
+				e.viewPanZ = zM - float64(cy-pe.Position.Y)/newPxPerM
+				e.viewPxPerM = newPxPerM
+				pxPerM = newPxPerM
+				if e.dragVert >= 0 {
+					e.dragPxPerM = newPxPerM
+				}
+				gtx.Execute(op.InvalidateCmd{})
+			}
 		case pointer.Move:
-			hv := nearestVertex(verts, pe.Position, 16)
-			if e.hoverVert != hv {
+			hv := nearestVertex(verts, pe.Position, 11)
+			he := -1
+			if hv < 0 {
+				he, _, _ = nearestEdge(verts, open, pe.Position, 10)
+			}
+			if e.hoverVert != hv || e.hoverEdge != he {
 				e.hoverVert = hv
+				e.hoverEdge = he
 				if e.cb.OnVertexFocus != nil {
 					e.cb.OnVertexFocus(e.activeVert, e.hoverVert)
 				}
+				gtx.Execute(op.InvalidateCmd{})
 			}
 		case pointer.Press:
+			e.dragCanceled = false
 			gtx.Execute(key.FocusCmd{Tag: &e.canvasTag})
-			hit := nearestVertex(verts, pe.Position, 18)
+
+			// RMB or MMB starts canvas panning (#60).
+			if pe.Buttons.Contain(pointer.ButtonSecondary) || pe.Buttons.Contain(pointer.ButtonTertiary) {
+				e.panning = true
+				e.panStartScreen = pe.Position
+				e.panStartY = e.viewPanY
+				e.panStartZ = e.viewPanZ
+				e.marqueeActive = false
+				continue
+			}
+
+			hit := nearestVertex(verts, pe.Position, 10)
+			if hit < 0 {
+				edgeIdx, edgeT, _ := nearestEdge(verts, open, pe.Position, 12)
+				if edgeIdx >= 0 {
+					isDbl := edgeIdx == e.lastClickEdge &&
+						!e.lastClickTime.IsZero() &&
+						gtx.Now.Sub(e.lastClickTime) <= doubleClickGap &&
+						math.Hypot(float64(pe.Position.X-e.lastClickPos.X), float64(pe.Position.Y-e.lastClickPos.Y)) <= 12
+					if isDbl {
+						e.lastClickEdge = -1
+						e.lastClickTime = time.Time{}
+						updated, inserted := insertVertexOnEdgeWithCount(sec, edgeIdx, edgeT, e.xMirror, e.yMirror, len(contourPts))
+						if len(inserted) > 0 {
+							e.selectInsertedVertex(inserted[0])
+							e.mutateStation(sIdx, "Insert Vertex", func(s *Section) {
+								*s = updated.Clone()
+							})
+							sec = e.currentSection(sIdx)
+							e.marqueeActive = false
+							e.resetDragState()
+							gtx.Execute(op.InvalidateCmd{})
+							continue
+						}
+					} else {
+						e.lastClickEdge = edgeIdx
+						e.lastClickTime = gtx.Now
+						e.lastClickPos = pe.Position
+					}
+				} else {
+					e.lastClickEdge = -1
+				}
+			} else {
+				e.lastClickEdge = -1
+			}
+
 			e.dragVert = hit
 			e.hoverVert = hit
 			e.activeVert = hit
@@ -171,6 +334,15 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				e.marqueeCurrent = pe.Position
 			}
 		case pointer.Drag:
+			if e.panning {
+				e.viewPanY = e.panStartY - float64(pe.Position.X-e.panStartScreen.X)/pxPerM
+				e.viewPanZ = e.panStartZ + float64(pe.Position.Y-e.panStartScreen.Y)/pxPerM
+				gtx.Execute(op.InvalidateCmd{})
+				continue
+			}
+			if e.dragCanceled {
+				continue
+			}
 			if e.dragVert >= 0 {
 				altHeld := pe.Modifiers.Contain(key.ModAlt)
 				var updated Section
@@ -211,6 +383,15 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				e.marqueeCurrent = pe.Position
 			}
 		case pointer.Release:
+			if e.panning {
+				e.panning = false
+				continue
+			}
+			if e.dragCanceled {
+				e.dragCanceled = false
+				e.marqueeActive = false
+				continue
+			}
 			if e.marqueeActive {
 				minX := min(e.marqueeStart.X, e.marqueeCurrent.X)
 				maxX := max(e.marqueeStart.X, e.marqueeCurrent.X)
@@ -241,24 +422,13 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			}
 			e.resetDragState()
 		case pointer.Cancel:
+			e.panning = false
+			e.dragCanceled = false
 			e.marqueeActive = false
-			if e.dragVert >= 0 {
+			if e.CancelDrag() {
 				dragMoved = false
-				if !e.autoApply {
-					e.pendingSec = e.dragOrigPending
-				} else {
-					if e.dragStaIdx >= 0 && e.dragStaIdx < len(e.sections) {
-						e.sections[e.dragStaIdx] = e.dragOrigSec.Clone()
-					}
-					if e.cb.OnCancelPreview != nil {
-						e.cb.OnCancelPreview()
-					} else if e.cb.OnPreview != nil {
-						e.cb.OnPreview(e.dragStaIdx, e.dragOrigSec.Clone())
-					}
-				}
-				sec = e.dragOrigSec.Clone()
+				sec = e.currentSection(sIdx)
 			}
-			e.resetDragState()
 		}
 	}
 
@@ -271,7 +441,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		}
 	}
 
-	// Background & neutral CAD drafting gridlines.
+	// Background & neutral CAD drafting gridlines anchored to model origin.
 	bgCol := th.Pal.BgCanvas
 	gridCol := th.Pal.BorderSubtle
 	contourCol := th.Pal.TextPrimary
@@ -281,39 +451,43 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	rect := image.Rect(0, 0, sz.X, sz.Y)
 	paint.FillShape(gtx.Ops, bgCol, clip.Rect(rect).Op())
 
+	originPt := toScreen(0, 0)
 	gridStepPx := float32(math.Max(18, pxPerM*0.25))
 	var grid clip.Path
 	grid.Begin(gtx.Ops)
-	for x := cx; x < float32(sz.X); x += gridStepPx {
+	startX := float32(math.Mod(float64(originPt.X), float64(gridStepPx)))
+	if startX < 0 {
+		startX += gridStepPx
+	}
+	for x := startX; x < float32(sz.X); x += gridStepPx {
 		grid.MoveTo(f32.Pt(x, 0))
 		grid.LineTo(f32.Pt(x, float32(sz.Y)))
 	}
-	for x := cx - gridStepPx; x > 0; x -= gridStepPx {
-		grid.MoveTo(f32.Pt(x, 0))
-		grid.LineTo(f32.Pt(x, float32(sz.Y)))
+	startY := float32(math.Mod(float64(originPt.Y), float64(gridStepPx)))
+	if startY < 0 {
+		startY += gridStepPx
 	}
-	for y := cy; y < float32(sz.Y); y += gridStepPx {
-		grid.MoveTo(f32.Pt(0, y))
-		grid.LineTo(f32.Pt(float32(sz.X), y))
-	}
-	for y := cy - gridStepPx; y > 0; y -= gridStepPx {
+	for y := startY; y < float32(sz.Y); y += gridStepPx {
 		grid.MoveTo(f32.Pt(0, y))
 		grid.LineTo(f32.Pt(float32(sz.X), y))
 	}
 	paint.FillShape(gtx.Ops, gridCol, clip.Stroke{Path: grid.End(), Width: 1}.Op())
 
 	// Vertical (Y=0) & horizontal (Z=0) symmetry centerlines.
-	var vAxis clip.Path
-	vAxis.Begin(gtx.Ops)
-	vAxis.MoveTo(f32.Pt(cx, 0))
-	vAxis.LineTo(f32.Pt(cx, float32(sz.Y)))
-	paint.FillShape(gtx.Ops, vAxisCol, clip.Stroke{Path: vAxis.End(), Width: 1.25}.Op())
-
-	var hAxis clip.Path
-	hAxis.Begin(gtx.Ops)
-	hAxis.MoveTo(f32.Pt(0, cy))
-	hAxis.LineTo(f32.Pt(float32(sz.X), cy))
-	paint.FillShape(gtx.Ops, hAxisCol, clip.Stroke{Path: hAxis.End(), Width: 1.25}.Op())
+	if originPt.X >= 0 && originPt.X <= float32(sz.X) {
+		var vAxis clip.Path
+		vAxis.Begin(gtx.Ops)
+		vAxis.MoveTo(f32.Pt(originPt.X, 0))
+		vAxis.LineTo(f32.Pt(originPt.X, float32(sz.Y)))
+		paint.FillShape(gtx.Ops, vAxisCol, clip.Stroke{Path: vAxis.End(), Width: 1.25}.Op())
+	}
+	if originPt.Y >= 0 && originPt.Y <= float32(sz.Y) {
+		var hAxis clip.Path
+		hAxis.Begin(gtx.Ops)
+		hAxis.MoveTo(f32.Pt(0, originPt.Y))
+		hAxis.LineTo(f32.Pt(float32(sz.X), originPt.Y))
+		paint.FillShape(gtx.Ops, hAxisCol, clip.Stroke{Path: hAxis.End(), Width: 1.25}.Op())
+	}
 
 	// Orientation axis tags: TOP (+Z), BTM (-Z), L (-Y), R (+Y).
 	drawAxisTag := func(txt string, px, py int) {
@@ -322,12 +496,12 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		agtx.Constraints.Min = image.Point{}
 		agtx.Constraints.Max = image.Pt(sz.X-8, gtx.Dp(unit.Dp(18)))
 		d := layout.Inset{Left: unit.Dp(3), Right: unit.Dp(3)}.Layout(agtx, func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, txt)
+			lbl := components.Label(th, txt)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Font.Weight = font.SemiBold
 			lbl.Color = th.Pal.TextMuted
 			lbl.MaxLines = 1
-			return lbl.Layout(gtx)
+			return lbl.Layout(gtx, th)
 		})
 		c := m.Stop()
 		lx := clampInt(px, 4, max(4, sz.X-d.Size.X-4))
@@ -337,18 +511,18 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		c.Add(gtx.Ops)
 		st.Pop()
 	}
-	drawAxisTag("TOP (+Z)", int(cx)+6, 4)
-	drawAxisTag("BTM (-Z)", int(cx)+6, sz.Y-gtx.Dp(unit.Dp(22)))
-	drawAxisTag("L (-Y)", 6, int(cy)-gtx.Dp(unit.Dp(18)))
-	drawAxisTag("R (+Y)", sz.X-gtx.Dp(unit.Dp(54)), int(cy)-gtx.Dp(unit.Dp(18)))
+	drawAxisTag("TOP (+Z)", clampInt(int(originPt.X)+6, 6, sz.X-80), 4)
+	drawAxisTag("BTM (-Z)", clampInt(int(originPt.X)+6, 6, sz.X-80), sz.Y-gtx.Dp(unit.Dp(22)))
+	drawAxisTag("L (-Y)", 6, clampInt(int(originPt.Y)-gtx.Dp(unit.Dp(18)), 22, sz.Y-42))
+	drawAxisTag("R (+Y)", sz.X-gtx.Dp(unit.Dp(54)), clampInt(int(originPt.Y)-gtx.Dp(unit.Dp(18)), 28, sz.Y-42))
 
 	// Square precision origin reticle (industrial CAD crosshair).
 	for _, rad := range []int{5, 10} {
-		rBox := image.Rect(int(cx)-rad, int(cy)-rad, int(cx)+rad, int(cy)+rad)
+		rBox := image.Rect(int(originPt.X)-rad, int(originPt.Y)-rad, int(originPt.X)+rad, int(originPt.Y)+rad)
 		paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rBox).Path(), Width: 1}.Op())
 	}
 
-	// Recompute contour points if drag mutated sec.
+	// Recompute contour points if drag/zoom/pan mutated state.
 	open, startDeg, endDeg = sec.EffectiveOpenArc()
 	contourPts = ContourPoints(sec, e.vertexCount())
 	verts = make([]f32.Point, len(contourPts))
@@ -395,6 +569,22 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	}
 	paint.FillShape(gtx.Ops, contourCol, clip.Stroke{Path: ring.End(), Width: 1.8}.Op())
 
+	// Highlight hovered edge when ready for double-click vertex insertion (#59).
+	if e.hoverVert < 0 && e.hoverEdge >= 0 && len(verts) >= 2 {
+		nV := len(verts)
+		maxEdge := nV - 1
+		if open {
+			maxEdge = nV - 2
+		}
+		if e.hoverEdge <= maxEdge {
+			var edgePath clip.Path
+			edgePath.Begin(gtx.Ops)
+			edgePath.MoveTo(verts[e.hoverEdge])
+			edgePath.LineTo(verts[(e.hoverEdge+1)%nV])
+			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: edgePath.End(), Width: 2.2}.Op())
+		}
+	}
+
 	// Draw numbered square CAD control-point handles.
 	highlightCol := th.Pal.AccentPrimary
 	endCapCol := th.Pal.StatusCaution
@@ -423,8 +613,8 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			continue
 		}
 
-		dx := pt.X - cx
-		dy := pt.Y - cy
+		dx := pt.X - originPt.X
+		dy := pt.Y - originPt.Y
 		dist := float32(math.Hypot(float64(dx), float64(dy)))
 		if dist < 1 {
 			dist = 1
@@ -435,14 +625,14 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		lgtx.Constraints.Min = image.Point{}
 		lgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(26)), gtx.Dp(unit.Dp(18)))
 		numDims := layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2), Top: unit.Dp(1), Bottom: unit.Dp(1)}.Layout(lgtx, func(gtx layout.Context) layout.Dimensions {
-			numLbl := material.Body2(th.Mat, fmt.Sprintf("%d", i))
+			numLbl := components.Label(th, fmt.Sprintf("%d", i))
 			numLbl.TextSize = unit.Sp(12)
 			numLbl.Color = th.Pal.TextSecondary
 			if i == e.dragVert || i == e.hoverVert {
 				numLbl.Color = highlightCol
 				numLbl.Font.Weight = font.Bold
 			}
-			return numLbl.Layout(gtx)
+			return numLbl.Layout(gtx, th)
 		})
 		numCall := numMacro.Stop()
 		lx := int(pt.X+dx/dist*radOff) - numDims.Size.X/2
@@ -465,10 +655,10 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	cgtx.Constraints.Min = image.Point{}
 	cgtx.Constraints.Max = image.Pt(sz.X-16, gtx.Dp(unit.Dp(22)))
 	cDims := layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-		cLbl := material.Body2(th.Mat, coordTxt)
+		cLbl := components.Label(th, coordTxt)
 		cLbl.TextSize = unit.Sp(12)
 		cLbl.Color = th.Pal.TextSecondary
-		return cLbl.Layout(gtx)
+		return cLbl.Layout(gtx, th)
 	})
 	cCall := cMacro.Stop()
 	off := op.Offset(image.Pt(6, sz.Y-cDims.Size.Y-4)).Push(gtx.Ops)
@@ -496,6 +686,19 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
 	area.Pop()
 
+	// Top-right "Fit" reset pill laid out above the canvas pointer area (#60).
+	fitMacro := op.Record(gtx.Ops)
+	fgtx := gtx
+	fgtx.Constraints.Min = image.Point{}
+	fgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(64)), gtx.Dp(unit.Dp(26)))
+	fitDims := components.Button(fgtx, th, &e.btnFit, "Fit", components.ButtonSecondary, components.ButtonCompact, false, func() {
+		e.FitView()
+	})
+	fitCall := fitMacro.Stop()
+	fitOff := op.Offset(image.Pt(max(4, sz.X-fitDims.Size.X-6), 6)).Push(gtx.Ops)
+	fitCall.Add(gtx.Ops)
+	fitOff.Pop()
+
 	return layout.Dimensions{Size: sz}
 }
 
@@ -522,7 +725,81 @@ func nearestVertex(verts []f32.Point, pos f32.Point, maxDistPx float64) int {
 	return best
 }
 
+func nearestEdge(verts []f32.Point, open bool, pos f32.Point, maxDistPx float64) (edgeIdx int, t float64, dist float64) {
+	n := len(verts)
+	if n < 2 {
+		return -1, 0, maxDistPx
+	}
+	nEdges := n
+	if open {
+		nEdges = n - 1
+	}
+	edgeIdx = -1
+	dist = maxDistPx
+	for i := 0; i < nEdges; i++ {
+		a := verts[i]
+		b := verts[(i+1)%n]
+		abx := float64(b.X - a.X)
+		aby := float64(b.Y - a.Y)
+		lenSq := abx*abx + aby*aby
+		if lenSq < 1e-6 {
+			continue
+		}
+		apx := float64(pos.X - a.X)
+		apy := float64(pos.Y - a.Y)
+		proj := clampF64((apx*abx+apy*aby)/lenSq, 0.05, 0.95)
+		px := float64(a.X) + proj*abx
+		py := float64(a.Y) + proj*aby
+		d := math.Hypot(float64(pos.X)-px, float64(pos.Y)-py)
+		if d <= dist {
+			dist = d
+			edgeIdx = i
+			t = proj
+		}
+	}
+	return edgeIdx, t, dist
+}
+
+var (
+	chkHoverMu     sync.Mutex
+	chkHoverActive = map[weak.Pointer[widget.Clickable]]struct{}{}
+)
+
+func trackCheckboxHover(gtx layout.Context, clk *widget.Clickable) (hovered, pressed bool) {
+	if clk == nil {
+		return false, false
+	}
+	clk.Update(gtx)
+	hovered = clk.Hovered()
+	pressed = clk.Pressed()
+	wp := weak.Make(clk)
+	changed := false
+	chkHoverMu.Lock()
+	if hovered {
+		if _, ok := chkHoverActive[wp]; !ok {
+			chkHoverActive[wp] = struct{}{}
+			changed = true
+			if len(chkHoverActive) > 64 {
+				for k := range chkHoverActive {
+					if k.Value() == nil {
+						delete(chkHoverActive, k)
+					}
+				}
+			}
+		}
+	} else if _, ok := chkHoverActive[wp]; ok {
+		delete(chkHoverActive, wp)
+		changed = true
+	}
+	chkHoverMu.Unlock()
+	if changed {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	return hovered, pressed
+}
+
 func compactCheckbox(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, checked bool, onToggle func()) layout.Dimensions {
+	hovered, _ := trackCheckboxHover(gtx, clk)
 	if clk != nil {
 		for clk.Clicked(gtx) {
 			if onToggle != nil {
@@ -535,41 +812,58 @@ func compactCheckbox(gtx layout.Context, th *theme.Theme, clk *widget.Clickable,
 	draw := func(gtx layout.Context) layout.Dimensions {
 		cgtx := gtx
 		cgtx.Constraints.Min.Y = h
-		return layout.W.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.W.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min = image.Point{}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxSz, boxSz)
+					bgCol := th.Pal.BgElevated
+					borderCol := th.Pal.BorderStrong
+					if hovered {
+						bgCol = th.Pal.BgHover
+						borderCol = th.Pal.AccentPrimary
+					}
 					if checked {
-						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect(rect).Op())
-						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+						bgCol = th.Pal.AccentPrimary
+						borderCol = th.Pal.AccentPrimary
+					}
+					paint.FillShape(gtx.Ops, bgCol, clip.Rect(rect).Op())
+					paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+					if checked {
+						checkCol := th.Pal.TextPrimary
+						if !th.Dark {
+							checkCol = th.Pal.BgPanel
+						}
 						var ck clip.Path
 						ck.Begin(gtx.Ops)
 						s := float32(boxSz)
-						ck.MoveTo(f32.Pt(s*0.18, s*0.52))
-						ck.LineTo(f32.Pt(s*0.42, s*0.76))
-						ck.LineTo(f32.Pt(s*0.84, s*0.26))
-						paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, clip.Stroke{Path: ck.End(), Width: 1.8}.Op())
-					} else {
-						paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
-						paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+						ck.MoveTo(f32.Pt(s*0.20, s*0.52))
+						ck.LineTo(f32.Pt(s*0.43, s*0.75))
+						ck.LineTo(f32.Pt(s*0.82, s*0.28))
+						paint.FillShape(gtx.Ops, checkCol, clip.Stroke{Path: ck.End(), Width: 1.5}.Op())
 					}
 					return layout.Dimensions{Size: rect.Max}
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, label)
+						lbl := components.Label(th, label)
 						lbl.TextSize = unit.Sp(12)
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextSecondary
-						if checked {
+						if checked || hovered {
 							lbl.Color = th.Pal.TextPrimary
 						}
-						return lbl.Layout(gtx)
+						return lbl.Layout(gtx, th)
 					})
 				}),
 			)
 		})
+		if clk != nil {
+			st := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+			pointer.CursorPointer.Add(gtx.Ops)
+			st.Pop()
+		}
+		return dims
 	}
 	if clk == nil {
 		return draw(gtx)

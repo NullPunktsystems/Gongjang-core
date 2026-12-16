@@ -3,6 +3,8 @@ package cse
 import (
 	"fmt"
 	"image"
+	"math"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -11,7 +13,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -92,25 +93,56 @@ type Editor struct {
 	slRotateDeg widget.Float
 	slExpTop    widget.Float
 	slExpBot    widget.Float
+	slSuperMN   widget.Float
 	slArcStart  widget.Float
 	slArcEnd    widget.Float
 
-	// Vertex tools
-	selectedVerts  map[int]bool
-	marqueeActive  bool
-	marqueeStart   f32.Point
-	marqueeCurrent f32.Point
-	btnStraighten  widget.Clickable
-	btnMergeVerts  widget.Clickable
-	btnDelVerts    widget.Clickable
-	btnClearSel    widget.Clickable
+	// Vertex tools, material tags & neighbor blend
+	selectedVerts     map[int]bool
+	marqueeActive     bool
+	marqueeStart      f32.Point
+	marqueeCurrent    f32.Point
+	btnStraighten     widget.Clickable
+	btnMergeVerts     widget.Clickable
+	btnInsertVert     widget.Clickable
+	btnDelVerts       widget.Clickable
+	btnClearSel       widget.Clickable
+	matTagClicks      []widget.Clickable
+	btnBlendNeighbors widget.Clickable
 
-	// Interactive 2D canvas pointer state
+	// Active vertex numeric (Y, Z) inputs
+	edVertY        widget.Editor
+	edVertZ        widget.Editor
+	edVertSyncSta  int
+	edVertSyncIdx  int
+	edVertSyncY    float64
+	edVertSyncZ    float64
+	edVertYFocused bool
+	edVertZFocused bool
+
+	// Interactive 2D canvas pointer & view state
 	canvasTag         int
 	focused           bool
+	canvasHeightDp    int
+	canvasSplitter    components.DragSplitter
+	btnFit            widget.Clickable
+	viewPxPerM        float64
+	viewPanY          float64
+	viewPanZ          float64
+	viewInitialized   bool
+	viewStationIdx    int
+	panning           bool
+	panStartScreen    f32.Point
+	panStartY         float64
+	panStartZ         float64
 	dragVert          int
+	dragCanceled      bool
 	hoverVert         int
+	hoverEdge         int
 	activeVert        int
+	lastClickTime     time.Time
+	lastClickPos      f32.Point
+	lastClickEdge     int
 	dragPartners      MirrorPartners
 	dragStartPts      [][2]float64
 	dragMultiPartners map[int]MirrorPartners
@@ -150,16 +182,25 @@ func NewEditor(cfg Config, cb Callbacks) *Editor {
 		cfg.VertexCount = DefaultVertexCount
 	}
 	return &Editor{
-		cfg:          cfg,
-		cb:           cb,
-		list:         widget.List{List: layout.List{Axis: layout.Vertical}},
-		autoApply:    true,
-		xMirror:      true,
-		yMirror:      false,
-		dragVert:     -1,
-		hoverVert:    -1,
-		activeVert:   -1,
-		dragPartners: MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1},
+		cfg:            cfg,
+		cb:             cb,
+		list:           widget.List{List: layout.List{Axis: layout.Vertical}},
+		autoApply:      true,
+		xMirror:        true,
+		yMirror:        false,
+		matTagClicks:   make([]widget.Clickable, len(cfg.MaterialTags)),
+		edVertY:        widget.Editor{SingleLine: true, Submit: true},
+		edVertZ:        widget.Editor{SingleLine: true, Submit: true},
+		edVertSyncSta:  -1,
+		edVertSyncIdx:  -1,
+		canvasHeightDp: 286,
+		viewStationIdx: -1,
+		dragVert:       -1,
+		hoverVert:      -1,
+		hoverEdge:      -1,
+		activeVert:     -1,
+		lastClickEdge:  -1,
+		dragPartners:   MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1},
 	}
 }
 
@@ -282,6 +323,130 @@ func (e *Editor) DeleteSelectedVertices() bool {
 // Focused reports whether the 2D cross-section canvas currently holds keyboard focus.
 func (e *Editor) Focused() bool { return e.focused }
 
+// FitView resets pan and zoom so the active cross-section fits cleanly in the canvas.
+func (e *Editor) FitView() {
+	e.viewPanY = 0
+	e.viewPanZ = 0
+	e.viewInitialized = false
+}
+
+// CanvasHeightDp returns the current resizable 2D canvas height in dp.
+func (e *Editor) CanvasHeightDp() int {
+	if e.canvasHeightDp <= 0 {
+		return 286
+	}
+	return e.canvasHeightDp
+}
+
+// CancelDrag cancels any active 2D vertex drag and restores exact pre-drag coordinates.
+func (e *Editor) CancelDrag() bool {
+	if e.dragVert < 0 {
+		if e.marqueeActive {
+			e.marqueeActive = false
+			return true
+		}
+		return false
+	}
+	if !e.autoApply {
+		e.pendingSec = e.dragOrigPending
+	} else {
+		if e.dragStaIdx >= 0 && e.dragStaIdx < len(e.sections) {
+			e.sections[e.dragStaIdx] = e.dragOrigSec.Clone()
+		}
+		if e.cb.OnCancelPreview != nil {
+			e.cb.OnCancelPreview()
+		} else if e.cb.OnPreview != nil {
+			e.cb.OnPreview(e.dragStaIdx, e.dragOrigSec.Clone())
+		}
+	}
+	e.resetDragState()
+	e.dragCanceled = true
+	return true
+}
+
+// InsertVertex subdivides the selected (or hovered/longest) contour edge(s),
+// honoring SYM Y and SYM Z mirroring, and selects the newly inserted vertex.
+func (e *Editor) InsertVertex() bool {
+	if len(e.sections) == 0 {
+		return false
+	}
+	sIdx := clampInt(e.activeStation, 0, len(e.sections)-1)
+	sec := e.currentSection(sIdx)
+	pts := ContourPoints(sec, e.vertexCount())
+	sel := e.sortedSelectedVerts(len(pts))
+
+	var (
+		updated  Section
+		inserted []int
+	)
+	if len(sel) == 0 && e.hoverEdge >= 0 {
+		updated, inserted = insertVertexOnEdgeWithCount(sec, e.hoverEdge, 0.5, e.xMirror, e.yMirror, len(pts))
+	} else {
+		updated, inserted = subdivideSelectedEdgesWithCount(sec, sel, e.xMirror, e.yMirror, len(pts))
+	}
+	if len(inserted) == 0 {
+		return false
+	}
+	e.selectInsertedVertex(inserted[0])
+	e.mutateStation(sIdx, "Insert Vertex", func(s *Section) {
+		*s = updated.Clone()
+	})
+	return true
+}
+
+func (e *Editor) selectInsertedVertex(idx int) {
+	if e.selectedVerts == nil {
+		e.selectedVerts = make(map[int]bool, 1)
+	} else {
+		clear(e.selectedVerts)
+	}
+	e.selectedVerts[idx] = true
+	e.activeVert = idx
+	if e.cb.OnVertexFocus != nil {
+		e.cb.OnVertexFocus(e.activeVert, e.hoverVert)
+	}
+}
+
+// NudgeSelected translates all currently selected vertices by (dy, dz) meters,
+// honoring SYM Y and SYM Z mirroring.
+func (e *Editor) NudgeSelected(dy, dz float64) bool {
+	if len(e.sections) == 0 || (dy == 0 && dz == 0) {
+		return false
+	}
+	sIdx := clampInt(e.activeStation, 0, len(e.sections)-1)
+	sec := e.currentSection(sIdx)
+	pts := ContourPoints(sec, e.vertexCount())
+	sel := e.sortedSelectedVerts(len(pts))
+	if len(sel) == 0 {
+		return false
+	}
+	updated := nudgeVerticesMirroredWithCount(sec, sel, dy, dz, e.xMirror, e.yMirror, len(pts))
+	e.mutateStation(sIdx, "Nudge Vertices", func(s *Section) {
+		*s = updated.Clone()
+	})
+	return true
+}
+
+// BlendActiveWithNeighbors blends the active station between its previous and
+// next neighbor stations. Returns false if the active station is an end station.
+func (e *Editor) BlendActiveWithNeighbors() bool {
+	if len(e.sections) < 3 {
+		return false
+	}
+	sIdx := clampInt(e.activeStation, 0, len(e.sections)-1)
+	if sIdx <= 0 || sIdx >= len(e.sections)-1 {
+		return false
+	}
+	sec := e.currentSection(sIdx)
+	prev := e.sections[sIdx-1]
+	next := e.sections[sIdx+1]
+	updated := blendBetweenNeighborsWithCount(sec, prev, next, e.vertexCount())
+	e.mutateStation(sIdx, "Blend Between Neighbor Stations", func(s *Section) {
+		*s = updated.Clone()
+	})
+	return true
+}
+
 func (e *Editor) vertexCount() int {
 	if e.cfg.VertexCount < 3 {
 		return DefaultVertexCount
@@ -318,10 +483,10 @@ func (e *Editor) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if len(e.sections) == 0 {
 				return layout.Inset{Top: unit.Dp(16), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, e.cfg.EmptyMessage)
+					lbl := components.Label(th, e.cfg.EmptyMessage)
 					lbl.TextSize = unit.Sp(13)
 					lbl.Color = th.Pal.TextSecondary
-					return lbl.Layout(gtx)
+					return lbl.Layout(gtx, th)
 				})
 			}
 			nSta := len(e.sections)
@@ -333,18 +498,42 @@ func (e *Editor) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			if e.cfg.ShowTopologyActions {
 				rowCount = 6
 			}
-			return material.List(th.Mat, &e.list).Layout(gtx, rowCount, func(gtx layout.Context, row int) layout.Dimensions {
+			return components.ScrollList(gtx, th, &e.list, rowCount, func(gtx layout.Context, row int) layout.Dimensions {
 				if !e.cfg.ShowTopologyActions && row >= 2 {
 					row++
 				}
 				switch row {
 				case 0:
-					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						h := gtx.Dp(unit.Dp(286))
-						cgtx := gtx
-						cgtx.Constraints.Min.Y = h
-						cgtx.Constraints.Max.Y = h
-						return e.layoutInteractiveCanvas(cgtx, th, sIdx, sec)
+					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if e.canvasHeightDp <= 0 {
+							e.canvasHeightDp = 286
+						}
+						h := gtx.Dp(unit.Dp(e.canvasHeightDp))
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								cgtx := gtx
+								cgtx.Constraints.Min.Y = h
+								cgtx.Constraints.Max.Y = h
+								return e.layoutInteractiveCanvas(cgtx, th, sIdx, sec)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								var deltaPx int
+								dims := e.canvasSplitter.LayoutHorizontal(gtx, th, &deltaPx)
+								if deltaPx != 0 {
+									pxPerDp := float64(max(1, gtx.Dp(unit.Dp(1))))
+									deltaDp := int(math.Round(float64(deltaPx) / pxPerDp))
+									if deltaDp == 0 {
+										if deltaPx > 0 {
+											deltaDp = 1
+										} else {
+											deltaDp = -1
+										}
+									}
+									e.canvasHeightDp = clampInt(e.canvasHeightDp+deltaDp, 180, 640)
+								}
+								return dims
+							}),
+						)
 					})
 				case 1:
 					return e.layoutStepperAndMirrorRow(gtx, th, sIdx, nSta)
@@ -481,12 +670,12 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 					cgtx := gtx
 					cgtx.Constraints = layout.Exact(rect.Max)
 					layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, fmt.Sprintf("%d/%d · %s", sIdx+1, nSta, endLabel))
+						lbl := components.Label(th, fmt.Sprintf("%d/%d · %s", sIdx+1, nSta, endLabel))
 						lbl.TextSize = unit.Sp(12)
 						lbl.Font.Weight = font.Bold
 						lbl.MaxLines = 1
 						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
+						return lbl.Layout(gtx, th)
 					})
 					return layout.Dimensions{Size: rect.Max}
 				})

@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -102,6 +103,14 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Min.X = gtx.Constraints.Max.X
+									return components.Button(gtx, th, &e.btnInsertVert, "+ Insert (I)", components.ButtonSecondary, components.ButtonCompact, false, func() {
+										e.InsertVertex()
+									})
+								})
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									gtx.Constraints.Min.X = gtx.Constraints.Max.X
 									delVariant := components.ButtonSecondary
 									if canDelete {
 										delVariant = components.ButtonDanger
@@ -128,20 +137,232 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 
 	if len(sel) >= 1 {
 		vIdx := sel[0]
-		pt := pts[vIdx]
+		if e.activeVert >= 0 && e.activeVert < len(pts) && e.selectedVerts[e.activeVert] {
+			vIdx = e.activeVert
+		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, fmt.Sprintf("V%d (%d sel)  Y:%+.2f  Z:%+.2f", vIdx, len(sel), pt[0], pt[1]))
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Typeface = font.Typeface("monospace")
-				lbl.Color = th.Pal.TextPrimary
-				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
-			})
+			return e.layoutActiveVertexCoordInputs(gtx, th, sIdx, sec, pts, vIdx, len(sel))
 		}))
 	}
 
+	// Panel Material segmented control & Blend Between Neighbor Stations (#63).
+	if len(e.cfg.MaterialTags) > 0 {
+		if len(e.matTagClicks) != len(e.cfg.MaterialTags) {
+			e.matTagClicks = make([]widget.Clickable, len(e.cfg.MaterialTags))
+		}
+		tagLabels := make([]string, len(e.cfg.MaterialTags))
+		activeTag := 0
+		curMat := strings.TrimSpace(sec.PanelMaterial)
+		for i, tag := range e.cfg.MaterialTags {
+			tagLabels[i] = tag.Label
+			if curMat != "" && strings.EqualFold(curMat, tag.ID) {
+				activeTag = i
+			}
+		}
+		canBlend := sIdx > 0 && sIdx < len(e.sections)-1
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.CategoryHeader(gtx, th, nil, "Panel Material & Station Blend", true, nil)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.SegmentedControl(gtx, th, tagLabels, activeTag, e.matTagClicks, components.SegmentedOpts{FullWidth: true}, func(idx int) {
+									if idx < 0 || idx >= len(e.cfg.MaterialTags) {
+										return
+									}
+									chosenID := e.cfg.MaterialTags[idx].ID
+									e.mutateStation(sIdx, "Panel Material", func(s *Section) {
+										s.PanelMaterial = chosenID
+									})
+								})
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return components.Button(gtx, th, &e.btnBlendNeighbors, "Blend Between Neighbor Stations", components.ButtonSecondary, components.ButtonCompact, false, func() {
+								e.BlendActiveWithNeighbors()
+							}, components.ButtonOpts{Disabled: !canBlend})
+						}),
+					)
+				})
+			}),
+		)
+	}
+
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (e *Editor) layoutActiveVertexCoordInputs(
+	gtx layout.Context,
+	th *theme.Theme,
+	sIdx int,
+	sec Section,
+	pts [][2]float64,
+	vIdx int,
+	selCount int,
+) layout.Dimensions {
+	pt := pts[vIdx]
+	yFocused := components.TrackEditorFocus(gtx, &e.edVertY)
+	zFocused := components.TrackEditorFocus(gtx, &e.edVertZ)
+
+	needSync := e.edVertSyncSta != sIdx || e.edVertSyncIdx != vIdx ||
+		math.Abs(e.edVertSyncY-pt[0]) > 1e-6 || math.Abs(e.edVertSyncZ-pt[1]) > 1e-6
+	if needSync {
+		if !yFocused {
+			e.edVertY.SetText(fmt.Sprintf("%.4f", pt[0]))
+		}
+		if !zFocused {
+			e.edVertZ.SetText(fmt.Sprintf("%.4f", pt[1]))
+		}
+		e.edVertSyncSta = sIdx
+		e.edVertSyncIdx = vIdx
+		e.edVertSyncY = pt[0]
+		e.edVertSyncZ = pt[1]
+	}
+
+	// Escape reverts active numeric input without committing.
+	if yFocused {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &e.edVertY, Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				e.edVertY.SetText(fmt.Sprintf("%.4f", pt[0]))
+				gtx.Execute(key.FocusCmd{Tag: &e.canvasTag})
+			}
+		}
+	}
+	if zFocused {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &e.edVertZ, Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				e.edVertZ.SetText(fmt.Sprintf("%.4f", pt[1]))
+				gtx.Execute(key.FocusCmd{Tag: &e.canvasTag})
+			}
+		}
+	}
+
+	yCommit := false
+	for {
+		ev, ok := e.edVertY.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+			yCommit = true
+		}
+	}
+	zCommit := false
+	for {
+		ev, ok := e.edVertZ.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+			zCommit = true
+		}
+	}
+
+	if e.edVertYFocused && !yFocused {
+		yCommit = true
+	}
+	if e.edVertZFocused && !zFocused {
+		zCommit = true
+	}
+	e.edVertYFocused = yFocused
+	e.edVertZFocused = zFocused
+
+	if yCommit || zCommit {
+		newY, newZ := pt[0], pt[1]
+		changed := false
+		if yCommit {
+			if parsed, ok := parseCoordMeters(e.edVertY.Text()); ok {
+				if math.Abs(parsed-pt[0]) > 1e-6 {
+					newY = parsed
+					changed = true
+				}
+			} else {
+				e.edVertY.SetText(fmt.Sprintf("%.4f", pt[0]))
+			}
+		}
+		if zCommit {
+			if parsed, ok := parseCoordMeters(e.edVertZ.Text()); ok {
+				if math.Abs(parsed-pt[1]) > 1e-6 {
+					newZ = parsed
+					changed = true
+				}
+			} else {
+				e.edVertZ.SetText(fmt.Sprintf("%.4f", pt[1]))
+			}
+		}
+		if changed {
+			vertCount := len(pts)
+			mp := captureMirrorPartners(pts, vIdx, sec.OffsetY)
+			e.mutateStation(sIdx, "Edit Vertex Coords", func(s *Section) {
+				*s = applyVertexDragWithCount(*s, vIdx, newY, newZ, e.xMirror, e.yMirror, &mp, vertCount)
+			})
+			e.edVertSyncY = newY
+			e.edVertSyncZ = newZ
+			e.edVertY.SetText(fmt.Sprintf("%.4f", newY))
+			e.edVertZ.SetText(fmt.Sprintf("%.4f", newZ))
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+
+	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := components.Label(th, fmt.Sprintf("V%d (%d)", vIdx, selCount))
+					lbl.TextSize = unit.Sp(12)
+					lbl.Font.Typeface = font.Typeface("monospace")
+					lbl.Font.Weight = font.SemiBold
+					lbl.Color = th.Pal.TextSecondary
+					lbl.MaxLines = 1
+					return lbl.Layout(gtx, th)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := components.Label(th, "Y")
+					lbl.TextSize = unit.Sp(12)
+					lbl.Font.Weight = font.SemiBold
+					lbl.Color = th.Pal.TextMuted
+					return lbl.Layout(gtx, th)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.TextInput(gtx, th, &e.edVertY, "Y (m)", components.TextInputOpts{
+						Monospace: true,
+						HeightDp:  unit.Dp(24),
+					})
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					lbl := components.Label(th, "Z")
+					lbl.TextSize = unit.Sp(12)
+					lbl.Font.Weight = font.SemiBold
+					lbl.Color = th.Pal.TextMuted
+					return lbl.Layout(gtx, th)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return components.TextInput(gtx, th, &e.edVertZ, "Z (m)", components.TextInputOpts{
+					Monospace: true,
+					HeightDp:  unit.Dp(24),
+				})
+			}),
+		)
+	})
 }
 
 func (e *Editor) layoutShapeSelector(gtx layout.Context, th *theme.Theme, sIdx int, sec Section) layout.Dimensions {
@@ -285,6 +506,21 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 			if ev.Changed || ev.DragEnd {
 				v := ev.Value
 				e.handleSliderChange(&e.slRotateDeg, sIdx, sec, "Rotate", func(s *Section) { s.RotateDeg = v })
+			}
+			return d
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			mn := clampF64(0.5*(expTop+expBot), 0.4, 8.0)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Super-Ellipse M/N", fmt.Sprintf("%.2f", mn), &e.slSuperMN, mn, 0.4, 8.0)
+			if ev.Changed || ev.DragEnd {
+				v := ev.Value
+				e.handleSliderChange(&e.slSuperMN, sIdx, sec, "Super-Ellipse M/N", func(s *Section) {
+					prevN := len(s.ContourYZ)
+					s.Shape = "superellipse"
+					s.ExpTop = v
+					s.ExpBot = v
+					resampleContourPreservingCount(s, prevN, e.vertexCount())
+				})
 			}
 			return d
 		}),
