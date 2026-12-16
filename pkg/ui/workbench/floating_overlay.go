@@ -80,18 +80,29 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	sheetTop := margin
 	sheetH := max(0, totalH-margin*2)
 
-	// 3A. Left Floating Tool Rail (44dp vertical pill).
+	// 3A. Left Floating Tool Rail (44dp vertical shrink-wrapped pill).
 	if frame.LeftRailSlot != nil && sheetH > 0 {
+		// Measure with Max.Y=0 first so widgets like SchemaToolRail shrink-wrap to
+		// their natural content height instead of stretching across the full viewport.
 		m := op.Record(gtx.Ops)
 		rgtx := gtx
-		rgtx.Constraints = layout.Constraints{Min: image.Pt(railW, 0), Max: image.Pt(railW, sheetH)}
+		rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(railW, 0)}
 		rd := frame.LeftRailSlot(rgtx, th)
 		call := m.Stop()
+		if rd.Size.Y <= 0 {
+			m = op.Record(gtx.Ops)
+			rgtx = gtx
+			rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(railW, sheetH)}
+			rd = frame.LeftRailSlot(rgtx, th)
+			call = m.Stop()
+		}
 		if rd.Size.Y > 0 {
-			railH := min(rd.Size.Y+gtx.Dp(unit.Dp(12)), sheetH)
+			railH := min(rd.Size.Y+gtx.Dp(unit.Dp(16)), sheetH)
 			railY := max(margin, (totalH-railH)/2)
+			offX := max(0, (railW-rd.Size.X)/2)
+			offY := max(0, (railH-rd.Size.Y)/2)
 			s.layoutFloatingPill(gtx, th, image.Pt(margin, railY), image.Pt(railW, railH), backdropOp, backdropSize, func(gtx layout.Context) layout.Dimensions {
-				off := op.Offset(image.Pt(0, max(0, (railH-rd.Size.Y)/2))).Push(gtx.Ops)
+				off := op.Offset(image.Pt(offX, offY)).Push(gtx.Ops)
 				call.Add(gtx.Ops)
 				off.Pop()
 				return layout.Dimensions{Size: image.Pt(railW, railH)}
