@@ -598,26 +598,48 @@ func (v *ViewCube) drawInteractiveCube(
 	}
 	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: wire.End(), Width: 1.1}.Op())
 
-	// Render resting labels (TOP, FWD, PORT, STBD, AFT, BOT) ONLY when the face
-	// faces the camera cleanly (Depth >= 0.42) and its projected span >= 28px,
-	// clipped strictly inside the face bounding box so adjacent labels NEVER overlap.
+	// Render resting labels (TOP, FWD, PORT, STBD, AFT, BOT) front-to-back ONLY
+	// when the face faces the camera cleanly (Depth >= 0.42), its projected width
+	// fits the measured label + 6dp margin, and it neither violates minSepX/Y
+	// (42dp x 18dp) nor overlaps any higher-depth drawn label rect.
 	drawnCenters := make([]f32.Point, 0, len(faces))
-	minSepX := float32(gtx.Dp(unit.Dp(28)))
-	minSepY := float32(gtx.Dp(unit.Dp(16)))
-	minSpanPx := float32(gtx.Dp(unit.Dp(28)))
+	drawnRects := make([]image.Rectangle, 0, len(faces))
+	minSepX := float32(gtx.Dp(unit.Dp(42)))
+	minSepY := float32(gtx.Dp(unit.Dp(18)))
+	padMarginX := gtx.Dp(unit.Dp(6))
+	padMarginY := gtx.Dp(unit.Dp(2))
+	gapPad := gtx.Dp(unit.Dp(6))
+
+	if hoveredFace != nil {
+		hlbl := viewCubeFaceLabel(hoveredFace.Name)
+		hsz := measureOverlayLabel(gtx, th, hlbl, true)
+		hcx, hcy := int(math.Round(float64(hoveredFace.Center.X))), int(math.Round(float64(hoveredFace.Center.Y)))
+		drawnCenters = append(drawnCenters, hoveredFace.Center)
+		drawnRects = append(drawnRects, image.Rect(
+			hcx-hsz.X/2-gapPad, hcy-hsz.Y/2-gapPad,
+			hcx+(hsz.X+1)/2+gapPad, hcy+(hsz.Y+1)/2+gapPad,
+		))
+	}
+
 	for i := len(faces) - 1; i >= 0; i-- {
 		f := &faces[i]
 		if hoveredFace != nil && f.Name == hoveredFace.Name {
-			drawnCenters = append(drawnCenters, f.Center)
 			continue
 		}
 		if f.Depth < 0.42 {
 			continue
 		}
+		lblTxt := viewCubeFaceLabel(f.Name)
+		lblSz := measureOverlayLabel(gtx, th, lblTxt, false)
 		fBounds := quadBoundsRect(f.Quad, boxW, boxH)
-		if float32(fBounds.Dx()) < minSpanPx || float32(fBounds.Dy()) < minSpanPx*0.55 {
+		if fBounds.Dx() < lblSz.X+padMarginX || fBounds.Dy() < lblSz.Y+padMarginY {
 			continue
 		}
+		cx, cy := int(math.Round(float64(f.Center.X))), int(math.Round(float64(f.Center.Y)))
+		candRect := image.Rect(
+			cx-lblSz.X/2-gapPad, cy-lblSz.Y/2-gapPad,
+			cx+(lblSz.X+1)/2+gapPad, cy+(lblSz.Y+1)/2+gapPad,
+		)
 		collides := false
 		for _, prev := range drawnCenters {
 			if math.Abs(float64(f.Center.X-prev.X)) < float64(minSepX) &&
@@ -626,12 +648,21 @@ func (v *ViewCube) drawInteractiveCube(
 				break
 			}
 		}
+		if !collides {
+			for _, pr := range drawnRects {
+				if candRect.Overlaps(pr) {
+					collides = true
+					break
+				}
+			}
+		}
 		if collides {
 			continue
 		}
 		drawnCenters = append(drawnCenters, f.Center)
+		drawnRects = append(drawnRects, candRect)
 		fClip := clip.Rect(fBounds).Push(gtx.Ops)
-		drawTextCenteredAt(gtx, th, viewCubeFaceLabel(f.Name), int(math.Round(float64(f.Center.X))), int(math.Round(float64(f.Center.Y))), 2, 2, boxW, boxH, th.Pal.TextSecondary, false)
+		drawTextCenteredAt(gtx, th, lblTxt, cx, cy, 2, 2, boxW, boxH, th.Pal.TextSecondary, false)
 		fClip.Pop()
 	}
 
@@ -800,6 +831,20 @@ func drawTextAt(gtx layout.Context, th *theme.Theme, txt string, x, y int, col c
 		lbl.Font.Weight = font.SemiBold
 	}
 	lbl.Layout(tgtx)
+}
+
+func measureOverlayLabel(gtx layout.Context, th *theme.Theme, txt string, bold bool) image.Point {
+	var scratch op.Ops
+	tgtx := gtx
+	tgtx.Ops = &scratch
+	tgtx.Constraints.Min = image.Point{}
+	lbl := material.Body2(th.Mat, txt)
+	lbl.TextSize = overlayMinTextSp
+	lbl.MaxLines = 1
+	if bold {
+		lbl.Font.Weight = font.SemiBold
+	}
+	return lbl.Layout(tgtx).Size
 }
 
 func drawTextCenteredAt(gtx layout.Context, th *theme.Theme, txt string, cx, cy, padX, padY, maxW, maxH int, col color.NRGBA, bold bool) {

@@ -45,7 +45,7 @@ func SubTabStrip(
 		activeIdx = 0
 	}
 
-	padX := gtx.Dp(unit.Dp(12))
+	padX := gtx.Dp(unit.Dp(9))
 	insetPx := gtx.Dp(unit.Dp(2))
 	pillH := max(1, barH-insetPx*2)
 	tabWidths, sumW := measureTabWidths(gtx, th, labels[:n], activeIdx, barW, pillH, padX)
@@ -96,7 +96,7 @@ func SubTabStrip(
 			hovered, _ := trackHover(gtx, &clicks[i])
 
 			innerMacro := op.Record(gtx.Ops)
-			innerDims := layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			innerDims := layout.Inset{Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, lblText)
 				lbl.TextSize = unit.Sp(12)
 				lbl.MaxLines = 1

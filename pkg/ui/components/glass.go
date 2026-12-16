@@ -286,7 +286,7 @@ func drawGlassTopSheen(gtx layout.Context, th *theme.Theme, rect image.Rectangle
 	if hovered {
 		sheen = liftRimAlpha(sheen, 10)
 	}
-	sheenH := min(rect.Dy()/2, max(4, gtx.Dp(unit.Dp(14))))
+	sheenH := min(rect.Dy()/2, max(4, gtx.Dp(unit.Dp(10))))
 	const steps = 6
 	for i := 0; i < steps; i++ {
 		y0 := rect.Min.Y + (i*sheenH)/steps
