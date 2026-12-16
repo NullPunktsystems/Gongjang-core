@@ -17,16 +17,35 @@ type Triangle struct {
 	N, A, B, C math3d.Vec3
 }
 
+// NURBSSurface represents a general (K1+1)x(K2+1) rational B-spline surface in millimeters.
+// ControlPoints is indexed as [u][v] where 0 <= u <= K1 and 0 <= v <= K2.
+// When Weights is omitted, uniform weights of 1.0 (polynomial surface) are emitted.
+// When KnotsU or KnotsV is omitted, clamped uniform knots on [0, 1] are synthesized.
+type NURBSSurface struct {
+	Label         string          `json:"label,omitempty"`
+	DegreeU       int             `json:"degree_u"`
+	DegreeV       int             `json:"degree_v"`
+	ClosedU       bool            `json:"closed_u,omitempty"`
+	ClosedV       bool            `json:"closed_v,omitempty"`
+	PeriodicU     bool            `json:"periodic_u,omitempty"`
+	PeriodicV     bool            `json:"periodic_v,omitempty"`
+	KnotsU        []float64       `json:"knots_u,omitempty"`
+	KnotsV        []float64       `json:"knots_v,omitempty"`
+	Weights       [][]float64     `json:"weights,omitempty"`
+	ControlPoints [][]math3d.Vec3 `json:"control_points"`
+}
+
 // AssemblyPart represents one manufacturable part in a CAD Assembly.
 type AssemblyPart struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Description  string            `json:"description,omitempty"`
-	MaterialSpec string            `json:"material_spec,omitempty"`
-	ControlNet   [2][4]math3d.Vec3 `json:"control_net"` // 2x4 NURBS surface control points [mm]
-	HasNURBS     bool              `json:"has_nurbs"`
-	Triangles    []Triangle        `json:"triangles,omitempty"`
-	Contours2D   [][]math3d.Vec2   `json:"contours_2d,omitempty"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description,omitempty"`
+	MaterialSpec  string            `json:"material_spec,omitempty"`
+	ControlNet    [2][4]math3d.Vec3 `json:"control_net"` // 2x4 NURBS surface control points [mm]
+	HasNURBS      bool              `json:"has_nurbs"`
+	NURBSSurfaces []NURBSSurface    `json:"nurbs_surfaces,omitempty"`
+	Triangles     []Triangle        `json:"triangles,omitempty"`
+	Contours2D    [][]math3d.Vec2   `json:"contours_2d,omitempty"`
 }
 
 // Assembly is a domain-agnostic CAD assembly ready for multi-format export.

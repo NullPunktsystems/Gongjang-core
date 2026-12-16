@@ -22,13 +22,17 @@ type FoilRibSpec struct {
 }
 
 // BulkheadRingSpec describes one 3D lofted cross-section ring (in meters) to
-// project onto the Y-Z plane at 1:1 mm scale with an optional inner lightening cutout.
+// project onto its local body plane at 1:1 mm scale with an optional inner
+// lightening cutout.
 type BulkheadRingSpec struct {
 	Label           string
 	Ring3D          []math3d.Vec3
 	WallThicknessMM float64
 	OffsetXMM       float64
 	OffsetYMM       float64
+	OpenLoop        bool        // Open canopy arch / half-shell: emit open OML contour and skip inner cutout
+	PlaneNormal     math3d.Vec3 // Optional local plane normal; auto-fitted from Ring3D when zero
+	PlaneUp         math3d.Vec3 // Optional preferred local +Y axis in the 2D drawing plane
 }
 
 // SliceFoilRibs converts normalized foil rib profiles into 1:1 mm closed OML
@@ -134,67 +138,148 @@ func foilYBoundsAtFrac(pts []math3d.Vec2, xFrac float64) (yMin, yMax float64, ok
 	return yMin, yMax, ok && yMax > yMin
 }
 
+// fitBulkheadPlane computes an orthonormal (axisU, axisV) basis spanning the
+// local cross-section plane of valid 3D ring points. When hintNormal is zero,
+// the plane normal is estimated via Newell's method (with a chord-pair fallback)
+// and sign-canonicalized so standard Y-Z rings map cleanly to (+Y, +Z).
+func fitBulkheadPlane(
+	valid []math3d.Vec3,
+	centroid, hintNormal, hintUp math3d.Vec3,
+	openLoop bool,
+) (axisU, axisV math3d.Vec3) {
+	var n math3d.Vec3
+	hasExplicitNormal := hintNormal.IsFinite() && hintNormal.NormSq() > 1e-12
+	if hasExplicitNormal {
+		n = hintNormal.Normalized()
+	} else {
+		limit := len(valid)
+		if openLoop {
+			limit = len(valid) - 1
+		}
+		for i := 0; i < limit; i++ {
+			a := valid[i].Sub(centroid)
+			b := valid[(i+1)%len(valid)].Sub(centroid)
+			n = n.Add(a.Cross(b))
+		}
+		if n.NormSq() <= 1e-12 {
+			// Fallback: cross product of farthest point and most orthogonal chord.
+			bestA := 0
+			bestD2 := -1.0
+			for i, p := range valid {
+				if d2 := p.Sub(centroid).NormSq(); d2 > bestD2 {
+					bestD2 = d2
+					bestA = i
+				}
+			}
+			va := valid[bestA].Sub(centroid)
+			bestCross := math3d.Vec3{}
+			bestC2 := 0.0
+			for _, p := range valid {
+				cr := va.Cross(p.Sub(centroid))
+				if c2 := cr.NormSq(); c2 > bestC2 {
+					bestC2 = c2
+					bestCross = cr
+				}
+			}
+			if bestC2 > 1e-12 {
+				n = bestCross
+			} else {
+				n = math3d.Vec3{X: 1}
+			}
+		}
+		n = n.Normalized()
+		ax, ay, az := math.Abs(n.X), math.Abs(n.Y), math.Abs(n.Z)
+		if (ax >= ay && ax >= az && n.X < 0) ||
+			(ay > ax && ay >= az && n.Y < 0) ||
+			(az > ax && az > ay && n.Z < 0) {
+			n = n.Scale(-1)
+		}
+	}
+
+	refUp := math3d.Vec3{Z: 1}
+	if math.Abs(n.Z) >= 0.95 {
+		refUp = math3d.Vec3{Y: 1}
+	}
+	if hintUp.IsFinite() && hintUp.NormSq() > 1e-12 {
+		cand := hintUp.Normalized()
+		if math.Abs(cand.Dot(n)) < 0.999 {
+			refUp = cand
+		}
+	}
+	axisV = refUp.Sub(n.Scale(refUp.Dot(n))).Normalized()
+	axisU = axisV.Cross(n).Normalized()
+	return axisU, axisV
+}
+
 // SliceBodyBulkheads projects 3D lofted cross-section rings (in meters) onto
-// the Y-Z plane at 1:1 mm scale, emitting closed OML contours (Layer: "OML")
-// and inward-offset inner lightening contours (Layer: "CUTOUT") when radius
-// exceeds 1.5 * WallThicknessMM.
+// their local body planes at 1:1 mm scale, emitting OML contours (Layer: "OML")
+// and inward-offset inner lightening contours (Layer: "CUTOUT") for closed
+// rings when radius exceeds 1.5 * WallThicknessMM. OpenLoop canopy arches emit
+// an open OML contour (Closed: false) with no inner cutout ring.
 func SliceBodyBulkheads(bulkheads []BulkheadRingSpec) []CuttingContour {
 	contours := make([]CuttingContour, 0, len(bulkheads)*2)
 	for idx, bh := range bulkheads {
-		if len(bh.Ring3D) < 3 {
+		minPts := 3
+		if bh.OpenLoop {
+			minPts = 2
+		}
+		if len(bh.Ring3D) < minPts {
 			continue
 		}
 		label := bh.Label
 		if label == "" {
 			label = fmt.Sprintf("BULKHEAD_%02d", idx+1)
 		}
-		var cy, cz float64
+		var sum math3d.Vec3
 		valid := make([]math3d.Vec3, 0, len(bh.Ring3D))
 		for _, p := range bh.Ring3D {
 			if !p.IsFinite() {
 				continue
 			}
-			cy += p.Y
-			cz += p.Z
+			sum = sum.Add(p)
 			valid = append(valid, p)
 		}
-		if len(valid) < 3 {
+		if len(valid) < minPts {
 			continue
 		}
-		invN := 1.0 / float64(len(valid))
-		cy *= invN
-		cz *= invN
+		centroid := sum.Scale(1.0 / float64(len(valid)))
+		axisU, axisV := fitBulkheadPlane(valid, centroid, bh.PlaneNormal, bh.PlaneUp, bh.OpenLoop)
 
 		outer := make([]math3d.Vec2, 0, len(valid))
 		var maxR float64
 		for _, p := range valid {
-			dyMM := (p.Y - cy) * 1000.0
-			dzMM := (p.Z - cz) * 1000.0
-			if r := math.Hypot(dyMM, dzMM); r > maxR {
+			rel := p.Sub(centroid)
+			duMM := rel.Dot(axisU) * 1000.0
+			dvMM := rel.Dot(axisV) * 1000.0
+			if r := math.Hypot(duMM, dvMM); r > maxR {
 				maxR = r
 			}
 			outer = append(outer, math3d.Vec2{
-				X: bh.OffsetXMM + dyMM,
-				Y: bh.OffsetYMM + dzMM,
+				X: bh.OffsetXMM + duMM,
+				Y: bh.OffsetYMM + dvMM,
 			})
 		}
 		contours = append(contours, CuttingContour{
 			Label:  label,
 			Layer:  "OML",
-			Closed: true,
+			Closed: !bh.OpenLoop,
 			Points: outer,
 		})
 
+		if bh.OpenLoop {
+			continue
+		}
 		wallMM := bh.WallThicknessMM
 		if wallMM > 0 && maxR > wallMM*1.5 {
 			scale := math.Max(0.25, (maxR-wallMM)/maxR)
 			inner := make([]math3d.Vec2, 0, len(valid))
 			for _, p := range valid {
-				dyMM := (p.Y - cy) * 1000.0 * scale
-				dzMM := (p.Z - cz) * 1000.0 * scale
+				rel := p.Sub(centroid)
+				duMM := rel.Dot(axisU) * 1000.0 * scale
+				dvMM := rel.Dot(axisV) * 1000.0 * scale
 				inner = append(inner, math3d.Vec2{
-					X: bh.OffsetXMM + dyMM,
-					Y: bh.OffsetYMM + dzMM,
+					X: bh.OffsetXMM + duMM,
+					Y: bh.OffsetYMM + dvMM,
 				})
 			}
 			contours = append(contours, CuttingContour{
