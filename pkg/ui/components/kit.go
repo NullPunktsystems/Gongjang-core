@@ -491,7 +491,10 @@ func Button(
 		if ctrlBg.A == 0 {
 			ctrlBg = th.Pal.BgElevated
 		}
-		accentTintBg := withAlpha(th.Pal.AccentPrimary, 56)
+		accentTintBg := withAlpha(th.Pal.AccentPrimary, 28)
+		if !th.Dark {
+			accentTintBg = withAlpha(th.Pal.AccentPrimary, 36)
+		}
 		accentTintFg := th.Pal.SelectionCAD
 		if accentTintFg.A == 0 || !th.Dark {
 			accentTintFg = th.Pal.AccentPrimary

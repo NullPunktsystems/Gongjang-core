@@ -300,14 +300,18 @@ func drawGlassInnerTopLine(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r
 }
 
 // drawActivePillTopEdge paints a crisp 1px specular top catchlight on an active
-// translucent glass lens pill inside a glass container.
+// translucent glass lens pill inside a glass container using the linear-calibrated
+// GlassInnerHighlight token so active pills stay cohesive without sRGB blowout.
 func drawActivePillTopEdge(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r int) {
-	if rect.Dx() < 4 || rect.Dy() < 4 {
+	if th == nil || rect.Dx() < 4 || rect.Dy() < 4 {
 		return
 	}
-	col := color.NRGBA{R: 255, G: 255, B: 255, A: 61}
-	if th != nil && !th.Dark {
+	col := th.Pal.GlassInnerHighlight
+	if !th.Dark {
 		col = th.Pal.GlassRimTop
+	}
+	if col.A == 0 {
+		return
 	}
 	st := clip.Rect{
 		Min: image.Pt(rect.Min.X-1, rect.Min.Y-1),
