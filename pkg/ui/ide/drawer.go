@@ -309,8 +309,6 @@ func (d *BottomDrawer) layoutHeader(
 		w = 0
 	}
 
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 		Min: image.Pt(0, max(0, barH-1)),
 		Max: image.Pt(w, barH),
@@ -353,22 +351,16 @@ func (d *BottomDrawer) layoutHeader(
 					innerCall := innerMacro.Stop()
 
 					tabW := innerDims.Size.X
-					fillW := max(0, tabW-1)
-					fillRect := clip.Rect{Min: image.Pt(0, 1), Max: image.Pt(fillW, max(1, barH-1))}
+					pillPadY := gtx.Dp(unit.Dp(2))
+					pillH := max(1, barH-pillPadY*2)
+					pillRect := image.Rect(gtx.Dp(unit.Dp(2)), pillPadY, max(gtx.Dp(unit.Dp(2))+1, tabW-gtx.Dp(unit.Dp(2))), pillPadY+pillH)
+					rad := min(gtx.Dp(th.RadiusPill), pillH/2)
+					rr := clip.UniformRRect(pillRect, rad)
 					if isActive {
-						paint.FillShape(gtx.Ops, th.Pal.BgSelection, fillRect.Op())
-						paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-							Min: image.Pt(0, max(1, barH-2)),
-							Max: image.Pt(fillW, max(1, barH-1)),
-						}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.GlassFillElevated, rr.Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 					} else if hovered {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, fillRect.Op())
-					}
-					if tabW > 0 {
-						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-							Min: image.Pt(tabW-1, 1),
-							Max: image.Pt(tabW, max(1, barH-1)),
-						}.Op())
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 					}
 					innerCall.Add(gtx.Ops)
 					return layout.Dimensions{Size: image.Pt(tabW, barH)}

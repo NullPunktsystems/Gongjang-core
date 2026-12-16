@@ -410,7 +410,7 @@ func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return h.layoutTitleBar(gtx, th)
@@ -440,8 +440,7 @@ func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	barH := gtx.Dp(unit.Dp(48))
 	totalW := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(totalW, barH)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
 
 	themeLabel := "Daylight"
 	if !th.Dark {
@@ -603,47 +602,38 @@ func (h *Hub) layoutBrowserCard(gtx layout.Context, th *theme.Theme) layout.Dime
 	w := gtx.Constraints.Max.X
 	minH := gtx.Constraints.Min.Y
 	maxH := gtx.Constraints.Max.Y
-	rad := gtx.Dp(unit.Dp(2))
 
 	h.mu.Lock()
 	projCount := len(h.projects)
 	h.mu.Unlock()
 	active := h.ActiveSection()
 
-	macro := op.Record(gtx.Ops)
 	igtx := gtx
 	igtx.Constraints.Min = image.Pt(w, minH)
 	igtx.Constraints.Max = image.Pt(w, maxH)
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(igtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.layoutBrowserHeader(gtx, th, projCount, len(h.cfg.Templates), active)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if active == SectionTemplates {
-				return h.layoutTemplatesView(gtx, th)
-			}
-			return h.layoutProjectsView(gtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.layoutBrowserFooter(gtx, th)
-		}),
-	)
-	call := macro.Stop()
-
-	box := image.Rect(0, 0, w, dims.Size.Y)
-	rr := clip.UniformRRect(box, rad)
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	cStack := rr.Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	cStack.Pop()
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	return layout.Dimensions{Size: box.Max}
+	return components.GlassSurface(igtx, th, components.GlassOpts{
+		Radius: th.RadiusDock,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.layoutBrowserHeader(gtx, th, projCount, len(h.cfg.Templates), active)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if active == SectionTemplates {
+					return h.layoutTemplatesView(gtx, th)
+				}
+				return h.layoutProjectsView(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.layoutBrowserFooter(gtx, th)
+			}),
+		)
+	})
 }
 
 func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount, tmplCount, active int) layout.Dimensions {
 	barH := gtx.Dp(unit.Dp(46))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, barH-1), Max: image.Pt(w, barH)}.Op())
 
 	for h.refreshBtn.Clicked(gtx) {
@@ -692,7 +682,7 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 			egtx := gtx
 			egtx.Constraints.Min.X = filterW
 			egtx.Constraints.Max.X = filterW
-			return industrialInput(egtx, th, &h.filterEd, "Filter...", 30)
+			return pillInput(egtx, th, &h.filterEd, "Filter...", 30)
 		}),
 	}
 	if hasOpenFile {
@@ -716,7 +706,6 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	barH := gtx.Dp(unit.Dp(32))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(w, 1)}.Op())
 
 	leftTxt := "Local workspace storage"

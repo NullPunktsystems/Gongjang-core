@@ -8,6 +8,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -75,8 +76,7 @@ func (s *Shell) layoutStatusBar(gtx layout.Context, th *theme.Theme, items []Sta
 		return layout.Dimensions{Size: image.Pt(max(0, totalW), max(0, h))}
 	}
 
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(totalW, 1)}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 
 	s.ensureStatusState(len(items))
 	resolved := ResolveStatusItems(items, pxToDp(gtx, totalW))
@@ -152,8 +152,36 @@ func (s *Shell) layoutStatusBar(gtx layout.Context, th *theme.Theme, items []Sta
 
 func (s *Shell) layoutStatusCell(gtx layout.Context, th *theme.Theme, item ResolvedStatusItem) layout.Dimensions {
 	accent := statusToneColor(th, item.Tone)
+	drawPill := func(gtx layout.Context, hovered bool) layout.Dimensions {
+		padX := gtx.Dp(unit.Dp(3))
+		padY := gtx.Dp(unit.Dp(2))
+		h := max(1, gtx.Constraints.Max.Y)
+		pillH := max(1, h-padY*2)
+		m := op.Record(gtx.Ops)
+		cgtx := gtx
+		cgtx.Constraints.Min = image.Point{}
+		cgtx.Constraints.Max = image.Pt(max(0, gtx.Constraints.Max.X-padX*2), pillH)
+		d := components.StatusCell(cgtx, th, item.Text, accent)
+		call := m.Stop()
+		if d.Size.X <= 0 {
+			return layout.Dimensions{}
+		}
+		pillRect := image.Rect(padX, padY, padX+d.Size.X, padY+pillH)
+		rad := min(gtx.Dp(th.RadiusPill), pillH/2)
+		rr := clip.UniformRRect(pillRect, rad)
+		bg := th.Pal.GlassFill
+		if hovered {
+			bg = th.Pal.BgHover
+		}
+		paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.Pal.GlassRimSide, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+		off := op.Offset(image.Pt(padX, padY)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		off.Pop()
+		return layout.Dimensions{Size: image.Pt(d.Size.X+padX*2, h)}
+	}
 	if item.OnClick == nil {
-		return components.StatusCell(gtx, th, item.Text, accent)
+		return drawPill(gtx, false)
 	}
 	clk := &s.statusClicks[item.Index]
 	for clk.Clicked(gtx) {
@@ -161,17 +189,8 @@ func (s *Shell) layoutStatusCell(gtx layout.Context, th *theme.Theme, item Resol
 	}
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		hovered := updateHover(gtx, clk, &s.statusHovered[item.Index])
-		m := op.Record(gtx.Ops)
-		d := components.StatusCell(gtx, th, item.Text, accent)
-		call := m.Stop()
-		if hovered && d.Size.X > 0 && d.Size.Y > 0 {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect{
-				Min: image.Pt(0, 1),
-				Max: d.Size,
-			}.Op())
-		}
+		d := drawPill(gtx, hovered)
 		addPointerCursor(gtx, image.Rect(0, 0, d.Size.X, d.Size.Y))
-		call.Add(gtx.Ops)
 		return d
 	})
 }

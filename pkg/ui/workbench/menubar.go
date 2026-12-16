@@ -43,11 +43,7 @@ func (s *Shell) layoutMenuBar(gtx layout.Context, th *theme.Theme, menus []MenuS
 		return layout.Dimensions{Size: image.Pt(max(0, totalW), max(0, h))}
 	}
 
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, max(0, h-1)),
-		Max: image.Pt(totalW, h),
-	}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 
 	s.ensureMenuState(len(menus))
 	anyOpen := interactive && s.openMenu >= 0

@@ -277,7 +277,7 @@ func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Stat
 		hDp = 26
 	}
 	pillH := gtx.Dp(unit.Dp(hDp))
-	radius := gtx.Dp(unit.Dp(2))
+	radius := min(gtx.Dp(th.RadiusPill), pillH/2)
 
 	dims := p.clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		p.clk.Update(gtx)
@@ -324,7 +324,11 @@ func (p *StatusPill) Layout(gtx layout.Context, th *theme.Theme, st license.Stat
 			paintGoldenShimmer(gtx, th, rect, rr, bg, border, shimmer)
 		} else {
 			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, border, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+			rimCol := border
+			if tone != pillToneWarning {
+				rimCol = th.Pal.GlassRimTop
+			}
+			paint.FillShape(gtx.Ops, rimCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 		}
 
 		cursorClip := clip.Rect(rect).Push(gtx.Ops)

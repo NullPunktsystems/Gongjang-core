@@ -268,53 +268,45 @@ func (m *GiftModal) layoutCard(
 	st license.Status,
 	title, badge, msg string,
 ) layout.Dimensions {
-	radius := gtx.Dp(unit.Dp(2))
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.layoutHeader(gtx, th, title, badge)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(unit.Dp(26)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return m.layoutMessageBox(gtx, th, msg)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, "Signed Ed25519 license verified and installed locally · Zero telemetry")
-						lbl.TextSize = unit.Sp(12)
-						lbl.Color = th.Pal.TextSecondary
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(20)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						bgtx := gtx
-						bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(44))
-						return components.Button(bgtx, th, &m.acceptBtn, "Accept & Continue", components.ButtonPrimary, components.ButtonStandard, false, func() {
-							m.handleAccept(st)
-						})
-					}),
-				)
-			})
-		}),
-	)
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, radius)
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(rect.Max.X, gtx.Dp(unit.Dp(2)))}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: rect.Max}
+	return components.GlassSurface(gtx, th, components.GlassOpts{
+		Radius:   th.RadiusDock,
+		Elevated: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return m.layoutHeader(gtx, th, title, badge)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(unit.Dp(26)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return m.layoutMessageBox(gtx, th, msg)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Signed Ed25519 license verified and installed locally · Zero telemetry")
+							lbl.TextSize = unit.Sp(12)
+							lbl.Color = th.Pal.TextSecondary
+							return lbl.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(20)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							bgtx := gtx
+							bgtx.Constraints.Min.Y = gtx.Dp(unit.Dp(44))
+							return components.Button(bgtx, th, &m.acceptBtn, "Accept & Continue", components.ButtonPrimary, components.ButtonStandard, false, func() {
+								m.handleAccept(st)
+							})
+						}),
+					)
+				})
+			}),
+		)
+	})
 }
 
 func (m *GiftModal) layoutHeader(gtx layout.Context, th *theme.Theme, title, badge string) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(54))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, max(0, h-1)), Max: image.Pt(w, h)}.Op())
 
 	hgtx := gtx
@@ -348,10 +340,9 @@ func (m *GiftModal) layoutMessageBox(gtx layout.Context, th *theme.Theme, msg st
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Max.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, rr.Op(gtx.Ops))
+	rr := clip.UniformRRect(rect, gtx.Dp(th.RadiusCard))
+	paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{Max: image.Pt(3, dims.Size.Y)}.Op())
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: rect.Max}
 }

@@ -182,7 +182,7 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 
 	// Layer 1: Workspace (Menu Bar + Tab Strip + Docks/Center + Status Bar).
 	metrics.LayerOrder = append(metrics.LayerOrder, "workspace")
-	paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: full}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: full}.Op())
 
 	curY := 0
 	if menuH > 0 {
@@ -266,11 +266,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		return layout.Dimensions{Size: image.Pt(max(0, totalW), max(0, h))}
 	}
 
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, max(0, h-1)),
-		Max: image.Pt(totalW, h),
-	}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(totalW, h)}.Op())
 
 	windowWidthDp := pxToDp(gtx, totalW)
 	narrow := windowWidthDp < StatusNarrowWidthDp
@@ -404,79 +400,115 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		s.tabOverflow.Close()
 	}
 
-	// Render tabs clipped to [0, tabsMaxW].
+	// Render tabs inside a centered floating liquid-glass capsule switcher.
 	curX := 0
 	if tabsMaxW > 0 && startIdx < endIdx {
-		cl := clip.Rect{Max: image.Pt(tabAreaW, h)}.Push(gtx.Ops)
+		visW := 0
 		for i := startIdx; i < endIdx; i++ {
-			tab := frame.Tabs[i]
-			clk := &s.tabClicks[i]
-			if !tab.Disabled {
-				for clk.Clicked(gtx) {
-					if frame.OnSelectTab != nil {
-						frame.OnSelectTab(i)
-					}
-				}
-			}
-			isActive := i == frame.ActiveTab
-			tw := min(tabWidths[i], max(0, tabAreaW-curX))
-			if tw <= 0 {
-				break
-			}
-			off := op.Offset(image.Pt(curX, 0)).Push(gtx.Ops)
-			tgtx := gtx
-			tgtx.Constraints = layout.Exact(image.Pt(tw, h))
-			drawTab := func(gtx layout.Context) layout.Dimensions {
-				hovered := false
-				if !tab.Disabled {
-					hovered = updateHover(gtx, clk, &s.tabHovered[i])
-				}
-				rect := image.Rect(0, 0, tw, h)
-				if isActive {
-					paint.FillShape(gtx.Ops, th.Pal.BgSelection, clip.Rect{Max: image.Pt(tw, max(0, h-1))}.Op())
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-						Min: image.Pt(0, max(0, h-2)),
-						Max: image.Pt(tw, h),
-					}.Op())
-				} else if hovered {
-					hoverRect := image.Rect(0, 0, tw, max(0, h-1))
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, clip.Rect(hoverRect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(hoverRect).Path(), Width: 1}.Op())
-				}
-				if !tab.Disabled {
-					addPointerCursor(gtx, rect)
-				}
-				igtx := gtx
-				igtx.Constraints.Min = image.Point{}
-				igtx.Constraints.Max = image.Pt(tw, h)
-				layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := components.Label(th, tabLabels[i])
-					lbl.TextSize = unit.Sp(12)
-					lbl.MaxLines = 1
-					switch {
-					case tab.Disabled:
-						lbl.Color = th.Pal.TextMuted
-					case isActive:
-						lbl.Font.Weight = font.SemiBold
-						lbl.Color = th.Pal.TextPrimary
-					case hovered:
-						lbl.Color = th.Pal.TextPrimary
-					default:
-						lbl.Color = th.Pal.TextSecondary
-					}
-					return components.CenteredText(gtx, th, h, layout.Center, lbl)
-				})
-				return layout.Dimensions{Size: image.Pt(tw, h)}
-			}
-			if tab.Disabled {
-				drawTab(tgtx)
-			} else {
-				clk.Layout(tgtx, drawTab)
-			}
-			off.Pop()
-			curX += tw
+			visW += tabWidths[i]
 		}
+		capPadX := gtx.Dp(unit.Dp(3))
+		capPadY := gtx.Dp(unit.Dp(2))
+		capH := max(1, h-capPadY*2)
+		capW := min(visW+capPadX*2, tabAreaW)
+		padLeft := gtx.Dp(unit.Dp(8))
+		capX := (totalW - capW) / 2
+		maxCapX := max(0, tabAreaW-capW)
+		if capX > maxCapX {
+			capX = maxCapX
+		}
+		if capX < padLeft && padLeft <= maxCapX {
+			capX = padLeft
+		}
+		if capX < 0 {
+			capX = 0
+		}
+
+		cl := clip.Rect{Max: image.Pt(tabAreaW, h)}.Push(gtx.Ops)
+		capOff := op.Offset(image.Pt(capX, capPadY)).Push(gtx.Ops)
+		cgtx := gtx
+		cgtx.Constraints = layout.Exact(image.Pt(capW, capH))
+		components.GlassSurface(cgtx, th, components.GlassOpts{
+			Radius:   th.RadiusPill,
+			NoShadow: true,
+		}, func(gtx layout.Context) layout.Dimensions {
+			innerW := max(0, capW-capPadX*2)
+			innerX := capPadX
+			pillPadY := gtx.Dp(unit.Dp(2))
+			pillH := max(1, capH-pillPadY*2)
+			pillRad := min(gtx.Dp(th.RadiusPill), pillH/2)
+			usedX := 0
+			for i := startIdx; i < endIdx; i++ {
+				tab := frame.Tabs[i]
+				clk := &s.tabClicks[i]
+				if !tab.Disabled {
+					for clk.Clicked(gtx) {
+						if frame.OnSelectTab != nil {
+							frame.OnSelectTab(i)
+						}
+					}
+				}
+				isActive := i == frame.ActiveTab
+				tw := min(tabWidths[i], max(0, innerW-usedX))
+				if tw <= 0 {
+					break
+				}
+				off := op.Offset(image.Pt(innerX+usedX, 0)).Push(gtx.Ops)
+				tgtx := gtx
+				tgtx.Constraints = layout.Exact(image.Pt(tw, capH))
+				drawTab := func(gtx layout.Context) layout.Dimensions {
+					hovered := false
+					if !tab.Disabled {
+						hovered = updateHover(gtx, clk, &s.tabHovered[i])
+					}
+					rect := image.Rect(0, 0, tw, capH)
+					pillRect := image.Rect(0, pillPadY, tw, pillPadY+pillH)
+					if isActive {
+						rr := clip.UniformRRect(pillRect, pillRad)
+						paint.FillShape(gtx.Ops, th.Pal.GlassFillElevated, rr.Op(gtx.Ops))
+						paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
+					} else if hovered {
+						rr := clip.UniformRRect(pillRect, pillRad)
+						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+					}
+					if !tab.Disabled {
+						addPointerCursor(gtx, rect)
+					}
+					igtx := gtx
+					igtx.Constraints.Min = image.Point{}
+					igtx.Constraints.Max = image.Pt(tw, capH)
+					layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(igtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := components.Label(th, tabLabels[i])
+						lbl.TextSize = unit.Sp(12)
+						lbl.MaxLines = 1
+						switch {
+						case tab.Disabled:
+							lbl.Color = th.Pal.TextMuted
+						case isActive:
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+						case hovered:
+							lbl.Color = th.Pal.TextPrimary
+						default:
+							lbl.Color = th.Pal.TextSecondary
+						}
+						return components.CenteredText(gtx, th, capH, layout.Center, lbl)
+					})
+					return layout.Dimensions{Size: image.Pt(tw, capH)}
+				}
+				if tab.Disabled {
+					drawTab(tgtx)
+				} else {
+					clk.Layout(tgtx, drawTab)
+				}
+				off.Pop()
+				usedX += tw
+			}
+			return layout.Dimensions{Size: image.Pt(capW, capH)}
+		})
+		capOff.Pop()
 		cl.Pop()
+		curX = capX + capW
 	}
 
 	if hasOverflow {

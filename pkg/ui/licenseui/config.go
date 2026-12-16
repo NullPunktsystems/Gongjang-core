@@ -231,8 +231,8 @@ func layoutEditorBox(gtx layout.Context, th *theme.Theme, ed *widget.Editor, hin
 			if minH > 0 && sz.Y < minH {
 				sz.Y = minH
 			}
-			r := clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(unit.Dp(2)))
-			paint.FillShape(gtx.Ops, th.Pal.BgCanvas, r.Op(gtx.Ops))
+			r := clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(th.RadiusInput))
+			paint.FillShape(gtx.Ops, th.Pal.BgControl, r.Op(gtx.Ops))
 			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: r.Path(gtx.Ops), Width: 1}.Op())
 			return layout.Dimensions{Size: sz}
 		},

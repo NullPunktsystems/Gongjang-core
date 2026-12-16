@@ -568,7 +568,6 @@ func (e *Editor) layoutHeader(gtx layout.Context, th *theme.Theme) layout.Dimens
 func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	w := gtx.Constraints.Max.X
 	h := gtx.Dp(unit.Dp(38))
-	paint.FillShape(gtx.Ops, th.Pal.BgCategory, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: image.Pt(w, h)}.Op())
 
 	bgtx := gtx
@@ -665,8 +664,9 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 				boxH := gtx.Dp(unit.Dp(30))
 				return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxW, boxH)
-					paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(rect).Op())
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
+					rr := clip.UniformRRect(rect, gtx.Dp(th.RadiusInput))
+					paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
+					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 					cgtx := gtx
 					cgtx.Constraints = layout.Exact(rect.Max)
 					layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {

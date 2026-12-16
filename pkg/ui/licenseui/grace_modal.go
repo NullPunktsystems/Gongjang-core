@@ -9,7 +9,6 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -161,72 +160,64 @@ func (m *PaymentGraceModal) layoutCard(
 	title, body, feedback string,
 	feedbackErr bool,
 ) layout.Dimensions {
-	radius := gtx.Dp(unit.Dp(2))
-
-	macro := op.Record(gtx.Ops)
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return m.layoutHeader(gtx, th, title)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, body)
-						lbl.TextSize = unit.Sp(12)
-						lbl.Color = th.Pal.TextPrimary
-						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &m.updateBtn, "Update Payment Method", components.ButtonPrimary, components.ButtonStandard, false, func() {
-									m.handleUpdatePayment()
-								})
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &m.continueBtn, "Continue Working", components.ButtonSecondary, components.ButtonStandard, false, func() {
-									m.Close()
-								})
-							}),
-						)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if strings.TrimSpace(feedback) == "" {
-							return layout.Dimensions{}
-						}
-						col := th.Pal.StatusNominal
-						if feedbackErr {
-							col = th.Pal.StatusCritical
-						}
-						return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := material.Body2(th.Mat, feedback)
+	return components.GlassSurface(gtx, th, components.GlassOpts{
+		Radius:   th.RadiusCard,
+		Elevated: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return m.layoutHeader(gtx, th, title)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, body)
 							lbl.TextSize = unit.Sp(12)
-							lbl.Color = col
+							lbl.Color = th.Pal.TextPrimary
 							return lbl.Layout(gtx)
-						})
-					}),
-				)
-			})
-		}),
-	)
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, radius)
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.StatusCaution, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: rect.Max}
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return components.Button(gtx, th, &m.updateBtn, "Update Payment Method", components.ButtonPrimary, components.ButtonStandard, false, func() {
+										m.handleUpdatePayment()
+									})
+								}),
+								layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.Button(gtx, th, &m.continueBtn, "Continue Working", components.ButtonSecondary, components.ButtonStandard, false, func() {
+										m.Close()
+									})
+								}),
+							)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if strings.TrimSpace(feedback) == "" {
+								return layout.Dimensions{}
+							}
+							col := th.Pal.StatusNominal
+							if feedbackErr {
+								col = th.Pal.StatusCritical
+							}
+							return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								lbl := material.Body2(th.Mat, feedback)
+								lbl.TextSize = unit.Sp(12)
+								lbl.Color = col
+								return lbl.Layout(gtx)
+							})
+						}),
+					)
+				})
+			}),
+		)
+	})
 }
 
 func (m *PaymentGraceModal) layoutHeader(gtx layout.Context, th *theme.Theme, title string) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(36))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.StatusCaution, clip.Rect{Max: image.Pt(3, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, max(0, h-1)), Max: image.Pt(w, h)}.Op())
 
 	hgtx := gtx

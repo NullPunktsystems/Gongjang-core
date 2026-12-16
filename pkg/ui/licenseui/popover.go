@@ -16,7 +16,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -210,114 +209,110 @@ func (p *AccountPopover) layoutCard(
 	showManage := strings.TrimSpace(p.cfg.PortalAccountURL) != "" || strings.TrimSpace(p.cfg.PortalSeatsURL) != ""
 	showSignOut := hasDesktopAuth(p.cfg)
 
-	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, "Account & License")
-						lbl.TextSize = unit.Sp(13)
-						lbl.Font.Weight = font.Bold
-						lbl.MaxLines = 1
-						lbl.Color = th.Pal.TextPrimary
+	return components.GlassSurface(gtx, th, components.GlassOpts{
+		Radius:   th.RadiusCard,
+		Elevated: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							lbl := material.Body2(th.Mat, "Account & License")
+							lbl.TextSize = unit.Sp(13)
+							lbl.Font.Weight = font.Bold
+							lbl.MaxLines = 1
+							lbl.Color = th.Pal.TextPrimary
+							return lbl.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if st.IsInfinite() && isActiveStatusForConfig(p.cfg, st) && !st.InPaymentGrace(gtx.Now) {
+								return layoutGoldenPopoverBadge(gtx, th, badgeLabel)
+							}
+							return components.Badge(gtx, th, badgeLabel, badgeTone)
+						}),
+					)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layoutMetaRow(gtx, th, "Tier", formatTierTitle(st))
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layoutMetaRow(gtx, th, "Validity", formatValidityLine(st, gtx.Now))
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layoutMetaRow(gtx, th, "Mode", formatModeLabel(st))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if st.Payload == nil || (st.Payload.AccountID == "" && st.Payload.OrgID == "") {
+						return layout.Dimensions{}
+					}
+					idVal := st.Payload.AccountID
+					idKey := "Account"
+					if st.Payload.OrgID != "" {
+						idKey = "Org"
+						idVal = st.Payload.OrgID
+					}
+					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layoutMetaRow(gtx, th, idKey, idVal)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Divider(gtx, th)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.Button(gtx, th, &p.refreshBtn, refreshLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
+						p.handleRefresh(st)
+					}, components.ButtonOpts{Disabled: refreshing})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !showManage {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.manageBtn, "Manage Account & Seats", components.ButtonSecondary, components.ButtonStandard, false, func() {
+							p.handleManagePortal(st)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.loadOfflineBtn, loadLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
+							p.handleLoadOffline()
+						}, components.ButtonOpts{Disabled: pickingFile})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !showSignOut {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Button(gtx, th, &p.signOutBtn, "Sign Out", components.ButtonDanger, components.ButtonStandard, false, func() {
+							p.handleSignOut()
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if strings.TrimSpace(feedback) == "" {
+						return layout.Dimensions{}
+					}
+					col := th.Pal.TextSecondary
+					if feedbackErr {
+						col = th.Pal.StatusCritical
+					}
+					return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						lbl := material.Body2(th.Mat, feedback)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = col
 						return lbl.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if st.IsInfinite() && isActiveStatusForConfig(p.cfg, st) && !st.InPaymentGrace(gtx.Now) {
-							return layoutGoldenPopoverBadge(gtx, th, badgeLabel)
-						}
-						return components.Badge(gtx, th, badgeLabel, badgeTone)
-					}),
-				)
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layoutMetaRow(gtx, th, "Tier", formatTierTitle(st))
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layoutMetaRow(gtx, th, "Validity", formatValidityLine(st, gtx.Now))
-			}),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layoutMetaRow(gtx, th, "Mode", formatModeLabel(st))
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if st.Payload == nil || (st.Payload.AccountID == "" && st.Payload.OrgID == "") {
-					return layout.Dimensions{}
-				}
-				idVal := st.Payload.AccountID
-				idKey := "Account"
-				if st.Payload.OrgID != "" {
-					idKey = "Org"
-					idVal = st.Payload.OrgID
-				}
-				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layoutMetaRow(gtx, th, idKey, idVal)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Divider(gtx, th)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.refreshBtn, refreshLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
-					p.handleRefresh(st)
-				}, components.ButtonOpts{Disabled: refreshing})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !showManage {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.manageBtn, "Manage Account & Seats", components.ButtonSecondary, components.ButtonStandard, false, func() {
-						p.handleManagePortal(st)
 					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.loadOfflineBtn, loadLabel, components.ButtonSecondary, components.ButtonStandard, false, func() {
-						p.handleLoadOffline()
-					}, components.ButtonOpts{Disabled: pickingFile})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !showSignOut {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &p.signOutBtn, "Sign Out", components.ButtonDanger, components.ButtonStandard, false, func() {
-						p.handleSignOut()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if strings.TrimSpace(feedback) == "" {
-					return layout.Dimensions{}
-				}
-				col := th.Pal.TextSecondary
-				if feedbackErr {
-					col = th.Pal.StatusCritical
-				}
-				return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, feedback)
-					lbl.TextSize = unit.Sp(12)
-					lbl.Color = col
-					return lbl.Layout(gtx)
-				})
-			}),
-		)
+				}),
+			)
+		})
 	})
-	call := macro.Stop()
-
-	rect := image.Rect(0, 0, max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
-	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(2)))
-	paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
-	call.Add(gtx.Ops)
-	return layout.Dimensions{Size: rect.Max}
 }
 
 func layoutGoldenPopoverBadge(gtx layout.Context, th *theme.Theme, text string) layout.Dimensions {
@@ -338,7 +333,7 @@ func layoutGoldenPopoverBadge(gtx layout.Context, th *theme.Theme, text string) 
 	call := macro.Stop()
 
 	rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-	rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
+	rr := clip.UniformRRect(rect, min(gtx.Dp(th.RadiusPill), h/2))
 	paintGoldenShimmer(gtx, th, rect, rr, bg, border, shimmer)
 	call.Add(gtx.Ops)
 	return dims
