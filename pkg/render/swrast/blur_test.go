@@ -82,6 +82,22 @@ func TestBlurredBackdropImageAndCache(t *testing.T) {
 		t.Fatalf("cache.Get idle hit allocs = %v, want 0", allocs)
 	}
 
+	// LightFrostedBackdropImage (1/2-res gentle 1-pass frost) + 0-alloc idle cache hit.
+	light := swrast.LightFrostedBackdropImage(src)
+	if light == nil || light.Bounds().Dx() != 64 || light.Bounds().Dy() != 40 {
+		t.Fatalf("LightFrostedBackdropImage bounds = %v, want 64x40", light)
+	}
+	lf1 := cache.GetLightFrosted(src, 42)
+	if lf1 == nil || lf1.Bounds().Dx() != 64 || lf1.Bounds().Dy() != 40 {
+		t.Fatalf("cache.GetLightFrosted bounds = %v, want 64x40", lf1)
+	}
+	if lf2 := cache.GetLightFrosted(src, 42); lf2 != lf1 {
+		t.Fatalf("cache.GetLightFrosted idle hit returned different pointer")
+	}
+	if lfAllocs := testing.AllocsPerRun(20, func() { _ = cache.GetLightFrosted(src, 42) }); lfAllocs != 0 {
+		t.Fatalf("cache.GetLightFrosted idle hit allocs = %v, want 0", lfAllocs)
+	}
+
 	// Concurrent reads/updates must be race-free.
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {

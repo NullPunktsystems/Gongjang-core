@@ -81,6 +81,13 @@ func TestRenderLiquidLensRefractionAndDirectionalRim(t *testing.T) {
 	if bentPx.R < 80 {
 		t.Fatalf("expected inward Snell refraction at rim pixel (screen x=22 -> bright x>=24), got %+v", bentPx)
 	}
+
+	// Nil-backdrop studio ambient mode must still render sculpted directional Fresnel glass.
+	nilLens := swrast.RenderLiquidLens(nil, nil, image.Pt(100, 40), image.Pt(0, 0), image.Pt(64, 40),
+		swrast.DefaultLiquidLensParams(true, false, color.NRGBA{R: 18, G: 20, B: 27, A: 138}, 14))
+	if nilLens == nil || nilLens.RGBAAt(32, 1).R <= nilLens.RGBAAt(32, 20).R {
+		t.Fatalf("nil-backdrop lens missing sculpted Fresnel top rim: top=%+v center=%+v", nilLens.RGBAAt(32, 1), nilLens.RGBAAt(32, 20))
+	}
 }
 
 func TestLiquidLensCacheZeroAllocsAndLRU(t *testing.T) {

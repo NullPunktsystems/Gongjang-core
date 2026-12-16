@@ -23,18 +23,26 @@ type LiquidLensParams struct {
 	Dark          bool
 }
 
-// DefaultLiquidLensParams returns calibrated Liquid Glass optical parameters
+// DefaultLiquidLensParams returns calibrated V4 gentpan/liquidglass optical parameters
 // for floating pills (clear=true) or side sheets (clear=false) in Dark or Daylight.
 func DefaultLiquidLensParams(dark, clear bool, tint color.NRGBA, radius float32) LiquidLensParams {
-	refraction := float32(10.0)
-	bezel := float32(0.24)
-	if clear {
-		refraction = 14.0
-		bezel = 0.55
-	}
-	spec := float32(0.24)
+	refraction := float32(16.0)
+	bezel := float32(0.28)
+	chroma := float32(0.08)
+	spec := float32(0.62)
+	specW := float32(1.6)
 	if !dark {
-		spec = 0.36
+		spec = 0.78
+	}
+	if clear {
+		refraction = 18.0
+		bezel = 0.68
+		chroma = 0.12
+		spec = 0.78
+		if !dark {
+			spec = 0.90
+		}
+		specW = 1.8
 	}
 	return LiquidLensParams{
 		Radius:        radius,
@@ -42,9 +50,9 @@ func DefaultLiquidLensParams(dark, clear bool, tint color.NRGBA, radius float32)
 		Bezel:         bezel,
 		Curvature:     4.0,
 		IOR:           1.5,
-		Chroma:        0.06,
+		Chroma:        chroma,
 		Specular:      spec,
-		SpecularWidth: 1.8,
+		SpecularWidth: specW,
 		LightAngleDeg: -120.0,
 		Tint:          tint,
 		Dark:          dark,
@@ -165,7 +173,11 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 	if bezelFrac <= 0 {
 		bezelFrac = 0.4
 	}
-	bezelPx := max(min(bezelFrac, 1)*minHalf, 1.0)
+	maxBezelPx := float32(24.0)
+	if bezelFrac >= 0.5 {
+		maxBezelPx = 26.0
+	}
+	bezelPx := min(max(min(bezelFrac, 1)*minHalf, 1.0), maxBezelPx)
 	rimWidth := max(p.SpecularWidth, 0.5)
 	glowWidth := rimWidth * 5.0
 	flatInset := max(bezelPx, glowWidth)
@@ -177,6 +189,12 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 	ta := float32(p.Tint.A) / 255.0
 	invTA := 1.0 - ta
 	tintR, tintG, tintB := float32(p.Tint.R)*ta, float32(p.Tint.G)*ta, float32(p.Tint.B)*ta
+	vibrancy := float32(1.0)
+	if p.Dark {
+		vibrancy = 1.22
+	}
+	invW := float32(1.0) / float32(max(w-1, 1))
+	invH := float32(1.0) / float32(max(h-1, 1))
 
 	oxBase, oyBase := float32(origin.X)+0.5, float32(origin.Y)+0.5
 	dpix, dstride := dst.Pix, dst.Stride
@@ -188,6 +206,7 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 		qy := abs32(py) - (hh - r)
 		oy := max(qy, 0)
 		sy := oyBase + float32(y)
+		vFrac := float32(y) * invH
 		row := dpix[y*dstride : y*dstride+w*4]
 
 		for x := 0; x < w; x++ {
@@ -214,9 +233,14 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 				cr, cg, cb := tintR, tintG, tintB
 				if hasBackdrop {
 					br, bg, bb := sampleBackdropBilinear(bPix, bStride, bw, bh, sx*scaleX, sy*scaleY)
-					cr += br * invTA
-					cg += bg * invTA
-					cb += bb * invTA
+					cr += min(br*vibrancy, 255) * invTA
+					cg += min(bg*vibrancy, 255) * invTA
+					cb += min(bb*vibrancy, 255) * invTA
+				} else {
+					ar, ag, ab := studioAmbientBase(p.Dark, float32(x)*invW, vFrac)
+					cr += ar * invTA
+					cg += ag * invTA
+					cb += ab * invTA
 				}
 				row[off], row[off+1], row[off+2], row[off+3] = clampByte(cr), clampByte(cg), clampByte(cb), 255
 				continue
@@ -252,14 +276,41 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 					br, _, _ := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx)*scaleX, (sy+dy)*scaleY)
 					_, bg, _ := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx*chromaHalf)*scaleX, (sy+dy*chromaHalf)*scaleY)
 					_, _, bb := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx*chromaFull)*scaleX, (sy+dy*chromaFull)*scaleY)
-					cr += br * invTA
-					cg += bg * invTA
-					cb += bb * invTA
+					cr += min(br*vibrancy, 255) * invTA
+					cg += min(bg*vibrancy, 255) * invTA
+					cb += min(bb*vibrancy, 255) * invTA
 				} else {
 					br, bg, bb := sampleBackdropBilinear(bPix, bStride, bw, bh, (sx+dx)*scaleX, (sy+dy)*scaleY)
-					cr += br * invTA
-					cg += bg * invTA
-					cb += bb * invTA
+					cr += min(br*vibrancy, 255) * invTA
+					cg += min(bg*vibrancy, 255) * invTA
+					cb += min(bb*vibrancy, 255) * invTA
+				}
+			} else {
+				ar, ag, ab := studioAmbientBase(p.Dark, float32(x)*invW, vFrac)
+				cr += ar * invTA
+				cg += ag * invTA
+				cb += ab * invTA
+			}
+
+			f := nx*lx + ny*ly
+			dirTerm := 0.55 * (-f)
+			if f > 0 {
+				dirTerm = f
+			}
+
+			// Schlick Fresnel bezel environment reflection (cool-silver studio skylight + opposite bounce).
+			if p.Specular > 0 && inset < bezelPx {
+				oneMinusCos := 1.0 - inset/bezelPx
+				fresnel := 0.04 + 0.96*oneMinusCos*oneMinusCos*oneMinusCos
+				env := fresnel * (0.05 + 0.19*dirTerm) * p.Specular
+				if p.Dark {
+					cr += env * 224.0
+					cg += env * 232.0
+					cb += env * 246.0
+				} else {
+					cr += env * 255.0
+					cg += env * 255.0
+					cb += env * 255.0
 				}
 			}
 
@@ -267,15 +318,16 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 			if p.Specular > 0 && inset < glowWidth {
 				crisp := max(1.0-inset/rimWidth, 0)
 				glow := max(1.0-inset/glowWidth, 0)
-				f := nx*lx + ny*ly
-				dirTerm := 0.4 * (-f)
-				if f > 0 {
-					dirTerm = f
-				}
 				rim := p.Specular * (crisp*crisp + 0.3*glow*glow) * (0.12 + 0.88*dirTerm) * 255.0
-				cr += rim
-				cg += rim
-				cb += rim
+				if p.Dark {
+					cr += rim * 0.96
+					cg += rim * 0.98
+					cb += rim
+				} else {
+					cr += rim
+					cg += rim
+					cb += rim
+				}
 			}
 
 			// Premultiply by 1px AA coverage for image.RGBA.
@@ -287,6 +339,14 @@ func RenderLiquidLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Po
 		}
 	}
 	return dst
+}
+
+func studioAmbientBase(dark bool, u, v float32) (r, g, b float32) {
+	t := min(max(0.5*(u+v), 0), 1)
+	if dark {
+		return 18.0 - 8.0*t, 21.0 - 9.0*t, 30.0 - 12.0*t
+	}
+	return 250.0 - 14.0*t, 249.0 - 15.0*t, 246.0 - 19.0*t
 }
 
 func sampleBackdropBilinear(pix []byte, stride, w, h int, fx, fy float32) (r, g, b float32) {
