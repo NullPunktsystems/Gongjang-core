@@ -18,6 +18,7 @@ var ErrAeroUnknownTask = errors.New("neural: unknown aero task id")
 // AeroTaskSpec defines one domain task inside a unified multi-task Aero checkpoint.
 // InputAsinhScale and OutputAsinhScale apply smooth invertible asinh(z/s) transforms
 // on heavy-tailed channels when s > 0 (s == 0 is the exact identity transform).
+// ActiveBlocks optionally stops execution after the first K shared blocks (0 = all blocks).
 type AeroTaskSpec struct {
 	ID               string    `json:"id"`
 	App              string    `json:"app,omitempty"`
@@ -31,6 +32,7 @@ type AeroTaskSpec struct {
 	InputAsinhScale  []float64 `json:"input_asinh_scale,omitempty"`
 	OutputAsinhScale []float64 `json:"output_asinh_scale,omitempty"`
 	CalibScale       float64   `json:"calib_scale,omitempty"`
+	ActiveBlocks     int       `json:"active_blocks,omitempty"`
 	NumSamples       int       `json:"num_samples,omitempty"`
 	ValR2            float64   `json:"val_r2,omitempty"`
 	ValMAE           float64   `json:"val_mae,omitempty"`
@@ -44,14 +46,23 @@ type AeroFiLM struct {
 	Beta  []float64 `json:"beta"`
 }
 
+// AeroBlockAdapter holds an optional per-task nonlinear low-rank bottleneck adapter
+// executed in parallel inside a shared block: r += Up(Act(Down(u))).
+type AeroBlockAdapter struct {
+	Down DenseParams `json:"down"` // HiddenDim -> Rank
+	Up   DenseParams `json:"up"`   // Rank -> HiddenDim
+}
+
 // AeroTaskAdapter holds task-specific input projection, FiLM conditioning,
-// output head ([mu_norm, logvar_norm]), and direct linear residual skip.
+// optional per-block nonlinear LoRA adapters, output head ([mu_norm, logvar_norm]),
+// and direct linear residual skip.
 type AeroTaskAdapter struct {
-	InputProj DenseParams `json:"input_proj"`
-	TaskBias  []float64   `json:"task_bias"`
-	BlockFiLM []AeroFiLM  `json:"block_film"`
-	Head      DenseParams `json:"head"`
-	Skip      DenseParams `json:"skip"`
+	InputProj     DenseParams        `json:"input_proj"`
+	TaskBias      []float64          `json:"task_bias"`
+	BlockFiLM     []AeroFiLM         `json:"block_film"`
+	BlockAdapters []AeroBlockAdapter `json:"block_adapters,omitempty"`
+	Head          DenseParams        `json:"head"`
+	Skip          DenseParams        `json:"skip"`
 }
 
 // AeroMember is one member of a unified multi-task FiLM-ResNet deep ensemble.
@@ -78,20 +89,44 @@ type AeroCheckpoint struct {
 	Members      []AeroMember            `json:"members"`
 }
 
+type aeroFusedBlock struct {
+	fc1 denseF32W
+	fc2 denseF32W
+}
+
+type aeroFusedMember struct {
+	blocks  []aeroFusedBlock
+	finalLN LayerNormParams
+}
+
+type aeroFusedAdapter struct {
+	inputProj  denseF32W         // TaskBias pre-fused into B
+	fusedLN    []LayerNormParams // Block LN pre-fused with Task FiLM
+	hasLoRA    bool
+	loraRank   int
+	loraDown   []denseF32W
+	loraUp     []denseF32W
+	head       denseF32W
+	skip       denseF32W
+}
+
 type aeroPreparedTask struct {
-	spec       AeroTaskSpec
-	inDim      int
-	outDim     int
-	invXStd    []float64
-	yStdSafe   []float64
-	calibScale float64
-	adapters   []*AeroTaskAdapter
+	spec         AeroTaskSpec
+	inDim        int
+	outDim       int
+	activeBlocks int
+	maxLoRARank  int
+	invXStd      []float64
+	yStdSafe     []float64
+	calibScale   float64
+	adapters     []aeroFusedAdapter
 }
 
 // AeroModel executes zero-allocation pure-Go inference and exact analytical input
 // gradients across all tasks fused into one unified AeroCheckpoint.
 type AeroModel struct {
 	Checkpoint AeroCheckpoint
+	members    []aeroFusedMember
 	tasks      map[string]*aeroPreparedTask
 	taskIDs    []string
 }
@@ -106,7 +141,9 @@ var aeroScratchPool = sync.Pool{
 
 const aeroAsinhClamp = 20.0
 
-// LoadAeroCheckpoint decodes and validates a JSON AeroCheckpoint.
+// LoadAeroCheckpoint decodes, validates, and pre-fuses a JSON AeroCheckpoint
+// (converting weights to float32 for 2x cache bandwidth while preserving float64
+// arithmetic, and fusing LayerNorm+FiLM and InputProj.B+TaskBias at load time).
 func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 	var ck AeroCheckpoint
 	if err := json.Unmarshal(data, &ck); err != nil {
@@ -123,6 +160,7 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 	}
 
 	mCount := len(ck.Members)
+	fusedMembers := make([]aeroFusedMember, mCount)
 	for mi := range ck.Members {
 		mem := &ck.Members[mi]
 		if len(mem.Blocks) != ck.NumBlocks {
@@ -131,6 +169,7 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 		if len(mem.FinalLN.Gamma) != ck.HiddenDim || len(mem.FinalLN.Beta) != ck.HiddenDim {
 			return nil, fmt.Errorf("neural: aero member %d final_ln dim mismatch", mi)
 		}
+		fBlocks := make([]aeroFusedBlock, ck.NumBlocks)
 		for bi := range mem.Blocks {
 			b := &mem.Blocks[bi]
 			if len(b.LN.Gamma) != ck.HiddenDim || len(b.LN.Beta) != ck.HiddenDim ||
@@ -140,6 +179,14 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 				len(b.FC2.W) != ck.HiddenDim*ck.HiddenDim || len(b.FC2.B) != ck.HiddenDim {
 				return nil, fmt.Errorf("neural: aero member %d block %d weight shape mismatch", mi, bi)
 			}
+			fBlocks[bi] = aeroFusedBlock{
+				fc1: makeDenseF32W(&b.FC1),
+				fc2: makeDenseF32W(&b.FC2),
+			}
+		}
+		fusedMembers[mi] = aeroFusedMember{
+			blocks:  fBlocks,
+			finalLN: mem.FinalLN,
 		}
 	}
 
@@ -168,6 +215,11 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 			return nil, fmt.Errorf("neural: aero task %q output_asinh_scale length mismatch", id)
 		}
 
+		activeBlocks := ck.NumBlocks
+		if spec.ActiveBlocks > 0 && spec.ActiveBlocks <= ck.NumBlocks {
+			activeBlocks = spec.ActiveBlocks
+		}
+
 		invX := make([]float64, inDim)
 		for i := 0; i < inDim; i++ {
 			s := spec.XStd[i]
@@ -189,44 +241,103 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 			cal = 1.0
 		}
 
-		adapters := make([]*AeroTaskAdapter, mCount)
+		maxRank := 0
+		adapters := make([]aeroFusedAdapter, mCount)
 		for mi := 0; mi < mCount; mi++ {
-			ad, ok := ck.Members[mi].Tasks[id]
+			mem := &ck.Members[mi]
+			ad, ok := mem.Tasks[id]
 			if !ok {
 				return nil, fmt.Errorf("neural: aero member %d missing adapter for task %q", mi, id)
 			}
 			if ad.InputProj.InDim != inDim || ad.InputProj.OutDim != ck.HiddenDim ||
 				len(ad.InputProj.W) != inDim*ck.HiddenDim || len(ad.InputProj.B) != ck.HiddenDim ||
-				len(ad.TaskBias) != ck.HiddenDim || len(ad.BlockFiLM) != ck.NumBlocks ||
+				len(ad.TaskBias) != ck.HiddenDim || len(ad.BlockFiLM) < activeBlocks ||
 				ad.Head.InDim != ck.HiddenDim || ad.Head.OutDim != 2*outDim ||
 				len(ad.Head.W) != ck.HiddenDim*2*outDim || len(ad.Head.B) != 2*outDim ||
 				ad.Skip.InDim != inDim || ad.Skip.OutDim != outDim ||
 				len(ad.Skip.W) != inDim*outDim || len(ad.Skip.B) != outDim {
 				return nil, fmt.Errorf("neural: aero member %d task %q adapter shape mismatch", mi, id)
 			}
-			for bi := 0; bi < ck.NumBlocks; bi++ {
-				if len(ad.BlockFiLM[bi].Gamma) != ck.HiddenDim || len(ad.BlockFiLM[bi].Beta) != ck.HiddenDim {
+
+			// Pre-fuse InputProj.B + TaskBias
+			inProj := makeDenseF32W(&ad.InputProj)
+			for j := 0; j < ck.HiddenDim; j++ {
+				inProj.B[j] += ad.TaskBias[j]
+			}
+
+			// Pre-fuse Block LayerNorm + Task FiLM:
+			// (1 + f.Gamma) * (ln.Gamma * xHat + ln.Beta) + f.Beta
+			fusedLN := make([]LayerNormParams, activeBlocks)
+			for bi := 0; bi < activeBlocks; bi++ {
+				f := &ad.BlockFiLM[bi]
+				if len(f.Gamma) != ck.HiddenDim || len(f.Beta) != ck.HiddenDim {
 					return nil, fmt.Errorf("neural: aero member %d task %q block %d FiLM mismatch", mi, id, bi)
 				}
+				ln := &mem.Blocks[bi].LN
+				fg := make([]float64, ck.HiddenDim)
+				fb := make([]float64, ck.HiddenDim)
+				for j := 0; j < ck.HiddenDim; j++ {
+					scale := 1.0 + f.Gamma[j]
+					fg[j] = scale * ln.Gamma[j]
+					fb[j] = scale*ln.Beta[j] + f.Beta[j]
+				}
+				fusedLN[bi] = LayerNormParams{Gamma: fg, Beta: fb}
 			}
-			// Re-store into map entry copy so pointer stays stable for model lifetime.
-			adCopy := ad
-			adapters[mi] = &adCopy
+
+			fa := aeroFusedAdapter{
+				inputProj: inProj,
+				fusedLN:   fusedLN,
+				head:      makeDenseF32W(&ad.Head),
+				skip:      makeDenseF32W(&ad.Skip),
+			}
+
+			if len(ad.BlockAdapters) > 0 {
+				if len(ad.BlockAdapters) < activeBlocks {
+					return nil, fmt.Errorf("neural: aero member %d task %q block_adapters count %d < %d", mi, id, len(ad.BlockAdapters), activeBlocks)
+				}
+				rank := ad.BlockAdapters[0].Down.OutDim
+				if rank <= 0 {
+					return nil, fmt.Errorf("neural: aero member %d task %q invalid adapter rank %d", mi, id, rank)
+				}
+				fa.hasLoRA = true
+				fa.loraRank = rank
+				if rank > maxRank {
+					maxRank = rank
+				}
+				fa.loraDown = make([]denseF32W, activeBlocks)
+				fa.loraUp = make([]denseF32W, activeBlocks)
+				for bi := 0; bi < activeBlocks; bi++ {
+					ba := &ad.BlockAdapters[bi]
+					if ba.Down.InDim != ck.HiddenDim || ba.Down.OutDim != rank ||
+						len(ba.Down.W) != ck.HiddenDim*rank || len(ba.Down.B) != rank ||
+						ba.Up.InDim != rank || ba.Up.OutDim != ck.HiddenDim ||
+						len(ba.Up.W) != rank*ck.HiddenDim || len(ba.Up.B) != ck.HiddenDim {
+						return nil, fmt.Errorf("neural: aero member %d task %q block %d adapter shape mismatch", mi, id, bi)
+					}
+					fa.loraDown[bi] = makeDenseF32W(&ba.Down)
+					fa.loraUp[bi] = makeDenseF32W(&ba.Up)
+				}
+			}
+
+			adapters[mi] = fa
 		}
 
 		prepared[id] = &aeroPreparedTask{
-			spec:       spec,
-			inDim:      inDim,
-			outDim:     outDim,
-			invXStd:    invX,
-			yStdSafe:   ySafe,
-			calibScale: cal,
-			adapters:   adapters,
+			spec:         spec,
+			inDim:        inDim,
+			outDim:       outDim,
+			activeBlocks: activeBlocks,
+			maxLoRARank:  maxRank,
+			invXStd:      invX,
+			yStdSafe:     ySafe,
+			calibScale:   cal,
+			adapters:     adapters,
 		}
 	}
 
 	return &AeroModel{
 		Checkpoint: ck,
+		members:    fusedMembers,
 		tasks:      prepared,
 		taskIDs:    taskIDs,
 	}, nil
@@ -286,6 +397,9 @@ func (m *AeroModel) ParamCount() int {
 			for _, f := range ad.BlockFiLM {
 				total += len(f.Gamma) + len(f.Beta)
 			}
+			for _, ba := range ad.BlockAdapters {
+				total += len(ba.Down.W) + len(ba.Down.B) + len(ba.Up.W) + len(ba.Up.B)
+			}
 			total += len(ad.Head.W) + len(ad.Head.B) + len(ad.Skip.W) + len(ad.Skip.B)
 		}
 	}
@@ -325,6 +439,37 @@ func (m *AeroModel) Predict(taskID string, x []float64) (ResNetPrediction, error
 	return pred, err
 }
 
+// applyAeroActInPlace applies the activation in-place. For the default SiLU
+// activation it uses an inline range-reduced degree-9 polynomial exp accurate
+// to < 2e-11 across [-30, 30] to avoid per-element math.Exp call overhead.
+func applyAeroActInPlace(v []float64, act string) {
+	if act != "" && act != "silu" {
+		applyActivationInPlace(v, act)
+		return
+	}
+	const (
+		log2e = 1.4426950408889634074
+		ln2Hi = 0.69314718036912381649
+		ln2Lo = 1.90821492927058770002e-10
+	)
+	for i, z := range v {
+		if z < -30.0 {
+			v[i] = 0
+			continue
+		}
+		if z > 30.0 {
+			continue
+		}
+		x := -z
+		kf := math.RoundToEven(x * log2e)
+		r := (x - kf*ln2Hi) - kf*ln2Lo
+		// Degree-9 Taylor polynomial on |r| <= 0.347 (max rel error < 2e-11).
+		p := 1.0 + r*(1.0+r*(0.5+r*(1.0/6.0+r*(1.0/24.0+r*(1.0/120.0+r*(1.0/720.0+r*(1.0/5040.0+r*(1.0/40320.0+r*(1.0/362880.0)))))))))
+		pow2 := math.Float64frombits(uint64(int64(kf)+1023) << 52)
+		v[i] = z / (1.0 + pow2*p)
+	}
+}
+
 // PredictInto executes zero-allocation pure-Go forward inference for taskID,
 // reusing dst slice capacities when already large enough.
 func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPrediction) error {
@@ -345,9 +490,10 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	inDim := pt.inDim
 	outDim := pt.outDim
 	hDim := ck.HiddenDim
-	mCount := len(ck.Members)
+	mCount := len(m.members)
+	activeBlocks := pt.activeBlocks
 
-	need := inDim + 3*outDim + 4*hDim + 3*outDim
+	need := inDim + 3*outDim + 5*hDim + 3*outDim + pt.maxLoRARank
 	sc := aeroScratchPool.Get().(*aeroScratch)
 	if cap(sc.buf) < need {
 		sc.buf = make([]float64, need)
@@ -369,11 +515,15 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	off += hDim
 	tmp2 := buf[off : off+hDim]
 	off += hDim
+	tmp3 := buf[off : off+hDim]
+	off += hDim
 	feat := buf[off : off+hDim]
 	off += hDim
 	headOut := buf[off : off+2*outDim]
 	off += 2 * outDim
 	skipOut := buf[off : off+outDim]
+	off += outDim
+	loraBuf := buf[off : off+pt.maxLoRARank]
 
 	clear(xNorm)
 	clear(muNormMean)
@@ -393,30 +543,34 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	}
 
 	for mi := 0; mi < mCount; mi++ {
-		mem := &ck.Members[mi]
-		ad := pt.adapters[mi]
+		mem := &m.members[mi]
+		ad := &pt.adapters[mi]
 
-		linearInto(&ad.InputProj, xNorm, h)
-		for j := 0; j < hDim; j++ {
-			h[j] += ad.TaskBias[j]
-		}
-		for bi := range mem.Blocks {
-			blk := &mem.Blocks[bi]
-			film := &ad.BlockFiLM[bi]
-			layerNormInto(&blk.LN, h, tmp1, ck.LayerNormEps)
-			for j := 0; j < hDim; j++ {
-				tmp1[j] = (1.0+film.Gamma[j])*tmp1[j] + film.Beta[j]
+		linearF32WInto(&ad.inputProj, xNorm, h)
+		for bi := 0; bi < activeBlocks; bi++ {
+			blk := &mem.blocks[bi]
+			// Fused LayerNorm + FiLM in one pass
+			layerNormInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
+			linearF32WInto(&blk.fc1, tmp1, tmp2)
+			applyAeroActInPlace(tmp2, ck.Activation)
+			linearF32WInto(&blk.fc2, tmp2, tmp3)
+			if ad.hasLoRA {
+				lb := loraBuf[:ad.loraRank]
+				linearF32WInto(&ad.loraDown[bi], tmp1, lb)
+				applyAeroActInPlace(lb, ck.Activation)
+				linearF32WInto(&ad.loraUp[bi], lb, tmp2)
+				for j := 0; j < hDim; j++ {
+					h[j] += tmp3[j] + tmp2[j]
+				}
+			} else {
+				for j := 0; j < hDim; j++ {
+					h[j] += tmp3[j]
+				}
 			}
-			linearInto(&blk.FC1, tmp1, tmp2)
-			applyActivationInPlace(tmp2, ck.Activation)
-			linearInto(&blk.FC2, tmp2, tmp1)
-			for j := 0; j < hDim; j++ {
-				h[j] += tmp1[j]
-			}
 		}
-		layerNormInto(&mem.FinalLN, h, feat, ck.LayerNormEps)
-		linearInto(&ad.Head, feat, headOut)
-		linearInto(&ad.Skip, xNorm, skipOut)
+		layerNormInto(&mem.finalLN, h, feat, ck.LayerNormEps)
+		linearF32WInto(&ad.head, feat, headOut)
+		linearF32WInto(&ad.skip, xNorm, skipOut)
 
 		for d := 0; d < outDim; d++ {
 			mu := headOut[d] + skipOut[d]
@@ -481,233 +635,4 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	dst.AleatoricStd = aleaStd
 	dst.TotalStd = totStd
 	return nil
-}
-
-// ScalarGrad computes the ensemble prediction and exact analytical scalar gradient
-// dL/dx = sum_d dLossDOut[d] * d(Mean[d])/dx across input transforms, FiLM blocks,
-// direct skip connections, and inverse output transforms.
-func (m *AeroModel) ScalarGrad(taskID string, x []float64, dLossDOut []float64) (ResNetPrediction, []float64, error) {
-	if m == nil {
-		return ResNetPrediction{}, nil, ErrAeroUnknownTask
-	}
-	pt, ok := m.tasks[taskID]
-	if !ok {
-		return ResNetPrediction{}, nil, fmt.Errorf("%w: %s", ErrAeroUnknownTask, taskID)
-	}
-
-	ck := &m.Checkpoint
-	inDim := pt.inDim
-	outDim := pt.outDim
-	hDim := ck.HiddenDim
-	nBlocks := ck.NumBlocks
-	mCount := len(ck.Members)
-
-	xNorm := make([]float64, inDim)
-	dxNormDx := make([]float64, inDim)
-	inScale := pt.spec.InputAsinhScale
-	for i := 0; i < inDim; i++ {
-		xv := pt.spec.XMean[i]
-		if i < len(x) && !math.IsNaN(x[i]) && !math.IsInf(x[i], 0) {
-			xv = x[i]
-		}
-		sc := 0.0
-		if len(inScale) == inDim {
-			sc = inScale[i]
-		}
-		xNorm[i] = (aeroAsinhTransform(xv, sc) - pt.spec.XMean[i]) * pt.invXStd[i]
-		dxNormDx[i] = aeroAsinhDeriv(xv, sc) * pt.invXStd[i]
-	}
-
-	// Forward pass across members caching activations for exact backward pass
-	type blockCache struct {
-		lnXHat   []float64
-		lnInvStd float64
-		lnOut    []float64
-		filmOut  []float64
-		preAct   []float64
-		actOut   []float64
-	}
-	type memberCache struct {
-		blocks       []blockCache
-		finalLNXHat  []float64
-		finalLNInvSt float64
-		feat         []float64
-	}
-
-	caches := make([]memberCache, mCount)
-	headOut := make([]float64, 2*outDim)
-	skipOut := make([]float64, outDim)
-	muNormMean := make([]float64, outDim)
-	muNormSqMean := make([]float64, outDim)
-	aleaNormVar := make([]float64, outDim)
-
-	for mi := 0; mi < mCount; mi++ {
-		mem := &ck.Members[mi]
-		ad := pt.adapters[mi]
-		h := make([]float64, hDim)
-		linearInto(&ad.InputProj, xNorm, h)
-		for j := 0; j < hDim; j++ {
-			h[j] += ad.TaskBias[j]
-		}
-
-		bc := make([]blockCache, nBlocks)
-		for bi := 0; bi < nBlocks; bi++ {
-			blk := &mem.Blocks[bi]
-			film := &ad.BlockFiLM[bi]
-			lnXHat := make([]float64, hDim)
-			lnOut := make([]float64, hDim)
-			invStd := layerNormForwardCache(&blk.LN, h, lnXHat, lnOut, ck.LayerNormEps)
-
-			filmOut := make([]float64, hDim)
-			for j := 0; j < hDim; j++ {
-				filmOut[j] = (1.0+film.Gamma[j])*lnOut[j] + film.Beta[j]
-			}
-			preAct := make([]float64, hDim)
-			linearInto(&blk.FC1, filmOut, preAct)
-			actOut := make([]float64, hDim)
-			copy(actOut, preAct)
-			applyActivationInPlace(actOut, ck.Activation)
-			resOut := make([]float64, hDim)
-			linearInto(&blk.FC2, actOut, resOut)
-			for j := 0; j < hDim; j++ {
-				h[j] += resOut[j]
-			}
-			bc[bi] = blockCache{
-				lnXHat:   lnXHat,
-				lnInvStd: invStd,
-				lnOut:    lnOut,
-				filmOut:  filmOut,
-				preAct:   preAct,
-				actOut:   actOut,
-			}
-		}
-
-		finalXHat := make([]float64, hDim)
-		feat := make([]float64, hDim)
-		finalInvStd := layerNormForwardCache(&mem.FinalLN, h, finalXHat, feat, ck.LayerNormEps)
-		caches[mi] = memberCache{
-			blocks:       bc,
-			finalLNXHat:  finalXHat,
-			finalLNInvSt: finalInvStd,
-			feat:         feat,
-		}
-
-		linearInto(&ad.Head, feat, headOut)
-		linearInto(&ad.Skip, xNorm, skipOut)
-		for d := 0; d < outDim; d++ {
-			mu := headOut[d] + skipOut[d]
-			lv := headOut[outDim+d]
-			if lv < -10.0 {
-				lv = -10.0
-			} else if lv > 4.0 {
-				lv = 4.0
-			}
-			muNormMean[d] += mu
-			muNormSqMean[d] += mu * mu
-			aleaNormVar[d] += math.Exp(lv)
-		}
-	}
-
-	invM := 1.0 / float64(mCount)
-	outScale := pt.spec.OutputAsinhScale
-	cal := pt.calibScale
-	mean := make([]float64, outDim)
-	epiStd := make([]float64, outDim)
-	aleaStd := make([]float64, outDim)
-	totStd := make([]float64, outDim)
-	dMuNorm := make([]float64, outDim)
-
-	for d := 0; d < outDim; d++ {
-		muEns := muNormMean[d] * invM
-		eVarNorm := math.Max(0.0, muNormSqMean[d]*invM-muEns*muEns)
-		aVarNorm := aleaNormVar[d] * invM
-		totVarNorm := math.Max(0.0, eVarNorm+aVarNorm)
-
-		ys := pt.yStdSafe[d]
-		uMean := muEns*ys + pt.spec.YMean[d]
-		eU := math.Sqrt(eVarNorm) * ys * cal
-		aU := math.Sqrt(aVarNorm) * ys * cal
-		tU := math.Sqrt(totVarNorm) * ys * cal
-
-		jac := 1.0
-		if len(outScale) == outDim && outScale[d] > 0 {
-			mean[d], jac = aeroAsinhInverse(uMean, outScale[d])
-			epiStd[d] = eU * jac
-			aleaStd[d] = aU * jac
-			totStd[d] = tU * jac
-		} else {
-			mean[d] = uMean
-			epiStd[d] = eU
-			aleaStd[d] = aU
-			totStd[d] = tU
-		}
-
-		if d < len(dLossDOut) {
-			dMuNorm[d] = dLossDOut[d] * jac * ys * invM
-		}
-	}
-
-	// Exact backward pass across all members
-	gradX := make([]float64, inDim)
-	dFeat := make([]float64, hDim)
-	dH := make([]float64, hDim)
-	dAct := make([]float64, hDim)
-	dFilm := make([]float64, hDim)
-	dLNOut := make([]float64, hDim)
-	dResIn := make([]float64, hDim)
-	dXNorm := make([]float64, inDim)
-	dXSkip := make([]float64, inDim)
-
-	for mi := 0; mi < mCount; mi++ {
-		mem := &ck.Members[mi]
-		ad := pt.adapters[mi]
-		mc := &caches[mi]
-
-		// Head backward (mu is the first outDim rows of Head)
-		clear(dFeat)
-		for d := 0; d < outDim; d++ {
-			g := dMuNorm[d]
-			if g == 0 {
-				continue
-			}
-			row := ad.Head.W[d*hDim : (d+1)*hDim]
-			for j := 0; j < hDim; j++ {
-				dFeat[j] += g * row[j]
-			}
-		}
-
-		layerNormBackwardInto(&mem.FinalLN, mc.finalLNXHat, mc.finalLNInvSt, dFeat, dH)
-
-		for bi := nBlocks - 1; bi >= 0; bi-- {
-			blk := &mem.Blocks[bi]
-			film := &ad.BlockFiLM[bi]
-			bc := &mc.blocks[bi]
-
-			linearBackwardInto(&blk.FC2, dH, dAct)
-			for j := 0; j < hDim; j++ {
-				dAct[j] *= resnetActDeriv(bc.preAct[j], ck.Activation)
-			}
-			linearBackwardInto(&blk.FC1, dAct, dFilm)
-			for j := 0; j < hDim; j++ {
-				dLNOut[j] = dFilm[j] * (1.0 + film.Gamma[j])
-			}
-			layerNormBackwardInto(&blk.LN, bc.lnXHat, bc.lnInvStd, dLNOut, dResIn)
-			for j := 0; j < hDim; j++ {
-				dH[j] += dResIn[j]
-			}
-		}
-
-		linearBackwardInto(&ad.InputProj, dH, dXNorm)
-		linearBackwardInto(&ad.Skip, dMuNorm, dXSkip)
-		for i := 0; i < inDim; i++ {
-			gradX[i] += (dXNorm[i] + dXSkip[i]) * dxNormDx[i]
-		}
-	}
-
-	return ResNetPrediction{
-		Mean:         mean,
-		EpistemicStd: epiStd,
-		AleatoricStd: aleaStd,
-		TotalStd:     totStd,
-	}, gradX, nil
 }

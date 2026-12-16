@@ -238,3 +238,221 @@ row1_store:
 done:
 	VZEROUPPER
 	RET
+
+// func matvecAVX2F32W(w *float32, in *float64, b *float64, out *float64, inDim int, outDim int)
+// Computes out[o] = b[o] + dot(float64(w[o*inDim:(o+1)*inDim]), in[0:inDim]) in full float64
+// precision while streaming float32 weights (2x less cache bandwidth).
+TEXT ·matvecAVX2F32W(SB), NOSPLIT, $0-48
+	MOVQ w+0(FP), R8       // R8 = float32 w base
+	MOVQ in+8(FP), R9      // R9 = float64 in base
+	MOVQ b+16(FP), R10     // R10 = float64 b base
+	MOVQ out+24(FP), R11   // R11 = float64 out base
+	MOVQ inDim+32(FP), R12 // R12 = inDim
+	MOVQ outDim+40(FP), R13 // R13 = outDim
+
+	MOVQ R12, R14
+	SHLQ $2, R14           // R14 = rowStrideBytes = inDim * 4 (float32)
+
+f32_row4_loop:
+	CMPQ R13, $4
+	JL   f32_row1_loop
+
+	MOVQ R8, SI
+	LEAQ (SI)(R14*1), DI
+	LEAQ (DI)(R14*1), BX
+	LEAQ (BX)(R14*1), DX
+
+	VXORPD Y0, Y0, Y0
+	VXORPD Y1, Y1, Y1
+	VXORPD Y2, Y2, Y2
+	VXORPD Y3, Y3, Y3
+	VXORPD Y4, Y4, Y4
+	VXORPD Y5, Y5, Y5
+	VXORPD Y6, Y6, Y6
+	VXORPD Y7, Y7, Y7
+
+	MOVQ R9, AX
+	MOVQ R12, CX
+
+f32_col8_loop:
+	CMPQ CX, $8
+	JL   f32_col4_check
+
+	VMOVUPD (AX), Y8
+	VMOVUPD 32(AX), Y9
+
+	VCVTPS2PD (SI), Y10
+	VCVTPS2PD (DI), Y11
+	VFMADD231PD Y10, Y8, Y0
+	VFMADD231PD Y11, Y8, Y1
+
+	VCVTPS2PD (BX), Y10
+	VCVTPS2PD (DX), Y11
+	VFMADD231PD Y10, Y8, Y2
+	VFMADD231PD Y11, Y8, Y3
+
+	VCVTPS2PD 16(SI), Y10
+	VCVTPS2PD 16(DI), Y11
+	VFMADD231PD Y10, Y9, Y4
+	VFMADD231PD Y11, Y9, Y5
+
+	VCVTPS2PD 16(BX), Y10
+	VCVTPS2PD 16(DX), Y11
+	VFMADD231PD Y10, Y9, Y6
+	VFMADD231PD Y11, Y9, Y7
+
+	ADDQ $64, AX
+	ADDQ $32, SI
+	ADDQ $32, DI
+	ADDQ $32, BX
+	ADDQ $32, DX
+	SUBQ $8, CX
+	JMP  f32_col8_loop
+
+f32_col4_check:
+	VADDPD Y4, Y0, Y0
+	VADDPD Y5, Y1, Y1
+	VADDPD Y6, Y2, Y2
+	VADDPD Y7, Y3, Y3
+
+	CMPQ CX, $4
+	JL   f32_col4_hsum
+
+	VMOVUPD (AX), Y8
+	VCVTPS2PD (SI), Y10
+	VCVTPS2PD (DI), Y11
+	VFMADD231PD Y10, Y8, Y0
+	VFMADD231PD Y11, Y8, Y1
+
+	VCVTPS2PD (BX), Y10
+	VCVTPS2PD (DX), Y11
+	VFMADD231PD Y10, Y8, Y2
+	VFMADD231PD Y11, Y8, Y3
+
+	ADDQ $32, AX
+	ADDQ $16, SI
+	ADDQ $16, DI
+	ADDQ $16, BX
+	ADDQ $16, DX
+	SUBQ $4, CX
+
+f32_col4_hsum:
+	VEXTRACTF128 $1, Y0, X8
+	VADDPD       X8, X0, X0
+	VHADDPD      X0, X0, X0
+
+	VEXTRACTF128 $1, Y1, X8
+	VADDPD       X8, X1, X1
+	VHADDPD      X1, X1, X1
+
+	VEXTRACTF128 $1, Y2, X8
+	VADDPD       X8, X2, X2
+	VHADDPD      X2, X2, X2
+
+	VEXTRACTF128 $1, Y3, X8
+	VADDPD       X8, X3, X3
+	VHADDPD      X3, X3, X3
+
+	VADDSD (R10), X0, X0
+	VADDSD 8(R10), X1, X1
+	VADDSD 16(R10), X2, X2
+	VADDSD 24(R10), X3, X3
+
+f32_col1_tail4:
+	CMPQ CX, $0
+	JLE  f32_row4_store
+
+	VMOVSD (AX), X8
+	VCVTSS2SD (SI), X10, X10
+	VCVTSS2SD (DI), X11, X11
+	VFMADD231SD X10, X8, X0
+	VFMADD231SD X11, X8, X1
+
+	VCVTSS2SD (BX), X10, X10
+	VCVTSS2SD (DX), X11, X11
+	VFMADD231SD X10, X8, X2
+	VFMADD231SD X11, X8, X3
+
+	ADDQ $8, AX
+	ADDQ $4, SI
+	ADDQ $4, DI
+	ADDQ $4, BX
+	ADDQ $4, DX
+	DECQ CX
+	JMP  f32_col1_tail4
+
+f32_row4_store:
+	VMOVSD X0, (R11)
+	VMOVSD X1, 8(R11)
+	VMOVSD X2, 16(R11)
+	VMOVSD X3, 24(R11)
+
+	LEAQ (R8)(R14*4), R8
+	ADDQ $32, R10
+	ADDQ $32, R11
+	SUBQ $4, R13
+	JMP  f32_row4_loop
+
+f32_row1_loop:
+	CMPQ R13, $0
+	JLE  f32_done
+
+	MOVQ R8, SI
+	MOVQ R9, AX
+	MOVQ R12, CX
+	VXORPD Y0, Y0, Y0
+	VXORPD Y1, Y1, Y1
+
+f32_row1_col8:
+	CMPQ CX, $8
+	JL   f32_row1_col4
+	VMOVUPD (AX), Y8
+	VMOVUPD 32(AX), Y9
+	VCVTPS2PD (SI), Y10
+	VCVTPS2PD 16(SI), Y11
+	VFMADD231PD Y10, Y8, Y0
+	VFMADD231PD Y11, Y9, Y1
+	ADDQ $64, AX
+	ADDQ $32, SI
+	SUBQ $8, CX
+	JMP  f32_row1_col8
+
+f32_row1_col4:
+	VADDPD Y1, Y0, Y0
+	CMPQ CX, $4
+	JL   f32_row1_hsum
+	VMOVUPD (AX), Y8
+	VCVTPS2PD (SI), Y10
+	VFMADD231PD Y10, Y8, Y0
+	ADDQ $32, AX
+	ADDQ $16, SI
+	SUBQ $4, CX
+
+f32_row1_hsum:
+	VEXTRACTF128 $1, Y0, X8
+	VADDPD       X8, X0, X0
+	VHADDPD      X0, X0, X0
+	VADDSD       (R10), X0, X0
+
+f32_row1_tail:
+	CMPQ CX, $0
+	JLE  f32_row1_store
+	VMOVSD (AX), X8
+	VCVTSS2SD (SI), X10, X10
+	VFMADD231SD X10, X8, X0
+	ADDQ $8, AX
+	ADDQ $4, SI
+	DECQ CX
+	JMP  f32_row1_tail
+
+f32_row1_store:
+	VMOVSD X0, (R11)
+	ADDQ R14, R8
+	ADDQ $8, R10
+	ADDQ $8, R11
+	DECQ R13
+	JMP  f32_row1_loop
+
+f32_done:
+	VZEROUPPER
+	RET
