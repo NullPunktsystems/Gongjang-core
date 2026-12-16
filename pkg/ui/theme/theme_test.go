@@ -76,8 +76,8 @@ func TestPrecisionDarkLiquidGlassTokens(t *testing.T) {
 	if p.BgCanvas != p.BgWindow {
 		t.Fatalf("PrecisionDark BgCanvas = %#v, want %#v", p.BgCanvas, p.BgWindow)
 	}
-	if p.BgPanel.R != 0x1E || p.BgPanel.G != 0x20 || p.BgPanel.B != 0x28 || p.BgPanel.A != 0xB8 {
-		t.Fatalf("PrecisionDark BgPanel = %#v, want #1E2028B8", p.BgPanel)
+	if p.BgPanel.R != 0x12 || p.BgPanel.G != 0x14 || p.BgPanel.B != 0x1A || p.BgPanel.A != 0xAD {
+		t.Fatalf("PrecisionDark BgPanel = %#v, want #12141AAD", p.BgPanel)
 	}
 	if p.BgElevated.R != 0x2A || p.BgElevated.G != 0x2D || p.BgElevated.B != 0x38 || p.BgElevated.A != 0xC8 {
 		t.Fatalf("PrecisionDark BgElevated = %#v, want #2A2D38C8", p.BgElevated)
@@ -85,20 +85,28 @@ func TestPrecisionDarkLiquidGlassTokens(t *testing.T) {
 	if p.BgCardInset.R != 0xFF || p.BgCardInset.G != 0xFF || p.BgCardInset.B != 0xFF || p.BgCardInset.A != 0x0B {
 		t.Fatalf("PrecisionDark BgCardInset = %#v, want #FFFFFF0B", p.BgCardInset)
 	}
-	if p.BgControl.R != 0xFF || p.BgControl.G != 0xFF || p.BgControl.B != 0xFF || p.BgControl.A != 0x14 {
-		t.Fatalf("PrecisionDark BgControl = %#v, want #FFFFFF14", p.BgControl)
+	if p.BgControl.R != 0xFF || p.BgControl.G != 0xFF || p.BgControl.B != 0xFF || p.BgControl.A != 0x0F {
+		t.Fatalf("PrecisionDark BgControl = %#v, want #FFFFFF0F", p.BgControl)
 	}
-	if p.BgActive.R != 0xFF || p.BgActive.G != 0xFF || p.BgActive.B != 0xFF || p.BgActive.A != 0x38 {
-		t.Fatalf("PrecisionDark BgActive = %#v, want #FFFFFF38", p.BgActive)
+	if p.BgHover.R != 0xFF || p.BgHover.G != 0xFF || p.BgHover.B != 0xFF || p.BgHover.A != 0x1A {
+		t.Fatalf("PrecisionDark BgHover = %#v, want #FFFFFF1A", p.BgHover)
+	}
+	if p.BgActive.R != 0xFF || p.BgActive.G != 0xFF || p.BgActive.B != 0xFF || p.BgActive.A != 0x2E {
+		t.Fatalf("PrecisionDark BgActive = %#v, want #FFFFFF2E", p.BgActive)
+	}
+	if p.TextSecondary.R != 0xC8 || p.TextSecondary.G != 0xCD || p.TextSecondary.B != 0xD8 ||
+		p.TextMuted.R != 0x8E || p.TextMuted.G != 0x95 || p.TextMuted.B != 0xA5 {
+		t.Fatalf("PrecisionDark inks unexpected: secondary=%#v muted=%#v", p.TextSecondary, p.TextMuted)
 	}
 	if p.AccentPrimary.R != 0xFF || p.AccentPrimary.G != 0x6B || p.AccentPrimary.B != 0x2B {
 		t.Fatalf("PrecisionDark AccentPrimary = %#v, want #FF6B2B", p.AccentPrimary)
 	}
-	if p.GlassFill.R != 0x18 || p.GlassFill.G != 0x1A || p.GlassFill.B != 0x22 || p.GlassFill.A != 0x9E ||
+	if p.GlassFill.R != 0x12 || p.GlassFill.G != 0x14 || p.GlassFill.B != 0x1A || p.GlassFill.A != 0xAD ||
+		p.GlassFillClear.R != 0x16 || p.GlassFillClear.G != 0x18 || p.GlassFillClear.B != 0x1E || p.GlassFillClear.A != 0x8F ||
 		p.GlassFillElevated.R != 0x2C || p.GlassFillElevated.G != 0x30 || p.GlassFillElevated.B != 0x3D || p.GlassFillElevated.A != 0xC8 {
-		t.Fatalf("PrecisionDark glass fills = (%#v, %#v)", p.GlassFill, p.GlassFillElevated)
+		t.Fatalf("PrecisionDark glass fills = (%#v, %#v, %#v)", p.GlassFill, p.GlassFillClear, p.GlassFillElevated)
 	}
-	if p.GlassRimTop.A != 56 || p.GlassRimSide.A != 20 || p.GlassRimBottom.A != 10 || p.GlassInnerHighlight.A != 12 || p.GlassShadow.A != 153 {
+	if p.GlassRimTop.A != 56 || p.GlassRimSide.A != 18 || p.GlassRimBottom.A != 10 || p.GlassInnerHighlight.A != 20 || p.GlassShadow.A != 153 {
 		t.Fatalf("PrecisionDark glass rim/shadow alphas unexpected: top=%d side=%d bot=%d inner=%d shadow=%d",
 			p.GlassRimTop.A, p.GlassRimSide.A, p.GlassRimBottom.A, p.GlassInnerHighlight.A, p.GlassShadow.A)
 	}
