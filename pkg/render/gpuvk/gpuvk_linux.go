@@ -108,12 +108,19 @@ type Renderer struct {
 	driverInfo string
 	samples    int
 
-	meshCacheValid  bool
-	meshKey         meshCacheKey
-	viewportShading ViewportShadingMode
-	gridCenter      [3]float32
-	wireColor       [4]float32
-	selLineStart    int
+	meshCacheValid    bool
+	meshKey           meshCacheKey
+	viewportShading   ViewportShadingMode
+	gridCenter        [3]float32
+	wireColor         [4]float32
+	selLineStart      int
+	cachedTranslucent []gpuVertex
+	cachedOverlay     []lineVertex
+	groundShadowStart int
+	groundShadowBBox  math3d.BBox3
+	hasGroundShadow   bool
+	hardEdgeStart     int
+	hardEdgeEnd       int
 
 	edgeCacheValid     bool
 	edgeCacheVersion   uint64
@@ -335,35 +342,68 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		colormapName:    opts.ColormapName,
 	}
 	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
-		focusOn := isFocusActive(s)
-		var cachedEdges []CADEdge
-		if sceneVersion != 0 && r.edgeCacheValid &&
-			r.edgeCacheVersion == sceneVersion &&
-			r.edgeCacheFocusOn == focusOn &&
-			r.edgeCacheFocusComp == fComp &&
-			r.edgeCacheFocusSym == fSym {
-			cachedEdges = r.edgeCache
+		if r.meshCacheValid && sceneVersion != 0 && meshKeyMatchesExceptTheme(r.meshKey, key) {
+			// Fast theme-only update: re-tint ground shadow, grid, and CAD hard edges without
+			// rebuilding or re-uploading opaque mesh VBOs or livery decal atlases.
+			r.wireColor = wireColorForTheme(effMode, opts.DarkTheme)
+			var gridLines []lineVertex
+			if r.hasGroundShadow {
+				gridLines, r.gridCenter = buildGroundGridLines(r.groundShadowBBox, opts.DarkTheme)
+				r.cachedTranslucent = appendGroundShadowQuad(r.cachedTranslucent[:r.groundShadowStart], r.groundShadowBBox, opts.DarkTheme)
+			} else {
+				gridLines, r.gridCenter = buildGroundGridLines(defaultEmptyGridBBox(), opts.DarkTheme)
+			}
+			if r.hardEdgeEnd > r.hardEdgeStart && r.hardEdgeEnd <= len(r.cachedOverlay) {
+				edgeCol := cadHardEdgeColor(effMode, opts.DarkTheme)
+				for i := r.hardEdgeStart; i < r.hardEdgeEnd; i++ {
+					r.cachedOverlay[i].r = edgeCol[0]
+					r.cachedOverlay[i].g = edgeCol[1]
+					r.cachedOverlay[i].b = edgeCol[2]
+					r.cachedOverlay[i].a = edgeCol[3]
+				}
+			}
+			if err := r.uploadThemeBuffersLocked(r.cachedTranslucent, gridLines, r.cachedOverlay); err != nil {
+				return nil, err
+			}
+			r.meshKey = key
+		} else {
+			focusOn := isFocusActive(s)
+			var cachedEdges []CADEdge
+			if sceneVersion != 0 && r.edgeCacheValid &&
+				r.edgeCacheVersion == sceneVersion &&
+				r.edgeCacheFocusOn == focusOn &&
+				r.edgeCacheFocusComp == fComp &&
+				r.edgeCacheFocusSym == fSym {
+				cachedEdges = r.edgeCache
+			}
+			geom, extractedEdges := buildSceneGeometryWithEdges(s, opts, effMode, cachedEdges)
+			if err := r.uploadSceneLocked(&geom); err != nil {
+				return nil, err
+			}
+			if sceneVersion != 0 && extractedEdges != nil {
+				r.edgeCache = extractedEdges
+				r.edgeCacheVersion = sceneVersion
+				r.edgeCacheFocusOn = focusOn
+				r.edgeCacheFocusComp = fComp
+				r.edgeCacheFocusSym = fSym
+				r.edgeCacheValid = true
+			} else if sceneVersion == 0 || r.edgeCacheVersion != sceneVersion {
+				r.edgeCache = nil
+				r.edgeCacheValid = false
+			}
+			r.gridCenter = geom.gridCenter
+			r.wireColor = geom.wireColor
+			r.selLineStart = geom.selLineStart
+			r.cachedTranslucent = geom.translucentVerts
+			r.cachedOverlay = geom.overlayLines
+			r.groundShadowStart = geom.groundShadowStart
+			r.groundShadowBBox = geom.groundShadowBBox
+			r.hasGroundShadow = geom.hasGroundShadow
+			r.hardEdgeStart = geom.hardEdgeStart
+			r.hardEdgeEnd = geom.hardEdgeEnd
+			r.meshKey = key
+			r.meshCacheValid = true
 		}
-		geom, extractedEdges := buildSceneGeometryWithEdges(s, opts, effMode, cachedEdges)
-		if err := r.uploadSceneLocked(&geom); err != nil {
-			return nil, err
-		}
-		if sceneVersion != 0 && extractedEdges != nil {
-			r.edgeCache = extractedEdges
-			r.edgeCacheVersion = sceneVersion
-			r.edgeCacheFocusOn = focusOn
-			r.edgeCacheFocusComp = fComp
-			r.edgeCacheFocusSym = fSym
-			r.edgeCacheValid = true
-		} else if sceneVersion == 0 || r.edgeCacheVersion != sceneVersion {
-			r.edgeCache = nil
-			r.edgeCacheValid = false
-		}
-		r.gridCenter = geom.gridCenter
-		r.wireColor = geom.wireColor
-		r.selLineStart = geom.selLineStart
-		r.meshKey = key
-		r.meshCacheValid = true
 	}
 
 	// 3D pick-gizmo removed: the 2D HUD gizmo handles axis hit-testing directly.
@@ -578,6 +618,32 @@ func (r *Renderer) uploadSceneLocked(g *builtSceneGeometry) error {
 	}
 	if rc := C.vk_engine_upload_decals(r.eng, (*C.VkDecalUBO)(unsafe.Pointer(&ubo)), atlasPtr, atlasW, atlasH); rc != 0 {
 		return fmt.Errorf("gpuvk: vk_engine_upload_decals failed (%d)", int(rc))
+	}
+	return nil
+}
+
+func (r *Renderer) uploadThemeBuffersLocked(translucent []gpuVertex, grid, overlay []lineVertex) error {
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+
+	var trPtr *C.VkMeshVertex
+	var trN C.size_t
+	if len(translucent) > 0 {
+		pinner.Pin(&translucent[0])
+		trPtr = (*C.VkMeshVertex)(unsafe.Pointer(&translucent[0]))
+		trN = C.size_t(len(translucent))
+	}
+	pinLine := func(s []lineVertex) (*C.VkLineVertex, C.size_t) {
+		if len(s) == 0 {
+			return nil, 0
+		}
+		pinner.Pin(&s[0])
+		return (*C.VkLineVertex)(unsafe.Pointer(&s[0])), C.size_t(len(s))
+	}
+	grPtr, grN := pinLine(grid)
+	ovPtr, ovN := pinLine(overlay)
+	if rc := C.vk_engine_upload_theme_buffers(r.eng, trPtr, trN, grPtr, grN, ovPtr, ovN); rc != 0 {
+		return fmt.Errorf("gpuvk: vk_engine_upload_theme_buffers failed (%d)", int(rc))
 	}
 	return nil
 }

@@ -128,6 +128,15 @@ int vk_engine_upload_scene(
     const VkLineVertex *overlayLines, size_t overlayCount
 );
 
+// Fast theme-only GPU buffer upload: updates only translucent (ground shadow), grid, and overlay lines,
+// leaving heavy opaque/wire mesh VBOs and decal textures untouched in VRAM.
+int vk_engine_upload_theme_buffers(
+    VkEngine *eng,
+    const VkMeshVertex *translucentVerts, size_t translucentCount,
+    const VkLineVertex *gridLines, size_t gridCount,
+    const VkLineVertex *overlayLines, size_t overlayCount
+);
+
 // Upload GPU-textured livery decal projection UBO and RGBA8 atlas texture
 int vk_engine_upload_decals(
     VkEngine *eng,

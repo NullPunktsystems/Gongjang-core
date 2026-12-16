@@ -107,10 +107,33 @@ type builtSceneGeometry struct {
 	selLineStart     int
 	gridCenter       [3]float32
 	wireColor        [4]float32
-	decalUBO         gpuDecalUBO
-	decalAtlasRGBA   []byte
-	decalAtlasW      int
-	decalAtlasH      int
+	decalUBO          gpuDecalUBO
+	decalAtlasRGBA    []byte
+	decalAtlasW       int
+	decalAtlasH       int
+	groundShadowStart int
+	groundShadowBBox  math3d.BBox3
+	hasGroundShadow   bool
+	hardEdgeStart     int
+	hardEdgeEnd       int
+}
+
+func meshKeyMatchesExceptTheme(a, b meshCacheKey) bool {
+	a.darkTheme = b.darkTheme
+	return a == b
+}
+
+func wireColorForTheme(effMode ViewportShadingMode, darkTheme bool) [4]float32 {
+	if effMode == ShadingWireframe {
+		if darkTheme {
+			return [4]float32{30.0 / 255.0, 35.0 / 255.0, 43.0 / 255.0, 1.0}
+		}
+		return [4]float32{232.0 / 255.0, 237.0 / 255.0, 243.0 / 255.0, 1.0}
+	}
+	if darkTheme {
+		return [4]float32{165.0 / 255.0, 185.0 / 255.0, 210.0 / 255.0, 0.85}
+	}
+	return [4]float32{35.0 / 255.0, 44.0 / 255.0, 56.0 / 255.0, 0.85}
 }
 
 func colormapID(name string) int32 {
@@ -205,17 +228,7 @@ func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode V
 	}
 
 	effMode := effectiveViewportShadingMode(opts.Shading, viewMode)
-	if effMode == ShadingWireframe {
-		if opts.DarkTheme {
-			out.wireColor = [4]float32{30.0 / 255.0, 35.0 / 255.0, 43.0 / 255.0, 1.0}
-		} else {
-			out.wireColor = [4]float32{232.0 / 255.0, 237.0 / 255.0, 243.0 / 255.0, 1.0}
-		}
-	} else if opts.DarkTheme {
-		out.wireColor = [4]float32{165.0 / 255.0, 185.0 / 255.0, 210.0 / 255.0, 0.85}
-	} else {
-		out.wireColor = [4]float32{35.0 / 255.0, 44.0 / 255.0, 56.0 / 255.0, 0.85}
-	}
+	out.wireColor = wireColorForTheme(effMode, opts.DarkTheme)
 
 	failingComps := s.ResolvedFailingComps()
 	focusOn := isFocusActive(s)
@@ -332,6 +345,9 @@ func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode V
 
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {
 		out.gridLines, out.gridCenter = buildGroundGridLines(s.Primary.BBox, opts.DarkTheme)
+		out.groundShadowStart = len(out.translucentVerts)
+		out.groundShadowBBox = s.Primary.BBox
+		out.hasGroundShadow = true
 		out.translucentVerts = appendGroundShadowQuad(out.translucentVerts, s.Primary.BBox, opts.DarkTheme)
 	} else {
 		out.gridLines, out.gridCenter = buildGroundGridLines(defaultEmptyGridBBox(), opts.DarkTheme)
@@ -368,7 +384,9 @@ func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode V
 				outEdges = append(outEdges, ExtractMeshCADHardEdges(mp.Mesh, DefaultCADCreaseAngleDeg)...)
 			}
 		}
+		out.hardEdgeStart = len(out.overlayLines)
 		out.overlayLines = appendCADEdgeVerts(out.overlayLines, outEdges, edgeCol, cadEdgeOffsetM)
+		out.hardEdgeEnd = len(out.overlayLines)
 	}
 
 	for _, loop := range s.StationLoops {
