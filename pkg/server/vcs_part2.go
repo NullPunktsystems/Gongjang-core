@@ -35,6 +35,9 @@ func (s *Server) handleCreateCommit(w http.ResponseWriter, r *http.Request, sess
 		writeAPIError(w, http.StatusBadRequest, "invalid_branch", "invalid branch name")
 		return
 	}
+	if branch == "main" && !s.checkProtectedMainWrite(w, rm, "main", sess, "vcs.commit") {
+		return
+	}
 	if !isValidCommitID(req.ParentID) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_commit_id", "parent_id must be a valid 64-char SHA-256 hex string")
 		return
@@ -116,6 +119,7 @@ func (s *Server) handleCreateCommit(w http.ResponseWriter, r *http.Request, sess
 			})
 		}
 
+		s.recordAudit(sess.User, "vcs.commit", rm.id, out.CommitID, "allow", map[string]string{"branch": branch})
 		writeJSON(w, http.StatusCreated, CreateCommitResponse{
 			ProjectID:  rm.id,
 			Commit:     out,
@@ -215,6 +219,7 @@ func (s *Server) handleCreateCommit(w http.ResponseWriter, r *http.Request, sess
 		})
 	}
 
+	s.recordAudit(sess.User, "vcs.commit", rm.id, out.CommitID, "allow", map[string]string{"branch": branch, "auto_merged": "true"})
 	writeJSON(w, http.StatusCreated, CreateCommitResponse{
 		ProjectID:      rm.id,
 		Commit:         out,
@@ -246,6 +251,9 @@ func (s *Server) handleMergeBranch(w http.ResponseWriter, r *http.Request, sess 
 	}
 	if !isValidBranchName(targetBranch) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_branch", "invalid target_branch name")
+		return
+	}
+	if targetBranch == "main" && !s.checkProtectedMainWrite(w, rm, "main", sess, "vcs.merge") {
 		return
 	}
 	if req.SourceBranch == "" && req.SourceCommit == "" {
@@ -444,6 +452,7 @@ func (s *Server) handleMergeBranch(w http.ResponseWriter, r *http.Request, sess 
 		})
 	}
 
+	s.recordAudit(sess.User, "vcs.merge", rm.id, out.CommitID, "allow", map[string]string{"target_branch": targetBranch, "source": sourceLabel})
 	writeJSON(w, http.StatusCreated, CreateCommitResponse{
 		ProjectID:      rm.id,
 		Commit:         out,

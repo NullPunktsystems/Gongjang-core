@@ -473,7 +473,7 @@ func (s *Server) handleAddOrgSeat(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	_, org, ok := s.requireOrgAdmin(w, r)
+	adminUser, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -504,6 +504,7 @@ func (s *Server) handleAddOrgSeat(w http.ResponseWriter, r *http.Request) {
 		s.logger().Warn("enterprise seat invite email failed", "err", mailErr)
 	}
 
+	s.recordOrgAdminAudit(r.Context(), adminUser, org.ID, "seat.add", seat.ID, map[string]string{"email": seat.Email})
 	writeJSON(w, http.StatusCreated, seat)
 }
 
@@ -511,7 +512,7 @@ func (s *Server) handleDeleteOrgSeat(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	_, org, ok := s.requireOrgAdmin(w, r)
+	adminUser, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -529,5 +530,10 @@ func (s *Server) handleDeleteOrgSeat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
+	target := seatID
+	if target == "" {
+		target = email
+	}
+	s.recordOrgAdminAudit(r.Context(), adminUser, org.ID, "seat.remove", target, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"removed": true})
 }

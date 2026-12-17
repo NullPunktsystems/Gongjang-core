@@ -39,16 +39,36 @@ type ProjectMeta struct {
 type Role string
 
 const (
-	RoleAdmin    Role = "admin"
-	RoleLead     Role = "lead"
-	RoleEngineer Role = "engineer"
-	RoleViewer   Role = "viewer"
+	RoleAdmin        Role = "admin"
+	RoleLead         Role = "lead"
+	RoleLeadReviewer Role = "lead-reviewer"
+	RoleEngineer     Role = "engineer"
+	RoleViewer       Role = "viewer"
 )
+
+// NormalizeRole canonicalizes RBAC role strings (e.g. "Viewer", "Engineer",
+// "Lead-Reviewer") into their canonical Role constants.
+func NormalizeRole(r Role) Role {
+	switch strings.ToLower(strings.TrimSpace(string(r))) {
+	case "admin":
+		return RoleAdmin
+	case "lead":
+		return RoleLead
+	case "lead-reviewer", "lead_reviewer":
+		return RoleLeadReviewer
+	case "engineer":
+		return RoleEngineer
+	case "viewer":
+		return RoleViewer
+	default:
+		return r
+	}
+}
 
 // IsValid reports whether r is a recognized RBAC role.
 func (r Role) IsValid() bool {
-	switch r {
-	case RoleAdmin, RoleLead, RoleEngineer, RoleViewer:
+	switch NormalizeRole(r) {
+	case RoleAdmin, RoleLead, RoleLeadReviewer, RoleEngineer, RoleViewer:
 		return true
 	default:
 		return false
@@ -56,10 +76,22 @@ func (r Role) IsValid() bool {
 }
 
 // CanMutate reports whether a user with role r may create or mutate projects,
-// branches, commits, tags, or vaults.
+// feature branches, commits, review requests, tags, or vaults.
 func (r Role) CanMutate() bool {
-	switch r {
-	case RoleAdmin, RoleLead, RoleEngineer:
+	switch NormalizeRole(r) {
+	case RoleAdmin, RoleLead, RoleLeadReviewer, RoleEngineer:
+		return true
+	default:
+		return false
+	}
+}
+
+// CanApproveMain reports whether a user with role r may approve or reject
+// revision review requests, push/merge directly to a protected main branch,
+// publish governed organization library items, or record official design sign-offs.
+func (r Role) CanApproveMain() bool {
+	switch NormalizeRole(r) {
+	case RoleAdmin, RoleLead, RoleLeadReviewer:
 		return true
 	default:
 		return false

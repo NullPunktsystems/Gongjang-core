@@ -17,7 +17,7 @@ func (s *Server) handleUpdateOrgSettings(w http.ResponseWriter, r *http.Request)
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	_, org, ok := s.requireOrgAdmin(w, r)
+	adminUser, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -39,6 +39,7 @@ func (s *Server) handleUpdateOrgSettings(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.recordOrgAdminAudit(r.Context(), adminUser, updated.ID, "org.settings_update", updated.Slug, nil)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"organization_id": updated.ID,
 		"name":            updated.Name,
@@ -57,7 +58,7 @@ func (s *Server) handleCreateManagedSeats(w http.ResponseWriter, r *http.Request
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	_, org, ok := s.requireOrgAdmin(w, r)
+	adminUser, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -110,6 +111,7 @@ func (s *Server) handleCreateManagedSeats(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	s.recordOrgAdminAudit(r.Context(), adminUser, org.ID, "managed_seat.batch_create", "", map[string]string{"count": strings.Join(cleaned, ",")})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"seats":      seats,
 		"seats_used": used,
