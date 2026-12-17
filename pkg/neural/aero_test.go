@@ -263,3 +263,196 @@ func TestAeroConcurrentPredictRaceSafe(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func buildBenchAeroModel(b *testing.B, hDim, activeBlocks, loraRank, mCount int) *AeroModel {
+	b.Helper()
+	rng := rand.New(rand.NewSource(42))
+	inDim, outDim := 12, 8
+	inNames := make([]string, inDim)
+	xMean := make([]float64, inDim)
+	xStd := make([]float64, inDim)
+	for i := range inNames {
+		inNames[i] = "x"
+		xStd[i] = 1.0
+	}
+	outNames := make([]string, outDim)
+	yMean := make([]float64, outDim)
+	yStd := make([]float64, outDim)
+	for i := range outNames {
+		outNames[i] = "y"
+		yStd[i] = 1.0
+	}
+	randVec := func(n int, scale float64) []float64 {
+		v := make([]float64, n)
+		for i := range v {
+			v[i] = rng.NormFloat64() * scale
+		}
+		return v
+	}
+	members := make([]AeroMember, mCount)
+	for mi := 0; mi < mCount; mi++ {
+		blocks := make([]ResNetBlock, activeBlocks)
+		films := make([]AeroFiLM, activeBlocks)
+		var adapters []AeroBlockAdapter
+		if loraRank > 0 {
+			adapters = make([]AeroBlockAdapter, activeBlocks)
+		}
+		for bi := 0; bi < activeBlocks; bi++ {
+			gamma := make([]float64, hDim)
+			for j := range gamma {
+				gamma[j] = 1.0
+			}
+			blocks[bi] = ResNetBlock{
+				LN:  LayerNormParams{Gamma: gamma, Beta: randVec(hDim, 0.05)},
+				FC1: initDense(hDim, hDim, rng, 0.2),
+				FC2: initDense(hDim, hDim, rng, 0.2),
+			}
+			films[bi] = AeroFiLM{Gamma: randVec(hDim, 0.1), Beta: randVec(hDim, 0.1)}
+			if loraRank > 0 {
+				adapters[bi] = AeroBlockAdapter{
+					Down: initDense(hDim, loraRank, rng, 0.2),
+					Up:   initDense(loraRank, hDim, rng, 0.2),
+				}
+			}
+		}
+		fGamma := make([]float64, hDim)
+		for j := range fGamma {
+			fGamma[j] = 1.0
+		}
+		members[mi] = AeroMember{
+			Blocks:  blocks,
+			FinalLN: LayerNormParams{Gamma: fGamma, Beta: randVec(hDim, 0.05)},
+			Tasks: map[string]AeroTaskAdapter{
+				"bench:task": {
+					InputProj:     initDense(inDim, hDim, rng, 0.2),
+					TaskBias:      randVec(hDim, 0.1),
+					BlockFiLM:     films,
+					BlockAdapters: adapters,
+					Head:          initDense(hDim, 2*outDim, rng, 0.2),
+					Skip:          initDense(inDim, outDim, rng, 0.1),
+				},
+			},
+		}
+	}
+	ck := AeroCheckpoint{
+		Name:         "Aero-Bench",
+		Version:      "0.2-b",
+		Architecture: "aero_film_resnet_ensemble_v1",
+		HiddenDim:    hDim,
+		NumBlocks:    activeBlocks,
+		Activation:   "silu",
+		LayerNormEps: 1e-5,
+		Tasks: map[string]AeroTaskSpec{
+			"bench:task": {
+				ID:           "bench:task",
+				InputNames:   inNames,
+				OutputNames:  outNames,
+				XMean:        xMean,
+				XStd:         xStd,
+				YMean:        yMean,
+				YStd:         yStd,
+				ActiveBlocks: activeBlocks,
+				CalibScale:   1.0,
+			},
+		},
+		Members: members,
+	}
+	raw, err := json.Marshal(ck)
+	if err != nil {
+		b.Fatalf("marshal: %v", err)
+	}
+	m, err := LoadAeroCheckpoint(raw)
+	if err != nil {
+		b.Fatalf("load: %v", err)
+	}
+	return m
+}
+
+func BenchmarkAeroPredictH128B2R16E5(b *testing.B) {
+	m := buildBenchAeroModel(b, 128, 2, 16, 5)
+	x := []float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2}
+	var pred ResNetPrediction
+	_ = m.PredictInto("bench:task", x, &pred)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = m.PredictInto("bench:task", x, &pred)
+	}
+}
+
+func BenchmarkAeroPredictH128B3R32E5(b *testing.B) {
+	m := buildBenchAeroModel(b, 128, 3, 32, 5)
+	x := []float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2}
+	var pred ResNetPrediction
+	_ = m.PredictInto("bench:task", x, &pred)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = m.PredictInto("bench:task", x, &pred)
+	}
+}
+
+func TestAeroSIMDKernelsParity(t *testing.T) {
+	rng := rand.New(rand.NewSource(99))
+	// Test siluAVX2 parity vs scalar SiLU across full range including saturation & odd lengths
+	for _, n := range []int{1, 3, 4, 7, 16, 128, 131} {
+		a := make([]float64, n)
+		b := make([]float64, n)
+		for i := 0; i < n; i++ {
+			v := (rng.Float64() - 0.5) * 80.0
+			if i == 0 {
+				v = -35.0
+			} else if i == 1 && n > 1 {
+				v = 35.0
+			}
+			a[i] = v
+			b[i] = v
+		}
+		applyAeroActInPlace(a, "silu")
+		applySiLUScalarInPlace(b)
+		for i := 0; i < n; i++ {
+			if diff := math.Abs(a[i] - b[i]); diff > 1e-12*(1.0+math.Abs(b[i])) {
+				t.Fatalf("silu parity mismatch n=%d idx=%d: fast=%.15g scalar=%.15g diff=%.3e", n, i, a[i], b[i], diff)
+			}
+		}
+	}
+
+	// Test linearF32WInto and linearF32WAddInto parity vs generic across odd/aligned dims
+	for _, dims := range [][2]int{{1, 1}, {3, 5}, {4, 4}, {7, 9}, {12, 128}, {16, 128}, {128, 128}, {131, 67}} {
+		inD, outD := dims[0], dims[1]
+		dp := initDense(inD, outD, rng, 0.3)
+		f32 := makeDenseF32W(&dp)
+		in := make([]float64, inD)
+		for i := range in {
+			in[i] = rng.NormFloat64()
+		}
+		got := make([]float64, outD)
+		want := make([]float64, outD)
+		linearF32WInto(&f32, in, got)
+		for o := 0; o < outD; o++ {
+			sum := f32.B[o]
+			for i := 0; i < inD; i++ {
+				sum += float64(f32.W[o*inD+i]) * in[i]
+			}
+			want[o] = sum
+			if diff := math.Abs(got[o] - want[o]); diff > 1e-12*(1.0+math.Abs(want[o])) {
+				t.Fatalf("linearF32WInto(%d,%d)[%d]: got=%.15g want=%.15g diff=%.3e", inD, outD, o, got[o], want[o], diff)
+			}
+		}
+
+		// Test fused AddInto
+		gotAdd := make([]float64, outD)
+		wantAdd := make([]float64, outD)
+		for o := 0; o < outD; o++ {
+			base := rng.NormFloat64()
+			gotAdd[o] = base
+			wantAdd[o] = base + want[o]
+		}
+		linearF32WAddInto(&f32, in, gotAdd)
+		for o := 0; o < outD; o++ {
+			if diff := math.Abs(gotAdd[o] - wantAdd[o]); diff > 1e-12*(1.0+math.Abs(wantAdd[o])) {
+				t.Fatalf("linearF32WAddInto(%d,%d)[%d]: got=%.15g want=%.15g diff=%.3e", inD, outD, o, gotAdd[o], wantAdd[o], diff)
+			}
+		}
+	}
+}

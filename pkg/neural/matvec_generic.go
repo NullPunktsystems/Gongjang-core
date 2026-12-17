@@ -35,3 +35,20 @@ func linearF32WInto(d *denseF32W, in, out []float64) {
 		out[o] = sum
 	}
 }
+
+func linearF32WAddInto(d *denseF32W, in, out []float64) {
+	inDim := d.InDim
+	outDim := d.OutDim
+	for o := 0; o < outDim; o++ {
+		row := d.W[o*inDim : (o+1)*inDim]
+		sum := d.B[o]
+		for i := 0; i < inDim; i++ {
+			sum += float64(row[i]) * in[i]
+		}
+		out[o] += sum
+	}
+}
+
+func applySiLUFastInPlace(_ []float64) bool {
+	return false
+}

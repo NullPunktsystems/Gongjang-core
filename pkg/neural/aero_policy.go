@@ -83,13 +83,10 @@ type AeroToolDecision struct {
 }
 
 type aeroFusedArgHead struct {
-	hasFiLM   bool
-	filmGamma []float64
-	filmBeta  []float64
-	hasHead   bool
-	head      denseF32W
-	hasSkip   bool
-	skip      denseF32W
+	hasHead bool
+	head    denseF32W // optional FiLM pre-fused into W and B at load time
+	hasSkip bool
+	skip    denseF32W
 }
 
 type aeroFusedPolicyAdapter struct {
@@ -323,17 +320,30 @@ func prepareAeroPolicies(ck *AeroCheckpoint) (map[string]*aeroPreparedPolicy, []
 					len(ah.Head.W) != hDim*2*nArgs || len(ah.Head.B) != 2*nArgs {
 					return nil, nil, fmt.Errorf("neural: aero member %d policy %q tool %d arg head shape mismatch", mi, id, ti)
 				}
-				fah := aeroFusedArgHead{
-					hasHead: true,
-					head:    makeDenseF32W(&ah.Head),
-				}
+				fusedHead := ah.Head
 				if len(ah.FilmGamma) > 0 || len(ah.FilmBeta) > 0 {
 					if len(ah.FilmGamma) != hDim || len(ah.FilmBeta) != hDim {
 						return nil, nil, fmt.Errorf("neural: aero member %d policy %q tool %d arg FiLM mismatch", mi, id, ti)
 					}
-					fah.hasFiLM = true
-					fah.filmGamma = ah.FilmGamma
-					fah.filmBeta = ah.FilmBeta
+					// Pre-fuse FiLM(feat) = (1+gamma)*feat + beta directly into Head.W and Head.B.
+					outD := ah.Head.OutDim
+					wFused := make([]float64, outD*hDim)
+					bFused := make([]float64, outD)
+					for o := 0; o < outD; o++ {
+						bAcc := ah.Head.B[o]
+						rowOff := o * hDim
+						for j := 0; j < hDim; j++ {
+							w := ah.Head.W[rowOff+j]
+							bAcc += w * ah.FilmBeta[j]
+							wFused[rowOff+j] = w * (1.0 + ah.FilmGamma[j])
+						}
+						bFused[o] = bAcc
+					}
+					fusedHead = DenseParams{InDim: hDim, OutDim: outD, W: wFused, B: bFused}
+				}
+				fah := aeroFusedArgHead{
+					hasHead: true,
+					head:    makeDenseF32W(&fusedHead),
 				}
 				if ah.Skip.InDim > 0 || len(ah.Skip.W) > 0 || len(ah.Skip.B) > 0 {
 					if ah.Skip.InDim != inDim || ah.Skip.OutDim != nArgs ||
@@ -433,7 +443,7 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 	activeBlocks := pp.activeBlocks
 	maxArgs := pp.maxArgs
 
-	need := inDim + 6*hDim + mCount*hDim + pp.maxLoRARank + 3*numTools + mCount*numTools + 6*maxArgs
+	need := inDim + 3*hDim + mCount*hDim + pp.maxLoRARank + 3*numTools + mCount*numTools + 6*maxArgs
 	sc := aeroScratchPool.Get().(*aeroScratch)
 	if cap(sc.buf) < need {
 		sc.buf = make([]float64, need)
@@ -448,12 +458,6 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 	tmp1 := buf[off : off+hDim]
 	off += hDim
 	tmp2 := buf[off : off+hDim]
-	off += hDim
-	tmp3 := buf[off : off+hDim]
-	off += hDim
-	feat := buf[off : off+hDim]
-	off += hDim
-	argFilmFeat := buf[off : off+hDim]
 	off += hDim
 	feats := buf[off : off+mCount*hDim]
 	off += mCount * hDim
@@ -527,23 +531,16 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 			layerNormInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
 			linearF32WInto(&blk.fc1, tmp1, tmp2)
 			applyAeroActInPlace(tmp2, ck.Activation)
-			linearF32WInto(&blk.fc2, tmp2, tmp3)
+			linearF32WAddInto(&blk.fc2, tmp2, h)
 			if ad.hasLoRA {
 				lb := loraBuf[:ad.loraRank]
 				linearF32WInto(&ad.loraDown[bi], tmp1, lb)
 				applyAeroActInPlace(lb, ck.Activation)
-				linearF32WInto(&ad.loraUp[bi], lb, tmp2)
-				for j := 0; j < hDim; j++ {
-					h[j] += tmp3[j] + tmp2[j]
-				}
-			} else {
-				for j := 0; j < hDim; j++ {
-					h[j] += tmp3[j]
-				}
+				linearF32WAddInto(&ad.loraUp[bi], lb, h)
 			}
 		}
+		feat := feats[mi*hDim : (mi+1)*hDim]
 		layerNormInto(&mem.finalLN, h, feat, ck.LayerNormEps)
-		copy(feats[mi*hDim:(mi+1)*hDim], feat)
 
 		linearF32WInto(&ad.routerHead, feat, logits)
 		if ad.hasRouterSkip {
@@ -701,12 +698,6 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 		for mi := 0; mi < mCount; mi++ {
 			ah := &pp.adapters[mi].argHeads[bestIdx]
 			srcFeat := feats[mi*hDim : (mi+1)*hDim]
-			if ah.hasFiLM {
-				for j := 0; j < hDim; j++ {
-					argFilmFeat[j] = (1.0+ah.filmGamma[j])*srcFeat[j] + ah.filmBeta[j]
-				}
-				srcFeat = argFilmFeat
-			}
 			linearF32WInto(&ah.head, srcFeat, aHeadOut)
 			if ah.hasSkip {
 				linearF32WInto(&ah.skip, xNorm, aSkipOut)
