@@ -155,10 +155,24 @@ func (r *IntentRunner) RunIntent(ctx context.Context, prompt string, opts codemo
 
 	// 7. Capture optional transactional snapshot before tool execution.
 	var snap any
+	hasSnap := false
 	if r.cfg.Snapshotter != nil && !r.cfg.Guard.DryRun {
 		snap, err = r.cfg.Snapshotter.Capture(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("codemode/aero: capture snapshot: %w", err)
+		}
+		hasSnap = true
+		snapper := r.cfg.Snapshotter
+		savedSnap := snap
+		card.UndoFn = func(uCtx context.Context) error {
+			return snapper.Restore(uCtx, savedSnap)
+		}
+		if committer, ok := snapper.(Committer); ok {
+			card.ApplyFn = func(aCtx context.Context) error {
+				return committer.Commit(aCtx, savedSnap)
+			}
+		} else {
+			card.ApplyFn = func(context.Context) error { return nil }
 		}
 	}
 
@@ -168,8 +182,10 @@ func (r *IntentRunner) RunIntent(ctx context.Context, prompt string, opts codemo
 	card.LoopUS = elapsedUS(loopStart)
 
 	if runErr != nil {
-		if r.cfg.Snapshotter != nil && !r.cfg.Guard.DryRun {
-			_ = r.cfg.Snapshotter.Restore(ctx, snap)
+		if hasSnap {
+			if restoreErr := r.cfg.Snapshotter.Restore(ctx, snap); restoreErr == nil {
+				card.Undone = true
+			}
 		}
 		return card, runErr
 	}
@@ -191,6 +207,11 @@ func (r *IntentRunner) RunIntent(ctx context.Context, prompt string, opts codemo
 	// 9. Capture AfterState + optional Aero surrogate +/- 1 sigma uncertainty.
 	afterState, err := r.cfg.Observer(ctx, r.cfg.Registry, opts)
 	if err != nil {
+		if hasSnap {
+			if restoreErr := r.cfg.Snapshotter.Restore(ctx, snap); restoreErr == nil {
+				card.Undone = true
+			}
+		}
 		return card, fmt.Errorf("codemode/aero: observe after state: %w", err)
 	}
 	var afterSigma []float64
@@ -205,22 +226,6 @@ func (r *IntentRunner) RunIntent(ctx context.Context, prompt string, opts codemo
 	}
 
 	card.Telemetry, card.GuardrailViolated = buildTelemetryDeltas(r.cfg.Telemetry, beforeState, afterState, afterSigma, card.Bounds)
-
-	// 10. Wire transactional Apply / Undo callbacks.
-	if r.cfg.Snapshotter != nil && !r.cfg.Guard.DryRun {
-		snapper := r.cfg.Snapshotter
-		savedSnap := snap
-		card.UndoFn = func(uCtx context.Context) error {
-			return snapper.Restore(uCtx, savedSnap)
-		}
-		if committer, ok := snapper.(Committer); ok {
-			card.ApplyFn = func(aCtx context.Context) error {
-				return committer.Commit(aCtx, savedSnap)
-			}
-		} else {
-			card.ApplyFn = func(context.Context) error { return nil }
-		}
-	}
 
 	card.TotalUS = elapsedUS(totalStart)
 	return card, nil

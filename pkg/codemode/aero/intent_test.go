@@ -3,6 +3,7 @@ package aero_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"testing"
 
@@ -549,5 +550,54 @@ func TestParseGuardrailClausesAndEnforcement(t *testing.T) {
 	}
 	if len(card.Telemetry) < 1 || !card.Telemetry[0].Guardrail || card.Telemetry[0].WithinTarget {
 		t.Fatalf("expected telemetry[0] Guardrail=true WithinTarget=false, got %+v", card.Telemetry)
+	}
+}
+
+func TestIntentRunnerRollbackOnAfterObserverError(t *testing.T) {
+	model := buildTestIntentAeroModel(t, 4.0)
+	reg := codemode.NewRegistry()
+
+	env := &testEnvState{tempC: 74.0, mach: 1.1}
+	snapper := &testSnapshotter{env: env}
+
+	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
+		Name: "env.set_params",
+	}, func(_ context.Context, _ map[string]any) (map[string]float64, error) {
+		env.tempC = 61.0
+		env.mach = 1.8
+		return map[string]float64{"temp_c": env.tempC, "mach": env.mach}, nil
+	}); err != nil {
+		t.Fatalf("RegisterTyped: %v", err)
+	}
+
+	obsCalls := 0
+	runner, err := aero.NewIntentRunner(aero.IntentRunnerConfig{
+		Model:    model,
+		Registry: reg,
+		IntentID: "demo:intent_encoder",
+		Observer: func(context.Context, *codemode.Registry, codemode.CallOptions) ([]float64, error) {
+			obsCalls++
+			// Call 1 = BeforeState, Call 2 = Agent.Step, Call 3 = AfterState (fail!)
+			if obsCalls >= 3 {
+				return nil, errors.New("injected after-observer failure")
+			}
+			return []float64{env.tempC, env.mach}, nil
+		},
+		Guard:       aero.GuardConfig{MaxSteps: 1},
+		Snapshotter: snapper,
+	})
+	if err != nil {
+		t.Fatalf("NewIntentRunner: %v", err)
+	}
+
+	card, err := runner.RunIntent(context.Background(), "Keep temperature < 65 C at Mach 1.8", codemode.CallOptions{})
+	if err == nil {
+		t.Fatalf("expected error on after-observer failure, got nil")
+	}
+	if env.tempC != 74.0 || env.mach != 1.1 {
+		t.Fatalf("expected automatic rollback to (74.0, 1.1), got %+v", *env)
+	}
+	if card == nil || card.UndoFn == nil || !card.Undone {
+		t.Fatalf("expected UndoFn wired and card.Undone=true after rollback, got %+v", card)
 	}
 }
