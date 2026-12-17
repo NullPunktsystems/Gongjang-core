@@ -404,6 +404,7 @@ func (s *Server) handlePaymentFailure(w http.ResponseWriter, r *http.Request, ev
 			v := validUntil
 			perp = &v
 		}
+		signedValid, signedPerp := capOnlineNplicDates(validUntil, perp, "", false, now)
 		licID, idErr := GenerateLicenseID()
 		if idErr != nil {
 			return "", idErr
@@ -413,8 +414,8 @@ func (s *Server) handlePaymentFailure(w http.ResponseWriter, r *http.Request, ev
 			Tier:                  tier,
 			Seats:                 max(1, seats),
 			IssuedAt:              now.UTC().Format(time.RFC3339),
-			ValidUntil:            validUntil,
-			PerpetualMaxBuildDate: perp,
+			ValidUntil:            signedValid,
+			PerpetualMaxBuildDate: signedPerp,
 			ServerEnabled:         tier == license.TierEnterprise,
 			AccountID:             userID,
 			OrgID:                 orgID,

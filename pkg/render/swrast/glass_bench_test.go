@@ -67,6 +67,32 @@ func BenchmarkLightFrosted_900p(b *testing.B)  { benchmarkLightFrosted(b, 1440, 
 func BenchmarkLightFrosted_1080p(b *testing.B) { benchmarkLightFrosted(b, 1920, 1080) }
 func BenchmarkLightFrosted_1440p(b *testing.B) { benchmarkLightFrosted(b, 2560, 1440) }
 
+func apertureFrostedRects(w, h int) []image.Rectangle {
+	specs := apertureOrbitSpecs(w, h)
+	rects := make([]image.Rectangle, 0, len(specs))
+	for _, sp := range specs {
+		if !sp.clear {
+			rects = append(rects, image.Rectangle{Min: sp.origin, Max: sp.origin.Add(sp.size)})
+		}
+	}
+	return rects
+}
+
+func benchmarkLightFrostedRegion(b *testing.B, w, h int) {
+	src := makeSyntheticViewport(w, h)
+	rects := apertureFrostedRects(w, h)
+	var cache swrast.BackdropBlurCache
+	_ = cache.GetLightFrostedForRects(src, 1, rects)
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = cache.GetLightFrostedForRects(src, uint64(i+2), rects)
+	}
+}
+
+func BenchmarkLightFrostedRegion_1080p(b *testing.B) { benchmarkLightFrostedRegion(b, 1920, 1080) }
+func BenchmarkLightFrostedRegion_1440p(b *testing.B) { benchmarkLightFrostedRegion(b, 2560, 1440) }
+
 func BenchmarkBlurredBackdrop_1080p(b *testing.B) {
 	src := makeSyntheticViewport(1920, 1080)
 	var cache swrast.BackdropBlurCache
@@ -84,8 +110,7 @@ func benchmarkOrbitAllLenses(b *testing.B, w, h int) {
 	frosted := blurCache.GetLightFrosted(sharp, 1)
 	fullSz := image.Pt(w, h)
 	specs := apertureOrbitSpecs(w, h)
-	dsts := make([]*image.RGBA, len(specs))
-	params := make([]swrast.LiquidLensParams, len(specs))
+	reqs := make([]swrast.LiquidLensRequest, len(specs))
 	regularTint := color.NRGBA{R: 18, G: 20, B: 27, A: 173}
 	clearTint := color.NRGBA{R: 22, G: 24, B: 30, A: 118}
 	for i, sp := range specs {
@@ -93,23 +118,25 @@ func benchmarkOrbitAllLenses(b *testing.B, w, h int) {
 		if sp.clear {
 			tint = clearTint
 		}
-		params[i] = swrast.DefaultLiquidLensParams(true, sp.clear, tint, sp.radius)
 		bg := frosted
 		if sp.clear {
 			bg = sharp
 		}
-		dsts[i] = swrast.RenderLiquidLens(nil, bg, fullSz, sp.origin, sp.size, params[i])
+		reqs[i] = swrast.LiquidLensRequest{
+			Backdrop: bg,
+			FullSize: fullSz,
+			Origin:   sp.origin,
+			Size:     sp.size,
+			Params:   swrast.DefaultLiquidLensParams(true, sp.clear, tint, sp.radius),
+			Clear:    sp.clear,
+		}
 	}
+	// Warm destination buffers.
+	swrast.RenderLiquidLensesBatch(reqs)
 	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		for j, sp := range specs {
-			bg := frosted
-			if sp.clear {
-				bg = sharp
-			}
-			dsts[j] = swrast.RenderLiquidLens(dsts[j], bg, fullSz, sp.origin, sp.size, params[j])
-		}
+		swrast.RenderLiquidLensesBatch(reqs)
 	}
 }
 
@@ -123,7 +150,8 @@ func benchmarkOrbitBlurPlusLenses(b *testing.B, w, h int) {
 	var lensCache swrast.LiquidLensCache
 	fullSz := image.Pt(w, h)
 	specs := apertureOrbitSpecs(w, h)
-	params := make([]swrast.LiquidLensParams, len(specs))
+	frostedRects := apertureFrostedRects(w, h)
+	reqs := make([]swrast.LiquidLensRequest, len(specs))
 	regularTint := color.NRGBA{R: 18, G: 20, B: 27, A: 173}
 	clearTint := color.NRGBA{R: 22, G: 24, B: 30, A: 118}
 	for i, sp := range specs {
@@ -131,31 +159,39 @@ func benchmarkOrbitBlurPlusLenses(b *testing.B, w, h int) {
 		if sp.clear {
 			tint = clearTint
 		}
-		params[i] = swrast.DefaultLiquidLensParams(true, sp.clear, tint, sp.radius)
+		reqs[i] = swrast.LiquidLensRequest{
+			FullSize: fullSz,
+			Origin:   sp.origin,
+			Size:     sp.size,
+			Params:   swrast.DefaultLiquidLensParams(true, sp.clear, tint, sp.radius),
+			Clear:    sp.clear,
+		}
 	}
 	// Warm double-buffered cache slots (2 frames) before steady-state orbit timing.
 	for warmVer := uint64(1); warmVer <= 2; warmVer++ {
-		frosted := blurCache.GetLightFrosted(sharp, warmVer)
+		frosted := blurCache.GetLightFrostedForRects(sharp, warmVer, frostedRects)
 		for j, sp := range specs {
-			bg := frosted
 			if sp.clear {
-				bg = sharp
+				reqs[j].Backdrop = sharp
+			} else {
+				reqs[j].Backdrop = frosted
 			}
-			_ = lensCache.Get(bg, warmVer, fullSz, sp.origin, sp.size, params[j], sp.clear)
 		}
+		lensCache.GetBatch(warmVer, reqs)
 	}
 	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		ver := uint64(i + 3)
-		frosted := blurCache.GetLightFrosted(sharp, ver)
+		frosted := blurCache.GetLightFrostedForRects(sharp, ver, frostedRects)
 		for j, sp := range specs {
-			bg := frosted
 			if sp.clear {
-				bg = sharp
+				reqs[j].Backdrop = sharp
+			} else {
+				reqs[j].Backdrop = frosted
 			}
-			_ = lensCache.Get(bg, ver, fullSz, sp.origin, sp.size, params[j], sp.clear)
 		}
+		lensCache.GetBatch(ver, reqs)
 	}
 }
 

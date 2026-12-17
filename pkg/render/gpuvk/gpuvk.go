@@ -233,6 +233,18 @@ func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode V
 	failingComps := s.ResolvedFailingComps()
 	focusOn := isFocusActive(s)
 	focusDim := s.FocusDimAlpha
+
+	// Overlap sequential CAD hard-edge extraction of the primary mesh with parallel
+	// vertex buffer construction when both are needed for large meshes.
+	var primaryEdgesCh chan []CADEdge
+	if cachedEdges == nil && (effMode == ShadingCADWithEdges || effMode == ShadingWireframe) &&
+		s.Primary != nil && s.Primary.TriangleCount() >= 2048 {
+		primaryEdgesCh = make(chan []CADEdge, 1)
+		primaryMesh := s.Primary
+		go func() {
+			primaryEdgesCh <- ExtractMeshCADHardEdges(primaryMesh, DefaultCADCreaseAngleDeg)
+		}()
+	}
 	if opts.Shading == swrast.ShadingXRay {
 		for _, hp := range s.HardwareParts {
 			if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {
@@ -364,7 +376,11 @@ func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode V
 		if outEdges == nil {
 			emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
 			if !emptyPrimary {
-				outEdges = append(outEdges, ExtractMeshCADHardEdges(s.Primary, DefaultCADCreaseAngleDeg)...)
+				if primaryEdgesCh != nil {
+					outEdges = <-primaryEdgesCh
+				} else {
+					outEdges = append(outEdges, ExtractMeshCADHardEdges(s.Primary, DefaultCADCreaseAngleDeg)...)
+				}
 			}
 			for _, hp := range s.HardwareParts {
 				if hp.Mesh == nil || hp.Mesh.TriangleCount() == 0 {

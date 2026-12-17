@@ -150,3 +150,49 @@ func TestLiquidLensCacheZeroAllocsAndLRU(t *testing.T) {
 		t.Fatalf("steady-state interactive orbit allocs = %.1f, want 0", orbitAllocs)
 	}
 }
+
+func TestRenderLiquidLensesBatchBitExactParityDarkAndDaylight(t *testing.T) {
+	t.Parallel()
+	w, h := 640, 360
+	sharp := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			sharp.SetRGBA(x, y, color.RGBA{
+				R: uint8((x*9 + y*5) & 0xFF),
+				G: uint8((x*3 ^ y*13) & 0xFF),
+				B: uint8((x*11 + y*7) & 0xFF),
+				A: 255,
+			})
+		}
+	}
+	frosted := swrast.LightFrostedBackdropImage(sharp)
+	fullSz := image.Pt(w, h)
+
+	for _, dark := range []bool{true, false} {
+		regularTint := color.NRGBA{R: 18, G: 20, B: 27, A: 173}
+		clearTint := color.NRGBA{R: 22, G: 24, B: 30, A: 118}
+		if !dark {
+			regularTint = color.NRGBA{R: 248, G: 250, B: 255, A: 184}
+			clearTint = color.NRGBA{R: 248, G: 250, B: 255, A: 148}
+		}
+		reqs := []swrast.LiquidLensRequest{
+			{Backdrop: frosted, FullSize: fullSz, Origin: image.Pt(12, 12), Size: image.Pt(140, 336), Params: swrast.DefaultLiquidLensParams(dark, false, regularTint, 20), Clear: false},
+			{Backdrop: frosted, FullSize: fullSz, Origin: image.Pt(w-172, 12), Size: image.Pt(160, 336), Params: swrast.DefaultLiquidLensParams(dark, false, regularTint, 20), Clear: false},
+			{Backdrop: sharp, FullSize: fullSz, Origin: image.Pt(180, 10), Size: image.Pt(240, 34), Params: swrast.DefaultLiquidLensParams(dark, true, clearTint, 17), Clear: true},
+			{Backdrop: sharp, FullSize: fullSz, Origin: image.Pt(220, h-46), Size: image.Pt(180, 34), Params: swrast.DefaultLiquidLensParams(dark, true, clearTint, 17), Clear: true},
+		}
+		var cache swrast.LiquidLensCache
+		cache.GetBatch(1, reqs)
+		for i, r := range reqs {
+			ref := swrast.RenderLiquidLens(nil, r.Backdrop, r.FullSize, r.Origin, r.Size, r.Params)
+			if r.Dst == nil || len(r.Dst.Pix) != len(ref.Pix) {
+				t.Fatalf("dark=%v req=%d: mismatched output dimensions", dark, i)
+			}
+			for k := range ref.Pix {
+				if r.Dst.Pix[k] != ref.Pix[k] {
+					t.Fatalf("dark=%v req=%d byte %d: got %d, want bit-exact %d", dark, i, k, r.Dst.Pix[k], ref.Pix[k])
+				}
+			}
+		}
+	}
+}

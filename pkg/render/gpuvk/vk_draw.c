@@ -246,8 +246,8 @@ int vk_engine_upload_decals(
     return vk_eng_upload_decal_image_data(eng, atlasRGBA, atlasWidth, atlasHeight);
 }
 
-int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
-    if (!eng || !p || !dstRGBA) return -1;
+int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t **outMapped, size_t *outBytes) {
+    if (!eng || !p || !outMapped || !outBytes) return -1;
     if (vk_eng_ensure_targets(eng, p->width, p->height) != 0) return -1;
 
     vkResetFences(eng->device, 1, &eng->fence);
@@ -400,7 +400,17 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
     if (vkQueueSubmit(eng->queue, 1, &si, eng->fence) != VK_SUCCESS) return -1;
     if (vkWaitForFences(eng->device, 1, &eng->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return -1;
 
-    memcpy(dstRGBA, eng->readbackBuf.mapped, (size_t)eng->width * (size_t)eng->height * 4);
+    *outMapped = (const uint8_t *)eng->readbackBuf.mapped;
+    *outBytes = (size_t)eng->width * (size_t)eng->height * 4;
+    return 0;
+}
+
+int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
+    if (!dstRGBA) return -1;
+    const uint8_t *mapped = NULL;
+    size_t bytes = 0;
+    if (vk_engine_render_mapped(eng, p, &mapped, &bytes) != 0) return -1;
+    memcpy(dstRGBA, mapped, bytes);
     return 0;
 }
 

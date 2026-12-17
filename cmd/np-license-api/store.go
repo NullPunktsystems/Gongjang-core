@@ -388,6 +388,27 @@ func (s *Store) ProcessApprovedAdjustment(ctx context.Context, in AdjustmentInpu
 	); err != nil {
 		return nil, fmt.Errorf("revoke subscription: %w", err)
 	}
+	if newMonths < 12 {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE account_entitlements SET status = 'revoked', paid_months_total = ?, perpetual_max_build_date = NULL, grace_until = '', updated_at = ? WHERE paddle_sub_id = ?`,
+			newMonths, nowStr, subID,
+		); err != nil {
+			return nil, fmt.Errorf("revoke account_entitlements: %w", err)
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE account_entitlements SET status = 'revoked', paid_months_total = ?, grace_until = '', updated_at = ? WHERE paddle_sub_id = ?`,
+			newMonths, nowStr, subID,
+		); err != nil {
+			return nil, fmt.Errorf("revoke account_entitlements: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE organizations SET status = 'revoked', updated_at = ? WHERE paddle_sub_id = ?`,
+		nowStr, subID,
+	); err != nil {
+		return nil, fmt.Errorf("revoke organization: %w", err)
+	}
 	if lastTxnID.Valid && lastTxnID.String != "" {
 		_, _ = tx.ExecContext(ctx, `DELETE FROM checkout_claims WHERE txn_id = ?`, lastTxnID.String)
 	}
@@ -416,17 +437,24 @@ func (s *Store) RecordSubscriptionUpdate(ctx context.Context, eventID, paddleSub
 	if _, err := tx.ExecContext(ctx, `INSERT INTO processed_webhooks (event_id, txn_id, processed_at) VALUES (?, NULL, ?)`, eventID, nowStr); err != nil {
 		return err
 	}
-	if status != "" {
-		if seatLimit >= 4 {
-			_, _ = tx.ExecContext(ctx, `UPDATE organizations SET status = ?, seat_limit = ?, updated_at = ? WHERE paddle_sub_id = ?`, status, seatLimit, nowStr, paddleSubID)
-		} else {
-			_, _ = tx.ExecContext(ctx, `UPDATE organizations SET status = ?, updated_at = ? WHERE paddle_sub_id = ?`, status, nowStr, paddleSubID)
+	updateOrgStatus := func(orgStatus string) error {
+		if orgStatus == "" || orgStatus == "revoked" {
+			return nil
 		}
+		if seatLimit >= 4 {
+			_, err := tx.ExecContext(ctx, `UPDATE organizations SET status = ?, seat_limit = ?, updated_at = ? WHERE paddle_sub_id = ? AND status != 'revoked'`, orgStatus, seatLimit, nowStr, paddleSubID)
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE organizations SET status = ?, updated_at = ? WHERE paddle_sub_id = ? AND status != 'revoked'`, orgStatus, nowStr, paddleSubID)
+		return err
 	}
 	var curStatus string
 	var curUpd, curCanc sql.NullString
 	err = tx.QueryRowContext(ctx, `SELECT status, management_update_url, management_cancel_url FROM subscriptions WHERE paddle_sub_id = ?`, paddleSubID).Scan(&curStatus, &curUpd, &curCanc)
 	if errors.Is(err, sql.ErrNoRows) {
+		if err := updateOrgStatus(status); err != nil {
+			return err
+		}
 		return tx.Commit()
 	}
 	if err != nil {
@@ -434,6 +462,9 @@ func (s *Store) RecordSubscriptionUpdate(ctx context.Context, eventID, paddleSub
 	}
 	if curStatus != "revoked" && status != "" {
 		curStatus = status
+		if err := updateOrgStatus(curStatus); err != nil {
+			return err
+		}
 	}
 	if curStatus == "active" {
 		if _, err := tx.ExecContext(ctx,
@@ -442,7 +473,9 @@ func (s *Store) RecordSubscriptionUpdate(ctx context.Context, eventID, paddleSub
 		); err != nil {
 			return err
 		}
-		_, _ = tx.ExecContext(ctx, `UPDATE account_entitlements SET status = 'active', grace_until = '', grace_email_sent_at = '', updated_at = ? WHERE paddle_sub_id = ?`, nowStr, paddleSubID)
+		if _, err := tx.ExecContext(ctx, `UPDATE account_entitlements SET status = 'active', grace_until = '', grace_email_sent_at = '', updated_at = ? WHERE paddle_sub_id = ? AND status != 'revoked'`, nowStr, paddleSubID); err != nil {
+			return err
+		}
 	} else {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE subscriptions SET status = ?, management_update_url = ?, management_cancel_url = ?, updated_at = ? WHERE paddle_sub_id = ?`,
