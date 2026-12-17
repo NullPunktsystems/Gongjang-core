@@ -31,6 +31,11 @@ const (
 	IntentBarDismiss
 )
 
+// ActionSubmitted is an alias for IntentBarSubmit for caller ergonomics.
+const ActionSubmitted = IntentBarSubmit
+
+const maxIntentHistoryEntries = 16
+
 // IntentDiffActions holds retained Gio interaction state for LayoutEngineeringDiffCard.
 type IntentDiffActions struct {
 	ApplyClk       widget.Clickable
@@ -51,6 +56,10 @@ type IntentBarState struct {
 	Busy        bool
 	Card        *aero.EngineeringDiffCard
 	DiffActions IntentDiffActions
+
+	history    []string // newest at end, capped at maxIntentHistoryEntries (16)
+	histCursor int      // len(history) means editing live draft
+	histDraft  string
 }
 
 // Prompt returns the trimmed text currently entered in the Intent Bar editor.
@@ -59,6 +68,75 @@ func (s *IntentBarState) Prompt() string {
 		return ""
 	}
 	return strings.TrimSpace(s.Editor.Text())
+}
+
+// RecordHistory appends prompt to the 16-entry prompt history ring buffer,
+// deduplicating consecutive identical entries, and resets the history cursor.
+func (s *IntentBarState) RecordHistory(prompt string) {
+	if s == nil {
+		return
+	}
+	p := strings.TrimSpace(prompt)
+	if p == "" {
+		return
+	}
+	if len(s.history) == 0 || s.history[len(s.history)-1] != p {
+		s.history = append(s.history, p)
+		if len(s.history) > maxIntentHistoryEntries {
+			copy(s.history, s.history[len(s.history)-maxIntentHistoryEntries:])
+			s.history = s.history[:maxIntentHistoryEntries]
+		}
+	}
+	s.histCursor = len(s.history)
+	s.histDraft = ""
+}
+
+// History returns a copy of the stored prompt history entries (oldest to newest).
+func (s *IntentBarState) History() []string {
+	if s == nil || len(s.history) == 0 {
+		return nil
+	}
+	cp := make([]string, len(s.history))
+	copy(cp, s.history)
+	return cp
+}
+
+// HistoryPrev steps backward (Up arrow) through prompt history, preserving the
+// live draft text on first entry.
+func (s *IntentBarState) HistoryPrev() bool {
+	if s == nil || len(s.history) == 0 {
+		return false
+	}
+	if s.histCursor > len(s.history) {
+		s.histCursor = len(s.history)
+	}
+	if s.histCursor == len(s.history) {
+		s.histDraft = s.Editor.Text()
+	}
+	if s.histCursor <= 0 {
+		return false
+	}
+	s.histCursor--
+	s.Editor.SetText(s.history[s.histCursor])
+	return true
+}
+
+// HistoryNext steps forward (Down arrow) through prompt history, restoring the
+// live draft text when moving past the newest history entry.
+func (s *IntentBarState) HistoryNext() bool {
+	if s == nil || len(s.history) == 0 {
+		return false
+	}
+	if s.histCursor >= len(s.history) {
+		return false
+	}
+	s.histCursor++
+	if s.histCursor == len(s.history) {
+		s.Editor.SetText(s.histDraft)
+		return true
+	}
+	s.Editor.SetText(s.history[s.histCursor])
+	return true
 }
 
 // LayoutIntentBar renders the industrial CAD Aero Intent Bar (0-2dp corners,
@@ -78,22 +156,47 @@ func LayoutIntentBar(gtx layout.Context, th *theme.Theme, state *IntentBarState)
 			break
 		}
 		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit && !state.Busy && state.Prompt() != "" {
+			state.RecordHistory(state.Prompt())
 			action = IntentBarSubmit
 		}
 	}
 	for state.RunClk.Clicked(gtx) {
 		if !state.Busy && state.Prompt() != "" {
+			state.RecordHistory(state.Prompt())
 			action = IntentBarSubmit
 		}
 	}
-	if state.Card != nil {
-		for {
-			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
-			if !ok {
-				break
+	// Up/Down cycles 16-entry prompt history; Esc dismisses an unapplied diff card
+	// or clears the editor text when no card is open.
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Name: key.NameUpArrow},
+			key.Filter{Name: key.NameDownArrow},
+			key.Filter{Name: key.NameEscape},
+		)
+		if !ok {
+			break
+		}
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press {
+			continue
+		}
+		switch ke.Name {
+		case key.NameUpArrow:
+			if gtx.Focused(&state.Editor) {
+				state.HistoryPrev()
 			}
-			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+		case key.NameDownArrow:
+			if gtx.Focused(&state.Editor) {
+				state.HistoryNext()
+			}
+		case key.NameEscape:
+			if state.Card != nil && !state.Card.Applied {
 				action = IntentBarDismiss
+			} else if state.Editor.Len() > 0 {
+				state.Editor.SetText("")
+				state.histCursor = len(state.history)
+				state.histDraft = ""
 			}
 		}
 	}
@@ -236,6 +339,9 @@ func layoutDiffCardHeader(gtx layout.Context, th *theme.Theme, card *aero.Engine
 	if card.Abstained {
 		title = "INTENT ABSTAINED"
 		titleCol = th.Pal.StatusCritical
+	} else if card.GuardrailViolated {
+		title = "ENGINEERING DIFF (GUARDRAIL WARN)"
+		titleCol = th.Pal.StatusCaution
 	}
 
 	latencyText := formatLatencyUS(card.TotalUS)
@@ -376,6 +482,9 @@ func layoutDiffTelemetryTable(
 					if !r.WithinTarget {
 						stateStr = "WARN"
 						stateCol = th.Pal.StatusCaution
+					} else if r.Guardrail {
+						stateStr = "LOCK"
+						stateCol = th.Pal.TextSecondary
 					}
 					return HRow(gtx, rowH, unit.Dp(10),
 						layout.Flexed(0.28, func(gtx layout.Context) layout.Dimensions {

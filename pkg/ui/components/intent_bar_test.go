@@ -216,3 +216,54 @@ func TestRenderIntentBarVisualProof(t *testing.T) {
 		}
 	}
 }
+
+func TestIntentBarHistoryRingBufferAndGuardrailWarn(t *testing.T) {
+	var st IntentBarState
+	// Push 20 entries (with one consecutive duplicate) -> ring buffer caps at 16.
+	for i := 1; i <= 20; i++ {
+		p := fmt.Sprintf("prompt-%02d", i)
+		st.RecordHistory(p)
+		if i == 10 {
+			st.RecordHistory(p) // duplicate consecutive entry ignored
+		}
+	}
+	hist := st.History()
+	if len(hist) != 16 {
+		t.Fatalf("History len = %d, want 16", len(hist))
+	}
+	if hist[0] != "prompt-05" || hist[15] != "prompt-20" {
+		t.Fatalf("unexpected ring window: first=%q last=%q", hist[0], hist[15])
+	}
+
+	// Live draft preserved across Up/Down cycling.
+	st.Editor.SetText("draft-in-progress")
+	if !st.HistoryPrev() || st.Prompt() != "prompt-20" {
+		t.Fatalf("first Up = %q, want prompt-20", st.Prompt())
+	}
+	if !st.HistoryPrev() || st.Prompt() != "prompt-19" {
+		t.Fatalf("second Up = %q, want prompt-19", st.Prompt())
+	}
+	if !st.HistoryNext() || st.Prompt() != "prompt-20" {
+		t.Fatalf("first Down = %q, want prompt-20", st.Prompt())
+	}
+	if !st.HistoryNext() || st.Prompt() != "draft-in-progress" {
+		t.Fatalf("second Down = %q, want draft-in-progress", st.Prompt())
+	}
+
+	// GuardrailViolated card renders cleanly without panic.
+	th := theme.New()
+	st.Card = &aero.EngineeringDiffCard{
+		Prompt:            "boost Mach 1.8 without breaking margin",
+		GuardrailViolated: true,
+		Confidence:        0.91,
+		TotalUS:           210,
+		Telemetry: []aero.TelemetryDelta{
+			{Key: "margin", Label: "Margin", Unit: "x", Before: 1.5, After: 1.2, Delta: -0.3, TargetText: ">= 1.5 x", Guardrail: true, WithinTarget: false},
+		},
+	}
+	gtx := newIntentTestGtx(800, 400)
+	dims, _ := LayoutIntentBar(gtx, th, &st)
+	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("expected non-zero dims for GuardrailViolated card, got %+v", dims.Size)
+	}
+}

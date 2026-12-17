@@ -22,6 +22,7 @@ type BoundTarget struct {
 	MaxValue    float64 `json:"max_value,omitempty"`
 	Unit        string  `json:"unit"`
 	RawText     string  `json:"raw_text,omitempty"`
+	Guardrail   bool    `json:"guardrail,omitempty"`
 	Satisfied   bool    `json:"satisfied"`
 }
 
@@ -61,6 +62,7 @@ type TelemetryDelta struct {
 	Delta        float64 `json:"delta"`
 	Sigma        float64 `json:"sigma,omitempty"`
 	TargetText   string  `json:"target_text,omitempty"`
+	Guardrail    bool    `json:"guardrail,omitempty"`
 	Improved     bool    `json:"improved"`
 	WithinTarget bool    `json:"within_target"`
 }
@@ -108,9 +110,10 @@ type EngineeringDiffCard struct {
 	PolicyID      string           `json:"policy_id"`
 	Confidence    float64          `json:"confidence"`
 	OODRatio      float64          `json:"ood_ratio"`
-	Abstained     bool             `json:"abstained"`
-	AbstainReason string           `json:"abstain_reason,omitempty"`
-	EncodeUS      float64          `json:"encode_us"`
+	Abstained         bool             `json:"abstained"`
+	AbstainReason     string           `json:"abstain_reason,omitempty"`
+	GuardrailViolated bool             `json:"guardrail_violated,omitempty"`
+	EncodeUS          float64          `json:"encode_us"`
 	ParseUS       float64          `json:"parse_us"`
 	LoopUS        float64          `json:"loop_us"`
 	TotalUS       float64          `json:"total_us"`
@@ -169,9 +172,9 @@ func buildTelemetryDeltas(
 	afterState []float64,
 	afterSigma []float64,
 	bounds []BoundTarget,
-) []TelemetryDelta {
+) ([]TelemetryDelta, bool) {
 	if len(spec.Fields) == 0 {
-		return nil
+		return nil, false
 	}
 	boundByGoal := make(map[int]*BoundTarget, len(bounds))
 	for i := range bounds {
@@ -179,6 +182,7 @@ func buildTelemetryDeltas(
 	}
 
 	deltas := make([]TelemetryDelta, 0, len(spec.Fields))
+	guardrailViolated := false
 	for _, f := range spec.Fields {
 		if f.StateIndex < 0 || f.StateIndex >= len(beforeState) || f.StateIndex >= len(afterState) {
 			continue
@@ -202,6 +206,7 @@ func buildTelemetryDeltas(
 
 		if bt, ok := boundByGoal[f.GoalIndex]; ok && f.GoalIndex >= 0 {
 			td.TargetText = bt.TargetString()
+			td.Guardrail = bt.Guardrail
 			pc := ParsedConstraint{
 				Op:       bt.Op,
 				Value:    bt.TargetValue,
@@ -209,6 +214,9 @@ func buildTelemetryDeltas(
 			}
 			td.WithinTarget = pc.SatisfiedBy(after)
 			bt.Satisfied = td.WithinTarget
+			if bt.Guardrail && !td.WithinTarget {
+				guardrailViolated = true
+			}
 			td.Improved = movedTowardBound(before, after, bt)
 		} else {
 			td.WithinTarget = true
@@ -220,7 +228,7 @@ func buildTelemetryDeltas(
 		}
 		deltas = append(deltas, td)
 	}
-	return deltas
+	return deltas, guardrailViolated
 }
 
 func movedTowardBound(before, after float64, bt *BoundTarget) bool {

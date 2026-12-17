@@ -461,3 +461,93 @@ func BenchmarkEncodeParseBind(b *testing.B) {
 		_ = aero.ApplyUnitBindingsWithPrompt(prompt, spec, &dec, parsed)
 	}
 }
+
+func TestParseGuardrailClausesAndEnforcement(t *testing.T) {
+	prompts := []struct {
+		prompt     string
+		wantCount  int
+		wantPhrase string
+		wantTarget string
+	}{
+		{
+			prompt:     "boost L/D at Mach 1.8 without breaking spar margin",
+			wantCount:  1,
+			wantPhrase: "without breaking",
+			wantTarget: "spar margin",
+		},
+		{
+			prompt:     "fix the thermal hotspot on the power rail < 65 C without breaking clearance",
+			wantCount:  1,
+			wantPhrase: "without breaking",
+			wantTarget: "clearance",
+		},
+		{
+			prompt:     "reduce drag while preserving structural margin and do not exceed peak temp",
+			wantCount:  1,
+			wantPhrase: "do not exceed",
+			wantTarget: "peak temp",
+		},
+		{
+			prompt:     "maintain stability margin and without violating clearance",
+			wantCount:  2,
+			wantPhrase: "maintain",
+			wantTarget: "stability margin",
+		},
+	}
+
+	for _, tc := range prompts {
+		got := aero.ParseGuardrailClauses(tc.prompt)
+		if len(got) != tc.wantCount {
+			t.Fatalf("ParseGuardrailClauses(%q) = %+v (len %d), want %d", tc.prompt, got, len(got), tc.wantCount)
+		}
+		if got[0].Phrase != tc.wantPhrase || got[0].Target != tc.wantTarget {
+			t.Errorf("ParseGuardrailClauses(%q)[0] = %+v, want phrase=%q target=%q", tc.prompt, got[0], tc.wantPhrase, tc.wantTarget)
+		}
+	}
+
+	// End-to-end guardrail violation detection: tool degrades guarded metric.
+	model := buildTestIntentAeroModel(t, 4.0)
+	reg := codemode.NewRegistry()
+
+	// Here env.tempC starts at 60 C and tool raises temp by +20 C (violating "without exceeding temp").
+	env := &testEnvState{tempC: 60.0, mach: 1.5}
+	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
+		Name: "env.set_params",
+	}, func(_ context.Context, _ map[string]any) (map[string]float64, error) {
+		env.tempC = 82.0 // violates guarded temp ceiling of 60 C!
+		env.mach = 1.8
+		return map[string]float64{"temp_c": env.tempC, "mach": env.mach}, nil
+	}); err != nil {
+		t.Fatalf("RegisterTyped: %v", err)
+	}
+
+	runner, err := aero.NewIntentRunner(aero.IntentRunnerConfig{
+		Model:    model,
+		Registry: reg,
+		IntentID: "demo:intent_encoder",
+		Observer: func(context.Context, *codemode.Registry, codemode.CallOptions) ([]float64, error) {
+			return []float64{env.tempC, env.mach}, nil
+		},
+		Guard: aero.GuardConfig{MaxSteps: 1},
+		Telemetry: aero.TelemetrySpec{
+			Fields: []aero.TelemetryField{
+				{Key: "temp_c", Label: "Peak Temp", Unit: "C", StateIndex: 0, GoalIndex: 0, LowerBetter: true},
+				{Key: "mach", Label: "Cruise Mach", Unit: "Mach", StateIndex: 1, GoalIndex: 1, HigherBetter: true},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewIntentRunner: %v", err)
+	}
+
+	card, err := runner.RunIntent(context.Background(), "boost cruise to Mach 1.8 without exceeding temp", codemode.CallOptions{})
+	if err != nil {
+		t.Fatalf("RunIntent: %v", err)
+	}
+	if !card.GuardrailViolated {
+		t.Fatalf("expected GuardrailViolated=true when temp degraded 60 -> 82 C, card=%+v", card)
+	}
+	if len(card.Telemetry) < 1 || !card.Telemetry[0].Guardrail || card.Telemetry[0].WithinTarget {
+		t.Fatalf("expected telemetry[0] Guardrail=true WithinTarget=false, got %+v", card.Telemetry)
+	}
+}

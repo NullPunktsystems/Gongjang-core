@@ -108,9 +108,10 @@ func (r *IntentRunner) RunIntent(ctx context.Context, prompt string, opts codemo
 	card.Confidence = r.decision.Confidence
 	card.OODRatio = r.decision.OODRatio
 
-	// 2. Deterministic physical unit/comparator parsing.
+	// 2. Deterministic physical unit/comparator + guardrail clause parsing.
 	parseStart := time.Now()
 	parsed := ParseConstraints(trimmed)
+	guardrails := ParseGuardrailClauses(trimmed)
 	card.ParseUS = elapsedUS(parseStart)
 
 	// 3. OOD / chatty Q&A abstain gate before any state mutation.
@@ -128,6 +129,24 @@ func (r *IntentRunner) RunIntent(ctx context.Context, prompt string, opts codemo
 	beforeState, err := r.cfg.Observer(ctx, r.cfg.Registry, opts)
 	if err != nil {
 		return nil, fmt.Errorf("codemode/aero: observe before state: %w", err)
+	}
+
+	// 5b. Bind guardrail preservation clauses using beforeState / GoalDefaults.
+	if len(guardrails) > 0 {
+		baselineFn := func(goalIndex int) (float64, bool) {
+			if r.cfg.StateToGoal != nil {
+				if v, ok := r.cfg.StateToGoal(beforeState, goalIndex); ok {
+					return v, true
+				}
+			}
+			for _, f := range r.cfg.Telemetry.Fields {
+				if f.GoalIndex == goalIndex && f.StateIndex >= 0 && f.StateIndex < len(beforeState) {
+					return beforeState[f.StateIndex], true
+				}
+			}
+			return 0, false
+		}
+		card.Bounds = ApplyGuardrails(r.spec, &r.decision, guardrails, card.Bounds, baselineFn)
 	}
 
 	// 6. Blend inactive goal dimensions toward current state or GoalDefaults so
@@ -185,7 +204,7 @@ func (r *IntentRunner) RunIntent(ctx context.Context, prompt string, opts codemo
 		}
 	}
 
-	card.Telemetry = buildTelemetryDeltas(r.cfg.Telemetry, beforeState, afterState, afterSigma, card.Bounds)
+	card.Telemetry, card.GuardrailViolated = buildTelemetryDeltas(r.cfg.Telemetry, beforeState, afterState, afterSigma, card.Bounds)
 
 	// 10. Wire transactional Apply / Undo callbacks.
 	if r.cfg.Snapshotter != nil && !r.cfg.Guard.DryRun {
