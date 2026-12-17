@@ -54,7 +54,13 @@ func applySiLUFastInPlace(_ []float64) bool {
 }
 
 func embedBagInto(table []float32, idx []int32, sign []float32, out []float64, nFeat, eDim int) {
+	if eDim <= 0 || len(out) < eDim {
+		return
+	}
 	clear(out[:eDim])
+	if nFeat <= 0 || len(table) < eDim {
+		return
+	}
 	for k := 0; k < nFeat; k++ {
 		base := int(idx[k]) * eDim
 		row := table[base : base+eDim]

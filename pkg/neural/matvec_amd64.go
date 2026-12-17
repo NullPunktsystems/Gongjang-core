@@ -120,7 +120,10 @@ func applySiLUFastInPlace(v []float64) bool {
 }
 
 func embedBagInto(table []float32, idx []int32, sign []float32, out []float64, nFeat, eDim int) {
-	if nFeat <= 0 || eDim <= 0 {
+	if eDim <= 0 || len(out) < eDim {
+		return
+	}
+	if nFeat <= 0 || len(table) < eDim {
 		clear(out[:eDim])
 		return
 	}
