@@ -601,3 +601,63 @@ func TestIntentRunnerRollbackOnAfterObserverError(t *testing.T) {
 		t.Fatalf("expected UndoFn wired and card.Undone=true after rollback, got %+v", card)
 	}
 }
+
+func TestApplyUnitBindingsPriorityGoalPreservesPhysicalTarget(t *testing.T) {
+	spec := neural.AeroIntentSpec{
+		ID:        "demo:priority_goals",
+		GoalNames: []string{"g_stealth_rcs", "g_thermal_pdn"},
+		GoalMin:   []float64{0.0, 0.0},
+		GoalMax:   []float64{1.0, 1.0},
+		UnitBindings: []neural.AeroIntentUnitBinding{
+			{
+				GoalIndex:       0,
+				GoalName:        "g_stealth_rcs",
+				Dimension:       "rcs_dbsm",
+				ContextKeywords: []string{"rcs", "frontal", "signature", "stealth"},
+				MinVal:          -40.0,
+				MaxVal:          10.0,
+				DefaultOp:       "<=",
+			},
+			{
+				GoalIndex:       1,
+				GoalName:        "g_thermal_pdn",
+				Dimension:       "temperature_c",
+				ContextKeywords: []string{"temp", "hotspot", "thermal"},
+				MinVal:          20.0,
+				MaxVal:          120.0,
+				DefaultOp:       "<=",
+			},
+		},
+	}
+	dec := &neural.AeroIntentDecision{
+		GoalMean:   []float64{0.2, 0.92},
+		GoalStd:    []float64{0.15, 0.10},
+		ActiveProb: []float64{0.1, 0.4},
+	}
+
+	prompt := "reduce frontal RCS below -20 dBsm and keep hotspot < 65 C"
+	parsed := aero.ParseConstraints(prompt)
+	bounds := aero.ApplyUnitBindingsWithPrompt(prompt, spec, dec, parsed)
+	if len(bounds) != 2 {
+		t.Fatalf("got %d bounds %+v, want 2", len(bounds), bounds)
+	}
+	// Physical target values must be preserved in BoundTarget (not clamped to [0,1]).
+	if math.Abs(bounds[0].TargetValue-(-20.0)) > 1e-6 {
+		t.Fatalf("bounds[0].TargetValue = %g, want -20.0", bounds[0].TargetValue)
+	}
+	if math.Abs(bounds[1].TargetValue-65.0) > 1e-6 {
+		t.Fatalf("bounds[1].TargetValue = %g, want 65.0", bounds[1].TargetValue)
+	}
+	// Priority goal weights stay in [0.85, 1.0] (never overwritten with -20 or 65, never zeroed).
+	if math.Abs(dec.GoalMean[0]-0.85) > 1e-6 {
+		t.Fatalf("dec.GoalMean[0] = %g, want 0.85", dec.GoalMean[0])
+	}
+	if math.Abs(dec.GoalMean[1]-0.92) > 1e-6 {
+		t.Fatalf("dec.GoalMean[1] = %g, want preserved 0.92", dec.GoalMean[1])
+	}
+	for i := 0; i < 2; i++ {
+		if dec.GoalStd[i] != 0 || dec.ActiveProb[i] != 1.0 {
+			t.Fatalf("goal[%d] expected std=0 active=1, got std=%g active=%g", i, dec.GoalStd[i], dec.ActiveProb[i])
+		}
+	}
+}

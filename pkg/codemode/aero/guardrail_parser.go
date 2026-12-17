@@ -95,18 +95,38 @@ func ApplyUnitBindingsWithPrompt(
 		gIdx := b.GoalIndex
 		usedGoal[gIdx] = true
 
-		clampedTarget := clampGoalVal(target, spec, b, gIdx)
-		clampedVal := clampGoalVal(c.Value, spec, b, gIdx)
-		clampedMax := 0.0
-		if c.Op == "range" {
-			clampedMax = clampGoalVal(c.MaxValue, spec, b, gIdx)
-			if clampedVal > clampedMax {
-				clampedVal, clampedMax = clampedMax, clampedVal
+		priorityGoal := isPriorityWeightGoal(spec, b, gIdx)
+		var clampedVal, clampedMax, clampedTarget float64
+		if priorityGoal {
+			clampedTarget = clampBindingVal(target, b)
+			clampedVal = clampBindingVal(c.Value, b)
+			if c.Op == "range" {
+				clampedMax = clampBindingVal(c.MaxValue, b)
+				if clampedVal > clampedMax {
+					clampedVal, clampedMax = clampedMax, clampedVal
+				}
+				clampedTarget = 0.5 * (clampedVal + clampedMax)
 			}
-			clampedTarget = 0.5 * (clampedVal + clampedMax)
+			cur := decision.GoalMean[gIdx]
+			if !isFinite(cur) || cur < 0.85 {
+				cur = 0.85
+			}
+			if cur > 1.0 {
+				cur = 1.0
+			}
+			decision.GoalMean[gIdx] = cur
+		} else {
+			clampedTarget = clampGoalVal(target, spec, b, gIdx)
+			clampedVal = clampGoalVal(c.Value, spec, b, gIdx)
+			if c.Op == "range" {
+				clampedMax = clampGoalVal(c.MaxValue, spec, b, gIdx)
+				if clampedVal > clampedMax {
+					clampedVal, clampedMax = clampedMax, clampedVal
+				}
+				clampedTarget = 0.5 * (clampedVal + clampedMax)
+			}
+			decision.GoalMean[gIdx] = clampedTarget
 		}
-
-		decision.GoalMean[gIdx] = clampedTarget
 		decision.GoalStd[gIdx] = 0
 		decision.ActiveProb[gIdx] = 1.0
 
@@ -178,6 +198,25 @@ func scoreContextKeywords(promptLow string, c ParsedConstraint, keywords []strin
 		}
 	}
 	return best
+}
+
+func isPriorityWeightGoal(spec neural.AeroIntentSpec, b neural.AeroIntentUnitBinding, idx int) bool {
+	if idx < 0 || idx >= len(spec.GoalMin) || idx >= len(spec.GoalMax) {
+		return false
+	}
+	return spec.GoalMin[idx] == 0 && spec.GoalMax[idx] == 1 && (b.MinVal < 0 || b.MaxVal > 1)
+}
+
+func clampBindingVal(v float64, b neural.AeroIntentUnitBinding) float64 {
+	if b.MaxVal > b.MinVal {
+		if v < b.MinVal {
+			return b.MinVal
+		}
+		if v > b.MaxVal {
+			return b.MaxVal
+		}
+	}
+	return v
 }
 
 func clampGoalVal(v float64, spec neural.AeroIntentSpec, b neural.AeroIntentUnitBinding, idx int) float64 {
@@ -476,9 +515,21 @@ func ApplyGuardrails(
 		if !hasVal && gIdx < len(decision.GoalMean) && isFinite(decision.GoalMean[gIdx]) {
 			val = decision.GoalMean[gIdx]
 		}
-		val = clampGoalVal(val, spec, b, gIdx)
-
-		decision.GoalMean[gIdx] = val
+		priorityGoal := isPriorityWeightGoal(spec, b, gIdx)
+		if priorityGoal {
+			val = clampBindingVal(val, b)
+			cur := decision.GoalMean[gIdx]
+			if !isFinite(cur) || cur < 0.85 {
+				cur = 0.85
+			}
+			if cur > 1.0 {
+				cur = 1.0
+			}
+			decision.GoalMean[gIdx] = cur
+		} else {
+			val = clampGoalVal(val, spec, b, gIdx)
+			decision.GoalMean[gIdx] = val
+		}
 		decision.GoalStd[gIdx] = 0
 		decision.ActiveProb[gIdx] = 1.0
 
