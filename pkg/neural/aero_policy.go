@@ -83,13 +83,10 @@ type AeroToolDecision struct {
 }
 
 type aeroFusedArgHead struct {
-	hasFiLM   bool
-	filmGamma []float64
-	filmBeta  []float64
-	hasHead   bool
-	head      denseF32W
-	hasSkip   bool
-	skip      denseF32W
+	hasHead bool
+	head    denseF32W // optional FiLM pre-fused into W and B at load time
+	hasSkip bool
+	skip    denseF32W
 }
 
 type aeroFusedPolicyAdapter struct {
@@ -323,17 +320,30 @@ func prepareAeroPolicies(ck *AeroCheckpoint) (map[string]*aeroPreparedPolicy, []
 					len(ah.Head.W) != hDim*2*nArgs || len(ah.Head.B) != 2*nArgs {
 					return nil, nil, fmt.Errorf("neural: aero member %d policy %q tool %d arg head shape mismatch", mi, id, ti)
 				}
-				fah := aeroFusedArgHead{
-					hasHead: true,
-					head:    makeDenseF32W(&ah.Head),
-				}
+				fusedHead := ah.Head
 				if len(ah.FilmGamma) > 0 || len(ah.FilmBeta) > 0 {
 					if len(ah.FilmGamma) != hDim || len(ah.FilmBeta) != hDim {
 						return nil, nil, fmt.Errorf("neural: aero member %d policy %q tool %d arg FiLM mismatch", mi, id, ti)
 					}
-					fah.hasFiLM = true
-					fah.filmGamma = ah.FilmGamma
-					fah.filmBeta = ah.FilmBeta
+					// Pre-fuse FiLM(feat) = (1+gamma)*feat + beta directly into Head.W and Head.B.
+					outD := ah.Head.OutDim
+					wFused := make([]float64, outD*hDim)
+					bFused := make([]float64, outD)
+					for o := 0; o < outD; o++ {
+						bAcc := ah.Head.B[o]
+						rowOff := o * hDim
+						for j := 0; j < hDim; j++ {
+							w := ah.Head.W[rowOff+j]
+							bAcc += w * ah.FilmBeta[j]
+							wFused[rowOff+j] = w * (1.0 + ah.FilmGamma[j])
+						}
+						bFused[o] = bAcc
+					}
+					fusedHead = DenseParams{InDim: hDim, OutDim: outD, W: wFused, B: bFused}
+				}
+				fah := aeroFusedArgHead{
+					hasHead: true,
+					head:    makeDenseF32W(&fusedHead),
 				}
 				if ah.Skip.InDim > 0 || len(ah.Skip.W) > 0 || len(ah.Skip.B) > 0 {
 					if ah.Skip.InDim != inDim || ah.Skip.OutDim != nArgs ||
@@ -425,6 +435,26 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 		return ErrAeroAllToolsMasked
 	}
 
+	if allowedCount == 1 && pp.tools[firstAllowed].nArgs == 0 {
+		if cap(out.Probs) >= numTools {
+			out.Probs = out.Probs[:numTools]
+		} else {
+			out.Probs = make([]float64, numTools)
+		}
+		clear(out.Probs)
+		out.Probs[firstAllowed] = 1.0
+		out.ArgMean = out.ArgMean[:0]
+		out.ArgStd = out.ArgStd[:0]
+		out.ToolIndex = firstAllowed
+		out.ToolName = pp.tools[firstAllowed].spec.ToolName
+		out.Confidence = 1.0
+		out.Entropy = 0
+		out.Disagreement = 0
+		out.OODRatio = 0
+		out.Abstained = firstAllowed == pp.spec.AbstainIndex
+		return nil
+	}
+
 	ck := &m.Checkpoint
 	inDim := pp.inDim
 	stateDim := pp.stateDim
@@ -433,7 +463,7 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 	activeBlocks := pp.activeBlocks
 	maxArgs := pp.maxArgs
 
-	need := inDim + 6*hDim + mCount*hDim + pp.maxLoRARank + 3*numTools + mCount*numTools + 6*maxArgs
+	need := inDim + 3*hDim + mCount*hDim + pp.maxLoRARank + 3*numTools + 5*maxArgs
 	sc := aeroScratchPool.Get().(*aeroScratch)
 	if cap(sc.buf) < need {
 		sc.buf = make([]float64, need)
@@ -449,28 +479,18 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 	off += hDim
 	tmp2 := buf[off : off+hDim]
 	off += hDim
-	tmp3 := buf[off : off+hDim]
-	off += hDim
-	feat := buf[off : off+hDim]
-	off += hDim
-	argFilmFeat := buf[off : off+hDim]
-	off += hDim
 	feats := buf[off : off+mCount*hDim]
 	off += mCount * hDim
 	loraBuf := buf[off : off+pp.maxLoRARank]
 	off += pp.maxLoRARank
 	logits := buf[off : off+numTools]
 	off += numTools
-	routerSkipOut := buf[off : off+numTools]
-	off += numTools
 	meanProbs := buf[off : off+numTools]
 	off += numTools
-	memberProbs := buf[off : off+mCount*numTools]
-	off += mCount * numTools
+	mp := buf[off : off+numTools]
+	off += numTools
 	argHeadOut := buf[off : off+2*maxArgs]
 	off += 2 * maxArgs
-	argSkipOut := buf[off : off+maxArgs]
-	off += maxArgs
 	muNormMean := buf[off : off+maxArgs]
 	off += maxArgs
 	muNormSqMean := buf[off : off+maxArgs]
@@ -517,6 +537,7 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 	}
 
 	invTemp := pp.invRouterTemp
+	hMemberAvg := 0.0
 	for mi := 0; mi < mCount; mi++ {
 		mem := &m.members[mi]
 		ad := &pp.adapters[mi]
@@ -524,33 +545,27 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 		linearF32WInto(&ad.inputProj, xNorm, h)
 		for bi := 0; bi < activeBlocks; bi++ {
 			blk := &mem.blocks[bi]
-			layerNormInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
+			layerNormFastInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
 			linearF32WInto(&blk.fc1, tmp1, tmp2)
 			applyAeroActInPlace(tmp2, ck.Activation)
-			linearF32WInto(&blk.fc2, tmp2, tmp3)
+			linearF32WAddInto(&blk.fc2, tmp2, h)
 			if ad.hasLoRA {
 				lb := loraBuf[:ad.loraRank]
 				linearF32WInto(&ad.loraDown[bi], tmp1, lb)
 				applyAeroActInPlace(lb, ck.Activation)
-				linearF32WInto(&ad.loraUp[bi], lb, tmp2)
-				for j := 0; j < hDim; j++ {
-					h[j] += tmp3[j] + tmp2[j]
-				}
-			} else {
-				for j := 0; j < hDim; j++ {
-					h[j] += tmp3[j]
-				}
+				linearF32WAddInto(&ad.loraUp[bi], lb, h)
 			}
 		}
-		layerNormInto(&mem.finalLN, h, feat, ck.LayerNormEps)
-		copy(feats[mi*hDim:(mi+1)*hDim], feat)
+		feat := feats[mi*hDim : (mi+1)*hDim]
+		layerNormFastInto(&mem.finalLN, h, feat, ck.LayerNormEps)
+
+		if allowedCount == 1 {
+			continue
+		}
 
 		linearF32WInto(&ad.routerHead, feat, logits)
 		if ad.hasRouterSkip {
-			linearF32WInto(&ad.routerSkip, xNorm, routerSkipOut)
-			for ti := 0; ti < numTools; ti++ {
-				logits[ti] += routerSkipOut[ti]
-			}
+			linearF32WAddInto(&ad.routerSkip, xNorm, logits)
 		}
 
 		maxLogit := math.Inf(-1)
@@ -568,7 +583,6 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 			}
 		}
 
-		mp := memberProbs[mi*numTools : (mi+1)*numTools]
 		sumE := 0.0
 		for ti := 0; ti < numTools; ti++ {
 			if useMask && (ti >= len(allowMask) || !allowMask[ti]) {
@@ -584,69 +598,62 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 			mp[ti] = e
 			sumE += e
 		}
+		hm := 0.0
 		if sumE <= 0 || math.IsNaN(sumE) || math.IsInf(sumE, 0) {
 			u := 1.0 / float64(allowedCount)
+			logU := math.Log(u)
 			for ti := 0; ti < numTools; ti++ {
 				if useMask && (ti >= len(allowMask) || !allowMask[ti]) {
-					mp[ti] = 0
-				} else {
-					mp[ti] = u
+					continue
+				}
+				meanProbs[ti] += u
+				if u > 1e-15 {
+					hm -= u * logU
 				}
 			}
 		} else {
 			invSum := 1.0 / sumE
 			for ti := 0; ti < numTools; ti++ {
 				if useMask && (ti >= len(allowMask) || !allowMask[ti]) {
-					mp[ti] = 0
-				} else {
-					mp[ti] *= invSum
+					continue
 				}
-			}
-		}
-		for ti := 0; ti < numTools; ti++ {
-			meanProbs[ti] += mp[ti]
-		}
-	}
-
-	invM := 1.0 / float64(mCount)
-	bestIdx := firstAllowed
-	bestProb := -1.0
-	for ti := 0; ti < numTools; ti++ {
-		if useMask && (ti >= len(allowMask) || !allowMask[ti]) {
-			meanProbs[ti] = 0
-			continue
-		}
-		p := meanProbs[ti] * invM
-		if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 {
-			p = 0
-		}
-		meanProbs[ti] = p
-		if p > bestProb {
-			bestProb = p
-			bestIdx = ti
-		}
-	}
-
-	hMean := 0.0
-	for ti := 0; ti < numTools; ti++ {
-		p := meanProbs[ti]
-		if p > 1e-15 {
-			hMean -= p * math.Log(p)
-		}
-	}
-	hMemberAvg := 0.0
-	for mi := 0; mi < mCount; mi++ {
-		mp := memberProbs[mi*numTools : (mi+1)*numTools]
-		hm := 0.0
-		for ti := 0; ti < numTools; ti++ {
-			p := mp[ti]
-			if p > 1e-15 {
-				hm -= p * math.Log(p)
+				p := mp[ti] * invSum
+				meanProbs[ti] += p
+				if p > 1e-15 {
+					hm -= p * math.Log(p)
+				}
 			}
 		}
 		hMemberAvg += hm
 	}
-	hMemberAvg *= invM
+
+	invM := 1.0 / float64(mCount)
+	bestIdx := firstAllowed
+	hMean := 0.0
+	if allowedCount == 1 {
+		meanProbs[firstAllowed] = 1.0
+	} else {
+		bestProb := -1.0
+		for ti := 0; ti < numTools; ti++ {
+			if useMask && (ti >= len(allowMask) || !allowMask[ti]) {
+				meanProbs[ti] = 0
+				continue
+			}
+			p := meanProbs[ti] * invM
+			if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 {
+				p = 0
+			}
+			meanProbs[ti] = p
+			if p > bestProb {
+				bestProb = p
+				bestIdx = ti
+			}
+			if p > 1e-15 {
+				hMean -= p * math.Log(p)
+			}
+		}
+		hMemberAvg *= invM
+	}
 
 	disagreement := hMean - hMemberAvg
 	if disagreement < 0 || math.IsNaN(disagreement) || math.IsInf(disagreement, 0) {
@@ -696,26 +703,16 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 		clear(aleaNormVar[:nArgs])
 
 		aHeadOut := argHeadOut[:2*nArgs]
-		aSkipOut := argSkipOut[:nArgs]
 
 		for mi := 0; mi < mCount; mi++ {
 			ah := &pp.adapters[mi].argHeads[bestIdx]
 			srcFeat := feats[mi*hDim : (mi+1)*hDim]
-			if ah.hasFiLM {
-				for j := 0; j < hDim; j++ {
-					argFilmFeat[j] = (1.0+ah.filmGamma[j])*srcFeat[j] + ah.filmBeta[j]
-				}
-				srcFeat = argFilmFeat
-			}
 			linearF32WInto(&ah.head, srcFeat, aHeadOut)
 			if ah.hasSkip {
-				linearF32WInto(&ah.skip, xNorm, aSkipOut)
+				linearF32WAddInto(&ah.skip, xNorm, aHeadOut[:nArgs])
 			}
 			for d := 0; d < nArgs; d++ {
 				mu := aHeadOut[d]
-				if ah.hasSkip {
-					mu += aSkipOut[d]
-				}
 				if math.IsNaN(mu) || math.IsInf(mu, 0) {
 					mu = 0
 				}

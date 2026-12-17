@@ -271,3 +271,37 @@ func TestAeroPolicyZeroAllocs(t *testing.T) {
 		t.Fatalf("SelectToolInto allocs/run = %v, want 0", allocs)
 	}
 }
+
+func BenchmarkAeroSelectToolH128B2R40E5(b *testing.B) {
+	ck := buildSyntheticPolicyCheckpoint(5, 128, 2)
+	// Add LoRA rank 40 to match aero_v0.2-a tool_policy
+	for mi := range ck.Members {
+		ad := ck.Members[mi].Policies["test:tool_policy"]
+		ad.BlockAdapters = make([]AeroBlockAdapter, 2)
+		for bi := 0; bi < 2; bi++ {
+			ad.BlockAdapters[bi] = AeroBlockAdapter{
+				Down: DenseParams{InDim: 128, OutDim: 40, W: make([]float64, 128*40), B: make([]float64, 40)},
+				Up:   DenseParams{InDim: 40, OutDim: 128, W: make([]float64, 40*128), B: make([]float64, 128)},
+			}
+		}
+		ck.Members[mi].Policies["test:tool_policy"] = ad
+	}
+	raw, err := json.Marshal(ck)
+	if err != nil {
+		b.Fatalf("marshal: %v", err)
+	}
+	model, err := LoadAeroCheckpoint(raw)
+	if err != nil {
+		b.Fatalf("load: %v", err)
+	}
+	state := []float64{0.2, 0.5, -0.1}
+	goal := []float64{0.0, 1.0}
+	mask := []bool{true, true, true}
+	var dec AeroToolDecision
+	_ = model.SelectToolInto("test:tool_policy", state, goal, mask, &dec)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = model.SelectToolInto("test:tool_policy", state, goal, mask, &dec)
+	}
+}

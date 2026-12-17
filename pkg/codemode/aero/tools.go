@@ -3,6 +3,7 @@ package aero
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/neural"
@@ -15,6 +16,7 @@ type statusOut struct {
 	ParamCount   int      `json:"param_count"`
 	Tasks        []string `json:"tasks"`
 	Policies     []string `json:"policies"`
+	Intents      []string `json:"intents"`
 }
 
 type predictIn struct {
@@ -60,8 +62,29 @@ type decideOut struct {
 	ArgStd       []float64 `json:"arg_std"`
 }
 
-// RegisterAeroTools registers read-only aero.status, aero.predict, aero.grad, and
-// aero.decide tools directly into reg so both JS and JS-free callers can invoke Aero.
+type intentIn struct {
+	IntentID string `json:"intent_id" desc:"Aero intent encoder identifier"`
+	Prompt   string `json:"prompt" desc:"Natural-language engineering prompt"`
+}
+
+type intentOut struct {
+	IntentID     string        `json:"intent_id"`
+	PolicyID     string        `json:"policy_id"`
+	Confidence   float64       `json:"confidence"`
+	Disagreement float64       `json:"disagreement"`
+	OODRatio     float64       `json:"ood_ratio"`
+	Abstained    bool          `json:"abstained"`
+	GoalMean     []float64     `json:"goal_mean"`
+	GoalStd      []float64     `json:"goal_std"`
+	ActiveProb   []float64     `json:"active_prob"`
+	Bounds       []BoundTarget `json:"bounds,omitempty"`
+	EncodeUS     float64       `json:"encode_us"`
+	ParseUS      float64       `json:"parse_us"`
+}
+
+// RegisterAeroTools registers read-only aero.status, aero.predict, aero.grad,
+// aero.decide, and aero.intent tools directly into reg so both JS and JS-free
+// callers can invoke Aero.
 func RegisterAeroTools(reg *codemode.Registry, model *neural.AeroModel) error {
 	if reg == nil {
 		return errors.New("codemode/aero: nil registry")
@@ -85,6 +108,10 @@ func RegisterAeroTools(reg *codemode.Registry, model *neural.AeroModel) error {
 		if policies == nil {
 			policies = []string{}
 		}
+		intents := model.IntentIDs()
+		if intents == nil {
+			intents = []string{}
+		}
 		return statusOut{
 			Name:         model.Checkpoint.Name,
 			Version:      model.Checkpoint.Version,
@@ -92,6 +119,7 @@ func RegisterAeroTools(reg *codemode.Registry, model *neural.AeroModel) error {
 			ParamCount:   model.ParamCount(),
 			Tasks:        tasks,
 			Policies:     policies,
+			Intents:      intents,
 		}, nil
 	}); err != nil {
 		return err
@@ -164,6 +192,50 @@ func RegisterAeroTools(reg *codemode.Registry, model *neural.AeroModel) error {
 			Probs:        dec.Probs,
 			ArgMean:      dec.ArgMean,
 			ArgStd:       dec.ArgStd,
+		}, nil
+	}); err != nil {
+		return err
+	}
+
+	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
+		Name:        "aero.intent",
+		Category:    "aero",
+		Summary:     "Encode a natural-language engineering prompt into a structured goal vector",
+		Description: "Run pure-Go Aero intent encoding, deterministic unit/comparator parsing, and unit-to-goal binding.",
+		ReadOnly:    true,
+	}, func(_ context.Context, in intentIn) (intentOut, error) {
+		spec, ok := model.IntentSpec(in.IntentID)
+		if !ok {
+			return intentOut{}, neural.ErrAeroUnknownIntent
+		}
+		var dec neural.AeroIntentDecision
+		encStart := time.Now()
+		if err := model.EncodeIntentInto(in.IntentID, in.Prompt, &dec); err != nil {
+			return intentOut{}, err
+		}
+		encUS := elapsedUS(encStart)
+
+		parseStart := time.Now()
+		parsed := ParseConstraints(in.Prompt)
+		var bounds []BoundTarget
+		if !dec.Abstained {
+			bounds = ApplyUnitBindingsWithPrompt(in.Prompt, spec, &dec, parsed)
+		}
+		parseUS := elapsedUS(parseStart)
+
+		return intentOut{
+			IntentID:     dec.IntentID,
+			PolicyID:     dec.PolicyID,
+			Confidence:   dec.Confidence,
+			Disagreement: dec.Disagreement,
+			OODRatio:     dec.OODRatio,
+			Abstained:    dec.Abstained,
+			GoalMean:     dec.GoalMean,
+			GoalStd:      dec.GoalStd,
+			ActiveProb:   dec.ActiveProb,
+			Bounds:       bounds,
+			EncodeUS:     encUS,
+			ParseUS:      parseUS,
 		}, nil
 	}); err != nil {
 		return err

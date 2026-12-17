@@ -35,3 +35,47 @@ func linearF32WInto(d *denseF32W, in, out []float64) {
 		out[o] = sum
 	}
 }
+
+func linearF32WAddInto(d *denseF32W, in, out []float64) {
+	inDim := d.InDim
+	outDim := d.OutDim
+	for o := 0; o < outDim; o++ {
+		row := d.W[o*inDim : (o+1)*inDim]
+		sum := d.B[o]
+		for i := 0; i < inDim; i++ {
+			sum += float64(row[i]) * in[i]
+		}
+		out[o] += sum
+	}
+}
+
+func applySiLUFastInPlace(_ []float64) bool {
+	return false
+}
+
+func embedBagInto(table []float32, idx []int32, sign []float32, out []float64, nFeat, eDim int) {
+	if eDim <= 0 || len(out) < eDim {
+		return
+	}
+	clear(out[:eDim])
+	if nFeat <= 0 || len(table) < eDim {
+		return
+	}
+	for k := 0; k < nFeat; k++ {
+		base := int(idx[k]) * eDim
+		row := table[base : base+eDim]
+		if sign[k] > 0 {
+			for j := 0; j < eDim; j++ {
+				out[j] += float64(row[j])
+			}
+		} else {
+			for j := 0; j < eDim; j++ {
+				out[j] -= float64(row[j])
+			}
+		}
+	}
+}
+
+func layerNormFastInto(ln *LayerNormParams, in, out []float64, eps float64) {
+	layerNormInto(ln, in, out, eps)
+}

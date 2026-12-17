@@ -72,6 +72,7 @@ type AeroMember struct {
 	FinalLN  LayerNormParams              `json:"final_ln"`
 	Tasks    map[string]AeroTaskAdapter   `json:"tasks"`
 	Policies map[string]AeroPolicyAdapter `json:"policies,omitempty"`
+	Intents  map[string]AeroIntentAdapter `json:"intents,omitempty"`
 }
 
 // AeroCheckpoint is the versioned JSON / JSON.GZ schema for unified multi-task
@@ -88,6 +89,7 @@ type AeroCheckpoint struct {
 	LayerNormEps float64                   `json:"layer_norm_eps"`
 	Tasks        map[string]AeroTaskSpec   `json:"tasks"`
 	Policies     map[string]AeroPolicySpec `json:"policies,omitempty"`
+	Intents      map[string]AeroIntentSpec `json:"intents,omitempty"`
 	Members      []AeroMember              `json:"members"`
 }
 
@@ -133,6 +135,8 @@ type AeroModel struct {
 	taskIDs    []string
 	policies   map[string]*aeroPreparedPolicy
 	policyIDs  []string
+	intents    map[string]*aeroPreparedIntent
+	intentIDs  []string
 }
 
 type aeroScratch struct {
@@ -153,7 +157,7 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 	if err := json.Unmarshal(data, &ck); err != nil {
 		return nil, fmt.Errorf("neural: decode aero checkpoint: %w", err)
 	}
-	if ck.HiddenDim <= 0 || ck.NumBlocks < 0 || len(ck.Members) == 0 || (len(ck.Tasks) == 0 && len(ck.Policies) == 0) {
+	if ck.HiddenDim <= 0 || ck.NumBlocks < 0 || len(ck.Members) == 0 || (len(ck.Tasks) == 0 && len(ck.Policies) == 0 && len(ck.Intents) == 0) {
 		return nil, errors.New("neural: invalid aero checkpoint dimensions")
 	}
 	if ck.LayerNormEps <= 0 {
@@ -343,6 +347,10 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 	if err != nil {
 		return nil, err
 	}
+	preparedIntents, intentIDs, err := prepareAeroIntents(&ck)
+	if err != nil {
+		return nil, err
+	}
 
 	return &AeroModel{
 		Checkpoint: ck,
@@ -351,6 +359,8 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 		taskIDs:    taskIDs,
 		policies:   preparedPolicies,
 		policyIDs:  policyIDs,
+		intents:    preparedIntents,
+		intentIDs:  intentIDs,
 	}, nil
 }
 
@@ -426,6 +436,15 @@ func (m *AeroModel) ParamCount() int {
 				total += len(ah.FilmGamma) + len(ah.FilmBeta) + len(ah.Head.W) + len(ah.Head.B) + len(ah.Skip.W) + len(ah.Skip.B)
 			}
 		}
+		for _, iad := range mem.Intents {
+			total += len(iad.EmbedQ8B) + len(iad.EmbedQ8) + len(iad.EmbedW) + len(iad.EmbedScale)
+			total += len(iad.EmbedLN.Gamma) + len(iad.EmbedLN.Beta)
+			total += len(iad.FC1.W) + len(iad.FC1.B)
+			total += len(iad.BlockLN.Gamma) + len(iad.BlockLN.Beta)
+			total += len(iad.BlockFC1.W) + len(iad.BlockFC1.B) + len(iad.BlockFC2.W) + len(iad.BlockFC2.B)
+			total += len(iad.FinalLN.Gamma) + len(iad.FinalLN.Beta)
+			total += len(iad.GoalHead.W) + len(iad.GoalHead.B) + len(iad.MaskHead.W) + len(iad.MaskHead.B)
+		}
 	}
 	return total
 }
@@ -471,6 +490,13 @@ func applyAeroActInPlace(v []float64, act string) {
 		applyActivationInPlace(v, act)
 		return
 	}
+	if applySiLUFastInPlace(v) {
+		return
+	}
+	applySiLUScalarInPlace(v)
+}
+
+func applySiLUScalarInPlace(v []float64) {
 	const (
 		log2e = 1.4426950408889634074
 		ln2Hi = 0.69314718036912381649
@@ -517,7 +543,7 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	mCount := len(m.members)
 	activeBlocks := pt.activeBlocks
 
-	need := inDim + 3*outDim + 5*hDim + 3*outDim + pt.maxLoRARank
+	need := inDim + 3*outDim + 4*hDim + 2*outDim + pt.maxLoRARank
 	sc := aeroScratchPool.Get().(*aeroScratch)
 	if cap(sc.buf) < need {
 		sc.buf = make([]float64, need)
@@ -539,14 +565,10 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	off += hDim
 	tmp2 := buf[off : off+hDim]
 	off += hDim
-	tmp3 := buf[off : off+hDim]
-	off += hDim
 	feat := buf[off : off+hDim]
 	off += hDim
 	headOut := buf[off : off+2*outDim]
 	off += 2 * outDim
-	skipOut := buf[off : off+outDim]
-	off += outDim
 	loraBuf := buf[off : off+pt.maxLoRARank]
 
 	clear(xNorm)
@@ -574,30 +596,23 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 		for bi := 0; bi < activeBlocks; bi++ {
 			blk := &mem.blocks[bi]
 			// Fused LayerNorm + FiLM in one pass
-			layerNormInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
+			layerNormFastInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
 			linearF32WInto(&blk.fc1, tmp1, tmp2)
 			applyAeroActInPlace(tmp2, ck.Activation)
-			linearF32WInto(&blk.fc2, tmp2, tmp3)
+			linearF32WAddInto(&blk.fc2, tmp2, h)
 			if ad.hasLoRA {
 				lb := loraBuf[:ad.loraRank]
 				linearF32WInto(&ad.loraDown[bi], tmp1, lb)
 				applyAeroActInPlace(lb, ck.Activation)
-				linearF32WInto(&ad.loraUp[bi], lb, tmp2)
-				for j := 0; j < hDim; j++ {
-					h[j] += tmp3[j] + tmp2[j]
-				}
-			} else {
-				for j := 0; j < hDim; j++ {
-					h[j] += tmp3[j]
-				}
+				linearF32WAddInto(&ad.loraUp[bi], lb, h)
 			}
 		}
-		layerNormInto(&mem.finalLN, h, feat, ck.LayerNormEps)
+		layerNormFastInto(&mem.finalLN, h, feat, ck.LayerNormEps)
 		linearF32WInto(&ad.head, feat, headOut)
-		linearF32WInto(&ad.skip, xNorm, skipOut)
+		linearF32WAddInto(&ad.skip, xNorm, headOut[:outDim])
 
 		for d := 0; d < outDim; d++ {
-			mu := headOut[d] + skipOut[d]
+			mu := headOut[d]
 			lv := headOut[outDim+d]
 			if lv < -10.0 {
 				lv = -10.0
