@@ -212,3 +212,124 @@ func TestLightFrostedForRectsBitExactParity(t *testing.T) {
 		}
 	}
 }
+
+func TestLightFrostedForRectsSameVersionRectChange(t *testing.T) {
+	w, h := 640, 360
+	src := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			src.SetRGBA(x, y, color.RGBA{
+				R: uint8((x*7 + y*3 + 19) & 0xFF),
+				G: uint8((x*5 ^ y*11 + 37) & 0xFF),
+				B: uint8((x*13 + y*17 + 53) & 0xFF),
+				A: 255,
+			})
+		}
+	}
+	full := swrast.LightFrostedBackdropImage(src)
+	var cache swrast.BackdropBlurCache
+
+	rectA := image.Rect(16, 12, 116, 348)
+	rectB := image.Rect(500, 12, 624, 348)
+	rectAResized := image.Rect(16, 12, 180, 348)
+
+	// Initial call on idle sceneVersion=42 with only rectA.
+	_ = cache.GetLightFrostedForRects(src, 42, []image.Rectangle{rectA})
+
+	// Same sceneVersion=42, now adding rectB (e.g. toggling inspector sheet open on idle viewport).
+	both := []image.Rectangle{rectA, rectB}
+	reg := cache.GetLightFrostedForRects(src, 42, both)
+	for _, r := range both {
+		for y := r.Min.Y / 2; y < (r.Max.Y+1)/2; y++ {
+			for x := r.Min.X / 2; x < (r.Max.X+1)/2; x++ {
+				if g, want := reg.RGBAAt(x, y), full.RGBAAt(x, y); g != want {
+					t.Fatalf("after adding rectB at same version (%d,%d): got %+v, want %+v", x, y, g, want)
+				}
+			}
+		}
+	}
+
+	// Same sceneVersion=42, resizing rectA wider.
+	resized := []image.Rectangle{rectAResized}
+	reg2 := cache.GetLightFrostedForRects(src, 42, resized)
+	for y := rectAResized.Min.Y / 2; y < (rectAResized.Max.Y+1)/2; y++ {
+		for x := rectAResized.Min.X / 2; x < (rectAResized.Max.X+1)/2; x++ {
+			if g, want := reg2.RGBAAt(x, y), full.RGBAAt(x, y); g != want {
+				t.Fatalf("after resizing rectA at same version (%d,%d): got %+v, want %+v", x, y, g, want)
+			}
+		}
+	}
+
+	// True cache hit (same version + covered rect) must allocate 0 objects.
+	allocs := testing.AllocsPerRun(20, func() {
+		_ = cache.GetLightFrostedForRects(src, 42, resized)
+	})
+	if allocs != 0 {
+		t.Fatalf("GetLightFrostedForRects cache hit allocs = %v, want 0", allocs)
+	}
+}
+
+func TestLightFrostedForRectsOverlappingAndManyTilesRace(t *testing.T) {
+	t.Parallel()
+	// 1. Overlapping padded rects (20px apart < 2*28px pad) must merge and never race under -race.
+	w, h := 1280, 720
+	src := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			src.SetRGBA(x, y, color.RGBA{
+				R: uint8((x*3 + y*5) & 0xFF),
+				G: uint8((x*7 ^ y*9) & 0xFF),
+				B: uint8((x*11 + y*13) & 0xFF),
+				A: 255,
+			})
+		}
+	}
+	full := swrast.LightFrostedBackdropImage(src)
+	overlapRects := []image.Rectangle{
+		image.Rect(40, 20, 200, 700),
+		image.Rect(220, 20, 380, 700), // 20px gap -> padded half-rects overlap!
+	}
+	var cache swrast.BackdropBlurCache
+	for iter := uint64(1); iter <= 4; iter++ {
+		got := cache.GetLightFrostedForRects(src, iter, overlapRects)
+		for _, r := range overlapRects {
+			for y := r.Min.Y / 2; y < (r.Max.Y+1)/2; y++ {
+				for x := r.Min.X / 2; x < (r.Max.X+1)/2; x++ {
+					if g, want := got.RGBAAt(x, y), full.RGBAAt(x, y); g != want {
+						t.Fatalf("overlap iter=%d (%d,%d): got %+v, want %+v", iter, x, y, g, want)
+					}
+				}
+			}
+		}
+	}
+
+	// 2. >64 tiles (6 tall disjoint strips on 2560x1600 -> 6 * 17 = 102 tiles at tileH=48)
+	// must dynamically scale tileH so zero rects/rows are ever dropped.
+	w2, h2 := 2560, 1600
+	src2 := image.NewRGBA(image.Rect(0, 0, w2, h2))
+	for y := 0; y < h2; y += 7 {
+		for x := 0; x < w2; x += 7 {
+			src2.SetRGBA(x, y, color.RGBA{R: 180, G: 110, B: 70, A: 255})
+		}
+	}
+	full2 := swrast.LightFrostedBackdropImage(src2)
+	manyRects := []image.Rectangle{
+		image.Rect(20, 12, 100, h2-12),
+		image.Rect(420, 12, 500, h2-12),
+		image.Rect(820, 12, 900, h2-12),
+		image.Rect(1220, 12, 1300, h2-12),
+		image.Rect(1620, 12, 1700, h2-12),
+		image.Rect(2440, 12, 2520, h2-12),
+	}
+	var cache2 swrast.BackdropBlurCache
+	got2 := cache2.GetLightFrostedForRects(src2, 1, manyRects)
+	for idx, r := range manyRects {
+		for y := r.Min.Y / 2; y < (r.Max.Y+1)/2; y += 13 {
+			for x := r.Min.X / 2; x < (r.Max.X+1)/2; x += 7 {
+				if g, want := got2.RGBAAt(x, y), full2.RGBAAt(x, y); g != want {
+					t.Fatalf("many-tiles rect=%d (%d,%d): got %+v, want %+v", idx, x, y, g, want)
+				}
+			}
+		}
+	}
+}

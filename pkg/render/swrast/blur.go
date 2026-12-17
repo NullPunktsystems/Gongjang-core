@@ -52,15 +52,17 @@ func LightFrostedBackdropImageForRects(src *image.RGBA, rects []image.Rectangle)
 // BackdropBlurCache caches the blurred backdrop keyed by sceneVersion and source bounds,
 // guaranteeing 0 ms CPU cost and 0 allocations on idle frames.
 type BackdropBlurCache struct {
-	mu           sync.Mutex
-	lastVersion  uint64
-	lastBounds   image.Rectangle
-	cached       *image.RGBA
-	scratch      *image.RGBA
-	lightVersion uint64
-	lightBounds  image.Rectangle
-	lightFull    bool
-	lightCached  *image.RGBA
+	mu             sync.Mutex
+	lastVersion    uint64
+	lastBounds     image.Rectangle
+	cached         *image.RGBA
+	scratch        *image.RGBA
+	lightVersion   uint64
+	lightBounds    image.Rectangle
+	lightFull      bool
+	lightRectCount int
+	lightRects     [16]image.Rectangle
+	lightCached    *image.RGBA
 }
 
 // GetLightFrosted returns a cached 1/2-res gently frosted backdrop when sceneVersion (non-zero)
@@ -88,6 +90,7 @@ func (c *BackdropBlurCache) GetLightFrosted(src *image.RGBA, sceneVersion uint64
 	c.lightVersion = sceneVersion
 	c.lightBounds = b
 	c.lightFull = true
+	c.lightRectCount = 0
 	return c.lightCached
 }
 
@@ -105,18 +108,38 @@ func (c *BackdropBlurCache) GetLightFrostedForRects(src *image.RGBA, sceneVersio
 		return LightFrostedBackdropImageForRects(src, rects)
 	}
 	b := src.Bounds()
+	dw := max(1, (b.Dx()+1)/2)
+	dh := max(1, (b.Dy()+1)/2)
+
+	var clamped [16]image.Rectangle
+	n, totalArea, forceFull := normalizeFrostedHalfRects(b, dw, dh, rects, &clamped)
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.lightCached != nil && sceneVersion != 0 && c.lightVersion == sceneVersion && c.lightBounds == b {
-		return c.lightCached
+		if c.lightFull {
+			return c.lightCached
+		}
+		if !forceFull && rectsCoveredBy(clamped[:n], c.lightRects[:c.lightRectCount]) {
+			return c.lightCached
+		}
 	}
-	dw := max(1, (b.Dx()+1)/2)
-	dh := max(1, (b.Dy()+1)/2)
 	if c.lightCached == nil || c.lightCached.Bounds().Dx() != dw || c.lightCached.Bounds().Dy() != dh {
 		c.lightCached = image.NewRGBA(image.Rect(0, 0, dw, dh))
 	}
-	c.lightFull = computeLightFrostedForRects(src, c.lightCached, rects)
+	if forceFull {
+		lightFrostedFused(src, c.lightCached, 0, 0, dw, dh)
+		c.lightFull = true
+		c.lightRectCount = 0
+	} else {
+		runLightFrostedHalfRects(src, c.lightCached, clamped[:n], totalArea)
+		c.lightFull = false
+		c.lightRectCount = n
+		for i := 0; i < n; i++ {
+			c.lightRects[i] = clamped[i]
+		}
+	}
 	c.lightVersion = sceneVersion
 	c.lightBounds = b
 	return c.lightCached
@@ -158,21 +181,17 @@ func computeBlurredBackdrop(src, scratch, dst *image.RGBA) *image.RGBA {
 	return dst
 }
 
-func computeLightFrostedForRects(src, dst *image.RGBA, rects []image.Rectangle) (usedFull bool) {
-	sb := src.Bounds()
-	db := dst.Bounds()
-	dw, dh := db.Dx(), db.Dy()
+// normalizeFrostedHalfRects converts screen-space rects to padded half-res rects,
+// merges any overlapping rects so the result is strictly disjoint (preventing
+// concurrent worker writes to overlapping dst.Pix bytes), and reports whether
+// full-frame blur should be used (>= 45% coverage or > len(out) disjoint rects).
+func normalizeFrostedHalfRects(sb image.Rectangle, dw, dh int, rects []image.Rectangle, out *[16]image.Rectangle) (n int, totalArea int, forceFull bool) {
 	if len(rects) == 0 || dw <= 0 || dh <= 0 {
-		lightFrostedFused(src, dst, 0, 0, dw, dh)
-		return true
+		return 0, 0, true
 	}
-
 	// Pad each half-res rect by 14 half-res px (28 screen px) so Snell bezel refraction
 	// (max ~18 px inward bend + bilinear filter) always samples valid blurred neighbors.
 	const padHalf = 14
-	var clamped [16]image.Rectangle
-	n := 0
-	totalArea := 0
 	for _, r := range rects {
 		if r.Empty() {
 			continue
@@ -185,36 +204,104 @@ func computeLightFrostedForRects(src, dst *image.RGBA, rects []image.Rectangle) 
 			continue
 		}
 		cr := image.Rect(x0, y0, x1, y1)
-		totalArea += cr.Dx() * cr.Dy()
-		if n < len(clamped) {
-			clamped[n] = cr
-			n++
-		} else {
-			lightFrostedFused(src, dst, 0, 0, dw, dh)
-			return true
+		// Merge with any existing overlapping rect(s) to preserve strict disjointness.
+		merged := true
+		for merged {
+			merged = false
+			for i := 0; i < n; i++ {
+				if cr.Overlaps(out[i]) {
+					cr = cr.Union(out[i])
+					out[i] = out[n-1]
+					n--
+					merged = true
+					break
+				}
+			}
+		}
+		if n >= len(out) {
+			return 0, 0, true
+		}
+		out[n] = cr
+		n++
+	}
+	if n == 0 {
+		return 0, 0, true
+	}
+	for i := 0; i < n; i++ {
+		totalArea += out[i].Dx() * out[i].Dy()
+	}
+	if totalArea*100 >= dw*dh*45 {
+		return 0, 0, true
+	}
+	return n, totalArea, false
+}
+
+func rectsCoveredBy(want, have []image.Rectangle) bool {
+	if len(have) == 0 {
+		return false
+	}
+	for _, wr := range want {
+		covered := false
+		for _, hr := range have {
+			if wr.In(hr) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return false
 		}
 	}
-	if n == 0 || totalArea*100 >= dw*dh*45 {
+	return true
+}
+
+func computeLightFrostedForRects(src, dst *image.RGBA, rects []image.Rectangle) (usedFull bool) {
+	sb := src.Bounds()
+	db := dst.Bounds()
+	dw, dh := db.Dx(), db.Dy()
+	var clamped [16]image.Rectangle
+	n, totalArea, forceFull := normalizeFrostedHalfRects(sb, dw, dh, rects, &clamped)
+	if forceFull {
 		lightFrostedFused(src, dst, 0, 0, dw, dh)
 		return true
 	}
+	runLightFrostedHalfRects(src, dst, clamped[:n], totalArea)
+	return false
+}
 
-	// Dispatch all disjoint HUD sheet rects in ONE worker-pool pass (zero extra barriers).
+func runLightFrostedHalfRects(src, dst *image.RGBA, clamped []image.Rectangle, totalArea int) {
+	sb := src.Bounds()
+	db := dst.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
+	dw, dh := db.Dx(), db.Dy()
 	spix := src.Pix[src.PixOffset(sb.Min.X, sb.Min.Y):]
 	dpix := dst.Pix[dst.PixOffset(db.Min.X, db.Min.Y):]
+
+	// Dispatch all strictly-disjoint HUD sheet rects in ONE worker-pool pass (zero extra barriers).
 	if totalArea >= 8192 {
 		pool := getRowPool()
 		if pool.workers > 1 && pool.mu.TryLock() {
-			const tileH = 48
+			totalRows := 0
+			for _, r := range clamped {
+				totalRows += r.Dy()
+			}
+			// Choose tileH so all rects always fit within len(pool.blurRects) without truncation.
+			maxTiles := len(pool.blurRects)
+			tileH := 48
+			if len(clamped) < maxTiles {
+				if needed := (totalRows + (maxTiles - len(clamped)) - 1) / (maxTiles - len(clamped)); needed > tileH {
+					tileH = needed
+				}
+			}
 			numTiles := 0
-			for i := 0; i < n; i++ {
-				r := clamped[i]
-				for y := r.Min.Y; y < r.Max.Y && numTiles < len(pool.blurRects); y += tileH {
-					y1 := min(y+tileH, r.Max.Y)
-					if numTiles == len(pool.blurRects)-1 {
-						y1 = r.Max.Y
+			overflow := false
+			for _, r := range clamped {
+				for y := r.Min.Y; y < r.Max.Y; y += tileH {
+					if numTiles >= maxTiles {
+						overflow = true
+						break
 					}
+					y1 := min(y+tileH, r.Max.Y)
 					pool.blurRects[numTiles] = blurRectTile{
 						rx0: int32(r.Min.X),
 						rx1: int32(r.Max.X),
@@ -223,8 +310,11 @@ func computeLightFrostedForRects(src, dst *image.RGBA, rects []image.Rectangle) 
 					}
 					numTiles++
 				}
+				if overflow {
+					break
+				}
 			}
-			if numTiles > 1 {
+			if !overflow && numTiles > 1 {
 				pool.srcPix = spix
 				pool.srcStride = src.Stride
 				pool.srcW = sw
@@ -237,17 +327,15 @@ func computeLightFrostedForRects(src, dst *image.RGBA, rects []image.Rectangle) 
 				pool.srcPix = nil
 				pool.dstPix = nil
 				pool.mu.Unlock()
-				return false
+				return
 			}
 			pool.mu.Unlock()
 		}
 	}
 
-	for i := 0; i < n; i++ {
-		r := clamped[i]
+	for _, r := range clamped {
 		lightFrostedFused(src, dst, r.Min.X, r.Min.Y, r.Max.X, r.Max.Y)
 	}
-	return false
 }
 
 // lightFrostedFused runs 2x2 downsample + 1-pass Kawase (offset=1) in a single pass
