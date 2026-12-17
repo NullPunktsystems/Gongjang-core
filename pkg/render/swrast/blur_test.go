@@ -178,3 +178,37 @@ func TestLightFrostedOddAndEvenExactness(t *testing.T) {
 		}
 	}
 }
+
+func TestLightFrostedForRectsBitExactParity(t *testing.T) {
+	t.Parallel()
+	w, h := 640, 360
+	src := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			src.SetRGBA(x, y, color.RGBA{
+				R: uint8((x*7 + y*3) & 0xFF),
+				G: uint8((x*5 ^ y*11) & 0xFF),
+				B: uint8((x*13 + y*17) & 0xFF),
+				A: 255,
+			})
+		}
+	}
+	rects := []image.Rectangle{
+		image.Rect(20, 12, 120, 348),
+		image.Rect(500, 12, 628, 348),
+	}
+	full := swrast.LightFrostedBackdropImage(src)
+	var cache swrast.BackdropBlurCache
+	reg := cache.GetLightFrostedForRects(src, 1, rects)
+	for _, r := range rects {
+		x0, y0 := r.Min.X/2, r.Min.Y/2
+		x1, y1 := (r.Max.X+1)/2, (r.Max.Y+1)/2
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				if g, want := reg.RGBAAt(x, y), full.RGBAAt(x, y); g != want {
+					t.Fatalf("region pixel (%d,%d): got %+v, want bit-exact %+v", x, y, g, want)
+				}
+			}
+		}
+	}
+}

@@ -149,6 +149,10 @@ int vk_engine_upload_decals(
 // Render main 4x MSAA frame and copy RGBA8 directly into dstRGBA (size >= w*h*4)
 int vk_engine_render(VkEngine *eng, const VkFrameParams *params, uint8_t *dstRGBA);
 
+// Render main 4x MSAA frame and return the persistently-mapped host-cached readback buffer pointer
+// (valid until the next render/resize/destroy call under the caller's mutex) for parallel Go copy.
+int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *params, const uint8_t **outMapped, size_t *outBytes);
+
 // Lazy hardware R32_UINT pick pass + single-pixel readback at (x, y)
 int vk_engine_pick(VkEngine *eng, const VkFrameParams *params, int x, int y, uint32_t *outPickID);
 

@@ -116,6 +116,10 @@ type Renderer struct {
 	selLineStart      int
 	cachedTranslucent []gpuVertex
 	cachedOverlay     []lineVertex
+	cachedGridDark    []lineVertex
+	cachedGridLight   []lineVertex
+	gridCenterDark    [3]float32
+	gridCenterLight   [3]float32
 	groundShadowStart int
 	groundShadowBBox  math3d.BBox3
 	hasGroundShadow   bool
@@ -140,6 +144,8 @@ type Renderer struct {
 
 	lastFrameValid bool
 	lastParams     C.VkFrameParams
+	mappedPtr      *C.uint8_t
+	mappedBytes    C.size_t
 }
 
 var (
@@ -346,12 +352,22 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 			// Fast theme-only update: re-tint ground shadow, grid, and CAD hard edges without
 			// rebuilding or re-uploading opaque mesh VBOs or livery decal atlases.
 			r.wireColor = wireColorForTheme(effMode, opts.DarkTheme)
-			var gridLines []lineVertex
+			gridBBox := defaultEmptyGridBBox()
 			if r.hasGroundShadow {
-				gridLines, r.gridCenter = buildGroundGridLines(r.groundShadowBBox, opts.DarkTheme)
+				gridBBox = r.groundShadowBBox
 				r.cachedTranslucent = appendGroundShadowQuad(r.cachedTranslucent[:r.groundShadowStart], r.groundShadowBBox, opts.DarkTheme)
+			}
+			var gridLines []lineVertex
+			if opts.DarkTheme {
+				if r.cachedGridDark == nil {
+					r.cachedGridDark, r.gridCenterDark = buildGroundGridLines(gridBBox, true)
+				}
+				gridLines, r.gridCenter = r.cachedGridDark, r.gridCenterDark
 			} else {
-				gridLines, r.gridCenter = buildGroundGridLines(defaultEmptyGridBBox(), opts.DarkTheme)
+				if r.cachedGridLight == nil {
+					r.cachedGridLight, r.gridCenterLight = buildGroundGridLines(gridBBox, false)
+				}
+				gridLines, r.gridCenter = r.cachedGridLight, r.gridCenterLight
 			}
 			if r.hardEdgeEnd > r.hardEdgeStart && r.hardEdgeEnd <= len(r.cachedOverlay) {
 				edgeCol := cadHardEdgeColor(effMode, opts.DarkTheme)
@@ -392,6 +408,15 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 				r.edgeCacheValid = false
 			}
 			r.gridCenter = geom.gridCenter
+			if opts.DarkTheme {
+				r.cachedGridDark = geom.gridLines
+				r.gridCenterDark = geom.gridCenter
+				r.cachedGridLight = nil
+			} else {
+				r.cachedGridLight = geom.gridLines
+				r.gridCenterLight = geom.gridCenter
+				r.cachedGridDark = nil
+			}
 			r.wireColor = geom.wireColor
 			r.selLineStart = geom.selLineStart
 			r.cachedTranslucent = geom.translucentVerts
@@ -408,12 +433,13 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 
 	// 3D pick-gizmo removed: the 2D HUD gizmo handles axis hit-testing directly.
 
-	// Build frame push-constant parameters
+	// Build frame push-constant parameters directly into r.lastParams (0 B/op).
 	aspect := float64(w) / float64(h)
 	vp := opts.Camera.ViewProj(aspect)
 	eye := opts.Camera.Eye()
 
-	var params C.VkFrameParams
+	r.lastParams = C.VkFrameParams{}
+	params := &r.lastParams
 	params.width = C.int(w)
 	params.height = C.int(h)
 	for i := 0; i < 16; i++ {
@@ -479,15 +505,16 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	}
 	params.selLineStart = C.uint32_t(r.selLineStart)
 
-	var pinner runtime.Pinner
-	pinner.Pin(&out.Pix[0])
-	rc := C.vk_engine_render(r.eng, &params, (*C.uint8_t)(unsafe.Pointer(&out.Pix[0])))
-	pinner.Unpin()
+	rc := C.vk_engine_render_mapped(r.eng, params, &r.mappedPtr, &r.mappedBytes)
 	if rc != 0 {
 		return nil, fmt.Errorf("gpuvk: vk_engine_render failed (%d)", int(rc))
 	}
+	nBytes := int(r.mappedBytes)
+	if r.mappedPtr != nil && nBytes > 0 && nBytes <= len(out.Pix) {
+		src := unsafe.Slice((*byte)(unsafe.Pointer(r.mappedPtr)), nBytes)
+		parallelCopyBytes(out.Pix[:nBytes], src)
+	}
 
-	r.lastParams = params
 	r.lastFrameValid = true
 
 	// Overlay crisp 2D HUD elements (CG/NP markers, control points, bottom-left triad, Cp/RCS colorbar)
@@ -860,6 +887,15 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 		geom := buildSceneGeometry(s, pickOpts)
 		if err := r.uploadSceneLocked(&geom); err == nil {
 			r.gridCenter = geom.gridCenter
+			if opts.DarkTheme {
+				r.cachedGridDark = geom.gridLines
+				r.gridCenterDark = geom.gridCenter
+				r.cachedGridLight = nil
+			} else {
+				r.cachedGridLight = geom.gridLines
+				r.gridCenterLight = geom.gridCenter
+				r.cachedGridDark = nil
+			}
 			r.wireColor = geom.wireColor
 			r.meshKey = key
 			r.meshCacheValid = true
