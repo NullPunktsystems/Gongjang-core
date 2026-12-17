@@ -307,3 +307,186 @@ func BenchmarkAeroEncodeIntentV4096E64H128E5(b *testing.B) {
 		_ = model.EncodeIntentInto("test:intent_encoder", prompt, &dec)
 	}
 }
+
+func TestIntentQ8CompressionAndDrift(t *testing.T) {
+	rng := rand.New(rand.NewSource(777))
+	const (
+		numMembers = 5
+		buckets    = 4096
+		embedDim   = 64
+		hiddenDim  = 128
+		goalDim    = 6
+	)
+	intentIDs := []string{"app_a:intent_encoder", "app_b:intent_encoder"}
+	makeLN := func(d int) LayerNormParams {
+		g := make([]float64, d)
+		for i := range g {
+			g[i] = 1.0
+		}
+		return LayerNormParams{Gamma: g, Beta: make([]float64, d)}
+	}
+
+	specs := make(map[string]AeroIntentSpec, len(intentIDs))
+	for _, id := range intentIDs {
+		specs[id] = AeroIntentSpec{
+			ID:            id,
+			PolicyID:      id + ":policy",
+			GoalNames:     []string{"g0", "g1", "g2", "g3", "g4", "g5"},
+			GoalDefaults:  []float64{1, 2, 3, 4, 5, 6},
+			GoalMin:       []float64{-100, -100, -100, -100, -100, -100},
+			GoalMax:       []float64{100, 100, 100, 100, 100, 100},
+			YMean:         []float64{1, 2, 3, 4, 5, 6},
+			YStd:          []float64{1, 1, 1, 1, 1, 1},
+			CalibScale:    1.0,
+			VocabBuckets:  buckets,
+			EmbedDim:      embedDim,
+			HiddenDim:     hiddenDim,
+			MinCharN:      3,
+			MaxCharN:      5,
+			MaxWordN:      2,
+			OODThreshold:  0.5,
+			IDDisagreeRef: 0.05,
+		}
+	}
+
+	membersQ8 := make([]AeroMember, numMembers)
+	membersFP64 := make([]AeroMember, numMembers)
+	for mi := 0; mi < numMembers; mi++ {
+		iQ8 := make(map[string]AeroIntentAdapter, len(intentIDs))
+		iFP64 := make(map[string]AeroIntentAdapter, len(intentIDs))
+		for _, id := range intentIDs {
+			round5 := func(d DenseParams) DenseParams {
+				for i, v := range d.W {
+					d.W[i] = math.Round(v*1e4) / 1e4
+				}
+				for i, v := range d.B {
+					d.B[i] = math.Round(v*1e4) / 1e4
+				}
+				return d
+			}
+			base := AeroIntentAdapter{
+				EmbedLN:  makeLN(embedDim),
+				FC1:      round5(initDense(embedDim, hiddenDim, rng, 0.15)),
+				BlockLN:  makeLN(hiddenDim),
+				BlockFC1: round5(initDense(hiddenDim, hiddenDim, rng, 0.1)),
+				BlockFC2: round5(initDense(hiddenDim, hiddenDim, rng, 0.1)),
+				FinalLN:  makeLN(hiddenDim),
+				GoalHead: round5(initDense(hiddenDim, 2*goalDim, rng, 0.15)),
+				MaskHead: round5(initDense(hiddenDim, goalDim+1, rng, 0.1)),
+			}
+			base.MaskHead.B[goalDim] = 3.0
+
+			// Realistic trained subword hash table: ~20% active vocabulary buckets, rest zeroed by sparse grads/L2.
+			wFP64 := make([]float64, buckets*embedDim)
+			q8 := make([]int8, buckets*embedDim)
+			scales := make([]float64, buckets)
+			for b := 0; b < buckets; b++ {
+				off := b * embedDim
+				if b%6 != 0 {
+					continue
+				}
+				maxAbs := 0.0
+				for j := 0; j < embedDim; j++ {
+					v := rng.NormFloat64() * 0.08
+					wFP64[off+j] = v
+					if av := math.Abs(v); av > maxAbs {
+						maxAbs = av
+					}
+				}
+				sc := math.Round((maxAbs/127.0)*1e6) / 1e6
+				if sc < 1e-6 {
+					sc = 1e-6
+				}
+				scales[b] = sc
+				for j := 0; j < embedDim; j++ {
+					q := int(math.Round(wFP64[off+j] / sc))
+					if q > 127 {
+						q = 127
+					} else if q < -127 {
+						q = -127
+					}
+					q8[off+j] = int8(q)
+				}
+			}
+
+			adQ8 := base
+			adQ8.EmbedQ8 = q8
+			adQ8.EmbedScale = scales
+			iQ8[id] = adQ8
+
+			adFP64 := base
+			adFP64.EmbedW = wFP64
+			iFP64[id] = adFP64
+		}
+		membersQ8[mi] = AeroMember{FinalLN: makeLN(16), Intents: iQ8}
+		membersFP64[mi] = AeroMember{FinalLN: makeLN(16), Intents: iFP64}
+	}
+
+	ckQ8 := AeroCheckpoint{
+		Name: "Aero-Q8-Footprint", Version: "0.2-b", Architecture: "aero_film_resnet_ensemble_v1",
+		HiddenDim: 16, NumBlocks: 0, Activation: "silu", LayerNormEps: 1e-5,
+		Intents: specs, Members: membersQ8,
+	}
+	ckFP64 := ckQ8
+	ckFP64.Members = membersFP64
+
+	rawQ8, err := json.Marshal(ckQ8)
+	if err != nil {
+		t.Fatalf("marshal Q8: %v", err)
+	}
+	var gzBuf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&gzBuf, 7)
+	if err != nil {
+		t.Fatalf("gzip writer: %v", err)
+	}
+	if _, err := gw.Write(rawQ8); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+
+	gzMiB := float64(gzBuf.Len()) / (1024.0 * 1024.0)
+	t.Logf("2-app M=5 V=4096 E=64 EmbedQ8 gzipped size = %.2f MiB (%d bytes)", gzMiB, gzBuf.Len())
+	if gzMiB > 1.5 {
+		t.Fatalf("2-app EmbedQ8 gzipped size %.2f MiB exceeds 1.5 MiB budget", gzMiB)
+	}
+
+	modelQ8, err := LoadAeroCheckpointGZ(gzBuf.Bytes())
+	if err != nil {
+		t.Fatalf("load Q8: %v", err)
+	}
+	rawFP64, _ := json.Marshal(ckFP64)
+	modelFP64, err := LoadAeroCheckpoint(rawFP64)
+	if err != nil {
+		t.Fatalf("load FP64: %v", err)
+	}
+
+	prompts := []string{
+		"Optimize efficiency at high speed while keeping temperature <= 65 C",
+		"Reduce peak thermal load below 70 C without breaking margin >= 1.5x",
+		"Tune impedance to 50 ohm with clearance >= 0.2 mm",
+	}
+	var dQ8, dFP64 AeroIntentDecision
+	for _, id := range intentIDs {
+		for _, p := range prompts {
+			if err := modelQ8.EncodeIntentInto(id, p, &dQ8); err != nil {
+				t.Fatalf("encode Q8: %v", err)
+			}
+			if err := modelFP64.EncodeIntentInto(id, p, &dFP64); err != nil {
+				t.Fatalf("encode FP64: %v", err)
+			}
+			dot, nA, nB := 0.0, 0.0, 0.0
+			for g := range dQ8.GoalMean {
+				dot += dQ8.GoalMean[g] * dFP64.GoalMean[g]
+				nA += dQ8.GoalMean[g] * dQ8.GoalMean[g]
+				nB += dFP64.GoalMean[g] * dFP64.GoalMean[g]
+			}
+			cosSim := dot / (math.Sqrt(nA)*math.Sqrt(nB) + 1e-12)
+			drift := 1.0 - cosSim
+			if drift > 1e-3 {
+				t.Fatalf("Q8 vs FP64 goal cosine drift on %s (%q) = %.6f > 1e-3", id, p, drift)
+			}
+		}
+	}
+}

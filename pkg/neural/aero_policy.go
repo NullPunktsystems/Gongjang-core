@@ -463,7 +463,7 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 	activeBlocks := pp.activeBlocks
 	maxArgs := pp.maxArgs
 
-	need := inDim + 3*hDim + mCount*hDim + pp.maxLoRARank + 4*numTools + 6*maxArgs
+	need := inDim + 3*hDim + mCount*hDim + pp.maxLoRARank + 3*numTools + 5*maxArgs
 	sc := aeroScratchPool.Get().(*aeroScratch)
 	if cap(sc.buf) < need {
 		sc.buf = make([]float64, need)
@@ -485,16 +485,12 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 	off += pp.maxLoRARank
 	logits := buf[off : off+numTools]
 	off += numTools
-	routerSkipOut := buf[off : off+numTools]
-	off += numTools
 	meanProbs := buf[off : off+numTools]
 	off += numTools
 	mp := buf[off : off+numTools]
 	off += numTools
 	argHeadOut := buf[off : off+2*maxArgs]
 	off += 2 * maxArgs
-	argSkipOut := buf[off : off+maxArgs]
-	off += maxArgs
 	muNormMean := buf[off : off+maxArgs]
 	off += maxArgs
 	muNormSqMean := buf[off : off+maxArgs]
@@ -569,10 +565,7 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 
 		linearF32WInto(&ad.routerHead, feat, logits)
 		if ad.hasRouterSkip {
-			linearF32WInto(&ad.routerSkip, xNorm, routerSkipOut)
-			for ti := 0; ti < numTools; ti++ {
-				logits[ti] += routerSkipOut[ti]
-			}
+			linearF32WAddInto(&ad.routerSkip, xNorm, logits)
 		}
 
 		maxLogit := math.Inf(-1)
@@ -710,20 +703,16 @@ func (m *AeroModel) SelectToolInto(policyID string, state, goal []float64, allow
 		clear(aleaNormVar[:nArgs])
 
 		aHeadOut := argHeadOut[:2*nArgs]
-		aSkipOut := argSkipOut[:nArgs]
 
 		for mi := 0; mi < mCount; mi++ {
 			ah := &pp.adapters[mi].argHeads[bestIdx]
 			srcFeat := feats[mi*hDim : (mi+1)*hDim]
 			linearF32WInto(&ah.head, srcFeat, aHeadOut)
 			if ah.hasSkip {
-				linearF32WInto(&ah.skip, xNorm, aSkipOut)
+				linearF32WAddInto(&ah.skip, xNorm, aHeadOut[:nArgs])
 			}
 			for d := 0; d < nArgs; d++ {
 				mu := aHeadOut[d]
-				if ah.hasSkip {
-					mu += aSkipOut[d]
-				}
 				if math.IsNaN(mu) || math.IsInf(mu, 0) {
 					mu = 0
 				}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/rand"
+	"os"
 	"sync"
 	"testing"
 )
@@ -511,5 +512,48 @@ func TestAeroSIMDKernelsParity(t *testing.T) {
 				t.Fatalf("embedBagInto(%d)[%d]: got=%.15g want=%.15g diff=%.3e", eDim, j, got[j], want[j], diff)
 			}
 		}
+	}
+}
+
+func BenchmarkAeroRealCheckpoint(b *testing.B) {
+	ckptPath := os.Getenv("AERO_BENCH_CKPT")
+	if ckptPath == "" {
+		b.Skip("set AERO_BENCH_CKPT=/path/to/aero_v0.2-a.json.gz to benchmark real checkpoint")
+	}
+	raw, err := os.ReadFile(ckptPath)
+	if err != nil {
+		b.Fatalf("read checkpoint: %v", err)
+	}
+	m, err := LoadAeroCheckpointGZ(raw)
+	if err != nil {
+		b.Fatalf("load checkpoint: %v", err)
+	}
+	for _, tid := range m.TaskIDs() {
+		spec, _ := m.TaskSpec(tid)
+		x := make([]float64, len(spec.InputNames))
+		copy(x, spec.XMean)
+		b.Run("task/"+tid, func(b *testing.B) {
+			var pred ResNetPrediction
+			_ = m.PredictInto(tid, x, &pred)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = m.PredictInto(tid, x, &pred)
+			}
+		})
+	}
+	for _, pid := range m.PolicyIDs() {
+		spec, _ := m.PolicySpec(pid)
+		st := make([]float64, len(spec.StateNames))
+		gl := make([]float64, len(spec.GoalNames))
+		b.Run("policy/"+pid, func(b *testing.B) {
+			var dec AeroToolDecision
+			_ = m.SelectToolInto(pid, st, gl, nil, &dec)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = m.SelectToolInto(pid, st, gl, nil, &dec)
+			}
+		})
 	}
 }

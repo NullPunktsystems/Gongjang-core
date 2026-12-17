@@ -543,7 +543,7 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	mCount := len(m.members)
 	activeBlocks := pt.activeBlocks
 
-	need := inDim + 3*outDim + 4*hDim + 3*outDim + pt.maxLoRARank
+	need := inDim + 3*outDim + 4*hDim + 2*outDim + pt.maxLoRARank
 	sc := aeroScratchPool.Get().(*aeroScratch)
 	if cap(sc.buf) < need {
 		sc.buf = make([]float64, need)
@@ -569,8 +569,6 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 	off += hDim
 	headOut := buf[off : off+2*outDim]
 	off += 2 * outDim
-	skipOut := buf[off : off+outDim]
-	off += outDim
 	loraBuf := buf[off : off+pt.maxLoRARank]
 
 	clear(xNorm)
@@ -611,10 +609,10 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 		}
 		layerNormFastInto(&mem.finalLN, h, feat, ck.LayerNormEps)
 		linearF32WInto(&ad.head, feat, headOut)
-		linearF32WInto(&ad.skip, xNorm, skipOut)
+		linearF32WAddInto(&ad.skip, xNorm, headOut[:outDim])
 
 		for d := 0; d < outDim; d++ {
-			mu := headOut[d] + skipOut[d]
+			mu := headOut[d]
 			lv := headOut[outDim+d]
 			if lv < -10.0 {
 				lv = -10.0
