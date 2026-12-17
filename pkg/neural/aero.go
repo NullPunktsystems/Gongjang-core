@@ -437,7 +437,7 @@ func (m *AeroModel) ParamCount() int {
 			}
 		}
 		for _, iad := range mem.Intents {
-			total += len(iad.EmbedQ8) + len(iad.EmbedW) + len(iad.EmbedScale)
+			total += len(iad.EmbedQ8B) + len(iad.EmbedQ8) + len(iad.EmbedW) + len(iad.EmbedScale)
 			total += len(iad.EmbedLN.Gamma) + len(iad.EmbedLN.Beta)
 			total += len(iad.FC1.W) + len(iad.FC1.B)
 			total += len(iad.BlockLN.Gamma) + len(iad.BlockLN.Beta)

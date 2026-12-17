@@ -378,11 +378,11 @@ func TestIntentQ8CompressionAndDrift(t *testing.T) {
 
 			// Realistic trained subword hash table: ~20% active vocabulary buckets, rest zeroed by sparse grads/L2.
 			wFP64 := make([]float64, buckets*embedDim)
-			q8 := make([]int8, buckets*embedDim)
+			q8b := make([]byte, buckets*embedDim)
 			scales := make([]float64, buckets)
 			for b := 0; b < buckets; b++ {
 				off := b * embedDim
-				if b%6 != 0 {
+				if b%5 != 0 {
 					continue
 				}
 				maxAbs := 0.0
@@ -405,12 +405,12 @@ func TestIntentQ8CompressionAndDrift(t *testing.T) {
 					} else if q < -127 {
 						q = -127
 					}
-					q8[off+j] = int8(q)
+					q8b[off+j] = byte(int8(q))
 				}
 			}
 
 			adQ8 := base
-			adQ8.EmbedQ8 = q8
+			adQ8.EmbedQ8B = q8b
 			adQ8.EmbedScale = scales
 			iQ8[id] = adQ8
 
@@ -435,7 +435,7 @@ func TestIntentQ8CompressionAndDrift(t *testing.T) {
 		t.Fatalf("marshal Q8: %v", err)
 	}
 	var gzBuf bytes.Buffer
-	gw, err := gzip.NewWriterLevel(&gzBuf, 7)
+	gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression)
 	if err != nil {
 		t.Fatalf("gzip writer: %v", err)
 	}
@@ -447,9 +447,9 @@ func TestIntentQ8CompressionAndDrift(t *testing.T) {
 	}
 
 	gzMiB := float64(gzBuf.Len()) / (1024.0 * 1024.0)
-	t.Logf("2-app M=5 V=4096 E=64 EmbedQ8 gzipped size = %.2f MiB (%d bytes)", gzMiB, gzBuf.Len())
-	if gzMiB > 1.5 {
-		t.Fatalf("2-app EmbedQ8 gzipped size %.2f MiB exceeds 1.5 MiB budget", gzMiB)
+	t.Logf("2-app M=5 V=4096 E=64 EmbedQ8B gzipped size = %.2f MiB (%d bytes)", gzMiB, gzBuf.Len())
+	if gzMiB > 1.3 {
+		t.Fatalf("2-app EmbedQ8B gzipped size %.2f MiB exceeds 1.3 MiB budget", gzMiB)
 	}
 
 	modelQ8, err := LoadAeroCheckpointGZ(gzBuf.Bytes())

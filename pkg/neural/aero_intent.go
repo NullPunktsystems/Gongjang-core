@@ -56,7 +56,8 @@ type AeroIntentSpec struct {
 // and pre-fused to float32 at load time.
 type AeroIntentAdapter struct {
 	EmbedScale []float64       `json:"embed_scale,omitempty"`
-	EmbedQ8    []int8          `json:"embed_q8,omitempty"`
+	EmbedQ8B   []byte          `json:"embed_q8b,omitempty"` // preferred: base64-encoded int8 [VocabBuckets * EmbedDim]
+	EmbedQ8    []int8          `json:"embed_q8,omitempty"`  // legacy fallback: JSON int8 array
 	EmbedW     []float64       `json:"embed_w,omitempty"`
 	EmbedLN    LayerNormParams `json:"embed_ln"`
 	FC1        DenseParams     `json:"fc1"`
@@ -208,38 +209,19 @@ func prepareAeroIntents(ck *AeroCheckpoint) (map[string]*aeroPreparedIntent, []s
 			}
 
 			embedW := make([]float32, embTotal)
-			if len(ad.EmbedQ8) > 0 {
+			if len(ad.EmbedQ8B) > 0 {
+				if len(ad.EmbedQ8B) != embTotal {
+					return nil, nil, fmt.Errorf("neural: aero member %d intent %q embed_q8b length %d != %d", mi, id, len(ad.EmbedQ8B), embTotal)
+				}
+				if err := dequantEmbedQ8Bytes(ad.EmbedQ8B, ad.EmbedScale, buckets, eDim, embedW); err != nil {
+					return nil, nil, fmt.Errorf("neural: aero member %d intent %q: %w", mi, id, err)
+				}
+			} else if len(ad.EmbedQ8) > 0 {
 				if len(ad.EmbedQ8) != embTotal {
 					return nil, nil, fmt.Errorf("neural: aero member %d intent %q embed_q8 length %d != %d", mi, id, len(ad.EmbedQ8), embTotal)
 				}
-				switch len(ad.EmbedScale) {
-				case 0:
-					const inv127 = 1.0 / 127.0
-					for i, q := range ad.EmbedQ8 {
-						embedW[i] = float32(float64(q) * inv127)
-					}
-				case 1:
-					sc := ad.EmbedScale[0]
-					for i, q := range ad.EmbedQ8 {
-						embedW[i] = float32(float64(q) * sc)
-					}
-				case buckets:
-					for b := 0; b < buckets; b++ {
-						sc := ad.EmbedScale[b]
-						base := b * eDim
-						for j := 0; j < eDim; j++ {
-							embedW[base+j] = float32(float64(ad.EmbedQ8[base+j]) * sc)
-						}
-					}
-				case eDim:
-					for b := 0; b < buckets; b++ {
-						base := b * eDim
-						for j := 0; j < eDim; j++ {
-							embedW[base+j] = float32(float64(ad.EmbedQ8[base+j]) * ad.EmbedScale[j])
-						}
-					}
-				default:
-					return nil, nil, fmt.Errorf("neural: aero member %d intent %q embed_scale length %d invalid", mi, id, len(ad.EmbedScale))
+				if err := dequantEmbedQ8Int8(ad.EmbedQ8, ad.EmbedScale, buckets, eDim, embedW); err != nil {
+					return nil, nil, fmt.Errorf("neural: aero member %d intent %q: %w", mi, id, err)
 				}
 			} else if len(ad.EmbedW) == embTotal {
 				for i, v := range ad.EmbedW {
@@ -298,6 +280,72 @@ func prepareAeroIntents(ck *AeroCheckpoint) (map[string]*aeroPreparedIntent, []s
 	}
 
 	return prepared, intentIDs, nil
+}
+
+func dequantEmbedQ8Bytes(q8b []byte, scales []float64, buckets, eDim int, out []float32) error {
+	switch len(scales) {
+	case 0:
+		const inv127 = 1.0 / 127.0
+		for i, b := range q8b {
+			out[i] = float32(float64(int8(b)) * inv127)
+		}
+	case 1:
+		sc := scales[0]
+		for i, b := range q8b {
+			out[i] = float32(float64(int8(b)) * sc)
+		}
+	case buckets:
+		for bk := 0; bk < buckets; bk++ {
+			sc := scales[bk]
+			base := bk * eDim
+			for j := 0; j < eDim; j++ {
+				out[base+j] = float32(float64(int8(q8b[base+j])) * sc)
+			}
+		}
+	case eDim:
+		for bk := 0; bk < buckets; bk++ {
+			base := bk * eDim
+			for j := 0; j < eDim; j++ {
+				out[base+j] = float32(float64(int8(q8b[base+j])) * scales[j])
+			}
+		}
+	default:
+		return fmt.Errorf("embed_scale length %d invalid", len(scales))
+	}
+	return nil
+}
+
+func dequantEmbedQ8Int8(q8 []int8, scales []float64, buckets, eDim int, out []float32) error {
+	switch len(scales) {
+	case 0:
+		const inv127 = 1.0 / 127.0
+		for i, q := range q8 {
+			out[i] = float32(float64(q) * inv127)
+		}
+	case 1:
+		sc := scales[0]
+		for i, q := range q8 {
+			out[i] = float32(float64(q) * sc)
+		}
+	case buckets:
+		for bk := 0; bk < buckets; bk++ {
+			sc := scales[bk]
+			base := bk * eDim
+			for j := 0; j < eDim; j++ {
+				out[base+j] = float32(float64(q8[base+j]) * sc)
+			}
+		}
+	case eDim:
+		for bk := 0; bk < buckets; bk++ {
+			base := bk * eDim
+			for j := 0; j < eDim; j++ {
+				out[base+j] = float32(float64(q8[base+j]) * scales[j])
+			}
+		}
+	default:
+		return fmt.Errorf("embed_scale length %d invalid", len(scales))
+	}
+	return nil
 }
 
 // IntentIDs returns the sorted list of intent encoder IDs supported by this AeroModel.
