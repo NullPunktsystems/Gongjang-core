@@ -136,3 +136,92 @@ func BenchmarkParseConstraints(b *testing.B) {
 		}
 	}
 }
+
+func TestParseConstraintsAdversarialAndUnicode(t *testing.T) {
+	// 1. Unicode units and comparators.
+	unicodePrompt := "keep ≤ 65℃, ambient ≥ 68℉, gap 200µm, impedance 50Ω and 100Ω"
+	got := ParseConstraints(unicodePrompt)
+	if len(got) != 5 {
+		t.Fatalf("unicode prompt returned %d items %+v, want 5", len(got), got)
+	}
+	if got[0].Dimension != "temperature_c" || got[0].Op != "<=" || math.Abs(got[0].Value-65) > 1e-6 {
+		t.Errorf("got[0] = %+v", got[0])
+	}
+	if got[1].Dimension != "temperature_c" || got[1].Op != ">=" || math.Abs(got[1].Value-20) > 1e-6 {
+		t.Errorf("got[1] = %+v (68F should be 20C)", got[1])
+	}
+	if got[2].Dimension != "length_mm" || math.Abs(got[2].Value-0.2) > 1e-6 {
+		t.Errorf("got[2] = %+v (200um should be 0.2mm)", got[2])
+	}
+	if got[3].Dimension != "resistance_ohm" || math.Abs(got[3].Value-50) > 1e-6 {
+		t.Errorf("got[3] = %+v", got[3])
+	}
+	if got[4].Dimension != "resistance_ohm" || math.Abs(got[4].Value-100) > 1e-6 {
+		t.Errorf("got[4] = %+v", got[4])
+	}
+
+	// 2. Adversarial overflows, NaN/Inf, malformed ranges, and invalid UTF-8 bytes.
+	adversarial := []string{
+		"1e999 mm",
+		"-1e999 C",
+		"1e308 km", // overflows float64 when scaled by 1e6 -> must be rejected, not Inf!
+		"10..1e999 mm",
+		"1e308..1e308 km",
+		"10.. mm",
+		"..20 mm",
+		"10..20..30 mm",
+		"10 to mm",
+		"10- mm",
+		"--5 mm",
+		"Mach NaN",
+		"Mach Inf",
+		"Mach 1e999",
+		"< <= > >= ≤ ≥",
+		"\xff\xfe\xfd 10 mm \x00 65℃",
+		string(make([]byte, 4096)),
+	}
+	for _, s := range adversarial {
+		res := ParseConstraints(s)
+		for _, c := range res {
+			if math.IsNaN(c.Value) || math.IsInf(c.Value, 0) {
+				t.Fatalf("ParseConstraints(%q) produced non-finite Value: %+v", s, c)
+			}
+			if math.IsNaN(c.MaxValue) || math.IsInf(c.MaxValue, 0) {
+				t.Fatalf("ParseConstraints(%q) produced non-finite MaxValue: %+v", s, c)
+			}
+			if c.StartPos < 0 || c.EndPos <= c.StartPos || c.EndPos > len(s) {
+				t.Fatalf("ParseConstraints(%q) produced out-of-bounds span: %+v", s, c)
+			}
+		}
+	}
+}
+
+func FuzzParseConstraints(f *testing.F) {
+	seeds := []string{
+		"Mach 1.8, < 65 C, 0.2 mm, 2oz, below -20 dBsm, >= 1.5x, < 3%",
+		"10..20 mm and 25 to 65 ℃ and 200µm and 50Ω",
+		"1e999 mm 1e308 km -1e999 C 10.. ..20 10..20..30",
+		"what is a good way to design a board?",
+		"",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, prompt string) {
+		res := ParseConstraints(prompt)
+		for _, c := range res {
+			if math.IsNaN(c.Value) || math.IsInf(c.Value, 0) {
+				t.Fatalf("non-finite Value for %q: %+v", prompt, c)
+			}
+			if math.IsNaN(c.MaxValue) || math.IsInf(c.MaxValue, 0) {
+				t.Fatalf("non-finite MaxValue for %q: %+v", prompt, c)
+			}
+			if c.Dimension == "" || c.Unit == "" {
+				t.Fatalf("empty Dimension/Unit for %q: %+v", prompt, c)
+			}
+			if c.StartPos < 0 || c.EndPos <= c.StartPos || c.EndPos > len(prompt) {
+				t.Fatalf("invalid span [%d:%d] len=%d for %q", c.StartPos, c.EndPos, len(prompt), prompt)
+			}
+		}
+	})
+}

@@ -463,6 +463,9 @@ func tryParseValueAndUnit(s string, numStart int, op string, spanStart int) (Par
 		if ud, unitEnd, uok := scanUnit(s, rangeEnd); uok {
 			loN := val*ud.scale + ud.offset
 			hiN := hi*ud.scale + ud.offset
+			if !isFinite(loN) || !isFinite(hiN) {
+				return ParsedConstraint{}, numStart, false
+			}
 			if loN > hiN {
 				loN, hiN = hiN, loN
 			}
@@ -487,6 +490,9 @@ func tryParseValueAndUnit(s string, numStart int, op string, spanStart int) (Par
 		return ParsedConstraint{}, numStart, false
 	}
 	normVal := val*ud.scale + ud.offset
+	if !isFinite(normVal) {
+		return ParsedConstraint{}, numStart, false
+	}
 	return ParsedConstraint{
 		Dimension: ud.dimension,
 		Op:        op,
@@ -506,9 +512,15 @@ func scanUnit(s string, i int) (unitDef, int, bool) {
 		return unitDef{}, i, false
 	}
 
-	// Single symbol units: '%', '°', '°C', '°F', 'Ω', 'ω', 'µm', 'μm', 'µs', 'μs', 'µA', 'μA'.
+	// Single symbol units: '%', '°', '°C', '°F', '℃', '℉', 'Ω', 'Ω', 'ω', 'µm', 'μm', 'µs', 'μs', 'µA', 'μA'.
 	if s[j] == '%' {
 		return unitDef{dimension: "percent", canonUnit: "%", scale: 1}, j + 1, true
+	}
+	if strings.HasPrefix(s[j:], "℃") {
+		return unitDef{dimension: "temperature_c", canonUnit: "C", scale: 1}, j + len("℃"), true
+	}
+	if strings.HasPrefix(s[j:], "℉") {
+		return unitDef{dimension: "temperature_c", canonUnit: "C", scale: 5.0 / 9.0, offset: -32.0 * 5.0 / 9.0}, j + len("℉"), true
 	}
 	if strings.HasPrefix(s[j:], "°") {
 		afterDeg := skipSpaces(s, j+len("°"))
@@ -522,6 +534,9 @@ func scanUnit(s string, i int) (unitDef, int, bool) {
 	}
 	if strings.HasPrefix(s[j:], "Ω") {
 		return unitDef{dimension: "resistance_ohm", canonUnit: "ohm", scale: 1}, j + len("Ω"), true
+	}
+	if strings.HasPrefix(s[j:], "Ω") {
+		return unitDef{dimension: "resistance_ohm", canonUnit: "ohm", scale: 1}, j + len("Ω"), true
 	}
 	if strings.HasPrefix(s[j:], "ω") {
 		return unitDef{dimension: "resistance_ohm", canonUnit: "ohm", scale: 1}, j + len("ω"), true
