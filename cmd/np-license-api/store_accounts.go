@@ -208,7 +208,10 @@ func initAccountSchema(db *sql.DB) error {
 	}
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id)`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_subscriptions_org_id ON subscriptions(org_id)`)
-	return migrateV125Schema(db)
+	if err := migrateV125Schema(db); err != nil {
+		return err
+	}
+	return initWave5EnterpriseSchema(db)
 }
 
 func tableHasColumn(db *sql.DB, table, col string) (bool, error) {

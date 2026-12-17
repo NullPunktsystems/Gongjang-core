@@ -52,6 +52,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/vaults/{id}/branches", s.withAuth(s.handleListVaultBranches))
 	s.mux.HandleFunc("GET /api/v1/vaults/{id}/commits", s.withAuth(s.handleListVaultCommits))
 	s.mux.HandleFunc("POST /api/v1/vaults/{id}/commits", s.withAuth(s.handlePushVaultCommit))
+
+	s.registerEnterpriseRoutes()
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, sess *Session)
@@ -207,6 +209,7 @@ func (s *Server) handleListProjects(w http.ResponseWriter, _ *http.Request, _ *S
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, sess *Session) {
 	if !sess.User.Role.CanMutate() {
+		s.recordAudit(sess.User, "project.create", "", "", "deny", map[string]string{"reason": "read_only_role"})
 		writeAPIError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("role %q cannot create projects", sess.User.Role))
 		return
 	}
@@ -260,6 +263,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, ses
 	s.persistRoomLocked(projID, canon)
 	room.mu.Unlock()
 
+	s.recordAudit(sess.User, "project.create", projID, projID, "allow", nil)
 	writeJSON(w, http.StatusCreated, roomSnapshot(room))
 }
 
@@ -294,6 +298,7 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request, _ *Ses
 
 func (s *Server) handleSubmitCommand(w http.ResponseWriter, r *http.Request, sess *Session) {
 	if !sess.User.Role.CanMutate() {
+		s.recordAudit(sess.User, "project.command", r.PathValue("id"), "main", "deny", map[string]string{"reason": "read_only_role"})
 		writeAPIError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("role %q is read-only and cannot submit commands", sess.User.Role))
 		return
 	}
@@ -301,6 +306,9 @@ func (s *Server) handleSubmitCommand(w http.ResponseWriter, r *http.Request, ses
 	rm, ok := s.getRoom(id)
 	if !ok {
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("project %q not found", id))
+		return
+	}
+	if !s.checkProtectedMainWrite(w, rm, "main", sess, "project.command") {
 		return
 	}
 
@@ -360,6 +368,8 @@ func (s *Server) handleSubmitCommand(w http.ResponseWriter, r *http.Request, ses
 		RevisionSeq:    revSeq,
 	})
 
+	s.recordAudit(sess.User, "project.command", rm.id, string(entry.revision), "allow", map[string]string{"op": env.Op})
+
 	writeJSON(w, http.StatusOK, CommandResult{
 		ProjectID:      rm.id,
 		Revision:       entry.revision,
@@ -386,6 +396,7 @@ func (s *Server) handleUndoRedo(w http.ResponseWriter, r *http.Request, sess *Se
 		op = "undo"
 	}
 	if !sess.User.Role.CanMutate() {
+		s.recordAudit(sess.User, "project."+op, r.PathValue("id"), "main", "deny", map[string]string{"reason": "read_only_role"})
 		writeAPIError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("role %q cannot %s", sess.User.Role, op))
 		return
 	}
@@ -393,6 +404,9 @@ func (s *Server) handleUndoRedo(w http.ResponseWriter, r *http.Request, sess *Se
 	rm, ok := s.getRoom(id)
 	if !ok {
 		writeAPIError(w, http.StatusNotFound, "not_found", fmt.Sprintf("project %q not found", id))
+		return
+	}
+	if !s.checkProtectedMainWrite(w, rm, "main", sess, "project."+op) {
 		return
 	}
 

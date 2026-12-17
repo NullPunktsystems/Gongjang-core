@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -72,6 +73,17 @@ type Config struct {
 	LicensePath          string                // Optional explicit .nplic path for license.Discover fallback
 	LicenseVerifyOpts    license.VerifyOptions // Optional injectable clock/keyring for deterministic verification
 	SeatTTL              time.Duration         // Active concurrent seat lease window (defaults to 15m)
+	RequireProtectedMain bool                  // Enforce Lead-Reviewer approval on protected main branch & governed library publishing
+	TrustedSignOffKeys   map[string]ed25519.PublicKey // Optional trusted signer_id -> Ed25519 pubkey map ("*" wildcard supported)
+	CIServiceSigningKey  ed25519.PrivateKey           // Optional Ed25519 signing key for minting npsvc. CI service tokens
+	CIServicePublicKeys  []ed25519.PublicKey          // Trusted Ed25519 public keys for verifying npsvc. CI service tokens
+	LTSPolicy            LTSPolicy                    // Optional CI LTS / version-pinning metadata & enforcement policy
+	OIDCProvider         OIDCProvider                 // Optional zero-cloud-lock-in OIDC provider hook
+	SSOAssertionVerifier SSOAssertionVerifier         // Optional zero-cloud-lock-in SSO assertion verifier hook
+	DelegatedRootPubKey  ed25519.PublicKey            // Optional Nullpunkt root Ed25519 public key for 3-tier offline seat chains
+	DelegatedOrgCert     *DelegatedOrgCert            // Optional air-gapped intermediate org certificate
+	DelegatedOrgPrivKey  ed25519.PrivateKey           // Optional air-gapped intermediate org signing key for 24h seat leases
+	Now                  func() time.Time             // Optional injectable clock for deterministic tests
 }
 
 type storedUser struct {
@@ -153,13 +165,17 @@ func (h *docHistory) redo() (docEntry, error) {
 }
 
 type projectRoom struct {
-	mu          sync.RWMutex
-	id          string
-	history     *docHistory
-	vcs         *projectVCS
-	updatedAt   time.Time
-	revisionSeq int64
-	presence    map[string]Presence
+	mu            sync.RWMutex
+	id            string
+	history       *docHistory
+	vcs           *projectVCS
+	updatedAt     time.Time
+	revisionSeq   int64
+	presence      map[string]Presence
+	protectedMain bool
+	reviews       map[string]*ReviewRequest
+	reviewOrder   []string
+	signoffs      []DesignSignOffEnvelope
 
 	subMu       sync.Mutex
 	subscribers map[uint64]*sseSubscriber
@@ -175,6 +191,7 @@ func newProjectRoom(id string, canonicalDoc json.RawMessage, meta ProjectMeta, a
 		updatedAt:   time.Now().UTC(),
 		revisionSeq: 1,
 		presence:    make(map[string]Presence),
+		reviews:     make(map[string]*ReviewRequest),
 		subscribers: make(map[uint64]*sseSubscriber),
 	}
 }
@@ -258,6 +275,13 @@ type Server struct {
 
 	licenseStatus *license.Status
 	seats         *seatTracker
+
+	audit          *AuditLog
+	library        *orgLibraryStore
+	ciAuth         *ciAuthState
+	signOffKeysMu  sync.RWMutex
+	signOffKeys    map[string]ed25519.PublicKey
+	delegatedSeats *DelegatedSeatAllocator
 
 	integratedToken string
 	integratedUser  User
@@ -367,6 +391,11 @@ func New(cfg Config) (*Server, error) {
 			scancel()
 			return nil, err
 		}
+	}
+
+	if err := s.initEnterpriseGovernance(); err != nil {
+		scancel()
+		return nil, err
 	}
 
 	if err := s.seedInitialProjects(); err != nil {
@@ -588,7 +617,7 @@ func (s *Server) registerUser(seed UserSeed, idx int) error {
 	if uname == "" {
 		return errors.New("server: user seed missing username")
 	}
-	role := seed.Role
+	role := NormalizeRole(seed.Role)
 	if role == "" {
 		role = RoleEngineer
 	}

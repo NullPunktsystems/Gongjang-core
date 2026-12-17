@@ -119,6 +119,9 @@ type Config struct {
 	RefreshBurst             int
 	RecoverRatePerSec        float64
 	RecoverBurst             int
+	LTSPolicy                LTSPolicy
+	OIDCProvider             OIDCProvider
+	SSOAssertionVerifier     SSOAssertionVerifier
 	Now                      func() time.Time
 	Logger                   *slog.Logger
 }
