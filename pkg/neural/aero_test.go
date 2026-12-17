@@ -455,4 +455,61 @@ func TestAeroSIMDKernelsParity(t *testing.T) {
 			}
 		}
 	}
+
+	// Test layerNormFastInto (AVX2) parity vs scalar layerNormInto
+	for _, n := range []int{1, 4, 7, 8, 15, 16, 64, 67, 128, 131} {
+		in := make([]float64, n)
+		gamma := make([]float64, n)
+		beta := make([]float64, n)
+		for i := 0; i < n; i++ {
+			in[i] = rng.NormFloat64() * 3.0
+			gamma[i] = 1.0 + rng.NormFloat64()*0.2
+			beta[i] = rng.NormFloat64() * 0.2
+		}
+		ln := LayerNormParams{Gamma: gamma, Beta: beta}
+		got := make([]float64, n)
+		want := make([]float64, n)
+		layerNormFastInto(&ln, in, got, 1e-5)
+		layerNormInto(&ln, in, want, 1e-5)
+		for i := 0; i < n; i++ {
+			if diff := math.Abs(got[i] - want[i]); diff > 1e-12*(1.0+math.Abs(want[i])) {
+				t.Fatalf("layerNormFastInto(%d)[%d]: got=%.15g want=%.15g diff=%.3e", n, i, got[i], want[i], diff)
+			}
+		}
+	}
+
+	// Test embedBagInto (AVX2) parity vs scalar accumulation
+	for _, eDim := range []int{1, 3, 4, 7, 32, 37, 64, 67, 96} {
+		buckets := 128
+		table := make([]float32, buckets*eDim)
+		for i := range table {
+			table[i] = float32(rng.NormFloat64() * 0.2)
+		}
+		nFeat := 55
+		idx := make([]int32, nFeat)
+		sign := make([]float32, nFeat)
+		for k := 0; k < nFeat; k++ {
+			idx[k] = int32(rng.Intn(buckets))
+			if rng.Intn(2) == 0 {
+				sign[k] = 1.0
+			} else {
+				sign[k] = -1.0
+			}
+		}
+		got := make([]float64, eDim)
+		want := make([]float64, eDim)
+		embedBagInto(table, idx, sign, got, nFeat, eDim)
+		for k := 0; k < nFeat; k++ {
+			base := int(idx[k]) * eDim
+			s := float64(sign[k])
+			for j := 0; j < eDim; j++ {
+				want[j] += s * float64(table[base+j])
+			}
+		}
+		for j := 0; j < eDim; j++ {
+			if diff := math.Abs(got[j] - want[j]); diff > 1e-12*(1.0+math.Abs(want[j])) {
+				t.Fatalf("embedBagInto(%d)[%d]: got=%.15g want=%.15g diff=%.3e", eDim, j, got[j], want[j], diff)
+			}
+		}
+	}
 }

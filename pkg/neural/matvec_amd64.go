@@ -23,6 +23,12 @@ func matvecAVX512F32W(w *float32, in *float64, b *float64, out *float64, inDim i
 //go:noescape
 func siluAVX2(v *float64, n4 int)
 
+//go:noescape
+func embedBagAVX2(table *float32, idx *int32, sign *float32, out *float64, nFeat int, eDim int)
+
+//go:noescape
+func layerNormAVX2(in *float64, gamma *float64, beta *float64, out *float64, n int, eps float64)
+
 var (
 	useAVX2FMA = hasAVX2FMA()
 	useAVX512F = hasAVX512F()
@@ -111,6 +117,54 @@ func applySiLUFastInPlace(v []float64) bool {
 	}
 	applySiLUScalarInPlace(v[n4:])
 	return true
+}
+
+func embedBagInto(table []float32, idx []int32, sign []float32, out []float64, nFeat, eDim int) {
+	if nFeat <= 0 || eDim <= 0 {
+		clear(out[:eDim])
+		return
+	}
+	_ = out[eDim-1]
+	_ = idx[nFeat-1]
+	_ = sign[nFeat-1]
+	if useAVX2FMA {
+		embedBagAVX2(&table[0], &idx[0], &sign[0], &out[0], nFeat, eDim)
+		return
+	}
+	embedBagGeneric(table, idx, sign, out, nFeat, eDim)
+}
+
+func embedBagGeneric(table []float32, idx []int32, sign []float32, out []float64, nFeat, eDim int) {
+	clear(out[:eDim])
+	for k := 0; k < nFeat; k++ {
+		base := int(idx[k]) * eDim
+		row := table[base : base+eDim]
+		if sign[k] > 0 {
+			for j := 0; j < eDim; j++ {
+				out[j] += float64(row[j])
+			}
+		} else {
+			for j := 0; j < eDim; j++ {
+				out[j] -= float64(row[j])
+			}
+		}
+	}
+}
+
+func layerNormFastInto(ln *LayerNormParams, in, out []float64, eps float64) {
+	n := len(in)
+	if n == 0 {
+		return
+	}
+	if useAVX2FMA && n >= 8 {
+		_ = in[n-1]
+		_ = out[n-1]
+		_ = ln.Gamma[n-1]
+		_ = ln.Beta[n-1]
+		layerNormAVX2(&in[0], &ln.Gamma[0], &ln.Beta[0], &out[0], n, eps)
+		return
+	}
+	layerNormInto(ln, in, out, eps)
 }
 
 func linearF32WGeneric(d *denseF32W, in, out []float64) {

@@ -598,7 +598,7 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 		for bi := 0; bi < activeBlocks; bi++ {
 			blk := &mem.blocks[bi]
 			// Fused LayerNorm + FiLM in one pass
-			layerNormInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
+			layerNormFastInto(&ad.fusedLN[bi], h, tmp1, ck.LayerNormEps)
 			linearF32WInto(&blk.fc1, tmp1, tmp2)
 			applyAeroActInPlace(tmp2, ck.Activation)
 			linearF32WAddInto(&blk.fc2, tmp2, h)
@@ -609,7 +609,7 @@ func (m *AeroModel) PredictInto(taskID string, x []float64, dst *ResNetPredictio
 				linearF32WAddInto(&ad.loraUp[bi], lb, h)
 			}
 		}
-		layerNormInto(&mem.finalLN, h, feat, ck.LayerNormEps)
+		layerNormFastInto(&mem.finalLN, h, feat, ck.LayerNormEps)
 		linearF32WInto(&ad.head, feat, headOut)
 		linearF32WInto(&ad.skip, xNorm, skipOut)
 

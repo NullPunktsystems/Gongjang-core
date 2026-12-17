@@ -694,21 +694,7 @@ func (m *AeroModel) EncodeIntentInto(intentID string, prompt string, out *AeroIn
 
 	for mi := 0; mi < mCount; mi++ {
 		ad := &pi.adapters[mi]
-		clear(embed)
-		embW := ad.embedW
-		for k := 0; k < nFeat; k++ {
-			base := int(idxBuf[k]) * eDim
-			row := embW[base : base+eDim]
-			if signBuf[k] > 0 {
-				for j := 0; j < eDim; j++ {
-					embed[j] += float64(row[j])
-				}
-			} else {
-				for j := 0; j < eDim; j++ {
-					embed[j] -= float64(row[j])
-				}
-			}
-		}
+		embedBagInto(ad.embedW, idxBuf[:nFeat], signBuf[:nFeat], embed, nFeat, eDim)
 
 		// L2-normalized bag pooling
 		sqNorm := 0.0
@@ -722,16 +708,16 @@ func (m *AeroModel) EncodeIntentInto(intentID string, prompt string, out *AeroIn
 			}
 		}
 
-		layerNormInto(&ad.embedLN, embed, embedNorm, ck.LayerNormEps)
+		layerNormFastInto(&ad.embedLN, embed, embedNorm, ck.LayerNormEps)
 		linearF32WInto(&ad.fc1, embedNorm, h)
 		applyAeroActInPlace(h, ck.Activation)
 
-		layerNormInto(&ad.blockLN, h, tmp1, ck.LayerNormEps)
+		layerNormFastInto(&ad.blockLN, h, tmp1, ck.LayerNormEps)
 		linearF32WInto(&ad.blockFC1, tmp1, tmp2)
 		applyAeroActInPlace(tmp2, ck.Activation)
 		linearF32WAddInto(&ad.blockFC2, tmp2, h)
 
-		layerNormInto(&ad.finalLN, h, feat, ck.LayerNormEps)
+		layerNormFastInto(&ad.finalLN, h, feat, ck.LayerNormEps)
 		linearF32WInto(&ad.goalHead, feat, goalOut)
 		linearF32WInto(&ad.maskHead, feat, maskOut)
 
