@@ -928,3 +928,28 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 	r.lastParams = params
 	r.lastFrameValid = true
 }
+
+// MemoryStats returns exact active Vulkan memory allocation totals.
+func (r *Renderer) MemoryStats() MemoryStats {
+	if r == nil {
+		return MemoryStats{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eng == nil {
+		return MemoryStats{}
+	}
+	var st C.VkMemoryStats
+	C.vk_engine_memory_stats(r.eng, &st)
+	return MemoryStats{
+		TotalAllocatedBytes: uint64(st.totalAllocatedBytes),
+		DeviceLocalBytes:    uint64(st.deviceLocalBytes),
+		HostVisibleBytes:    uint64(st.hostVisibleBytes),
+		RenderTargetBytes:   uint64(st.renderTargetBytes),
+		VBOBytes:            uint64(st.vboBytes),
+		DecalBytes:          uint64(st.decalBytes),
+		ReadbackBytes:       uint64(st.readbackBytes),
+		PathTraceBytes:      uint64(st.pathTraceBytes),
+		ActiveAllocations:   uint32(st.activeAllocations),
+	}
+}

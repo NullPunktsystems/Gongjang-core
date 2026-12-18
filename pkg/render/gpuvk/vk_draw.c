@@ -12,10 +12,7 @@ void vk_eng_destroy_decal_image(VkEngine *eng) {
         vkDestroyImage(eng->device, eng->decalImg, NULL);
         eng->decalImg = VK_NULL_HANDLE;
     }
-    if (eng->decalMem) {
-        vkFreeMemory(eng->device, eng->decalMem, NULL);
-        eng->decalMem = VK_NULL_HANDLE;
-    }
+    vk_eng_free_mem(eng, &eng->decalMem, &eng->decalBytes, &eng->decalDevLocal);
     eng->decalImgWidth = 0;
     eng->decalImgHeight = 0;
 }
@@ -81,11 +78,7 @@ int vk_eng_upload_decal_image_data(VkEngine *eng, const uint8_t *rgba, int w, in
             vk_eng_destroy_decal_image(eng);
             return -1;
         }
-        VkMemoryAllocateInfo mai = {0};
-        mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        mai.allocationSize = req.size;
-        mai.memoryTypeIndex = mt;
-        if (vkAllocateMemory(dev, &mai, NULL, &eng->decalMem) != VK_SUCCESS) {
+        if (vk_eng_alloc_mem(eng, req.size, mt, &eng->decalMem, &eng->decalBytes, &eng->decalDevLocal) != 0) {
             vk_eng_destroy_decal_image(eng);
             return -1;
         }
@@ -418,7 +411,7 @@ int vk_engine_pick(VkEngine *eng, const VkFrameParams *p, int x, int y, uint32_t
     if (!eng || !p || !outPickID) return -1;
     *outPickID = 0;
     if (x < 0 || y < 0 || x >= p->width || y >= p->height) return 0;
-    if (vk_eng_ensure_targets(eng, p->width, p->height) != 0) return -1;
+    if (vk_eng_ensure_pick_targets(eng, p->width, p->height) != 0) return -1;
 
     vkResetFences(eng->device, 1, &eng->fence);
     vkResetCommandBuffer(eng->cmdBuf, 0);
@@ -496,7 +489,7 @@ int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *p, int x0, int y0, i
     if (!eng || !p || !outPickIDs) return -1;
     if (rw <= 0 || rh <= 0) return 0;
     if (x0 < 0 || y0 < 0 || x0 + rw > p->width || y0 + rh > p->height) return -1;
-    if (vk_eng_ensure_targets(eng, p->width, p->height) != 0) return -1;
+    if (vk_eng_ensure_pick_targets(eng, p->width, p->height) != 0) return -1;
 
     vkResetFences(eng->device, 1, &eng->fence);
     vkResetCommandBuffer(eng->cmdBuf, 0);

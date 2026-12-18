@@ -56,5 +56,8 @@ func (r *Renderer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
 	return nil, 0, 0
 }
 
+// MemoryStats returns zero stats on stub builds.
+func (r *Renderer) MemoryStats() MemoryStats { return MemoryStats{} }
+
 // Close is a no-op on stub builds.
 func (r *Renderer) Close() error { return nil }

@@ -118,6 +118,21 @@ const char* vk_engine_device_name(const VkEngine *eng);
 const char* vk_engine_driver_info(const VkEngine *eng);
 int         vk_engine_sample_count(const VkEngine *eng);
 
+// Exact Vulkan device memory accounting (sum of active vkAllocateMemory allocations)
+typedef struct VkMemoryStats {
+    uint64_t totalAllocatedBytes;
+    uint64_t deviceLocalBytes;
+    uint64_t hostVisibleBytes;
+    uint64_t renderTargetBytes;
+    uint64_t vboBytes;
+    uint64_t decalBytes;
+    uint64_t readbackBytes;
+    uint64_t pathTraceBytes;
+    uint32_t activeAllocations;
+} VkMemoryStats;
+
+void vk_engine_memory_stats(const VkEngine *eng, VkMemoryStats *out);
+
 // Cached GPU buffer uploads (0-byte cost on camera-only frames)
 int vk_engine_upload_scene(
     VkEngine *eng,
