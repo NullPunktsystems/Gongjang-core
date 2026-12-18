@@ -49,6 +49,10 @@ struct VkEngine {
     int                      hasWireMode;
     int                      hasWideLines;
     float                    maxLineWidth;
+    uint32_t                 maxImageDimension2D;
+    int                      hasExtHostMem;
+    VkDeviceSize             minHostAlign;
+    PFN_vkGetMemoryHostPointerPropertiesEXT pfnGetMemHostProps;
 
     char deviceName[256];
     char driverInfo[256];
@@ -56,6 +60,9 @@ struct VkEngine {
     VkCommandPool   cmdPool;
     VkCommandBuffer cmdBuf;
     VkFence         fence;
+    VkCommandBuffer frameCmdBufs[2];
+    VkFence         frameFences[2];
+    uint32_t        frameSlot;
 
     VkRenderPass mainRenderPass;
     VkRenderPass pickRenderPass;
@@ -96,6 +103,12 @@ struct VkEngine {
 
     VkFramebuffer  mainFB;
     GpuBuffer      readbackBuf;
+
+    // Optional VK_EXT_external_memory_host zero-copy readback target (1-slot cache)
+    VkBuffer       hostImportBuf;
+    VkDeviceMemory hostImportMem;
+    void          *hostImportPtr;
+    VkDeviceSize   hostImportSize;
 
     // Pick targets (1x R32_UINT)
     VkImage        pickImg;
@@ -169,6 +182,8 @@ void     vk_eng_destroy_pt_targets(VkEngine *eng);
 int      vk_eng_ensure_pt_targets(VkEngine *eng, int w, int h);
 void     vk_eng_update_pt_descriptors(VkEngine *eng);
 void     vk_eng_destroy_targets(VkEngine *eng);
+void     vk_eng_destroy_host_import(VkEngine *eng);
+int      vk_eng_ensure_host_import(VkEngine *eng, void *hostPtr, VkDeviceSize bytes);
 int      vk_eng_ensure_targets(VkEngine *eng, int w, int h);
 int      vk_eng_ensure_pick_targets(VkEngine *eng, int w, int h);
 

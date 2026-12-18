@@ -18,6 +18,7 @@ type bezelPixel struct {
 	cov              float32
 	covA             uint8
 	flags            uint8
+	_pad             [6]byte
 }
 
 type lensRowSpan struct {

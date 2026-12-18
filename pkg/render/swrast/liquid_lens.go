@@ -169,9 +169,11 @@ type liquidLensTask struct {
 	dark        bool
 	hasChroma   bool
 	chromaHalf  float32
-	chromaFull  float32
-	scaleMode   interiorScaleMode
-	tones       *cachedToneTables
+	chromaFull     float32
+	scaleMode      interiorScaleMode
+	tones          *cachedToneTables
+	flatUnitParams flatToneParams
+	flatHalfParams flatToneParams
 }
 
 func (t *liquidLensTask) renderRows(y0, y1 int) {
@@ -250,29 +252,260 @@ func (t *liquidLensTask) renderBezelSegment(drow []byte, x0 int, seg []bezelPixe
 	maxX256 := (bw - 1) << 8
 	maxY256 := (bh - 1) << 8
 
-	for i := range seg {
+	// Hoist row-constant Y bilinear state for vertical bezel segments (dy == 0).
+	fy256Row := int((sy*scaleY - 0.5) * 256.0)
+	var ry0, ry1 int
+	var rty uint32
+	if fy256Row <= 0 {
+		ry0, ry1 = 0, 0
+	} else if fy256Row >= maxY256 {
+		ry0, ry1 = bh-1, bh-1
+	} else {
+		ry0 = fy256Row >> 8
+		ry1 = ry0 + 1
+		rty = uint32(fy256Row & 0xFF)
+	}
+	riy := 256 - rty
+	row0Base := unsafe.Add(pBase, uintptr(ry0*bStride))
+	row1Base := unsafe.Add(pBase, uintptr(ry1*bStride))
+	scaleX256 := scaleX * 256.0
+	oxScale256 := (oxBase*scaleX - 0.5) * 256.0
+	bwM1 := bw - 1
+	d32Base := unsafe.Pointer(&d32[0])
+
+	var bzParams bezelFixedYParams
+	bzReady := false
+	var bgParams bezelGeneralParams
+	bgReady := false
+	var bcParams bezelChromaFixedYParams
+	bcReady := false
+
+	for i := 0; i < len(seg); i++ {
 		bp := &seg[i]
+		// Batch consecutive opaque chroma-bend dy==0 bezel pixels in AVX2.
+		if hasAVX2 && hasChroma && bp.dy == 0 && (bp.flags&bezelFlagPartialCov) == 0 && (bp.flags&bezelFlagChromaBend) != 0 {
+			j := i + 1
+			for j < len(seg) && seg[j].dy == 0 && (seg[j].flags&bezelFlagPartialCov) == 0 && (seg[j].flags&bezelFlagChromaBend) != 0 {
+				j++
+			}
+			runLen := j - i
+			if runLen >= 2 {
+				if !bcReady {
+					bcParams = bezelChromaFixedYParams{
+						tintHalf:   [8]float32{tintR + 0.5, tintG + 0.5, tintB + 0.5, 255.0, tintR + 0.5, tintG + 0.5, tintB + 0.5, 255.0},
+						vibScale:   [8]float32{vibScale, vibScale, vibScale, 0, vibScale, vibScale, vibScale, 0},
+						maxVib:     [8]float32{maxVib, maxVib, maxVib, 0, maxVib, maxVib, maxVib, 0},
+						oxScale256: oxScale256,
+						scaleX256:  scaleX256,
+						maxX256:    int32(maxX256),
+						bwM1:       int32(bwM1),
+						riy:        riy,
+						rty:        rty,
+						chromaHalf: chromaHalf,
+						chromaFull: chromaFull,
+					}
+					bcReady = true
+				}
+				bezelChromaFixedYRowAVX2(
+					unsafe.Pointer(&seg[i]),
+					row0Base,
+					row1Base,
+					unsafe.Add(d32Base, uintptr(x0+i)*4),
+					runLen,
+					x0+i,
+					unsafe.Pointer(&bcParams),
+				)
+				i = j - 1
+				continue
+			}
+		}
+		// Batch consecutive opaque, non-chroma bezel pixels in AVX2.
+		if hasAVX2 && (bp.flags&(bezelFlagPartialCov|bezelFlagChromaBend)) == 0 {
+			if bp.dy == 0 && i+1 < len(seg) {
+				j := i + 1
+				for j < len(seg) && seg[j].dy == 0 && (seg[j].flags&(bezelFlagPartialCov|bezelFlagChromaBend)) == 0 {
+					j++
+				}
+				n2 := (j - i) >> 1
+				if n2 > 0 {
+					if !bzReady {
+						bzParams = bezelFixedYParams{
+							tintHalf:   [8]float32{tintR + 0.5, tintG + 0.5, tintB + 0.5, 255.0, tintR + 0.5, tintG + 0.5, tintB + 0.5, 255.0},
+							vibScale:   [8]float32{vibScale, vibScale, vibScale, 0, vibScale, vibScale, vibScale, 0},
+							maxVib:     [8]float32{maxVib, maxVib, maxVib, 0, maxVib, maxVib, maxVib, 0},
+							oxScale256: oxScale256,
+							scaleX256:  scaleX256,
+							maxX256:    int32(maxX256),
+							bwM1:       int32(bwM1),
+							riy:        riy,
+							rty:        rty,
+						}
+						bzReady = true
+					}
+					bezelFixedYRowAVX2(
+						unsafe.Pointer(&seg[i]),
+						row0Base,
+						row1Base,
+						unsafe.Add(d32Base, uintptr(x0+i)*4),
+						n2,
+						x0+i,
+						unsafe.Pointer(&bzParams),
+					)
+					i += n2*2 - 1
+					continue
+				}
+			} else if bp.dy != 0 {
+				j := i + 1
+				for j < len(seg) && seg[j].dy != 0 && (seg[j].flags&(bezelFlagPartialCov|bezelFlagChromaBend)) == 0 {
+					j++
+				}
+				runLen := j - i
+				if runLen >= 2 {
+					if !bgReady {
+						bgParams = bezelGeneralParams{
+							tintHalf:   [8]float32{tintR + 0.5, tintG + 0.5, tintB + 0.5, 255.0, tintR + 0.5, tintG + 0.5, tintB + 0.5, 255.0},
+							vibScale:   [8]float32{vibScale, vibScale, vibScale, 0, vibScale, vibScale, vibScale, 0},
+							maxVib:     [8]float32{maxVib, maxVib, maxVib, 0, maxVib, maxVib, maxVib, 0},
+							oxScale256: oxScale256,
+							scaleX256:  scaleX256,
+							maxX256:    int32(maxX256),
+							bwM1:       int32(bwM1),
+							syScale256: (sy*scaleY - 0.5) * 256.0,
+							scaleY256:  scaleY * 256.0,
+							maxY256:    int32(maxY256),
+							bhM1:       int32(bh - 1),
+							bStride:    int64(bStride),
+						}
+						bgReady = true
+					}
+					bezelGeneralRowAVX2(
+						unsafe.Pointer(&seg[i]),
+						pBase,
+						unsafe.Add(d32Base, uintptr(x0+i)*4),
+						runLen,
+						x0+i,
+						unsafe.Pointer(&bgParams),
+					)
+					i = j - 1
+					continue
+				}
+			}
+		}
 		x := x0 + i
-		sx := oxBase + float32(x)
 		dx, dy := bp.dx, bp.dy
 		var sr, sg, sb float32
-		if hasChroma && (bp.flags&bezelFlagChromaBend) != 0 {
-			sr = sampleBackdropChannelFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx)*scaleX, (sy+dy)*scaleY, 0)
-			sg = sampleBackdropChannelFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx*chromaHalf)*scaleX, (sy+dy*chromaHalf)*scaleY, 1)
-			sb = sampleBackdropChannelFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx*chromaFull)*scaleX, (sy+dy*chromaFull)*scaleY, 2)
+		if dy == 0 {
+			fxBase := oxScale256 + float32(x)*scaleX256
+			if hasChroma && (bp.flags&bezelFlagChromaBend) != 0 {
+				// R channel
+				f0 := int(fxBase + dx*scaleX256)
+				var x0a, x1a int
+				var tx uint32
+				if f0 <= 0 {
+					x0a, x1a = 0, 0
+				} else if f0 >= maxX256 {
+					x0a, x1a = bwM1, bwM1
+				} else {
+					x0a = f0 >> 8
+					x1a = x0a + 1
+					tx = uint32(f0 & 0xFF)
+				}
+				ix := 256 - tx
+				sr = float32(uint32(*(*byte)(unsafe.Add(row0Base, uintptr(x0a*4))))*(ix*riy) +
+					uint32(*(*byte)(unsafe.Add(row0Base, uintptr(x1a*4))))*(tx*riy) +
+					uint32(*(*byte)(unsafe.Add(row1Base, uintptr(x0a*4))))*(ix*rty) +
+					uint32(*(*byte)(unsafe.Add(row1Base, uintptr(x1a*4))))*(tx*rty))
+
+				// G channel
+				f1 := int(fxBase + dx*chromaHalf*scaleX256)
+				tx = 0
+				if f1 <= 0 {
+					x0a, x1a = 0, 0
+				} else if f1 >= maxX256 {
+					x0a, x1a = bwM1, bwM1
+				} else {
+					x0a = f1 >> 8
+					x1a = x0a + 1
+					tx = uint32(f1 & 0xFF)
+				}
+				ix = 256 - tx
+				sg = float32(uint32(*(*byte)(unsafe.Add(row0Base, uintptr(x0a*4)+1)))*(ix*riy) +
+					uint32(*(*byte)(unsafe.Add(row0Base, uintptr(x1a*4)+1)))*(tx*riy) +
+					uint32(*(*byte)(unsafe.Add(row1Base, uintptr(x0a*4)+1)))*(ix*rty) +
+					uint32(*(*byte)(unsafe.Add(row1Base, uintptr(x1a*4)+1)))*(tx*rty))
+
+				// B channel
+				f2 := int(fxBase + dx*chromaFull*scaleX256)
+				tx = 0
+				if f2 <= 0 {
+					x0a, x1a = 0, 0
+				} else if f2 >= maxX256 {
+					x0a, x1a = bwM1, bwM1
+				} else {
+					x0a = f2 >> 8
+					x1a = x0a + 1
+					tx = uint32(f2 & 0xFF)
+				}
+				ix = 256 - tx
+				sb = float32(uint32(*(*byte)(unsafe.Add(row0Base, uintptr(x0a*4)+2)))*(ix*riy) +
+					uint32(*(*byte)(unsafe.Add(row0Base, uintptr(x1a*4)+2)))*(tx*riy) +
+					uint32(*(*byte)(unsafe.Add(row1Base, uintptr(x0a*4)+2)))*(ix*rty) +
+					uint32(*(*byte)(unsafe.Add(row1Base, uintptr(x1a*4)+2)))*(tx*rty))
+			} else {
+				fx256 := int(fxBase + dx*scaleX256)
+				var p00, p10, p01, p11 uint32
+				var tx uint32
+				if fx256 > 0 && fx256 < maxX256 {
+					off := uintptr(fx256>>8) * 4
+					q0 := *(*uint64)(unsafe.Add(row0Base, off))
+					q1 := *(*uint64)(unsafe.Add(row1Base, off))
+					p00, p10 = uint32(q0), uint32(q0>>32)
+					p01, p11 = uint32(q1), uint32(q1>>32)
+					tx = uint32(fx256 & 0xFF)
+				} else {
+					off := uintptr(0)
+					if fx256 >= maxX256 {
+						off = uintptr(bwM1 * 4)
+					}
+					p00 = *(*uint32)(unsafe.Add(row0Base, off))
+					p10 = p00
+					p01 = *(*uint32)(unsafe.Add(row1Base, off))
+					p11 = p01
+				}
+				ix := 256 - tx
+				w00 := uint64(ix * riy)
+				w10 := uint64(tx * riy)
+				w01 := uint64(ix * rty)
+				w11 := uint64(tx * rty)
+				rb := (uint64(p00&0xFF)|(uint64((p00>>16)&0xFF)<<32))*w00 +
+					(uint64(p10&0xFF)|(uint64((p10>>16)&0xFF)<<32))*w10 +
+					(uint64(p01&0xFF)|(uint64((p01>>16)&0xFF)<<32))*w01 +
+					(uint64(p11&0xFF)|(uint64((p11>>16)&0xFF)<<32))*w11
+				gSum := ((p00>>8)&0xFF)*uint32(w00) + ((p10>>8)&0xFF)*uint32(w10) + ((p01>>8)&0xFF)*uint32(w01) + ((p11>>8)&0xFF)*uint32(w11)
+				sr, sg, sb = float32(uint32(rb)), float32(gSum), float32(uint32(rb>>32))
+			}
 		} else {
-			sr, sg, sb = sampleBackdropBilinearFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx)*scaleX, (sy+dy)*scaleY)
+			sx := oxBase + float32(x)
+			if hasChroma && (bp.flags&bezelFlagChromaBend) != 0 {
+				sr = sampleBackdropChannelFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx)*scaleX, (sy+dy)*scaleY, 0)
+				sg = sampleBackdropChannelFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx*chromaHalf)*scaleX, (sy+dy*chromaHalf)*scaleY, 1)
+				sb = sampleBackdropChannelFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx*chromaFull)*scaleX, (sy+dy*chromaFull)*scaleY, 2)
+			} else {
+				sr, sg, sb = sampleBackdropBilinearFast(pBase, bStride, bw, bh, maxX256, maxY256, (sx+dx)*scaleX, (sy+dy)*scaleY)
+			}
 		}
 		cr := tintR + min(sr*vibScale, maxVib) + bp.addR
 		cg := tintG + min(sg*vibScale, maxVib) + bp.addG
 		cb := tintB + min(sb*vibScale, maxVib) + bp.addB
 
-		if (bp.flags & bezelFlagPartialCov) != 0 {
-			cov := bp.cov
-			d32[x] = uint32(clampByte(cr*cov)) | (uint32(clampByte(cg*cov)) << 8) | (uint32(clampByte(cb*cov)) << 16) | (uint32(bp.covA) << 24)
+		var outPx uint32
+		if (bp.flags & bezelFlagPartialCov) == 0 {
+			outPx = uint32(clampByte(cr)) | (uint32(clampByte(cg)) << 8) | (uint32(clampByte(cb)) << 16) | 0xFF000000
 		} else {
-			d32[x] = uint32(clampByte(cr)) | (uint32(clampByte(cg)) << 8) | (uint32(clampByte(cb)) << 16) | 0xFF000000
+			cov := bp.cov
+			outPx = uint32(clampByte(cr*cov)) | (uint32(clampByte(cg*cov)) << 8) | (uint32(clampByte(cb*cov)) << 16) | (uint32(bp.covA) << 24)
 		}
+		*(*uint32)(unsafe.Add(d32Base, uintptr(x)*4)) = outPx
 	}
 }
 
@@ -302,7 +535,13 @@ func (t *liquidLensTask) renderFlatSegment(drow []byte, y, x0, x1 int, sy, vFrac
 			pS := unsafe.Pointer(&s32[t.originX+x0])
 			pD := unsafe.Pointer(&d32[x0])
 			n := x1 - x0
-			for i := 0; i < n; i++ {
+			i := 0
+			if hasAVX2 && n >= 8 {
+				n8 := n >> 3
+				flatUnitRowAVX2(pS, pD, n8, unsafe.Pointer(&t.flatUnitParams))
+				i = n8 << 3
+			}
+			for ; i < n; i++ {
 				sp := *(*uint32)(unsafe.Add(pS, uintptr(i)*4))
 				px := uint32(lutR[sp&0xFF]) |
 					(uint32(lutG[(sp>>8)&0xFF]) << 8) |
@@ -362,29 +601,49 @@ func (t *liquidLensTask) renderFlatSegment(drow []byte, y, x0, x1 int, sy, vFrac
 				pR1 := unsafe.Pointer(&r1u[0])
 				pD := unsafe.Pointer(&d32[0])
 
-				c0 := *(*uint32)(unsafe.Add(pR0, uintptr(k)*4))
-				c1 := *(*uint32)(unsafe.Add(pR1, uintptr(k)*4))
-				vr0 := (c0&0xFF)*wy0 + (c1&0xFF)*wy1
-				vg0 := ((c0>>8)&0xFF)*wy0 + ((c1>>8)&0xFF)*wy1
-				vb0 := ((c0>>16)&0xFF)*wy0 + ((c1>>16)&0xFF)*wy1
+				if hasAVX2 && x1-x >= 8 {
+					n4Pairs := (x1 - x) >> 3
+					pMaj, pMin := pR0, pR1
+					if wy0 == 1 {
+						pMaj, pMin = pR1, pR0
+					} else if wy0 == 4 {
+						pMaj, pMin = pR0, pR0
+					}
+					flatHalfRowAVX2(
+						unsafe.Add(pMaj, uintptr(k)*4),
+						unsafe.Add(pMin, uintptr(k)*4),
+						unsafe.Add(pD, uintptr(x)*4),
+						n4Pairs,
+						unsafe.Pointer(&t.flatHalfParams),
+					)
+					k += n4Pairs << 2
+					x += n4Pairs << 3
+				}
+				if x+1 < x1 {
+					c0 := *(*uint32)(unsafe.Add(pR0, uintptr(k)*4))
+					c1 := *(*uint32)(unsafe.Add(pR1, uintptr(k)*4))
+					vr0 := (c0&0xFF)*wy0 + (c1&0xFF)*wy1
+					vg0 := ((c0>>8)&0xFF)*wy0 + ((c1>>8)&0xFF)*wy1
+					vb0 := ((c0>>16)&0xFF)*wy0 + ((c1>>16)&0xFF)*wy1
 
-				for ; x+1 < x1; x += 2 {
-					k++
-					n0 := *(*uint32)(unsafe.Add(pR0, uintptr(k)*4))
-					n1 := *(*uint32)(unsafe.Add(pR1, uintptr(k)*4))
-					vr1 := (n0&0xFF)*wy0 + (n1&0xFF)*wy1
-					vg1 := ((n0>>8)&0xFF)*wy0 + ((n1>>8)&0xFF)*wy1
-					vb1 := ((n0>>16)&0xFF)*wy0 + ((n1>>16)&0xFF)*wy1
+					for ; x+1 < x1; x += 2 {
+						k++
+						n0 := *(*uint32)(unsafe.Add(pR0, uintptr(k)*4))
+						n1 := *(*uint32)(unsafe.Add(pR1, uintptr(k)*4))
+						vr1 := (n0&0xFF)*wy0 + (n1&0xFF)*wy1
+						vg1 := ((n0>>8)&0xFF)*wy0 + ((n1>>8)&0xFF)*wy1
+						vb1 := ((n0>>16)&0xFF)*wy0 + ((n1>>16)&0xFF)*wy1
 
-					srSum := vr0 + vr1
-					sgSum := vg0 + vg1
-					sbSum := vb0 + vb1
+						srSum := vr0 + vr1
+						sgSum := vg0 + vg1
+						sbSum := vb0 + vb1
 
-					px0 := uint64(lutR[srSum+(vr0<<1)]) | (uint64(lutG[sgSum+(vg0<<1)]) << 8) | (uint64(lutB[sbSum+(vb0<<1)]) << 16) | 0xFF000000
-					px1 := uint64(lutR[srSum+(vr1<<1)]) | (uint64(lutG[sgSum+(vg1<<1)]) << 8) | (uint64(lutB[sbSum+(vb1<<1)]) << 16) | 0xFF000000
-					*(*uint64)(unsafe.Add(pD, uintptr(x)*4)) = px0 | (px1 << 32)
+						px0 := uint64(lutR[srSum+(vr0<<1)]) | (uint64(lutG[sgSum+(vg0<<1)]) << 8) | (uint64(lutB[sbSum+(vb0<<1)]) << 16) | 0xFF000000
+						px1 := uint64(lutR[srSum+(vr1<<1)]) | (uint64(lutG[sgSum+(vg1<<1)]) << 8) | (uint64(lutB[sbSum+(vb1<<1)]) << 16) | 0xFF000000
+						*(*uint64)(unsafe.Add(pD, uintptr(x)*4)) = px0 | (px1 << 32)
 
-					vr0, vg0, vb0 = vr1, vg1, vb1
+						vr0, vg0, vb0 = vr1, vg1, vb1
+					}
 				}
 			}
 		}
@@ -514,6 +773,13 @@ func prepareLiquidLensTask(task *liquidLensTask, dst, backdrop *image.RGBA, full
 	task.chromaFull = 1.0 + p.Chroma
 	task.scaleMode = scaleMode
 	task.tones = tones
+	if hasAVX2 && plan.hasFlatInterior && hasBackdrop {
+		if scaleMode == interiorScaleUnit {
+			task.flatUnitParams = makeFlatToneParams(task.tintR, task.tintG, task.tintB, vibrancy*invTA, task.maxVib)
+		} else if scaleMode == interiorScaleHalf {
+			task.flatHalfParams = makeFlatToneParams(task.tintR, task.tintG, task.tintB, vibrancy*invTA*(1.0/16.0), task.maxVib)
+		}
+	}
 	return dst
 }
 
@@ -569,44 +835,6 @@ func studioAmbientBase(dark bool, u, v float32) (r, g, b float32) {
 		return 18.0 - 8.0*t, 21.0 - 9.0*t, 30.0 - 12.0*t
 	}
 	return 250.0 - 14.0*t, 249.0 - 15.0*t, 246.0 - 19.0*t
-}
-
-func sampleBackdropChannel(pix []byte, stride, w, h int, fx, fy float32, ch int) float32 {
-	maxX256 := (w - 1) << 8
-	maxY256 := (h - 1) << 8
-	fx256 := int((fx - 0.5) * 256.0)
-	fy256 := int((fy - 0.5) * 256.0)
-
-	var x0, x1, y0, y1 int
-	var tx, ty uint32
-	if fx256 <= 0 {
-		x0, x1 = 0, 0
-	} else if fx256 >= maxX256 {
-		x0, x1 = w-1, w-1
-	} else {
-		x0 = fx256 >> 8
-		x1 = x0 + 1
-		tx = uint32(fx256 & 0xFF)
-	}
-	if fy256 <= 0 {
-		y0, y1 = 0, 0
-	} else if fy256 >= maxY256 {
-		y0, y1 = h-1, h-1
-	} else {
-		y0 = fy256 >> 8
-		y1 = y0 + 1
-		ty = uint32(fy256 & 0xFF)
-	}
-	ix := 256 - tx
-	iy := 256 - ty
-
-	row0 := y0 * stride
-	row1 := y1 * stride
-	sum := uint32(pix[row0+x0*4+ch])*(ix*iy) +
-		uint32(pix[row0+x1*4+ch])*(tx*iy) +
-		uint32(pix[row1+x0*4+ch])*(ix*ty) +
-		uint32(pix[row1+x1*4+ch])*(tx*ty)
-	return float32(sum) * (1.0 / 65536.0)
 }
 
 func sampleBackdropChannelFast(pBase unsafe.Pointer, stride, w, h, maxX256, maxY256 int, fx, fy float32, ch uintptr) float32 {
@@ -744,114 +972,5 @@ func sampleBackdropBilinear(pix []byte, stride, w, h int, fx, fy float32) (r, g,
 }
 
 func clampByte(v float32) uint8 {
-	return uint8(min(max(v, 0), 255) + 0.5)
-}
-
-const liquidLensCacheSlots = 48
-
-type liquidLensCacheKey struct {
-	backdropVersion uint64
-	origin          image.Point
-	size            image.Point
-	radiusQ         int32
-	tint            color.NRGBA
-	dark            bool
-	clear           bool
-}
-
-type liquidLensSlot struct {
-	valid bool
-	key   liquidLensCacheKey
-	stamp uint64
-	img   *image.RGBA
-}
-
-// LiquidLensCache is a thread-safe, bounded 48-slot LRU cache of rendered Liquid Glass lenses.
-// Size-affinity eviction reuses matching *image.RGBA buffers across double-buffered orbit frames
-// (0 B/op, 0 allocs/op on both idle hits and interactive orbit frames).
-type LiquidLensCache struct {
-	mu    sync.Mutex
-	clock uint64
-	slots [liquidLensCacheSlots]liquidLensSlot
-}
-
-// Get returns a cached Liquid Glass lens image for the given key or renders and caches a new one.
-// When backdropVersion == 0, caching is bypassed.
-func (c *LiquidLensCache) Get(backdrop *image.RGBA, backdropVersion uint64, fullSize, origin, size image.Point, p LiquidLensParams, clear bool) *image.RGBA {
-	if size.X < 1 || size.Y < 1 {
-		return nil
-	}
-	if c == nil || backdropVersion == 0 {
-		return RenderLiquidLens(nil, backdrop, fullSize, origin, size, p)
-	}
-	key := liquidLensCacheKey{
-		backdropVersion: backdropVersion,
-		origin:          origin,
-		size:            size,
-		radiusQ:         int32(math.Round(float64(p.Radius) * 4.0)),
-		tint:            p.Tint,
-		dark:            p.Dark,
-		clear:           clear,
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.clock++
-	freeIdx := -1
-	sameSizeIdx := -1
-	sameSizeOldest := ^uint64(0)
-	sameSizeCount := 0
-	anyStaleIdx := -1
-	anyStaleOldest := ^uint64(0)
-	globalIdx := 0
-	globalOldest := ^uint64(0)
-
-	for i := range c.slots {
-		s := &c.slots[i]
-		if !s.valid {
-			if freeIdx < 0 {
-				freeIdx = i
-			}
-			continue
-		}
-		if s.key == key {
-			s.stamp = c.clock
-			return s.img
-		}
-		if s.stamp < globalOldest {
-			globalOldest = s.stamp
-			globalIdx = i
-		}
-		if s.key.size == size {
-			sameSizeCount++
-			if s.key.backdropVersion != backdropVersion && s.stamp < sameSizeOldest {
-				sameSizeOldest = s.stamp
-				sameSizeIdx = i
-			}
-		}
-		if s.key.backdropVersion != backdropVersion && s.stamp < anyStaleOldest {
-			anyStaleOldest = s.stamp
-			anyStaleIdx = i
-		}
-	}
-
-	evictIdx := globalIdx
-	switch {
-	case sameSizeCount >= 2 && sameSizeIdx >= 0:
-		evictIdx = sameSizeIdx
-	case freeIdx >= 0:
-		evictIdx = freeIdx
-	case sameSizeIdx >= 0:
-		evictIdx = sameSizeIdx
-	case anyStaleIdx >= 0:
-		evictIdx = anyStaleIdx
-	}
-
-	slot := &c.slots[evictIdx]
-	slot.img = RenderLiquidLens(slot.img, backdrop, fullSize, origin, size, p)
-	slot.key = key
-	slot.stamp = c.clock
-	slot.valid = true
-	return slot.img
+	return uint8(int32(min(max(v, 0), 255) + 0.5))
 }

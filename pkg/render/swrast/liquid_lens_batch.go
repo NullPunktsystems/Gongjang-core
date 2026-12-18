@@ -2,7 +2,9 @@ package swrast
 
 import (
 	"image"
+	"image/color"
 	"math"
+	"sync"
 )
 
 // LiquidLensRequest describes one Liquid Glass lens to render as part of a parallel batch.
@@ -45,10 +47,10 @@ func RenderLiquidLensesBatch(reqs []LiquidLensRequest) {
 			tIdx := int16(numTasks)
 			numTasks++
 
-			// Split tall sheets into ~64-row work-stealing tiles; keep pills as single tiles.
+			// Split tall sheets into ~48-row work-stealing tiles; keep pills as single tiles.
 			tileH := h
 			if w*h >= 24000 && h >= 96 {
-				tileH = 64
+				tileH = 48
 			}
 			for y := 0; y < h && numTiles < maxLensBatchTiles; y += tileH {
 				y1 := min(y+tileH, h)
@@ -206,4 +208,113 @@ func (c *LiquidLensCache) GetBatch(backdropVersion uint64, reqs []LiquidLensRequ
 			reqs[missReqIdx[m]].Dst = img
 		}
 	}
+}
+
+const liquidLensCacheSlots = 48
+
+type liquidLensCacheKey struct {
+	backdropVersion uint64
+	origin          image.Point
+	size            image.Point
+	radiusQ         int32
+	tint            color.NRGBA
+	dark            bool
+	clear           bool
+}
+
+type liquidLensSlot struct {
+	valid bool
+	key   liquidLensCacheKey
+	stamp uint64
+	img   *image.RGBA
+}
+
+// LiquidLensCache is a thread-safe, bounded 48-slot LRU cache of rendered Liquid Glass lenses.
+// Size-affinity eviction reuses matching *image.RGBA buffers across double-buffered orbit frames
+// (0 B/op, 0 allocs/op on both idle hits and interactive orbit frames).
+type LiquidLensCache struct {
+	mu    sync.Mutex
+	clock uint64
+	slots [liquidLensCacheSlots]liquidLensSlot
+}
+
+// Get returns a cached Liquid Glass lens image for the given key or renders and caches a new one.
+// When backdropVersion == 0, caching is bypassed.
+func (c *LiquidLensCache) Get(backdrop *image.RGBA, backdropVersion uint64, fullSize, origin, size image.Point, p LiquidLensParams, clear bool) *image.RGBA {
+	if size.X < 1 || size.Y < 1 {
+		return nil
+	}
+	if c == nil || backdropVersion == 0 {
+		return RenderLiquidLens(nil, backdrop, fullSize, origin, size, p)
+	}
+	key := liquidLensCacheKey{
+		backdropVersion: backdropVersion,
+		origin:          origin,
+		size:            size,
+		radiusQ:         int32(math.Round(float64(p.Radius) * 4.0)),
+		tint:            p.Tint,
+		dark:            p.Dark,
+		clear:           clear,
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.clock++
+	freeIdx := -1
+	sameSizeIdx := -1
+	sameSizeOldest := ^uint64(0)
+	sameSizeCount := 0
+	anyStaleIdx := -1
+	anyStaleOldest := ^uint64(0)
+	globalIdx := 0
+	globalOldest := ^uint64(0)
+
+	for i := range c.slots {
+		s := &c.slots[i]
+		if !s.valid {
+			if freeIdx < 0 {
+				freeIdx = i
+			}
+			continue
+		}
+		if s.key == key {
+			s.stamp = c.clock
+			return s.img
+		}
+		if s.stamp < globalOldest {
+			globalOldest = s.stamp
+			globalIdx = i
+		}
+		if s.key.size == size {
+			sameSizeCount++
+			if s.key.backdropVersion != backdropVersion && s.stamp < sameSizeOldest {
+				sameSizeOldest = s.stamp
+				sameSizeIdx = i
+			}
+		}
+		if s.key.backdropVersion != backdropVersion && s.stamp < anyStaleOldest {
+			anyStaleOldest = s.stamp
+			anyStaleIdx = i
+		}
+	}
+
+	evictIdx := globalIdx
+	switch {
+	case sameSizeCount >= 2 && sameSizeIdx >= 0:
+		evictIdx = sameSizeIdx
+	case freeIdx >= 0:
+		evictIdx = freeIdx
+	case sameSizeIdx >= 0:
+		evictIdx = sameSizeIdx
+	case anyStaleIdx >= 0:
+		evictIdx = anyStaleIdx
+	}
+
+	slot := &c.slots[evictIdx]
+	slot.img = RenderLiquidLens(slot.img, backdrop, fullSize, origin, size, p)
+	slot.key = key
+	slot.stamp = c.clock
+	slot.valid = true
+	return slot.img
 }

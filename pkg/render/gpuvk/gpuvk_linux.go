@@ -146,6 +146,8 @@ type Renderer struct {
 	lastParams     C.VkFrameParams
 	mappedPtr      *C.uint8_t
 	mappedBytes    C.size_t
+	usedDirect     C.int
+	hostImportPin  []byte
 }
 
 var (
@@ -505,14 +507,24 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	}
 	params.selLineStart = C.uint32_t(r.selLineStart)
 
-	rc := C.vk_engine_render_mapped(r.eng, params, &r.mappedPtr, &r.mappedBytes)
+	var hostPtr *C.uint8_t
+	var hostCap C.size_t
+	if len(out.Pix) > 0 {
+		hostPtr = (*C.uint8_t)(unsafe.Pointer(&out.Pix[0]))
+		hostCap = C.size_t(len(out.Pix))
+	}
+	rc := C.vk_engine_render_direct(r.eng, params, hostPtr, hostCap, &r.mappedPtr, &r.mappedBytes, &r.usedDirect)
 	if rc != 0 {
 		return nil, fmt.Errorf("gpuvk: vk_engine_render failed (%d)", int(rc))
 	}
-	nBytes := int(r.mappedBytes)
-	if r.mappedPtr != nil && nBytes > 0 && nBytes <= len(out.Pix) {
-		src := unsafe.Slice((*byte)(unsafe.Pointer(r.mappedPtr)), nBytes)
-		parallelCopyBytes(out.Pix[:nBytes], src)
+	if r.usedDirect != 0 {
+		r.hostImportPin = out.Pix
+	} else {
+		nBytes := int(r.mappedBytes)
+		if r.mappedPtr != nil && nBytes > 0 && nBytes <= len(out.Pix) {
+			src := unsafe.Slice((*byte)(unsafe.Pointer(r.mappedPtr)), nBytes)
+			parallelCopyBytes(out.Pix[:nBytes], src)
+		}
 	}
 
 	r.lastFrameValid = true
@@ -601,6 +613,7 @@ func (r *Renderer) Close() error {
 		C.vk_engine_destroy(r.eng)
 		r.eng = nil
 	}
+	r.hostImportPin = nil
 	return nil
 }
 

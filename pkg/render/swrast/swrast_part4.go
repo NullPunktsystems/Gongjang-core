@@ -2,6 +2,7 @@ package swrast
 
 import (
 	"fmt"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/livery"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/colormap"
@@ -10,6 +11,229 @@ import (
 	"image/color"
 	"math"
 )
+
+func projectMeshRange(
+	out []projTri,
+	m *scene.MeshBuffer,
+	sc *scene.Scene,
+	failingComps map[uint32]bool,
+	liv *livery.LiverySpec,
+	compNames map[uint32]string,
+	vp camera.Mat4,
+	w, h int,
+	opts Options,
+	tStart, tEnd int,
+) []projTri {
+	eye := opts.Camera.Eye()
+	eyeX, eyeY, eyeZ := float32(eye.X), float32(eye.Y), float32(eye.Z)
+	halfW := float32(w) * 0.5
+	halfH := float32(h) * 0.5
+	nVerts := len(m.Positions) / 3
+	wire := opts.Shading == ShadingWireframeHLR
+	wireCol := color.RGBA{R: 35, G: 44, B: 56, A: 255}
+	if opts.DarkTheme {
+		wireCol = color.RGBA{R: 165, G: 185, B: 210, A: 255}
+	}
+	useLivBase := liv != nil && (opts.Shading == ShadingMatte || opts.Shading == ShadingPathTrace)
+	const lx0, ly0, lz0 float32 = -0.3482, 0.4477, 0.8238
+
+	for t := tStart; t < tEnd; t++ {
+		vi0 := m.Indices[t*3]
+		vi1 := m.Indices[t*3+1]
+		vi2 := m.Indices[t*3+2]
+		if int(vi0) >= nVerts || int(vi1) >= nVerts || int(vi2) >= nVerts {
+			continue
+		}
+		p0x, p0y, p0z := m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]
+		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
+		p2x, p2y, p2z := m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]
+
+		var hasClip bool
+		var clip0, clip1, clip2 float32
+		if opts.SlicePlane != nil {
+			pl := *opts.SlicePlane
+			clip0 = pl[0]*p0x + pl[1]*p0y + pl[2]*p0z + pl[3]
+			clip1 = pl[0]*p1x + pl[1]*p1y + pl[2]*p1z + pl[3]
+			clip2 = pl[0]*p2x + pl[1]*p2y + pl[2]*p2z + pl[3]
+			if clip0 < 0 && clip1 < 0 && clip2 < 0 {
+				continue
+			}
+			hasClip = clip0 < 0 || clip1 < 0 || clip2 < 0
+		}
+
+		c0x, c0y, c0z, c0w := vp.TransformPoint(p0x, p0y, p0z)
+		c1x, c1y, c1z, c1w := vp.TransformPoint(p1x, p1y, p1z)
+		c2x, c2y, c2z, c2w := vp.TransformPoint(p2x, p2y, p2z)
+		if !(c0w > 1e-4) || !(c1w > 1e-4) || !(c2w > 1e-4) {
+			continue
+		}
+		invW0, invW1, invW2 := 1.0/c0w, 1.0/c1w, 1.0/c2w
+		sx0, sy0, sz0 := (c0x*invW0+1.0)*halfW, (1.0-c0y*invW0)*halfH, c0z*invW0
+		sx1, sy1, sz1 := (c1x*invW1+1.0)*halfW, (1.0-c1y*invW1)*halfH, c1z*invW1
+		sx2, sy2, sz2 := (c2x*invW2+1.0)*halfW, (1.0-c2y*invW2)*halfH, c2z*invW2
+		if math.IsNaN(float64(sx0+sy0+sx1+sy1+sx2+sy2)) || math.IsInf(float64(sx0+sy0+sx1+sy1+sx2+sy2), 0) {
+			continue
+		}
+		minX := max(0, int(math.Floor(float64(min3(sx0, sx1, sx2)))))
+		minY := max(0, int(math.Floor(float64(min3(sy0, sy1, sy2)))))
+		maxX := min(w-1, int(math.Ceil(float64(max3(sx0, sx1, sx2)))))
+		maxY := min(h-1, int(math.Ceil(float64(max3(sy0, sy1, sy2)))))
+		if minX > maxX || minY > maxY {
+			continue
+		}
+
+		e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
+		e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
+		fnx := e1y*e2z - e1z*e2y
+		fny := e1z*e2x - e1x*e2z
+		fnz := e1x*e2y - e1y*e2x
+		if fnLenSq := fnx*fnx + fny*fny + fnz*fnz; fnLenSq > 1e-12 {
+			invFN := fastInvSqrt32(fnLenSq)
+			fnx, fny, fnz = fnx*invFN, fny*invFN, fnz*invFN
+		} else {
+			fnx, fny, fnz = 0, 0, 1
+		}
+
+		vx := eyeX - (p0x+p1x+p2x)*(1.0/3.0)
+		vy := eyeY - (p0y+p1y+p2y)*(1.0/3.0)
+		vz := eyeZ - (p0z+p1z+p2z)*(1.0/3.0)
+		vLenSq := vx*vx + vy*vy + vz*vz
+		if vLenSq > 1e-12 {
+			invV := fastInvSqrt32(vLenSq)
+			vx, vy, vz = vx*invV, vy*invV, vz*invV
+		} else {
+			vx, vy, vz = 0, 0, 1
+		}
+		if fnx*vx+fny*vy+fnz*vz < 0 {
+			fnx, fny, fnz = -fnx, -fny, -fnz
+		}
+
+		resolveVertNormal := func(vi uint32) (float32, float32, float32) {
+			if int(vi*3+2) >= len(m.Normals) {
+				return fnx, fny, fnz
+			}
+			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
+			vlSq := vnx*vnx + vny*vny + vnz*vnz
+			if vlSq <= 1e-12 {
+				return fnx, fny, fnz
+			}
+			inv := fastInvSqrt32(vlSq)
+			vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
+			dot := vnx*fnx + vny*fny + vnz*fnz
+			if dot < 0 {
+				vnx, vny, vnz = -vnx, -vny, -vnz
+				dot = -dot
+			}
+			if dot < 0.74314 {
+				return fnx, fny, fnz
+			}
+			return vnx, vny, vnz
+		}
+		n0x, n0y, n0z := resolveVertNormal(vi0)
+		n1x, n1y, n1z := resolveVertNormal(vi1)
+		n2x, n2y, n2z := resolveVertNormal(vi2)
+
+		var compID, panelID uint32
+		if t < len(m.ComponentID) {
+			compID = m.ComponentID[t]
+		}
+		if t < len(m.PanelID) {
+			panelID = m.PanelID[t]
+		}
+
+		rBase, gBase, bBase := float32(188), float32(198), float32(212)
+		var rimR, rimG, rimB, rimStrength float32
+		alpha := float32(1.0)
+		triWire := wire
+
+		isSelected := sc.IsComponentSelected(compID)
+		isFailing := len(failingComps) > 0 && failingComps[compID]
+		if opts.Shading == ShadingXRay {
+			rBase, gBase, bBase = 168, 178, 192
+			rimR, rimG, rimB, rimStrength = 195, 212, 232, 0.85
+			alpha = 0.24
+			triWire = false
+		} else if opts.Shading == ShadingMatte {
+			if (panelID & scene.PanelFlagHingeGroove) != 0 {
+				rBase, gBase, bBase = 38, 43, 51
+			} else if (panelID & scene.PanelFlagControlSurface) != 0 {
+				subCode := (panelID & scene.PanelSubSurfaceMask) >> scene.PanelSubSurfaceShift
+				switch subCode {
+				case 1:
+					rBase, gBase, bBase = rBase*0.40+214*0.60, gBase*0.40+152*0.60, bBase*0.40+68*0.60
+				case 2:
+					rBase, gBase, bBase = rBase*0.40+62*0.60, gBase*0.40+155*0.60, bBase*0.40+176*0.60
+				case 3:
+					rBase, gBase, bBase = rBase*0.40+200*0.60, gBase*0.40+109*0.60, bBase*0.40+74*0.60
+				case 4:
+					rBase, gBase, bBase = rBase*0.40+138*0.60, gBase*0.40+162*0.60, bBase*0.40+184*0.60
+				default:
+					rBase, gBase, bBase = rBase*0.78, gBase*0.80, bBase*0.84
+				}
+				if (panelID & scene.PanelFlagSubSelected) != 0 {
+					rBase = rBase*0.38 + 232*0.62
+					gBase = gBase*0.38 + 111*0.62
+					bBase = bBase*0.38 + 58*0.62
+					rimR, rimG, rimB, rimStrength = 232, 111, 58, 0.85
+				}
+			}
+		}
+		if isSelected && rimStrength <= 0 {
+			rimR, rimG, rimB, rimStrength = 250, 204, 21, 1.05
+		}
+		if isFailing {
+			rBase = rBase*0.28 + 220.0*0.72
+			gBase = gBase*0.28 + 38.0*0.72
+			bBase = bBase*0.28 + 38.0*0.72
+			rimR, rimG, rimB, rimStrength = 220, 38, 38, 0.92
+		}
+
+		var compName string
+		if useLivBase && compNames != nil {
+			compName = compNames[compID]
+		}
+		hx, hy, hz := lx0+vx, ly0+vy, lz0+vz
+		if hLenSq := hx*hx + hy*hy + hz*hz; hLenSq > 1e-12 {
+			invH := fastInvSqrt32(hLenSq)
+			hx, hy, hz = hx*invH, hy*invH, hz*invH
+		}
+		e1Sq := e1x*e1x + e1y*e1y + e1z*e1z
+		e2Sq := e2x*e2x + e2y*e2y + e2z*e2z
+		fastView := vLenSq > 8.0*max(e1Sq, e2Sq) || ((maxX-minX) <= 128 && (maxY-minY) <= 128)
+
+		out = append(out, projTri{
+			sx0: sx0, sy0: sy0, sz0: sz0,
+			sx1: sx1, sy1: sy1, sz1: sz1,
+			sx2: sx2, sy2: sy2, sz2: sz2,
+			pickID:      pick.EncodePickID(compID, panelID),
+			minX:        minX, minY: minY,
+			maxX:        maxX, maxY: maxY,
+			wireframe:   triWire,
+			alpha:       alpha,
+			wireColor:   wireCol,
+			p0x:         p0x, p0y: p0y, p0z: p0z,
+			p1x:         p1x, p1y: p1y, p1z: p1z,
+			p2x:         p2x, p2y: p2y, p2z: p2z,
+			n0x:         n0x, n0y: n0y, n0z: n0z,
+			n1x:         n1x, n1y: n1y, n1z: n1z,
+			n2x:         n2x, n2y: n2y, n2z: n2z,
+			invW0:       invW0, invW1: invW1, invW2: invW2,
+			baseR:       rBase, baseG: gBase, baseB: bBase,
+			rimR:        rimR, rimG: rimG, rimB: rimB, rimStrength: rimStrength,
+			compName:    compName,
+			useLivery:   useLivBase,
+			selected:    isSelected,
+			failing:     isFailing,
+			smoothPhong: true,
+			hasClip:     hasClip,
+			clip0:       clip0, clip1: clip1, clip2: clip2,
+			vx:          vx, vy: vy, vz: vz,
+			hx:          hx, hy: hy, hz: hz,
+			fastView:    fastView,
+		})
+	}
+	return out
+}
 
 func stampGizmoHitTolerance(fb *Framebuffer, ox, oy, oz, scale float32, vp camera.Mat4, hitScale float32) {
 	w, h := fb.Width, fb.Height
