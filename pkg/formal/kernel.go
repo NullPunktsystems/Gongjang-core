@@ -87,14 +87,14 @@ func VerifyKeyScope(req KeyScopeRequest) KeyScopeResult {
 	}
 	switch req.KeyClass {
 	case KeyClassOnlinePro:
-		dur := req.ValidUntil - req.IssuedAt
+		dur := uint64(req.ValidUntil) - uint64(req.IssuedAt)
 		if req.ServerEnabled {
 			return KeyScopeViolation
 		}
 		if req.Seats != 1 {
 			return KeyScopeViolation
 		}
-		if dur > MaxOnlineProSeconds {
+		if dur > uint64(MaxOnlineProSeconds) {
 			return KeyScopeViolation
 		}
 		switch req.Tier {
@@ -102,12 +102,12 @@ func VerifyKeyScope(req KeyScopeRequest) KeyScopeResult {
 			if req.HasPerpetual && req.PerpetualMax > req.ValidUntil {
 				return KeyScopeViolation
 			}
-			if req.HasGrace && req.GraceUntil > req.ValidUntil+PaymentGraceCapSeconds {
+			if req.HasGrace && req.GraceUntil > req.ValidUntil && uint64(req.GraceUntil)-uint64(req.ValidUntil) > uint64(PaymentGraceCapSeconds) {
 				return KeyScopeViolation
 			}
 			return KeyScopeOK
 		case TierTrialPro:
-			if dur > MaxOnlineTrialProSeconds {
+			if dur > uint64(MaxOnlineTrialProSeconds) {
 				return KeyScopeViolation
 			}
 			if req.HasPerpetual || req.HasGrace || req.Infinite {
@@ -173,13 +173,13 @@ func VerifyTimeWindow(req TimeWindowRequest) TimeWindowResult {
 	if req.Now < req.BuildTimestamp {
 		return TimeWindowClockBeforeBuild
 	}
-	if req.Now+IssuedAtSkewSeconds < req.IssuedAt {
+	if req.IssuedAt > req.Now && uint64(req.IssuedAt)-uint64(req.Now) > uint64(IssuedAtSkewSeconds) {
 		return TimeWindowClockBeforeIssuedAt
 	}
 	if req.Now <= req.ValidUntil {
 		return TimeWindowOKActive
 	}
-	if req.HasGrace && req.GraceUntil <= req.ValidUntil+PaymentGraceCapSeconds && req.Now <= req.GraceUntil {
+	if req.HasGrace && (req.GraceUntil <= req.ValidUntil || uint64(req.GraceUntil)-uint64(req.ValidUntil) <= uint64(PaymentGraceCapSeconds)) && req.Now <= req.GraceUntil {
 		return TimeWindowOKPaymentGrace
 	}
 	if req.HasPerpetual {

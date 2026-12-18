@@ -19,7 +19,7 @@ func (f Format) argon2SealMin() uint32 {
 
 func (f Format) argon2OpenMin() uint32 {
 	if f.MinArgon2MemoryKiB == 0 {
-		return 1
+		return pqc.MinArgon2MemoryKiB
 	}
 	return f.MinArgon2MemoryKiB
 }
@@ -195,9 +195,11 @@ func (f Format) MigrateFileToV2(path, password string) (bool, error) {
 		return false, err
 	}
 	if !f.NeedsMigration(blob) {
-		if _, err := f.Open(blob, password); err != nil {
+		plain, err := f.Open(blob, password)
+		if err != nil {
 			return false, err
 		}
+		clear(plain)
 		return false, nil
 	}
 	migrated, err := f.MigrateToV2(blob, password)
