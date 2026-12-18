@@ -16,24 +16,29 @@ const (
 	Magic = "GJVLT01\x00"
 
 	Version uint16 = 1
+	// VersionV2 identifies a v2-pq-hybrid Argon2id + HKDF-SHA3-256 vault blob.
+	VersionV2 uint16 = 2
 
 	DefaultIterations uint32 = 600_000
 	MinIterations     uint32 = 600_000
 	MaxIterations     uint32 = 10_000_000
 
-	HeaderSize = 64 // magic(8) + version(2) + kdf(2) + iter(4) + bucket(4) + salt(32) + nonce(12)
-	SaltSize   = 32
-	NonceSize  = 12
-	GCMTagSize = 16
+	HeaderSize   = 64 // magic(8) + version(2) + kdf(2) + iter(4) + bucket(4) + salt(32) + nonce(12)
+	HeaderV2Size = 76 // magic(8) + version(2) + kdf(2) + time(4) + memKiB(4) + threads(1) + reserved(3) + bucket(4) + salt(32) + nonce(12)
+	SaltSize     = 32
+	NonceSize    = 12
+	GCMTagSize   = 16
 
 	MinBucketSize uint32 = 64 * 1024
 	MaxBucketSize uint32 = 64 * 1024 * 1024
 
-	// KDFPBKDF2SHA512HKDF identifies PBKDF2-HMAC-SHA512 -> HKDF-SHA512 key derivation.
+	// KDFPBKDF2SHA512HKDF identifies PBKDF2-HMAC-SHA512 -> HKDF-SHA512 key derivation (v1).
 	KDFPBKDF2SHA512HKDF uint16 = 1
+	// KDFArgon2idHKDFSHA3 identifies Argon2id -> HKDF-SHA3-256 key derivation (v2-pq-hybrid).
+	KDFArgon2idHKDFSHA3 uint16 = 2
 
-	// MaxFileSize is the largest well-formed vault blob (header + max bucket + tag).
-	MaxFileSize = HeaderSize + int(MaxBucketSize) + GCMTagSize
+	// MaxFileSize is the largest well-formed vault blob (v2 header + max bucket + tag).
+	MaxFileSize = HeaderV2Size + int(MaxBucketSize) + GCMTagSize
 
 	hkdfInfo = "gongjang-core-vault-v1-aead"
 )

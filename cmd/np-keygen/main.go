@@ -29,12 +29,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("np-keygen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	genKeys := fs.Bool("gen-keys", false, "generate a new Ed25519 keypair")
+	genKeys := fs.Bool("gen-keys", false, "generate a new Ed25519 keypair (add -pq for dual Ed25519+ML-DSA-65)")
 	outPriv := fs.String("out-priv", "", "output path for 0600 private key (-gen-keys)")
 	outPub := fs.String("out-pub", "", "output path for public key (-gen-keys)")
+	pqMode := fs.Bool("pq", false, "also generate FIPS 204 ML-DSA-65 companion keypair (-gen-keys)")
+	outPQPriv := fs.String("out-pq-priv", "", "optional output path for 0600 ML-DSA-65 seed (defaults to <out-priv>.mldsa65)")
+	outPQPub := fs.String("out-pq-pub", "", "optional output path for ML-DSA-65 public key (defaults to <out-pub>.mldsa65)")
 
 	signMode := fs.Bool("sign", false, "sign an offline .nplic license file")
 	privPath := fs.String("key", "", "path to Ed25519 private key file (-sign)")
+	pqPrivPath := fs.String("pq-key", "", "optional path to ML-DSA-65 private seed file for hybrid signing (-sign)")
 	kid := fs.String("kid", "", "key identifier (default: master-offline-2026-v1)")
 	tier := fs.String("tier", license.TierEnterprise, "license tier: pro | enterprise | eval_ent | trial_pro | trial_ent")
 	seats := fs.Int("seats", 1, "concurrent/named seat limit (>= 1)")
@@ -47,6 +51,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	verifyPath := fs.String("verify", "", "verify a .nplic file path")
 	pubPath := fs.String("pub", "", "optional public key file override for -verify")
+	pqPubPath := fs.String("pq-pub", "", "optional ML-DSA-65 public key file override for -verify")
+	requirePQ := fs.Bool("require-pq", false, "fail verification unless ML-DSA-65 hybrid signature is present and valid")
 	keyClass := fs.String("key-class", "", "key class for -gen-keys snippet or -verify -pub: online_pro | offline_master")
 	nowStr := fs.String("now", "", "optional RFC3339 wall-clock override for -verify")
 	buildTimeStr := fs.String("build-time", "", "optional RFC3339 BuildTimestamp override for -verify")
@@ -73,7 +79,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	switch {
 	case *genKeys:
-		if err := cmdGenKeys(*outPriv, *outPub, *kid, *keyClass, stdout); err != nil {
+		if err := cmdGenKeys(*outPriv, *outPub, *kid, *keyClass, *pqMode, *outPQPriv, *outPQPub, stdout); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
@@ -82,6 +88,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case *signMode:
 		opts := signArgs{
 			privPath:      *privPath,
+			pqPrivPath:    *pqPrivPath,
 			kid:           *kid,
 			tier:          *tier,
 			seats:         *seats,
@@ -99,7 +106,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 
 	default:
-		ok, err := cmdVerify(*verifyPath, *pubPath, *kid, *keyClass, *nowStr, *buildTimeStr, stdout)
+		ok, err := cmdVerify(*verifyPath, *pubPath, *pqPubPath, *requirePQ, *kid, *keyClass, *nowStr, *buildTimeStr, stdout)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
@@ -111,7 +118,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func cmdGenKeys(outPriv, outPub, kid, keyClass string, stdout io.Writer) error {
+func cmdGenKeys(outPriv, outPub, kid, keyClass string, pq bool, outPQPriv, outPQPub string, stdout io.Writer) error {
 	outPriv = strings.TrimSpace(outPriv)
 	outPub = strings.TrimSpace(outPub)
 	if outPriv == "" || outPub == "" {
@@ -165,11 +172,17 @@ func cmdGenKeys(outPriv, outPub, kid, keyClass string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "// Go DefaultKeyring() snippet for pkg/license/license.go:\n")
 	fmt.Fprintf(stdout, "%q: {\n\tKID:      %q,\n\tPubKey:   ed25519.PublicKey{%s},\n\tKeyClass: %s,\n},\n",
 		kid, kid, formatGoByteSlice(pub), classExpr)
+	if pq {
+		if err := writePQCompanionKeys(outPriv, outPub, outPQPriv, outPQPub, kid, resolvedClass, stdout); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 type signArgs struct {
 	privPath      string
+	pqPrivPath    string
 	kid           string
 	tier          string
 	seats         int
@@ -251,9 +264,21 @@ func cmdSign(a signArgs, stdout io.Writer) error {
 		ServerEnabled:         a.serverEnabled,
 	}
 
-	signedBytes, err := license.Sign(priv, kid, payload)
-	if err != nil {
-		return err
+	var signedBytes []byte
+	if strings.TrimSpace(a.pqPrivPath) != "" {
+		pqPriv, err := loadMLDSA65PrivateKey(a.pqPrivPath)
+		if err != nil {
+			return err
+		}
+		signedBytes, err = license.SignHybrid(priv, pqPriv, kid, payload)
+		if err != nil {
+			return err
+		}
+	} else {
+		signedBytes, err = license.Sign(priv, kid, payload)
+		if err != nil {
+			return err
+		}
 	}
 
 	if err := writeAtomicFile(a.outPath, signedBytes, 0o600); err != nil {
@@ -265,13 +290,14 @@ func cmdSign(a signArgs, stdout io.Writer) error {
 	return nil
 }
 
-func cmdVerify(verifyPath, pubPath, kidOverride, keyClass, nowStr, buildTimeStr string, stdout io.Writer) (bool, error) {
+func cmdVerify(verifyPath, pubPath, pqPubPath string, requirePQ bool, kidOverride, keyClass, nowStr, buildTimeStr string, stdout io.Writer) (bool, error) {
 	raw, err := os.ReadFile(verifyPath)
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", verifyPath, err)
 	}
 
 	var opts license.VerifyOptions
+	opts.RequirePQ = requirePQ
 	if s := strings.TrimSpace(nowStr); s != "" {
 		t, err := time.Parse(time.RFC3339, s)
 		if err != nil {
@@ -303,11 +329,21 @@ func cmdVerify(verifyPath, pubPath, kidOverride, keyClass, nowStr, buildTimeStr 
 		if err != nil {
 			return false, err
 		}
+		var pqPubBytes []byte
+		if strings.TrimSpace(pqPubPath) != "" {
+			pqPub, err := loadMLDSA65PublicKey(pqPubPath)
+			if err != nil {
+				return false, err
+			}
+			pqPubBytes = pqPub.Bytes()
+		}
 		opts.Keyring = license.Keyring{
 			targetKID: {
-				KID:      targetKID,
-				PubKey:   pub,
-				KeyClass: resolvedClass,
+				KID:        targetKID,
+				PubKey:     pub,
+				MLDSA65Pub: pqPubBytes,
+				RequirePQ:  requirePQ,
+				KeyClass:   resolvedClass,
 			},
 		}
 	}

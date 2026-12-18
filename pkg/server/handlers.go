@@ -77,7 +77,7 @@ func (s *Server) withAuthInternal(next authedHandler, allowQueryToken, enforceSe
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "missing bearer token")
 			return
 		}
-		now := time.Now().UTC()
+		now := s.nowUTC()
 		s.authMu.RLock()
 		sess, ok := s.sessions[tok]
 		s.authMu.RUnlock()
@@ -144,7 +144,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.authMu.RLock()
 	su, ok := s.users[strings.TrimSpace(req.Username)]
 	s.authMu.RUnlock()
-	if !ok || !verifyPassword(su.SaltHex, req.Password, su.PassHash) {
+	if !ok {
+		_ = verifyPassword("00000000000000000000000000000000", req.Password, make([]byte, 32))
+		writeAPIError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
+		return
+	}
+	if !verifyPassword(su.SaltHex, req.Password, su.PassHash) {
 		writeAPIError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 		return
 	}
@@ -154,7 +159,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "failed to generate session token")
 		return
 	}
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	sess := &Session{
 		Token:     tok,
 		User:      su.User,

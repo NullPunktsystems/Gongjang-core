@@ -471,6 +471,7 @@ func TestWave5_CIServiceTokensLTSPinningAndSSOSCIMHooks(t *testing.T) {
 			ExpectedIssuer: "https://idp.example.internal",
 			PublicKey:      ssoPub,
 		}
+		cfg.SSOExpectedAudience = "https://collab.example.internal"
 		cfg.Users = []UserSeed{
 			{Username: "lead", Password: "pw1", Role: RoleLeadReviewer},
 		}
@@ -549,6 +550,7 @@ func TestWave5_CIServiceTokensLTSPinningAndSSOSCIMHooks(t *testing.T) {
 	assertion, err := MintEd25519SSOAssertion(ssoPriv, OIDCClaims{
 		Issuer:      "https://idp.example.internal",
 		Subject:     "karl.mueller",
+		Audience:    "https://collab.example.internal",
 		Username:    "karl.mueller",
 		DisplayName: "Karl Mueller",
 		Role:        RoleLeadReviewer,
@@ -559,9 +561,27 @@ func TestWave5_CIServiceTokensLTSPinningAndSSOSCIMHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// SEC-CORE-001 regression: assertion for another audience must be rejected even if client sends matching audience field.
+	wrongAudAssertion, err := MintEd25519SSOAssertion(ssoPriv, OIDCClaims{
+		Issuer:    "https://idp.example.internal",
+		Subject:   "karl.mueller",
+		Audience:  "https://other-service.example",
+		Username:  "karl.mueller",
+		IssuedAt:  now.Format(time.RFC3339),
+		ExpiresAt: now.Add(15 * time.Minute).Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ssoClient := NewClient(ts.URL)
 	t.Cleanup(ssoClient.Close)
 	var loginResp LoginResponse
+	if err := ssoClient.doJSON(ctx, http.MethodPost, "/api/v1/auth/sso", map[string]string{
+		"assertion": string(wrongAudAssertion),
+		"audience":  "https://other-service.example",
+	}, &loginResp, false); err == nil {
+		t.Fatal("SEC-CORE-001: SSO login must reject mismatched audience even when client passes matching audience")
+	}
 	if err := ssoClient.doJSON(ctx, http.MethodPost, "/api/v1/auth/sso", map[string]string{
 		"assertion": string(assertion),
 	}, &loginResp, false); err != nil {

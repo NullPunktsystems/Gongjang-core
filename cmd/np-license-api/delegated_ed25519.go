@@ -75,7 +75,7 @@ func (s *Store) IsDelegatedCertRevoked(ctx context.Context, certID string) bool 
 	var revoked sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT revoked_at FROM org_delegated_certs WHERE cert_id = ?`, strings.TrimSpace(certID)).Scan(&revoked)
 	if err != nil {
-		return false
+		return true
 	}
 	return revoked.Valid && strings.TrimSpace(revoked.String) != ""
 }

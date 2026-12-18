@@ -352,6 +352,9 @@ func (s *Server) handleStudentVerifyRequest(w http.ResponseWriter, r *http.Reque
 	if !s.checkCSRF(w, r) {
 		return
 	}
+	if !s.checkRateLimit(w, r, s.recoverLimiter) {
+		return
+	}
 	u, sess, _, err := s.authenticateWebSessionFull(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})

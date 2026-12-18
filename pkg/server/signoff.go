@@ -29,9 +29,12 @@ const (
 	// DefaultSignOffStandard is the civilian ISO/aerospace QA standard label.
 	DefaultSignOffStandard = "ISO-9001/AS9100"
 
-	// SignOffAuthEd25519 and SignOffAuthPasskeyEd25519 are the valid auth_method values.
+	// SignOffAuthEd25519, SignOffAuthPasskeyEd25519, SignOffAuthHybrid, and
+	// SignOffAuthPasskeyHybrid are the valid auth_method values.
 	SignOffAuthEd25519        = "ed25519"
 	SignOffAuthPasskeyEd25519 = "passkey-" + "ed25519"
+	SignOffAuthHybrid         = "ed25519+ml-dsa-65"
+	SignOffAuthPasskeyHybrid  = "passkey-ed25519+ml-dsa-65"
 
 	maxSignOffArtifactBytes = 256 << 20
 )
@@ -44,21 +47,23 @@ var (
 )
 
 // DesignSignOffEnvelope implements Wave 5 Contract B (#157) for cryptographic
-// Passkey/Ed25519 design sign-off on frozen STEP + TDP bundles.
+// Passkey/Ed25519 (and hybrid Ed25519 + ML-DSA-65) design sign-off on frozen STEP + TDP bundles.
 type DesignSignOffEnvelope struct {
-	Schema       string `json:"schema"`
-	ProjectID    string `json:"project_id"`
-	Revision     string `json:"revision"`
-	Standard     string `json:"standard"`
-	StepSHA256   string `json:"step_sha256"`
-	TDPSHA256    string `json:"tdp_sha256"`
-	BundleSHA256 string `json:"bundle_sha256"`
-	SignerID     string `json:"signer_id"`
-	SignerRole   string `json:"signer_role"`
-	AuthMethod   string `json:"auth_method"`
-	PublicKeyB64 string `json:"public_key_b64"`
-	SignedAt     string `json:"signed_at"`
-	SignatureB64 string `json:"signature_b64"`
+	Schema         string `json:"schema"`
+	ProjectID      string `json:"project_id"`
+	Revision       string `json:"revision"`
+	Standard       string `json:"standard"`
+	StepSHA256     string `json:"step_sha256"`
+	TDPSHA256      string `json:"tdp_sha256"`
+	BundleSHA256   string `json:"bundle_sha256"`
+	SignerID       string `json:"signer_id"`
+	SignerRole     string `json:"signer_role"`
+	AuthMethod     string `json:"auth_method"`
+	PublicKeyB64   string `json:"public_key_b64"`
+	PQPublicKeyB64 string `json:"pq_public_key_b64,omitempty"`
+	SignedAt       string `json:"signed_at"`
+	SignatureB64   string `json:"signature_b64"`
+	PQSignatureB64 string `json:"pq_signature_b64,omitempty"`
 }
 
 // SignDesignBundleInput holds input parameters for SignDesignBundle.
@@ -311,8 +316,13 @@ func SignDesignBundle(priv ed25519.PrivateKey, in SignDesignBundleInput) (Design
 }
 
 // VerifyDesignSignOff verifies Contract B schema, bundle SHA-256 derivation,
-// optional expected STEP/TDP digests, optional trusted public key, and Ed25519 signature.
+// optional expected STEP/TDP digests, optional trusted public key, and Ed25519
+// (plus ML-DSA-65 when hybrid fields/auth_method are present) signature.
 func VerifyDesignSignOff(env DesignSignOffEnvelope, expectedStepSHA, expectedTDPSHA string, trustedPub ed25519.PublicKey) error {
+	return VerifyDesignSignOffHybrid(env, expectedStepSHA, expectedTDPSHA, trustedPub, nil)
+}
+
+func verifyDesignSignOffCore(env DesignSignOffEnvelope, expectedStepSHA, expectedTDPSHA string, trustedPub ed25519.PublicKey) error {
 	if env.Schema != DesignSignOffSchema {
 		return fmt.Errorf("%w: got %q", ErrSignOffInvalidSchema, env.Schema)
 	}
@@ -320,7 +330,9 @@ func VerifyDesignSignOff(env DesignSignOffEnvelope, expectedStepSHA, expectedTDP
 		strings.TrimSpace(env.SignerID) == "" || strings.TrimSpace(env.SignerRole) == "" {
 		return errors.New("signoff: missing required envelope metadata fields")
 	}
-	if env.AuthMethod != SignOffAuthEd25519 && env.AuthMethod != SignOffAuthPasskeyEd25519 {
+	switch env.AuthMethod {
+	case SignOffAuthEd25519, SignOffAuthPasskeyEd25519, SignOffAuthHybrid, SignOffAuthPasskeyHybrid:
+	default:
 		return fmt.Errorf("signoff: invalid auth_method %q", env.AuthMethod)
 	}
 	if _, err := time.Parse(time.RFC3339, env.SignedAt); err != nil {

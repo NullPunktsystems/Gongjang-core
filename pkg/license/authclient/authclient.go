@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/crypto/pqc"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 )
 
@@ -101,7 +102,15 @@ func New(cfg Config) *Client {
 		cfg.APIBaseURL = defaultAPIBaseURL
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 20 * time.Second}
+		tr := &http.Transport{TLSClientConfig: pqc.NewPQTLSClientConfig()}
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+			tr = dt.Clone()
+			tr.TLSClientConfig = pqc.NewPQTLSClientConfig()
+		}
+		cfg.HTTPClient = &http.Client{
+			Timeout:   20 * time.Second,
+			Transport: tr,
+		}
 	}
 	if cfg.OpenBrowser == nil {
 		cfg.OpenBrowser = defaultOpenBrowser
@@ -573,17 +582,36 @@ func writeAtomic0600(destPath string, data []byte) error {
 	return nil
 }
 
-func defaultOpenBrowser(targetURL string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", targetURL)
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", targetURL)
-	default:
-		cmd = exec.Command("xdg-open", targetURL)
+func buildOpenBrowserCommand(goos, rawURL string) (string, []string, error) {
+	clean := strings.TrimSpace(rawURL)
+	if clean == "" {
+		return "", nil, errors.New("authclient: empty browser url")
 	}
-	return cmd.Start()
+	for _, r := range clean {
+		if r < 0x20 || r == 0x7f {
+			return "", nil, errors.New("authclient: control characters in browser url")
+		}
+	}
+	u, err := url.Parse(clean)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
+		return "", nil, errors.New("authclient: browser url must use http or https with a host")
+	}
+	switch goos {
+	case "darwin":
+		return "open", []string{clean}, nil
+	case "windows":
+		return "rundll32", []string{"url.dll,FileProtocolHandler", clean}, nil
+	default:
+		return "xdg-open", []string{clean}, nil
+	}
+}
+
+func defaultOpenBrowser(targetURL string) error {
+	bin, args, err := buildOpenBrowserCommand(runtime.GOOS, targetURL)
+	if err != nil {
+		return err
+	}
+	return exec.Command(bin, args...).Start()
 }
 
 func firstNonEmpty(vals ...string) string {

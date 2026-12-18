@@ -194,8 +194,28 @@ func TestWave5_CIServiceTokensLTSPinAndSSOSCIMInLicenseAPI(t *testing.T) {
 
 	// Sign in via SSO assertion callback for scim.eng@aero-enterprise.de.
 	now := h.clock.Now()
+	wrongAudAssertion, err := server.MintEd25519SSOAssertion(ssoPriv, server.OIDCClaims{
+		Issuer:    "https://idp.aero.internal",
+		Audience:  "https://other-service.example",
+		Subject:   "ext-42",
+		Email:     "scim.eng@aero-enterprise.de",
+		IssuedAt:  now.Format(time.RFC3339),
+		ExpiresAt: now.Add(10 * time.Minute).Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssoOriginHeaders := map[string]string{"Origin": "https://nullpunkt.xenoo.dev"}
+	if badRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/auth/sso/callback", map[string]string{
+		"assertion": string(wrongAudAssertion),
+		"audience":  "https://other-service.example",
+	}, nil, ssoOriginHeaders); badRR.Code != http.StatusUnauthorized {
+		t.Fatalf("SEC-CORE-001: wrong audience must return 401, got %d: %s", badRR.Code, badRR.Body.String())
+	}
+
 	ssoAssertion, err := server.MintEd25519SSOAssertion(ssoPriv, server.OIDCClaims{
 		Issuer:      "https://idp.aero.internal",
+		Audience:    h.srv.cfg.PublicAPIBaseURL,
 		Subject:     "ext-42",
 		Email:       "scim.eng@aero-enterprise.de",
 		DisplayName: "SCIM Engineer",
@@ -208,7 +228,7 @@ func TestWave5_CIServiceTokensLTSPinAndSSOSCIMInLicenseAPI(t *testing.T) {
 	}
 	ssoRR := doWithCookies(h.srv, http.MethodPost, "/api/v1/auth/sso/callback", map[string]string{
 		"assertion": string(ssoAssertion),
-	}, nil, nil)
+	}, nil, ssoOriginHeaders)
 	if ssoRR.Code != http.StatusOK || len(ssoRR.Result().Cookies()) == 0 {
 		t.Fatalf("SSO callback = %d: %s", ssoRR.Code, ssoRR.Body.String())
 	}
