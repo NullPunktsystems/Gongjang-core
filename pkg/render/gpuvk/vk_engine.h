@@ -168,6 +168,19 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *params, uint8_t *dstRGB
 // (valid until the next render/resize/destroy call under the caller's mutex) for parallel Go copy.
 int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *params, const uint8_t **outMapped, size_t *outBytes);
 
+// Render main 4x MSAA frame directly into page-aligned caller memory via VK_EXT_external_memory_host
+// when supported (setting *outUsedDirect = 1 and skipping CPU memcpy), or fall back to readbackBuf
+// (*outUsedDirect = 0, returning outMapped/outBytes).
+int vk_engine_render_direct(
+    VkEngine *eng,
+    const VkFrameParams *params,
+    uint8_t *hostDst,
+    size_t hostCap,
+    const uint8_t **outMapped,
+    size_t *outBytes,
+    int *outUsedDirect
+);
+
 // Lazy hardware R32_UINT pick pass + single-pixel readback at (x, y)
 int vk_engine_pick(VkEngine *eng, const VkFrameParams *params, int x, int y, uint32_t *outPickID);
 

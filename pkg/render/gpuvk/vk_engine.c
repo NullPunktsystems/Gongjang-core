@@ -219,9 +219,22 @@ void vk_eng_destroy_pt_targets(VkEngine *eng) {
     eng->ptDescDirty = 1;
 }
 
+static int vk_eng_valid_extent(const VkEngine *eng, int w, int h) {
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+        return 0;
+    }
+    if (eng && eng->maxImageDimension2D > 0) {
+        if ((uint32_t)w > eng->maxImageDimension2D || (uint32_t)h > eng->maxImageDimension2D) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int vk_eng_ensure_pt_targets(VkEngine *eng, int w, int h) {
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
+    if (!vk_eng_valid_extent(eng, w, h)) {
+        return -1;
+    }
     if (eng->ptWidth == w && eng->ptHeight == h && eng->ssboPTAccum.buf != VK_NULL_HANDLE) {
         return 0;
     }
@@ -385,8 +398,9 @@ void vk_eng_destroy_targets(VkEngine *eng) {
 }
 
 int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
+    if (!vk_eng_valid_extent(eng, w, h)) {
+        return -1;
+    }
     if (eng->width == w && eng->height == h && eng->mainFB != VK_NULL_HANDLE) {
         return 0;
     }
@@ -410,10 +424,15 @@ int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
     }
 
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_D32_SFLOAT,
-            eng->msaaSamples, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            eng->msaaSamples, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
             VK_IMAGE_ASPECT_DEPTH_BIT, &eng->msaaDepthImg, &eng->msaaDepthMem, &eng->msaaDepthView,
             &eng->msaaDepthBytes, &eng->msaaDepthDevLocal) != 0) {
-        goto fail;
+        if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_D32_SFLOAT,
+                eng->msaaSamples, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                VK_IMAGE_ASPECT_DEPTH_BIT, &eng->msaaDepthImg, &eng->msaaDepthMem, &eng->msaaDepthView,
+                &eng->msaaDepthBytes, &eng->msaaDepthDevLocal) != 0) {
+            goto fail;
+        }
     }
 
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
@@ -463,8 +482,9 @@ fail:
 }
 
 int vk_eng_ensure_pick_targets(VkEngine *eng, int w, int h) {
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
+    if (!vk_eng_valid_extent(eng, w, h)) {
+        return -1;
+    }
     if (eng->width == w && eng->height == h && eng->pickFB != VK_NULL_HANDLE) {
         return 0;
     }
@@ -646,6 +666,7 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
     eng->hasWireMode = bestFeats.fillModeNonSolid ? 1 : 0;
     eng->hasWideLines = bestFeats.wideLines ? 1 : 0;
     eng->maxLineWidth = (bestProps.limits.lineWidthRange[1] > 1.0f) ? bestProps.limits.lineWidthRange[1] : 1.0f;
+    eng->maxImageDimension2D = bestProps.limits.maxImageDimension2D;
 
     snprintf(eng->deviceName, sizeof(eng->deviceName), "%s", bestProps.deviceName);
     snprintf(eng->driverInfo, sizeof(eng->driverInfo), "Vulkan %u.%u.%u (driver 0x%x, %dx MSAA)",
@@ -670,16 +691,60 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
         enabledFeats.wideLines = VK_TRUE;
     }
 
+    // Probe optional VK_EXT_external_memory_host for zero-copy GPU->host readback.
+    const char *devExts[2];
+    uint32_t devExtCount = 0;
+    {
+        uint32_t extCount = 0;
+        if (vkEnumerateDeviceExtensionProperties(eng->physDev, NULL, &extCount, NULL) == VK_SUCCESS && extCount > 0) {
+            VkExtensionProperties *exts = (VkExtensionProperties *)calloc(extCount, sizeof(VkExtensionProperties));
+            if (exts) {
+                if (vkEnumerateDeviceExtensionProperties(eng->physDev, NULL, &extCount, exts) == VK_SUCCESS) {
+                    for (uint32_t i = 0; i < extCount; i++) {
+                        if (strcmp(exts[i].extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) == 0) {
+                            devExts[devExtCount++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+                            eng->hasExtHostMem = 1;
+                            break;
+                        }
+                    }
+                }
+                free(exts);
+            }
+        }
+        if (eng->hasExtHostMem) {
+            VkPhysicalDeviceExternalMemoryHostPropertiesEXT hostProps = {0};
+            hostProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT;
+            VkPhysicalDeviceProperties2 props2 = {0};
+            props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            props2.pNext = &hostProps;
+            vkGetPhysicalDeviceProperties2(eng->physDev, &props2);
+            eng->minHostAlign = hostProps.minImportedHostPointerAlignment;
+            if (eng->minHostAlign == 0 || (eng->minHostAlign & (eng->minHostAlign - 1)) != 0) {
+                eng->hasExtHostMem = 0;
+                devExtCount = 0;
+            }
+        }
+    }
+
     VkDeviceCreateInfo dci = {0};
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     dci.pEnabledFeatures = &enabledFeats;
+    dci.enabledExtensionCount = devExtCount;
+    dci.ppEnabledExtensionNames = devExtCount > 0 ? devExts : NULL;
 
     if (vkCreateDevice(eng->physDev, &dci, NULL, &eng->device) != VK_SUCCESS) {
         set_err(errBuf, errBufLen, "vkCreateDevice failed");
         vk_engine_destroy(eng);
         return NULL;
+    }
+    if (eng->hasExtHostMem) {
+        eng->pfnGetMemHostProps = (PFN_vkGetMemoryHostPointerPropertiesEXT)
+            vkGetDeviceProcAddr(eng->device, "vkGetMemoryHostPointerPropertiesEXT");
+        if (!eng->pfnGetMemHostProps) {
+            eng->hasExtHostMem = 0;
+        }
     }
     vkGetDeviceQueue(eng->device, eng->queueFamily, 0, &eng->queue);
 
@@ -703,6 +768,12 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
         vk_engine_destroy(eng);
         return NULL;
     }
+    cbai.commandBufferCount = 2;
+    if (vkAllocateCommandBuffers(eng->device, &cbai, eng->frameCmdBufs) != VK_SUCCESS) {
+        set_err(errBuf, errBufLen, "vkAllocateCommandBuffers(ring) failed");
+        vk_engine_destroy(eng);
+        return NULL;
+    }
 
     VkFenceCreateInfo fci = {0};
     fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
@@ -710,6 +781,13 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
         set_err(errBuf, errBufLen, "vkCreateFence failed");
         vk_engine_destroy(eng);
         return NULL;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (vkCreateFence(eng->device, &fci, NULL, &eng->frameFences[i]) != VK_SUCCESS) {
+            set_err(errBuf, errBufLen, "vkCreateFence(ring) failed");
+            vk_engine_destroy(eng);
+            return NULL;
+        }
     }
 
     if (vk_eng_create_render_passes(eng) != 0) {
@@ -743,6 +821,7 @@ void vk_engine_destroy(VkEngine *eng) {
     if (!eng) return;
     if (eng->device) {
         vkDeviceWaitIdle(eng->device);
+        vk_eng_destroy_host_import(eng);
         vk_eng_destroy_targets(eng);
         vk_eng_destroy_pt_targets(eng);
         vk_eng_destroy_decal_image(eng);
@@ -783,7 +862,9 @@ void vk_engine_destroy(VkEngine *eng) {
         if (eng->mainRenderPass) vkDestroyRenderPass(eng->device, eng->mainRenderPass, NULL);
         if (eng->pickRenderPass) vkDestroyRenderPass(eng->device, eng->pickRenderPass, NULL);
 
-        if (eng->fence)   vkDestroyFence(eng->device, eng->fence, NULL);
+        if (eng->fence)          vkDestroyFence(eng->device, eng->fence, NULL);
+        if (eng->frameFences[0]) vkDestroyFence(eng->device, eng->frameFences[0], NULL);
+        if (eng->frameFences[1]) vkDestroyFence(eng->device, eng->frameFences[1], NULL);
         if (eng->cmdPool) vkDestroyCommandPool(eng->device, eng->cmdPool, NULL);
 
         vkDestroyDevice(eng->device, NULL);

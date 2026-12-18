@@ -30,9 +30,15 @@ type Shell struct {
 	openMenu      int
 	menuClicks    []widget.Clickable
 	menuOffsets   []int
+	menuOpenFns   []func()
+	menuCloseFn   func()
 	dropClicks    []widget.Clickable
+	dropTargets   []func()
+	dropOnClicks  []func()
+	dropItemsPool []components.MenuItem
 	menuDropState components.MenuDropdownState
 	backdropClick widget.Clickable
+	layerOrderBuf [3]string
 
 	tabClicks         []widget.Clickable
 	tabHovered        []bool
@@ -158,7 +164,7 @@ func (s *Shell) Layout(gtx layout.Context, th *theme.Theme, frame Frame) layout.
 
 	metrics := LayoutMetrics{
 		Window:     full,
-		LayerOrder: make([]string, 0, 3),
+		LayerOrder: s.layerOrderBuf[:0],
 	}
 
 	menuH := 0

@@ -5,6 +5,8 @@ package gpuvk
 import (
 	"runtime"
 	"sync"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
 type readbackCopyPool struct {
@@ -37,7 +39,7 @@ func getReadbackCopyPool() *readbackCopyPool {
 						s0 := id * chunk
 						if s0 < len(p.src) {
 							s1 := min(s0+chunk, len(p.src))
-							copy(p.dst[s0:s1], p.src[s0:s1])
+							swrast.StreamCopyBytes(p.dst[s0:s1], p.src[s0:s1])
 						}
 						p.doneCh <- struct{}{}
 					}
@@ -66,7 +68,7 @@ func parallelCopyBytes(dst, src []byte) {
 		p.workCh <- struct{}{}
 	}
 	chunk := (n + p.workers - 1) / p.workers
-	copy(dst[:min(chunk, n)], src[:min(chunk, n)])
+	swrast.StreamCopyBytes(dst[:min(chunk, n)], src[:min(chunk, n)])
 	for i := 0; i < helpers; i++ {
 		<-p.doneCh
 	}

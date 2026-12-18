@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dop251/goja"
@@ -30,18 +31,114 @@ type vmIntrinsics struct {
 	objectFreeze  goja.Callable
 }
 
-// EvalSearch runs JS code in a fresh, isolated VM with deep-cloned, recursively
-// frozen `spec` and `tools` globals and no `app` global.
-func EvalSearch(ctx context.Context, spec any, code string, limits ...Limits) (*Result, error) {
-	lim := resolveLimits(limits...)
-	rawSpec, err := json.Marshal(spec)
-	if err != nil {
-		return nil, fmt.Errorf("%w: marshal spec: %v", ErrScriptError, err)
+// EvalSearch runs JS code in an isolated VM with deep-cloned, recursively
+// frozen `spec` and `tools` globals and no `app` global. VMs with frozen
+// intrinsics and spec are pooled per spec digest and strictly scrubbed/verified
+// between calls with zero cross-call state leakage.
+func EvalSearch(ctx context.Context, spec any, code string, limits ...Limits) (res *Result, retErr error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTimeout, err)
 	}
 
-	return evalInVM(ctx, code, lim, func(vm *goja.Runtime, intr vmIntrinsics, _ context.Context, _ *int, _ *bool) error {
-		return injectFrozenSpec(vm, string(rawSpec))
-	})
+	lim := resolveLimits(limits...)
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return nil, fmt.Errorf("%w: empty script", ErrScriptError)
+	}
+	if lim.MaxScriptBytes > 0 && len(trimmed) > lim.MaxScriptBytes {
+		return nil, fmt.Errorf("%w: %d > %d bytes", ErrScriptTooLarge, len(trimmed), lim.MaxScriptBytes)
+	}
+
+	cs, err := compileScriptCached(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
+	}
+
+	var rawSpec []byte
+	if rm, ok := spec.(json.RawMessage); ok && len(rm) > 0 && json.Valid(rm) {
+		rawSpec = rm
+	} else {
+		rawSpec, err = json.Marshal(spec)
+		if err != nil {
+			return nil, fmt.Errorf("%w: marshal spec: %v", ErrScriptError, err)
+		}
+	}
+
+	start := time.Now()
+	entry := getOrCreateSpecPool(rawSpec)
+	pvm, err := entry.acquire()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
+	}
+
+	logs := newLogBuffer(lim.MaxLogBytes, lim.MaxLogLines)
+	pvm.curLogs = logs
+
+	evalCtx, cancel := context.WithTimeout(ctx, lim.Timeout)
+	done := make(chan struct{})
+	var interrupted atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case <-done:
+			return
+		case <-evalCtx.Done():
+			interrupted.Store(true)
+			pvm.vm.Interrupt(ErrTimeout)
+		}
+	}()
+
+	panicked := false
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = true
+			res = nil
+			retErr = fmt.Errorf("%w: panic: %v", ErrScriptError, r)
+		}
+		// Always stop and join the timeout watchdog before inspecting or
+		// returning the VM to the pool so no concurrent Interrupt can race.
+		close(done)
+		cancel()
+		wg.Wait()
+
+		reusable := cs.isExpr && !panicked && retErr == nil && !interrupted.Load()
+		entry.release(pvm, reusable)
+	}()
+
+	val, err := pvm.vm.RunProgram(cs.prog)
+	if err != nil {
+		return nil, classifyEvalError(err, evalCtx, false)
+	}
+
+	if fn, ok := goja.AssertFunction(val); ok {
+		val, err = fn(goja.Undefined())
+		if err != nil {
+			return nil, classifyEvalError(err, evalCtx, false)
+		}
+	}
+
+	val, err = unwrapPromise(val)
+	if err != nil {
+		return nil, classifyEvalError(err, evalCtx, false)
+	}
+
+	rawJSON, goVal, err := serializeResult(pvm.vm, pvm.intr, val, lim.MaxOutputBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Result{
+		Value:      goVal,
+		RawJSON:    rawJSON,
+		Logs:       logs.snapshot(),
+		CallCount:  0,
+		DurationMs: time.Since(start).Milliseconds(),
+	}, nil
 }
 
 // EvalExecute runs JS code in a fresh, isolated VM with a frozen `app.call`
@@ -71,10 +168,11 @@ func evalInVM(ctx context.Context, code string, lim Limits, setup vmSetupFunc) (
 		return nil, fmt.Errorf("%w: %d > %d bytes", ErrScriptTooLarge, len(trimmed), lim.MaxScriptBytes)
 	}
 
-	prog, err := compileScript(trimmed)
+	cs, err := compileScriptCached(trimmed)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
 	}
+	prog := cs.prog
 
 	start := time.Now()
 	vm := goja.New()
@@ -152,13 +250,6 @@ func evalInVM(ctx context.Context, code string, lim Limits, setup vmSetupFunc) (
 		CallCount:  callCount,
 		DurationMs: time.Since(start).Milliseconds(),
 	}, nil
-}
-
-func compileScript(trimmed string) (*goja.Program, error) {
-	if prog, err := goja.Compile("sandbox.js", "("+trimmed+")", false); err == nil {
-		return prog, nil
-	}
-	return goja.Compile("sandbox.js", trimmed, false)
 }
 
 func captureIntrinsics(vm *goja.Runtime) (vmIntrinsics, error) {
@@ -244,26 +335,6 @@ const freezeSpecScript = `(function(raw) {
     : deepFreeze([]);
   return { spec: parsed, tools: toolsVal };
 })`
-
-func injectFrozenSpec(vm *goja.Runtime, rawSpec string) error {
-	fnVal, err := vm.RunString(freezeSpecScript)
-	if err != nil {
-		return err
-	}
-	fn, ok := goja.AssertFunction(fnVal)
-	if !ok {
-		return errors.New("freeze spec helper is not callable")
-	}
-	pairVal, err := fn(goja.Undefined(), vm.ToValue(rawSpec))
-	if err != nil {
-		return err
-	}
-	pairObj := pairVal.ToObject(vm)
-	if err := defineFrozenGlobal(vm, "spec", pairObj.Get("spec")); err != nil {
-		return err
-	}
-	return defineFrozenGlobal(vm, "tools", pairObj.Get("tools"))
-}
 
 func injectFrozenApp(
 	vm *goja.Runtime,

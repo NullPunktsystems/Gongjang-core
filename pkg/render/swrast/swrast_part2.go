@@ -8,6 +8,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"image/color"
 	"math"
+	"unsafe"
 )
 
 func projectMesh(
@@ -25,6 +26,51 @@ func projectMesh(
 	isGhost bool,
 ) []projTri {
 	nTris := m.TriangleCount()
+
+	// Parallel fast path for large standard CAD meshes (zero heap allocations once out has capacity).
+	if nTris >= 2048 && !isGhost && (opts.Shading != ShadingColormap || aero == nil || len(aero.Values) == 0) {
+		pool := getRowPool()
+		if pool.workers > 1 && pool.mu.TryLock() {
+			baseLen := len(out)
+			need := baseLen + nTris
+			if cap(out) < need {
+				grown := make([]projTri, baseLen, need)
+				copy(grown, out)
+				out = grown
+			}
+			nChunks := min(pool.workers, len(pool.projCounts))
+			pool.projMesh = m
+			pool.projScene = sc
+			pool.projFailing = failingComps
+			pool.projLiv = liv
+			pool.projCompName = compNames
+			pool.projVP = vp
+			pool.projW = w
+			pool.projH = h
+			pool.projOpts = opts
+			pool.projOut = out[baseLen : baseLen+nTris]
+			pool.dispatchProjectMesh(nChunks)
+			dstOff := baseLen
+			for c := 0; c < nChunks; c++ {
+				start := c * nTris / nChunks
+				cnt := pool.projCounts[c]
+				if cnt > 0 {
+					if dstOff != baseLen+start {
+						copy(out[dstOff:dstOff+cnt], out[baseLen+start:baseLen+start+cnt])
+					}
+					dstOff += cnt
+				}
+			}
+			pool.projMesh = nil
+			pool.projScene = nil
+			pool.projFailing = nil
+			pool.projLiv = nil
+			pool.projCompName = nil
+			pool.projOut = nil
+			pool.mu.Unlock()
+			return out[:dstOff]
+		}
+	}
 
 	eye := opts.Camera.Eye()
 	eyeX, eyeY, eyeZ := float32(eye.X), float32(eye.Y), float32(eye.Z)
@@ -136,9 +182,9 @@ func projectMesh(
 		fnx := e1y*e2z - e1z*e2y
 		fny := e1z*e2x - e1x*e2z
 		fnz := e1x*e2y - e1y*e2x
-		fnLen := float32(math.Sqrt(float64(fnx*fnx + fny*fny + fnz*fnz)))
-		if fnLen > 1e-6 {
-			invFN := 1.0 / fnLen
+		fnLenSq := fnx*fnx + fny*fny + fnz*fnz
+		if fnLenSq > 1e-12 {
+			invFN := fastInvSqrt32(fnLenSq)
 			fnx, fny, fnz = fnx*invFN, fny*invFN, fnz*invFN
 		} else {
 			fnx, fny, fnz = 0, 0, 1
@@ -148,9 +194,9 @@ func projectMesh(
 		vx := eyeX - (p0x+p1x+p2x)*(1.0/3.0)
 		vy := eyeY - (p0y+p1y+p2y)*(1.0/3.0)
 		vz := eyeZ - (p0z+p1z+p2z)*(1.0/3.0)
-		vLen := float32(math.Sqrt(float64(vx*vx + vy*vy + vz*vz)))
-		if vLen > 1e-6 {
-			invV := 1.0 / vLen
+		vLenSq := vx*vx + vy*vy + vz*vz
+		if vLenSq > 1e-12 {
+			invV := fastInvSqrt32(vLenSq)
 			vx, vy, vz = vx*invV, vy*invV, vz*invV
 		} else {
 			vx, vy, vz = 0, 0, 1
@@ -164,11 +210,11 @@ func projectMesh(
 				return fnx, fny, fnz
 			}
 			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
-			vl := float32(math.Sqrt(float64(vnx*vnx + vny*vny + vnz*vnz)))
-			if vl <= 1e-6 {
+			vlSq := vnx*vnx + vny*vny + vnz*vnz
+			if vlSq <= 1e-12 {
 				return fnx, fny, fnz
 			}
-			inv := 1.0 / vl
+			inv := fastInvSqrt32(vlSq)
 			vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
 			dot := vnx*fnx + vny*fny + vnz*fnz
 			if dot < 0 {
@@ -300,6 +346,19 @@ func projectMesh(
 			compName = compNames[compID]
 		}
 
+		const (
+			lx0, ly0, lz0 float32 = -0.3482, 0.4477, 0.8238
+		)
+		hx, hy, hz := lx0+vx, ly0+vy, lz0+vz
+		hLenSq := hx*hx + hy*hy + hz*hz
+		if hLenSq > 1e-12 {
+			invH := fastInvSqrt32(hLenSq)
+			hx, hy, hz = hx*invH, hy*invH, hz*invH
+		}
+		e1Sq := e1x*e1x + e1y*e1y + e1z*e1z
+		e2Sq := e2x*e2x + e2y*e2y + e2z*e2z
+		fastView := vLenSq > 8.0*max(e1Sq, e2Sq) || ((maxX-minX) <= 128 && (maxY-minY) <= 128)
+
 		out = append(out, projTri{
 			sx0: sx0, sy0: sy0, sz0: sz0,
 			sx1: sx1, sy1: sy1, sz1: sz1,
@@ -334,6 +393,9 @@ func projectMesh(
 			clip0:        clip0,
 			clip1:        clip1,
 			clip2:        clip2,
+			vx:           vx, vy: vy, vz: vz,
+			hx:           hx, hy: hy, hz: hz,
+			fastView:     fastView,
 		})
 	}
 	return out
@@ -649,6 +711,48 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 	hasClip := tr.hasClip
 	cw0, cw1, cw2 := tr.clip0*tr.invW0, tr.clip1*tr.invW1, tr.clip2*tr.invW2
 
+	// Specialized fast path for opaque CAD matte / wireframe-HLR triangles without clip/livery/colormap.
+	if opaque && !hasClip && smooth && !tr.useLivery && !tr.smoothScalar && tr.fastView {
+		dzdx := dw0dx*(sz0-sz2) + dw1dx*(sz1-sz2)
+		dzdy := dw0dy*(sz0-sz2) + dw1dy*(sz1-sz2)
+		zRow := w0Row*sz0 + w1Row*sz1 + (1.0-w0Row-w1Row)*sz2
+
+		for y := minY; y <= maxY; y++ {
+			dStart := y*w + minX
+			pStart := y*stride + minX*4
+			depthRow := depth[dStart : dStart+span+1]
+			pickRow := pickIDs[dStart : dStart+span+1]
+			pixBase := unsafe.Pointer(&pix[pStart])
+
+			w0 := w0Row
+			w1 := w1Row
+			z := zRow
+			entered := false
+			for i := 0; i <= span; i++ {
+				w2 := 1.0 - w0 - w1
+				if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+					entered = true
+					if z >= 0 && z < depthRow[i] {
+						depthRow[i] = z
+						if pickID != 0 {
+							pickRow[i] = pickID
+						}
+						*(*uint32)(unsafe.Add(pixBase, uintptr(i)*4)) = shadeMatteFastPacked(tr, w0, w1, w2)
+					}
+				} else if entered {
+					break
+				}
+				w0 += dw0dx
+				w1 += dw1dx
+				z += dzdx
+			}
+			w0Row += dw0dy
+			w1Row += dw1dy
+			zRow += dzdy
+		}
+		return 0
+	}
+
 	for y := minY; y <= maxY; y++ {
 		dStart := y*w + minX
 		pStart := y*stride + minX*4
@@ -658,9 +762,11 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 
 		w0 := w0Row
 		w1 := w1Row
+		entered := false
 		for i := 0; i <= span; i++ {
 			w2 := 1.0 - w0 - w1
 			if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+				entered = true
 				if hasClip && w0*cw0+w1*cw1+w2*cw2 < 0 {
 					w0 += dw0dx
 					w1 += dw1dx
@@ -705,6 +811,8 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 						pixRow[off+2] = clampU8f(float32(col.B)*alpha + float32(pixRow[off+2])*invAlpha)
 					}
 				}
+			} else if entered {
+				break
 			}
 			w0 += dw0dx
 			w1 += dw1dx

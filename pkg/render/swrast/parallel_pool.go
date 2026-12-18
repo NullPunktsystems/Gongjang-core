@@ -4,6 +4,10 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/livery"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 type rowTaskKind uint8
@@ -18,6 +22,7 @@ const (
 	rowTaskLiquidLensBatch
 	rowTaskClearBg
 	rowTaskRasterTiles
+	rowTaskProjectMesh
 )
 
 const maxLensBatchTiles = 128
@@ -77,6 +82,20 @@ type rowWorkerPool struct {
 	rastNumStrips int32
 	rastXEnd      int
 	rastDecalHits atomic.Int64
+
+	// Parallel projectMesh state (0 allocs/frame).
+	projMesh     *scene.MeshBuffer
+	projScene    *scene.Scene
+	projFailing  map[uint32]bool
+	projLiv      *livery.LiverySpec
+	projCompName map[uint32]string
+	projVP       camera.Mat4
+	projW        int
+	projH        int
+	projOpts     Options
+	projOut      []projTri
+	projCounts   [16]int
+	projChunks   int
 }
 
 type blurRectTile struct {
@@ -92,7 +111,7 @@ var (
 func getRowPool() *rowWorkerPool {
 	globalRowPoolOnce.Do(func() {
 		// Cap at 6 physical cores to avoid SMT hyperthread contention and straggler stalls.
-		n := min(max(runtime.GOMAXPROCS(0), 1), 6)
+		n := min(max(runtime.GOMAXPROCS(0), 1), 12)
 		globalRowPool.workers = n
 		globalRowPool.ringBufs = make([][]uint32, n)
 		if n > 1 {
@@ -150,6 +169,32 @@ func (p *rowWorkerPool) drainTiles(workerID int) {
 			tl := p.blurRects[idx]
 			lightFrostedFusedRows(p.srcPix, p.srcStride, p.srcW, p.srcH, p.dstPix, p.dstStride, p.dstW, p.dstH, int(tl.rx0), int(tl.rx1), int(tl.y0), int(tl.y1), ring)
 		}
+	}
+	if p.kind == rowTaskProjectMesh {
+		nChunks := p.projChunks
+		nTris := p.projMesh.TriangleCount()
+		start := workerID * nTris / nChunks
+		end := (workerID + 1) * nTris / nChunks
+		if start < end {
+			chunkOut := projectMeshRange(
+				p.projOut[start:start:end],
+				p.projMesh,
+				p.projScene,
+				p.projFailing,
+				p.projLiv,
+				p.projCompName,
+				p.projVP,
+				p.projW,
+				p.projH,
+				p.projOpts,
+				start,
+				end,
+			)
+			p.projCounts[workerID] = len(chunkOut)
+		} else {
+			p.projCounts[workerID] = 0
+		}
+		return
 	}
 	if p.kind == rowTaskRasterTiles {
 		limit := p.rastNumStrips
@@ -235,6 +280,19 @@ func (p *rowWorkerPool) dispatchBlurRectTiles(numTiles, maxHelpers int) {
 	p.blurNumTiles = int32(numTiles)
 	p.nextY.Store(0)
 	helpers := min(p.workers-1, maxHelpers)
+	for i := 0; i < helpers; i++ {
+		p.workCh <- i + 1
+	}
+	p.drainTiles(0)
+	for i := 0; i < helpers; i++ {
+		<-p.doneCh
+	}
+}
+
+func (p *rowWorkerPool) dispatchProjectMesh(nChunks int) {
+	p.kind = rowTaskProjectMesh
+	p.projChunks = nChunks
+	helpers := nChunks - 1
 	for i := 0; i < helpers; i++ {
 		p.workCh <- i + 1
 	}
