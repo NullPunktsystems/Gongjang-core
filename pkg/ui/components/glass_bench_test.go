@@ -3,6 +3,7 @@ package components
 import (
 	"image"
 	"testing"
+	"time"
 
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
@@ -106,11 +107,15 @@ func benchmarkHeadlessGioOrbitGlassFrame(b *testing.B, w, h int) {
 	// Warm double-buffered cache slots (2 frames) before steady-state orbit timing.
 	runFrame(1)
 	runFrame(2)
+	durs := make([]int64, b.N)
 	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
+		t0 := time.Now()
 		runFrame(uint64(i + 3))
+		durs[i] = time.Since(t0).Nanoseconds()
 	}
+	reportFrameMetrics(b, durs)
 }
 
 func BenchmarkHeadlessGioOrbitGlassFrame_900p(b *testing.B) {

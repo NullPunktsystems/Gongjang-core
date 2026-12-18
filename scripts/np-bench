@@ -23,12 +23,21 @@ from pathlib import Path
 DEFAULT_PACKAGES = [
     "./pkg/render/gpuvk",
     "./pkg/render/swrast",
+    "./pkg/ui/components",
 ]
 
-BENCH_LINE_RE = re.compile(
-    r"^(Benchmark\S+)\s+(\d+)\s+([\d.]+)\s+ns/op"
-    r"(?:\s+([\d.]+)\s+B/op)?"
-    r"(?:\s+([\d.]+)\s+allocs/op)?"
+BENCH_HEADER_RE = re.compile(r"^(Benchmark\S+)\s+(\d+)\s+(.+)$")
+METRIC_PAIR_RE = re.compile(r"([\d.]+)\s+([^\s]+)")
+
+CUSTOM_METRIC_KEYS = (
+    "p50_ms",
+    "p95_ms",
+    "p99_ms",
+    "fps",
+    "rss_mb",
+    "vram_mb",
+    "vk_total_mb",
+    "cpu_pct",
 )
 
 
@@ -78,27 +87,46 @@ def parse_bench_output(raw: str) -> dict[str, dict[str, float]]:
 
     samples: dict[str, dict[str, list[float]]] = {}
     for line in merged_lines:
-        m = BENCH_LINE_RE.match(line.strip())
+        m = BENCH_HEADER_RE.match(line.strip())
         if not m:
             continue
-        name = re.sub(r"-\d+$", "", m.group(1))
-        ns = float(m.group(3))
-        b_op = float(m.group(4)) if m.group(4) is not None else 0.0
-        allocs = float(m.group(5)) if m.group(5) is not None else 0.0
+        raw_name = m.group(1)
+        rest = m.group(3)
+        pairs = METRIC_PAIR_RE.findall(rest)
+        if not pairs:
+            continue
+        metrics_map: dict[str, float] = {}
+        for val_str, unit in pairs:
+            try:
+                metrics_map[unit] = float(val_str)
+            except ValueError:
+                continue
+        if "ns/op" not in metrics_map:
+            continue
+
+        name = re.sub(r"-\d+$", "", raw_name)
         bucket = samples.setdefault(name, {"ns": [], "bytes": [], "allocs": []})
-        bucket["ns"].append(ns)
-        bucket["bytes"].append(b_op)
-        bucket["allocs"].append(allocs)
+        bucket["ns"].append(metrics_map["ns/op"])
+        bucket["bytes"].append(metrics_map.get("B/op", 0.0))
+        bucket["allocs"].append(metrics_map.get("allocs/op", 0.0))
+        for key in CUSTOM_METRIC_KEYS:
+            if key in metrics_map:
+                bucket.setdefault(key, []).append(metrics_map[key])
 
     summary: dict[str, dict[str, float]] = {}
     for name, bucket in samples.items():
-        summary[name] = {
+        entry: dict[str, float] = {
             "ns_op": statistics.median(bucket["ns"]),
             "ms_op": statistics.median(bucket["ns"]) / 1e6,
             "bytes_op": statistics.median(bucket["bytes"]),
             "allocs_op": statistics.median(bucket["allocs"]),
             "samples": len(bucket["ns"]),
         }
+        for key in CUSTOM_METRIC_KEYS:
+            vals = bucket.get(key)
+            if vals:
+                entry[key] = statistics.median(vals)
+        summary[name] = entry
     return summary
 
 
@@ -169,6 +197,13 @@ def fmt_ms(ns: float) -> str:
     return f"{ms:.5f}"
 
 
+def fmt_opt(d: dict[str, float], key: str, digits: int = 2) -> str:
+    val = d.get(key)
+    if val is None:
+        return "-"
+    return f"{val:.{digits}f}"
+
+
 def compare_reports(before_path: Path, after_path: Path, target: float, md_out: Path | None) -> int:
     before = json.loads(before_path.read_text(encoding="utf-8"))
     after = json.loads(after_path.read_text(encoding="utf-8"))
@@ -176,6 +211,28 @@ def compare_reports(before_path: Path, after_path: Path, target: float, md_out: 
     a_map: dict[str, dict[str, float]] = after.get("benchmarks", {})
 
     names = sorted(set(b_map.keys()) | set(a_map.keys()))
+    has_pcts = any(
+        any(k in entry for k in ("p50_ms", "p95_ms", "p99_ms"))
+        for m in (b_map, a_map)
+        for entry in m.values()
+    )
+    has_mem = any(
+        any(k in entry for k in ("rss_mb", "vram_mb", "fps", "cpu_pct"))
+        for m in (b_map, a_map)
+        for entry in m.values()
+    )
+
+    header = "| Benchmark | Before (ms/op) | After (ms/op) | Speedup | Before B/op | After B/op | Before allocs | After allocs"
+    sep = "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---:"
+    if has_pcts:
+        header += " | After P50/P95/P99 (ms)"
+        sep += " | ---: "
+    if has_mem:
+        header += " | FPS | VRAM (MB) | RSS (MB) | CPU %"
+        sep += " | ---: | ---: | ---: | ---:"
+    header += " | Target |"
+    sep += " | :---: |"
+
     lines = [
         "# Gongjang-core Viewport Benchmark Comparison",
         "",
@@ -183,8 +240,8 @@ def compare_reports(before_path: Path, after_path: Path, target: float, md_out: 
         f"- After SHA: `{after.get('git_sha', 'unknown')}` ({after.get('timestamp', '')})",
         f"- Speedup target: `>= {target:.1f}x`",
         "",
-        "| Benchmark | Before (ms/op) | After (ms/op) | Speedup | Before B/op | After B/op | Before allocs | After allocs | Target |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
+        header,
+        sep,
     ]
     met = 0
     compared = 0
@@ -192,7 +249,12 @@ def compare_reports(before_path: Path, after_path: Path, target: float, md_out: 
         b = b_map.get(name)
         a = a_map.get(name)
         if not b or not a:
-            lines.append(f"| `{name}` | - | - | - | - | - | - | - | N/A |")
+            extra = ""
+            if has_pcts:
+                extra += " | -"
+            if has_mem:
+                extra += " | - | - | - | -"
+            lines.append(f"| `{name}` | - | - | - | - | - | - | -{extra} | N/A |")
             continue
         compared += 1
         b_ns = b["ns_op"]
@@ -202,11 +264,25 @@ def compare_reports(before_path: Path, after_path: Path, target: float, md_out: 
         if ok:
             met += 1
         badge = "PASS" if ok else "BELOW"
-        lines.append(
+        row = (
             f"| `{name}` | {fmt_ms(b_ns)} | {fmt_ms(a_ns)} | **{speedup:.2f}x** "
             f"| {int(b['bytes_op'])} | {int(a['bytes_op'])} "
-            f"| {int(b['allocs_op'])} | {int(a['allocs_op'])} | {badge} |"
+            f"| {int(b['allocs_op'])} | {int(a['allocs_op'])}"
         )
+        if has_pcts:
+            if "p50_ms" in a:
+                row += f" | {a['p50_ms']:.2f} / {a.get('p95_ms', 0.0):.2f} / {a.get('p99_ms', 0.0):.2f}"
+            else:
+                row += " | -"
+        if has_mem:
+            row += (
+                f" | {fmt_opt(a, 'fps', 1)}"
+                f" | {fmt_opt(a, 'vram_mb', 1)}"
+                f" | {fmt_opt(a, 'rss_mb', 1)}"
+                f" | {fmt_opt(a, 'cpu_pct', 1)}"
+            )
+        row += f" | {badge} |"
+        lines.append(row)
 
     lines.append("")
     lines.append(f"Summary: **{met}/{compared}** benchmarks met `>= {target:.1f}x` speedup.")

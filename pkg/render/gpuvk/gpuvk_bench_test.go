@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"testing"
+	"time"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
@@ -50,19 +51,28 @@ func benchRenderResolution(b *testing.B, w, h int) {
 		b.Fatalf("warmup Render: %v", err)
 	}
 
+	durs := make([]int64, b.N)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		t0 := time.Now()
 		opts.Camera.YawRad = cam.YawRad + float64(i)*0.01
 		if _, err := r.Render(dst, sc, opts, 1); err != nil {
 			b.Fatalf("Render: %v", err)
 		}
+		durs[i] = time.Since(t0).Nanoseconds()
+	}
+	reportFrameMetrics(b, durs)
+	st := r.MemoryStats()
+	if st.DeviceLocalBytes > 0 {
+		b.ReportMetric(float64(st.DeviceLocalBytes)/(1024*1024), "vram_mb")
 	}
 }
 
 func BenchmarkRender1440x900(b *testing.B)  { benchRenderResolution(b, 1440, 900) }
 func BenchmarkRender1920x1080(b *testing.B) { benchRenderResolution(b, 1920, 1080) }
 func BenchmarkRender2560x1440(b *testing.B) { benchRenderResolution(b, 2560, 1440) }
+func BenchmarkRender3840x2160(b *testing.B) { benchRenderResolution(b, 3840, 2160) }
 
 func BenchmarkRenderThemeToggle1440x900(b *testing.B) {
 	if !Available() {
@@ -89,14 +99,18 @@ func BenchmarkRenderThemeToggle1440x900(b *testing.B) {
 		b.Fatalf("warmup Render: %v", err)
 	}
 
+	durs := make([]int64, b.N)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		t0 := time.Now()
 		opts.DarkTheme = !opts.DarkTheme
 		if _, err := r.Render(dst, sc, opts, 1); err != nil {
 			b.Fatalf("Render: %v", err)
 		}
+		durs[i] = time.Since(t0).Nanoseconds()
 	}
+	reportFrameMetrics(b, durs)
 }
 
 func BenchmarkBuildSceneGeometry32k(b *testing.B) {
@@ -124,23 +138,27 @@ type benchOrbitGlassSpec struct {
 	clear  bool
 }
 
-func benchOrbitSpecs(w, h int) []benchOrbitGlassSpec {
-	sheetH := h - 24
+func benchOrbitSpecsScaled(w, h, scale int) []benchOrbitGlassSpec {
+	if scale < 1 {
+		scale = 1
+	}
+	s := func(v int) int { return v * scale }
+	sheetH := h - s(24)
 	return []benchOrbitGlassSpec{
-		{origin: image.Pt(w-12-320, 12), size: image.Pt(320, sheetH), radius: 20, clear: false},
-		{origin: image.Pt(62, 12), size: image.Pt(240, sheetH), radius: 20, clear: false},
-		{origin: image.Pt(12, (h-310)/2), size: image.Pt(42, 310), radius: 21, clear: true},
-		{origin: image.Pt((w-420)/2, 10), size: image.Pt(420, 34), radius: 17, clear: true},
-		{origin: image.Pt(310, 10), size: image.Pt(180, 34), radius: 17, clear: true},
-		{origin: image.Pt(w-340-190, 10), size: image.Pt(190, 34), radius: 17, clear: true},
-		{origin: image.Pt(w-340-124, 52), size: image.Pt(116, 134), radius: 12, clear: true},
-		{origin: image.Pt(310, h-46), size: image.Pt(150, 34), radius: 17, clear: true},
-		{origin: image.Pt((w-408)/2, h-46), size: image.Pt(260, 34), radius: 17, clear: true},
-		{origin: image.Pt((w-408)/2+268, h-46), size: image.Pt(140, 34), radius: 17, clear: true},
+		{origin: image.Pt(w-s(12)-s(320), s(12)), size: image.Pt(s(320), sheetH), radius: float32(s(20)), clear: false},
+		{origin: image.Pt(s(62), s(12)), size: image.Pt(s(240), sheetH), radius: float32(s(20)), clear: false},
+		{origin: image.Pt(s(12), (h-s(310))/2), size: image.Pt(s(42), s(310)), radius: float32(s(21)), clear: true},
+		{origin: image.Pt((w-s(420))/2, s(10)), size: image.Pt(s(420), s(34)), radius: float32(s(17)), clear: true},
+		{origin: image.Pt(s(310), s(10)), size: image.Pt(s(180), s(34)), radius: float32(s(17)), clear: true},
+		{origin: image.Pt(w-s(340)-s(190), s(10)), size: image.Pt(s(190), s(34)), radius: float32(s(17)), clear: true},
+		{origin: image.Pt(w-s(340)-s(124), s(52)), size: image.Pt(s(116), s(134)), radius: float32(s(12)), clear: true},
+		{origin: image.Pt(s(310), h-s(46)), size: image.Pt(s(150), s(34)), radius: float32(s(17)), clear: true},
+		{origin: image.Pt((w-s(408))/2, h-s(46)), size: image.Pt(s(260), s(34)), radius: float32(s(17)), clear: true},
+		{origin: image.Pt((w-s(408))/2+s(268), h-s(46)), size: image.Pt(s(140), s(34)), radius: float32(s(17)), clear: true},
 	}
 }
 
-func benchLiveOrbitEndToEnd(b *testing.B, w, h int) {
+func benchLiveOrbitEndToEnd(b *testing.B, w, h, scale int) {
 	if !Available() {
 		b.Skip("Vulkan unavailable")
 	}
@@ -163,7 +181,7 @@ func benchLiveOrbitEndToEnd(b *testing.B, w, h int) {
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	fullSz := image.Pt(w, h)
-	specs := benchOrbitSpecs(w, h)
+	specs := benchOrbitSpecsScaled(w, h, scale)
 	frostedRects := make([]image.Rectangle, 0, 2)
 	reqs := make([]swrast.LiquidLensRequest, len(specs))
 	regularTint := color.NRGBA{R: 18, G: 20, B: 27, A: 173}
@@ -202,9 +220,11 @@ func benchLiveOrbitEndToEnd(b *testing.B, w, h int) {
 		lensCache.GetBatch(warmVer, reqs)
 	}
 
+	durs := make([]int64, b.N)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		t0 := time.Now()
 		opts.Camera.YawRad = cam.YawRad + float64(i)*0.01
 		if _, err := r.Render(dst, sc, opts, 1); err != nil {
 			b.Fatalf("Render: %v", err)
@@ -219,9 +239,16 @@ func benchLiveOrbitEndToEnd(b *testing.B, w, h int) {
 			}
 		}
 		lensCache.GetBatch(ver, reqs)
+		durs[i] = time.Since(t0).Nanoseconds()
+	}
+	reportFrameMetrics(b, durs)
+	st := r.MemoryStats()
+	if st.DeviceLocalBytes > 0 {
+		b.ReportMetric(float64(st.DeviceLocalBytes)/(1024*1024), "vram_mb")
 	}
 }
 
-func BenchmarkLiveOrbitEndToEnd_900p(b *testing.B)  { benchLiveOrbitEndToEnd(b, 1440, 900) }
-func BenchmarkLiveOrbitEndToEnd_1080p(b *testing.B) { benchLiveOrbitEndToEnd(b, 1920, 1080) }
-func BenchmarkLiveOrbitEndToEnd_1440p(b *testing.B) { benchLiveOrbitEndToEnd(b, 2560, 1440) }
+func BenchmarkLiveOrbitEndToEnd_900p(b *testing.B)  { benchLiveOrbitEndToEnd(b, 1440, 900, 1) }
+func BenchmarkLiveOrbitEndToEnd_1080p(b *testing.B) { benchLiveOrbitEndToEnd(b, 1920, 1080, 1) }
+func BenchmarkLiveOrbitEndToEnd_1440p(b *testing.B) { benchLiveOrbitEndToEnd(b, 2560, 1440, 1) }
+func BenchmarkLiveOrbitEndToEnd_4K(b *testing.B)    { benchLiveOrbitEndToEnd(b, 3840, 2160, 2) }

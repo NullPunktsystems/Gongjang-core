@@ -17,7 +17,40 @@ uint32_t vk_eng_find_mem_type(const VkEngine *eng, uint32_t typeBits, VkMemoryPr
     return UINT32_MAX;
 }
 
-void vk_eng_destroy_buffer(VkDevice dev, GpuBuffer *b) {
+int vk_eng_alloc_mem(VkEngine *eng, VkDeviceSize reqSize, uint32_t memTypeIndex, VkDeviceMemory *outMem, VkDeviceSize *outSize, int *outDevLocal) {
+    VkMemoryAllocateInfo mai = {0};
+    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mai.allocationSize = reqSize;
+    mai.memoryTypeIndex = memTypeIndex;
+    if (vkAllocateMemory(eng->device, &mai, NULL, outMem) != VK_SUCCESS) {
+        *outMem = VK_NULL_HANDLE;
+        if (outSize) *outSize = 0;
+        if (outDevLocal) *outDevLocal = 0;
+        return -1;
+    }
+    eng->activeAllocations++;
+    if (outSize) *outSize = reqSize;
+    if (outDevLocal) {
+        VkMemoryPropertyFlags flags = eng->memProps.memoryTypes[memTypeIndex].propertyFlags;
+        *outDevLocal = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 1 : 0;
+    }
+    return 0;
+}
+
+void vk_eng_free_mem(VkEngine *eng, VkDeviceMemory *mem, VkDeviceSize *size, int *devLocal) {
+    if (mem && *mem != VK_NULL_HANDLE) {
+        vkFreeMemory(eng->device, *mem, NULL);
+        *mem = VK_NULL_HANDLE;
+        if (eng->activeAllocations > 0) {
+            eng->activeAllocations--;
+        }
+    }
+    if (size) *size = 0;
+    if (devLocal) *devLocal = 0;
+}
+
+void vk_eng_destroy_buffer(VkEngine *eng, GpuBuffer *b) {
+    VkDevice dev = eng->device;
     if (b->mapped) {
         vkUnmapMemory(dev, b->mem);
         b->mapped = NULL;
@@ -26,10 +59,7 @@ void vk_eng_destroy_buffer(VkDevice dev, GpuBuffer *b) {
         vkDestroyBuffer(dev, b->buf, NULL);
         b->buf = VK_NULL_HANDLE;
     }
-    if (b->mem) {
-        vkFreeMemory(dev, b->mem, NULL);
-        b->mem = VK_NULL_HANDLE;
-    }
+    vk_eng_free_mem(eng, &b->mem, &b->allocSize, &b->isDeviceLocal);
     b->capacity = 0;
     b->count = 0;
 }
@@ -42,7 +72,7 @@ int vk_eng_ensure_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes, V
     if (b->buf && b->capacity >= bytes) {
         return 0;
     }
-    vk_eng_destroy_buffer(eng->device, b);
+    vk_eng_destroy_buffer(eng, b);
 
     VkDeviceSize allocSize = bytes;
     if (allocSize < 4096) allocSize = 4096;
@@ -73,24 +103,20 @@ int vk_eng_ensure_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes, V
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
     if (mt == UINT32_MAX) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
 
-    VkMemoryAllocateInfo mai = {0};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = req.size;
-    mai.memoryTypeIndex = mt;
-    if (vkAllocateMemory(eng->device, &mai, NULL, &b->mem) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+    if (vk_eng_alloc_mem(eng, req.size, mt, &b->mem, &b->allocSize, &b->isDeviceLocal) != 0) {
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     if (vkBindBufferMemory(eng->device, b->buf, b->mem, 0) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     if (vkMapMemory(eng->device, b->mem, 0, allocSize, 0, &b->mapped) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     b->capacity = allocSize;
@@ -102,7 +128,7 @@ int vk_eng_ensure_device_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes,
     if (b->buf && b->capacity >= bytes) {
         return 0;
     }
-    vk_eng_destroy_buffer(eng->device, b);
+    vk_eng_destroy_buffer(eng, b);
 
     VkBufferCreateInfo bci = {0};
     bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -120,20 +146,16 @@ int vk_eng_ensure_device_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes,
         mt = vk_eng_find_mem_type(eng, req.memoryTypeBits, 0);
     }
     if (mt == UINT32_MAX) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
 
-    VkMemoryAllocateInfo mai = {0};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = req.size;
-    mai.memoryTypeIndex = mt;
-    if (vkAllocateMemory(eng->device, &mai, NULL, &b->mem) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+    if (vk_eng_alloc_mem(eng, req.size, mt, &b->mem, &b->allocSize, &b->isDeviceLocal) != 0) {
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     if (vkBindBufferMemory(eng->device, b->buf, b->mem, 0) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     b->capacity = bytes;
@@ -145,7 +167,7 @@ int vk_eng_ensure_ssbo_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize byt
     if (b->buf && b->capacity >= bytes) {
         return 0;
     }
-    vk_eng_destroy_buffer(eng->device, b);
+    vk_eng_destroy_buffer(eng, b);
 
     VkBufferCreateInfo bci = {0};
     bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -166,24 +188,20 @@ int vk_eng_ensure_ssbo_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize byt
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     }
     if (mt == UINT32_MAX) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
 
-    VkMemoryAllocateInfo mai = {0};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = req.size;
-    mai.memoryTypeIndex = mt;
-    if (vkAllocateMemory(eng->device, &mai, NULL, &b->mem) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+    if (vk_eng_alloc_mem(eng, req.size, mt, &b->mem, &b->allocSize, &b->isDeviceLocal) != 0) {
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     if (vkBindBufferMemory(eng->device, b->buf, b->mem, 0) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     if (vkMapMemory(eng->device, b->mem, 0, bytes, 0, &b->mapped) != VK_SUCCESS) {
-        vk_eng_destroy_buffer(eng->device, b);
+        vk_eng_destroy_buffer(eng, b);
         return -1;
     }
     b->capacity = bytes;
@@ -192,10 +210,10 @@ int vk_eng_ensure_ssbo_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize byt
 
 void vk_eng_destroy_pt_targets(VkEngine *eng) {
     if (!eng || !eng->device) return;
-    vk_eng_destroy_buffer(eng->device, &eng->ssboPTAccum);
-    vk_eng_destroy_buffer(eng->device, &eng->ssboPTGuide);
-    vk_eng_destroy_buffer(eng->device, &eng->ssboPTOut);
-    vk_eng_destroy_buffer(eng->device, &eng->ssboPTDenoise);
+    vk_eng_destroy_buffer(eng, &eng->ssboPTAccum);
+    vk_eng_destroy_buffer(eng, &eng->ssboPTGuide);
+    vk_eng_destroy_buffer(eng, &eng->ssboPTOut);
+    vk_eng_destroy_buffer(eng, &eng->ssboPTDenoise);
     eng->ptWidth = 0;
     eng->ptHeight = 0;
     eng->ptDescDirty = 1;
@@ -269,7 +287,9 @@ static int create_image_2d(
     VkImageAspectFlags aspect,
     VkImage *outImg,
     VkDeviceMemory *outMem,
-    VkImageView *outView
+    VkImageView *outView,
+    VkDeviceSize *outBytes,
+    int *outDevLocal
 ) {
     VkImageCreateInfo ici = {0};
     ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -289,6 +309,8 @@ static int create_image_2d(
     *outImg = VK_NULL_HANDLE;
     *outMem = VK_NULL_HANDLE;
     *outView = VK_NULL_HANDLE;
+    if (outBytes) *outBytes = 0;
+    if (outDevLocal) *outDevLocal = 0;
 
     if (vkCreateImage(eng->device, &ici, NULL, outImg) != VK_SUCCESS) {
         goto fail;
@@ -302,11 +324,7 @@ static int create_image_2d(
     if (mt == UINT32_MAX) {
         goto fail;
     }
-    VkMemoryAllocateInfo mai = {0};
-    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    mai.allocationSize = req.size;
-    mai.memoryTypeIndex = mt;
-    if (vkAllocateMemory(eng->device, &mai, NULL, outMem) != VK_SUCCESS) {
+    if (vk_eng_alloc_mem(eng, req.size, mt, outMem, outBytes, outDevLocal) != 0) {
         goto fail;
     }
     if (vkBindImageMemory(eng->device, *outImg, *outMem, 0) != VK_SUCCESS) {
@@ -331,7 +349,7 @@ static int create_image_2d(
 fail:
     if (*outView != VK_NULL_HANDLE) { vkDestroyImageView(eng->device, *outView, NULL); *outView = VK_NULL_HANDLE; }
     if (*outImg != VK_NULL_HANDLE)  { vkDestroyImage(eng->device, *outImg, NULL);      *outImg = VK_NULL_HANDLE; }
-    if (*outMem != VK_NULL_HANDLE)  { vkFreeMemory(eng->device, *outMem, NULL);        *outMem = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, outMem, outBytes, outDevLocal);
     return -1;
 }
 
@@ -344,23 +362,23 @@ void vk_eng_destroy_targets(VkEngine *eng) {
 
     if (eng->msaaColorView) { vkDestroyImageView(dev, eng->msaaColorView, NULL); eng->msaaColorView = VK_NULL_HANDLE; }
     if (eng->msaaColorImg)  { vkDestroyImage(dev, eng->msaaColorImg, NULL); eng->msaaColorImg = VK_NULL_HANDLE; }
-    if (eng->msaaColorMem)  { vkFreeMemory(dev, eng->msaaColorMem, NULL); eng->msaaColorMem = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, &eng->msaaColorMem, &eng->msaaColorBytes, &eng->msaaColorDevLocal);
 
     if (eng->msaaDepthView) { vkDestroyImageView(dev, eng->msaaDepthView, NULL); eng->msaaDepthView = VK_NULL_HANDLE; }
     if (eng->msaaDepthImg)  { vkDestroyImage(dev, eng->msaaDepthImg, NULL); eng->msaaDepthImg = VK_NULL_HANDLE; }
-    if (eng->msaaDepthMem)  { vkFreeMemory(dev, eng->msaaDepthMem, NULL); eng->msaaDepthMem = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, &eng->msaaDepthMem, &eng->msaaDepthBytes, &eng->msaaDepthDevLocal);
 
     if (eng->resolveView) { vkDestroyImageView(dev, eng->resolveView, NULL); eng->resolveView = VK_NULL_HANDLE; }
     if (eng->resolveImg)  { vkDestroyImage(dev, eng->resolveImg, NULL); eng->resolveImg = VK_NULL_HANDLE; }
-    if (eng->resolveMem)  { vkFreeMemory(dev, eng->resolveMem, NULL); eng->resolveMem = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, &eng->resolveMem, &eng->resolveBytes, &eng->resolveDevLocal);
 
     if (eng->pickView) { vkDestroyImageView(dev, eng->pickView, NULL); eng->pickView = VK_NULL_HANDLE; }
     if (eng->pickImg)  { vkDestroyImage(dev, eng->pickImg, NULL); eng->pickImg = VK_NULL_HANDLE; }
-    if (eng->pickMem)  { vkFreeMemory(dev, eng->pickMem, NULL); eng->pickMem = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, &eng->pickMem, &eng->pickBytes, &eng->pickDevLocal);
 
     if (eng->pickDepthView) { vkDestroyImageView(dev, eng->pickDepthView, NULL); eng->pickDepthView = VK_NULL_HANDLE; }
     if (eng->pickDepthImg)  { vkDestroyImage(dev, eng->pickDepthImg, NULL); eng->pickDepthImg = VK_NULL_HANDLE; }
-    if (eng->pickDepthMem)  { vkFreeMemory(dev, eng->pickDepthMem, NULL); eng->pickDepthMem = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, &eng->pickDepthMem, &eng->pickDepthBytes, &eng->pickDepthDevLocal);
 
     eng->width = 0;
     eng->height = 0;
@@ -379,11 +397,13 @@ int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
     if (eng->msaaSamples > VK_SAMPLE_COUNT_1_BIT) {
         if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
                 eng->msaaSamples, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                VK_IMAGE_ASPECT_COLOR_BIT, &eng->msaaColorImg, &eng->msaaColorMem, &eng->msaaColorView) != 0) {
+                VK_IMAGE_ASPECT_COLOR_BIT, &eng->msaaColorImg, &eng->msaaColorMem, &eng->msaaColorView,
+                &eng->msaaColorBytes, &eng->msaaColorDevLocal) != 0) {
             // Retry without transient flag if driver dislikes it
             if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
                     eng->msaaSamples, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-                    VK_IMAGE_ASPECT_COLOR_BIT, &eng->msaaColorImg, &eng->msaaColorMem, &eng->msaaColorView) != 0) {
+                    VK_IMAGE_ASPECT_COLOR_BIT, &eng->msaaColorImg, &eng->msaaColorMem, &eng->msaaColorView,
+                    &eng->msaaColorBytes, &eng->msaaColorDevLocal) != 0) {
                 goto fail;
             }
         }
@@ -391,13 +411,15 @@ int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
 
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_D32_SFLOAT,
             eng->msaaSamples, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            VK_IMAGE_ASPECT_DEPTH_BIT, &eng->msaaDepthImg, &eng->msaaDepthMem, &eng->msaaDepthView) != 0) {
+            VK_IMAGE_ASPECT_DEPTH_BIT, &eng->msaaDepthImg, &eng->msaaDepthMem, &eng->msaaDepthView,
+            &eng->msaaDepthBytes, &eng->msaaDepthDevLocal) != 0) {
         goto fail;
     }
 
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-            VK_IMAGE_ASPECT_COLOR_BIT, &eng->resolveImg, &eng->resolveMem, &eng->resolveView) != 0) {
+            VK_IMAGE_ASPECT_COLOR_BIT, &eng->resolveImg, &eng->resolveMem, &eng->resolveView,
+            &eng->resolveBytes, &eng->resolveDevLocal) != 0) {
         goto fail;
     }
 
@@ -431,15 +453,39 @@ int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
         goto fail;
     }
 
-    // Pick targets (1x R32_UINT + D32_SFLOAT)
+    eng->width = w;
+    eng->height = h;
+    return 0;
+
+fail:
+    vk_eng_destroy_targets(eng);
+    return -1;
+}
+
+int vk_eng_ensure_pick_targets(VkEngine *eng, int w, int h) {
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (eng->width == w && eng->height == h && eng->pickFB != VK_NULL_HANDLE) {
+        return 0;
+    }
+    if (vk_eng_ensure_targets(eng, w, h) != 0) {
+        return -1;
+    }
+    if (eng->pickFB != VK_NULL_HANDLE) {
+        return 0;
+    }
+
+    // Lazily allocate pick targets (1x R32_UINT + D32_SFLOAT) only when picking is requested.
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R32_UINT,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-            VK_IMAGE_ASPECT_COLOR_BIT, &eng->pickImg, &eng->pickMem, &eng->pickView) != 0) {
+            VK_IMAGE_ASPECT_COLOR_BIT, &eng->pickImg, &eng->pickMem, &eng->pickView,
+            &eng->pickBytes, &eng->pickDevLocal) != 0) {
         goto fail;
     }
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_D32_SFLOAT,
             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            VK_IMAGE_ASPECT_DEPTH_BIT, &eng->pickDepthImg, &eng->pickDepthMem, &eng->pickDepthView) != 0) {
+            VK_IMAGE_ASPECT_DEPTH_BIT, &eng->pickDepthImg, &eng->pickDepthMem, &eng->pickDepthView,
+            &eng->pickDepthBytes, &eng->pickDepthDevLocal) != 0) {
         goto fail;
     }
 
@@ -459,13 +505,16 @@ int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
     if (vk_eng_ensure_host_buffer(eng, &eng->pickReadbackBuf, 64, VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0) {
         goto fail;
     }
-
-    eng->width = w;
-    eng->height = h;
     return 0;
 
 fail:
-    vk_eng_destroy_targets(eng);
+    if (eng->pickFB) { vkDestroyFramebuffer(eng->device, eng->pickFB, NULL); eng->pickFB = VK_NULL_HANDLE; }
+    if (eng->pickView) { vkDestroyImageView(eng->device, eng->pickView, NULL); eng->pickView = VK_NULL_HANDLE; }
+    if (eng->pickImg)  { vkDestroyImage(eng->device, eng->pickImg, NULL); eng->pickImg = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, &eng->pickMem, &eng->pickBytes, &eng->pickDevLocal);
+    if (eng->pickDepthView) { vkDestroyImageView(eng->device, eng->pickDepthView, NULL); eng->pickDepthView = VK_NULL_HANDLE; }
+    if (eng->pickDepthImg)  { vkDestroyImage(eng->device, eng->pickDepthImg, NULL); eng->pickDepthImg = VK_NULL_HANDLE; }
+    vk_eng_free_mem(eng, &eng->pickDepthMem, &eng->pickDepthBytes, &eng->pickDepthDevLocal);
     return -1;
 }
 
@@ -697,21 +746,21 @@ void vk_engine_destroy(VkEngine *eng) {
         vk_eng_destroy_targets(eng);
         vk_eng_destroy_pt_targets(eng);
         vk_eng_destroy_decal_image(eng);
-        vk_eng_destroy_buffer(eng->device, &eng->uboDecals);
-        vk_eng_destroy_buffer(eng->device, &eng->decalStagingBuf);
+        vk_eng_destroy_buffer(eng, &eng->uboDecals);
+        vk_eng_destroy_buffer(eng, &eng->decalStagingBuf);
         if (eng->decalSampler)   vkDestroySampler(eng->device, eng->decalSampler, NULL);
         if (eng->meshDescPool)   vkDestroyDescriptorPool(eng->device, eng->meshDescPool, NULL);
         if (eng->meshDescLayout) vkDestroyDescriptorSetLayout(eng->device, eng->meshDescLayout, NULL);
-        vk_eng_destroy_buffer(eng->device, &eng->ssboBVHNodes);
-        vk_eng_destroy_buffer(eng->device, &eng->ssboPTTris);
-        vk_eng_destroy_buffer(eng->device, &eng->uboPTParams);
-        vk_eng_destroy_buffer(eng->device, &eng->readbackBuf);
-        vk_eng_destroy_buffer(eng->device, &eng->pickReadbackBuf);
-        vk_eng_destroy_buffer(eng->device, &eng->vbOpaque);
-        vk_eng_destroy_buffer(eng->device, &eng->vbWire);
-        vk_eng_destroy_buffer(eng->device, &eng->vbTranslucent);
-        vk_eng_destroy_buffer(eng->device, &eng->vbGridLines);
-        vk_eng_destroy_buffer(eng->device, &eng->vbOverlayLines);
+        vk_eng_destroy_buffer(eng, &eng->ssboBVHNodes);
+        vk_eng_destroy_buffer(eng, &eng->ssboPTTris);
+        vk_eng_destroy_buffer(eng, &eng->uboPTParams);
+        vk_eng_destroy_buffer(eng, &eng->readbackBuf);
+        vk_eng_destroy_buffer(eng, &eng->pickReadbackBuf);
+        vk_eng_destroy_buffer(eng, &eng->vbOpaque);
+        vk_eng_destroy_buffer(eng, &eng->vbWire);
+        vk_eng_destroy_buffer(eng, &eng->vbTranslucent);
+        vk_eng_destroy_buffer(eng, &eng->vbGridLines);
+        vk_eng_destroy_buffer(eng, &eng->vbOverlayLines);
 
         if (eng->pipePT)       vkDestroyPipeline(eng->device, eng->pipePT, NULL);
         if (eng->ptPipeLayout) vkDestroyPipelineLayout(eng->device, eng->ptPipeLayout, NULL);
@@ -755,4 +804,62 @@ const char* vk_engine_driver_info(const VkEngine *eng) {
 
 int vk_engine_sample_count(const VkEngine *eng) {
     return eng ? (int)eng->msaaSamples : 1;
+}
+
+static void add_alloc_stat(VkMemoryStats *out, VkDeviceSize bytes, int devLocal) {
+    if (bytes == 0) return;
+    out->totalAllocatedBytes += (uint64_t)bytes;
+    if (devLocal) {
+        out->deviceLocalBytes += (uint64_t)bytes;
+    } else {
+        out->hostVisibleBytes += (uint64_t)bytes;
+    }
+}
+
+void vk_engine_memory_stats(const VkEngine *eng, VkMemoryStats *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!eng) return;
+
+    // Render targets
+    add_alloc_stat(out, eng->msaaColorBytes, eng->msaaColorDevLocal);
+    add_alloc_stat(out, eng->msaaDepthBytes, eng->msaaDepthDevLocal);
+    add_alloc_stat(out, eng->resolveBytes, eng->resolveDevLocal);
+    add_alloc_stat(out, eng->pickBytes, eng->pickDevLocal);
+    add_alloc_stat(out, eng->pickDepthBytes, eng->pickDepthDevLocal);
+    out->renderTargetBytes = (uint64_t)(eng->msaaColorBytes + eng->msaaDepthBytes +
+        eng->resolveBytes + eng->pickBytes + eng->pickDepthBytes);
+
+    // VBOs
+    const GpuBuffer *vbos[5] = {
+        &eng->vbOpaque, &eng->vbWire, &eng->vbTranslucent,
+        &eng->vbGridLines, &eng->vbOverlayLines
+    };
+    for (int i = 0; i < 5; i++) {
+        add_alloc_stat(out, vbos[i]->allocSize, vbos[i]->isDeviceLocal);
+        out->vboBytes += (uint64_t)vbos[i]->allocSize;
+    }
+
+    // Decals
+    add_alloc_stat(out, eng->decalBytes, eng->decalDevLocal);
+    add_alloc_stat(out, eng->uboDecals.allocSize, eng->uboDecals.isDeviceLocal);
+    add_alloc_stat(out, eng->decalStagingBuf.allocSize, eng->decalStagingBuf.isDeviceLocal);
+    out->decalBytes = (uint64_t)(eng->decalBytes + eng->uboDecals.allocSize + eng->decalStagingBuf.allocSize);
+
+    // Readback
+    add_alloc_stat(out, eng->readbackBuf.allocSize, eng->readbackBuf.isDeviceLocal);
+    add_alloc_stat(out, eng->pickReadbackBuf.allocSize, eng->pickReadbackBuf.isDeviceLocal);
+    out->readbackBytes = (uint64_t)(eng->readbackBuf.allocSize + eng->pickReadbackBuf.allocSize);
+
+    // Path tracer
+    const GpuBuffer *pts[7] = {
+        &eng->ssboBVHNodes, &eng->ssboPTTris, &eng->ssboPTAccum,
+        &eng->ssboPTGuide, &eng->ssboPTOut, &eng->ssboPTDenoise, &eng->uboPTParams
+    };
+    for (int i = 0; i < 7; i++) {
+        add_alloc_stat(out, pts[i]->allocSize, pts[i]->isDeviceLocal);
+        out->pathTraceBytes += (uint64_t)pts[i]->allocSize;
+    }
+
+    out->activeAllocations = eng->activeAllocations;
 }

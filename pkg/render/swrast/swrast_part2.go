@@ -8,8 +8,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"image/color"
 	"math"
-	"sync"
-	"sync/atomic"
 )
 
 func projectMesh(
@@ -571,38 +569,37 @@ func rasterizeTiles(fb *Framebuffer, tris []projTri, sctx shadeRenderCtx) {
 		}
 	}
 
-	workers := parallelBandWorkers(numStrips)
-	var nextStrip atomic.Int32
-	var totalDecalHits atomic.Int64
-	var wg sync.WaitGroup
-	wg.Add(workers)
 	xEnd := fb.Width - 1
-	for wi := 0; wi < workers; wi++ {
-		go func() {
-			defer wg.Done()
-			var localHits int64
-			for {
-				s := int(nextStrip.Add(1) - 1)
-				if s >= numStrips {
-					break
-				}
-				list := bins[s]
-				if len(list) == 0 {
-					continue
-				}
-				yStart := s * stripH
-				yEnd := min(fb.Height-1, yStart+stripH-1)
-				for _, ti := range list {
-					localHits += rasterTriInTile(fb, &tris[ti], 0, yStart, xEnd, yEnd, sctx)
-				}
-			}
-			if localHits > 0 {
-				totalDecalHits.Add(localHits)
-			}
-		}()
+	if numStrips > 1 {
+		pool := getRowPool()
+		if pool.workers > 1 && pool.mu.TryLock() {
+			pool.rastFB = fb
+			pool.rastTris = tris
+			pool.rastBins = bins
+			pool.rastSctx = sctx
+			pool.rastXEnd = xEnd
+			hits := pool.dispatchRasterTiles(numStrips, numStrips-1)
+			pool.rastFB = nil
+			pool.rastTris = nil
+			pool.rastBins = nil
+			pool.mu.Unlock()
+			fb.DecalHitPixels = int(hits)
+			return
+		}
 	}
-	wg.Wait()
-	fb.DecalHitPixels = int(totalDecalHits.Load())
+	var localHits int64
+	for s := 0; s < numStrips; s++ {
+		list := bins[s]
+		if len(list) == 0 {
+			continue
+		}
+		yStart := s * stripH
+		yEnd := min(fb.Height-1, yStart+stripH-1)
+		for _, ti := range list {
+			localHits += rasterTriInTile(fb, &tris[ti], 0, yStart, xEnd, yEnd, sctx)
+		}
+	}
+	fb.DecalHitPixels = int(localHits)
 }
 
 func edgeFn(ax, ay, bx, by, px, py float32) float32 {

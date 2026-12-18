@@ -13,6 +13,8 @@ typedef struct GpuBuffer {
     VkDeviceMemory mem;
     void          *mapped;
     VkDeviceSize   capacity;
+    VkDeviceSize   allocSize;
+    int            isDeviceLocal;
     uint32_t       count;
 } GpuBuffer;
 
@@ -77,14 +79,20 @@ struct VkEngine {
     VkImage        msaaColorImg;
     VkDeviceMemory msaaColorMem;
     VkImageView    msaaColorView;
+    VkDeviceSize   msaaColorBytes;
+    int            msaaColorDevLocal;
 
     VkImage        msaaDepthImg;
     VkDeviceMemory msaaDepthMem;
     VkImageView    msaaDepthView;
+    VkDeviceSize   msaaDepthBytes;
+    int            msaaDepthDevLocal;
 
     VkImage        resolveImg;
     VkDeviceMemory resolveMem;
     VkImageView    resolveView;
+    VkDeviceSize   resolveBytes;
+    int            resolveDevLocal;
 
     VkFramebuffer  mainFB;
     GpuBuffer      readbackBuf;
@@ -93,10 +101,14 @@ struct VkEngine {
     VkImage        pickImg;
     VkDeviceMemory pickMem;
     VkImageView    pickView;
+    VkDeviceSize   pickBytes;
+    int            pickDevLocal;
 
     VkImage        pickDepthImg;
     VkDeviceMemory pickDepthMem;
     VkImageView    pickDepthView;
+    VkDeviceSize   pickDepthBytes;
+    int            pickDepthDevLocal;
 
     VkFramebuffer  pickFB;
     GpuBuffer      pickReadbackBuf;
@@ -118,8 +130,12 @@ struct VkEngine {
     VkDeviceMemory        decalMem;
     VkImageView           decalView;
     VkSampler             decalSampler;
+    VkDeviceSize          decalBytes;
+    int                   decalDevLocal;
     int                   decalImgWidth;
     int                   decalImgHeight;
+
+    uint32_t              activeAllocations;
 
     // Vulkan Compute Progressive Path Tracer resources
     int                   hasCompute;
@@ -143,7 +159,9 @@ struct VkEngine {
 
 // Internal helpers implemented in vk_engine.c
 uint32_t vk_eng_find_mem_type(const VkEngine *eng, uint32_t typeBits, VkMemoryPropertyFlags props);
-void     vk_eng_destroy_buffer(VkDevice dev, GpuBuffer *b);
+int      vk_eng_alloc_mem(VkEngine *eng, VkDeviceSize reqSize, uint32_t memTypeIndex, VkDeviceMemory *outMem, VkDeviceSize *outSize, int *outDevLocal);
+void     vk_eng_free_mem(VkEngine *eng, VkDeviceMemory *mem, VkDeviceSize *size, int *devLocal);
+void     vk_eng_destroy_buffer(VkEngine *eng, GpuBuffer *b);
 int      vk_eng_ensure_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes, VkBufferUsageFlags usage);
 int      vk_eng_ensure_device_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes, VkBufferUsageFlags usage);
 int      vk_eng_ensure_ssbo_host_buffer(VkEngine *eng, GpuBuffer *b, VkDeviceSize bytes);
@@ -152,6 +170,7 @@ int      vk_eng_ensure_pt_targets(VkEngine *eng, int w, int h);
 void     vk_eng_update_pt_descriptors(VkEngine *eng);
 void     vk_eng_destroy_targets(VkEngine *eng);
 int      vk_eng_ensure_targets(VkEngine *eng, int w, int h);
+int      vk_eng_ensure_pick_targets(VkEngine *eng, int w, int h);
 
 // Internal helpers implemented in vk_pipelines.c
 int vk_eng_create_render_passes(VkEngine *eng);

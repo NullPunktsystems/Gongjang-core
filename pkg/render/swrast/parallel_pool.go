@@ -16,6 +16,8 @@ const (
 	rowTaskLightFrostedRects
 	rowTaskLiquidLens
 	rowTaskLiquidLensBatch
+	rowTaskClearBg
+	rowTaskRasterTiles
 )
 
 const maxLensBatchTiles = 128
@@ -65,6 +67,16 @@ type rowWorkerPool struct {
 	// Multi-rect fused light-frosted state (0 allocs/frame).
 	blurRects    [64]blurRectTile
 	blurNumTiles int32
+
+	// Persistent swrast clear & tile-rasterization state (0 allocs/frame).
+	clearFB       *Framebuffer
+	rastFB        *Framebuffer
+	rastTris      []projTri
+	rastBins      [][]int
+	rastSctx      shadeRenderCtx
+	rastNumStrips int32
+	rastXEnd      int
+	rastDecalHits atomic.Int64
 }
 
 type blurRectTile struct {
@@ -139,6 +151,35 @@ func (p *rowWorkerPool) drainTiles(workerID int) {
 			lightFrostedFusedRows(p.srcPix, p.srcStride, p.srcW, p.srcH, p.dstPix, p.dstStride, p.dstW, p.dstH, int(tl.rx0), int(tl.rx1), int(tl.y0), int(tl.y1), ring)
 		}
 	}
+	if p.kind == rowTaskRasterTiles {
+		limit := p.rastNumStrips
+		fb := p.rastFB
+		tris := p.rastTris
+		bins := p.rastBins
+		sctx := p.rastSctx
+		xEnd := p.rastXEnd
+		const stripH = 16
+		var localHits int64
+		for {
+			s := int(p.nextY.Add(1) - 1)
+			if int32(s) >= limit {
+				break
+			}
+			list := bins[s]
+			if len(list) == 0 {
+				continue
+			}
+			yStart := s * stripH
+			yEnd := min(fb.Height-1, yStart+stripH-1)
+			for _, ti := range list {
+				localHits += rasterTriInTile(fb, &tris[ti], 0, yStart, xEnd, yEnd, sctx)
+			}
+		}
+		if localHits > 0 {
+			p.rastDecalHits.Add(localHits)
+		}
+		return
+	}
 	step := int32(p.tileH)
 	limit := int32(p.totalY)
 	baseY := p.baseY
@@ -203,6 +244,22 @@ func (p *rowWorkerPool) dispatchBlurRectTiles(numTiles, maxHelpers int) {
 	}
 }
 
+func (p *rowWorkerPool) dispatchRasterTiles(numStrips, maxHelpers int) int64 {
+	p.kind = rowTaskRasterTiles
+	p.rastNumStrips = int32(numStrips)
+	p.nextY.Store(0)
+	p.rastDecalHits.Store(0)
+	helpers := min(p.workers-1, maxHelpers)
+	for i := 0; i < helpers; i++ {
+		p.workCh <- i + 1
+	}
+	p.drainTiles(0)
+	for i := 0; i < helpers; i++ {
+		<-p.doneCh
+	}
+	return p.rastDecalHits.Load()
+}
+
 func (p *rowWorkerPool) runChunk(workerID, y0, y1 int) {
 	if y0 >= y1 {
 		return
@@ -219,5 +276,7 @@ func (p *rowWorkerPool) runChunk(workerID, y0, y1 int) {
 		lightFrostedFusedRows(p.srcPix, p.srcStride, p.srcW, p.srcH, p.dstPix, p.dstStride, p.dstW, p.dstH, p.rx0, p.rx1, y0, y1, ring)
 	case rowTaskLiquidLens:
 		p.lens.renderRows(y0, y1)
+	case rowTaskClearBg:
+		clearBackgroundRows(p.clearFB, y0, y1)
 	}
 }

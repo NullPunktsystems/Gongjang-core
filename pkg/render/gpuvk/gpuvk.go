@@ -20,6 +20,20 @@ import (
 // environment without a Vulkan ICD.
 var ErrUnavailable = errors.New("gpuvk: hardware Vulkan renderer unavailable")
 
+// MemoryStats reports exact active Vulkan device memory allocations tracked by
+// the renderer (sum of live vkAllocateMemory req.size allocations).
+type MemoryStats struct {
+	TotalAllocatedBytes uint64
+	DeviceLocalBytes    uint64
+	HostVisibleBytes    uint64
+	RenderTargetBytes   uint64
+	VBOBytes            uint64
+	DecalBytes          uint64
+	ReadbackBytes       uint64
+	PathTraceBytes      uint64
+	ActiveAllocations   uint32
+}
+
 // BlurredBackdropImage downsamples src (1/4 res) and runs a fast 2-pass Kawase blur
 // suitable for compositing real frosted Liquid Glass behind floating viewport overlays.
 func BlurredBackdropImage(src *image.RGBA) *image.RGBA {

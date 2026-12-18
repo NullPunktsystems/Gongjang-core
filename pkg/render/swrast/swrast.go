@@ -68,6 +68,10 @@ type Framebuffer struct {
 	triBuf   []projTri
 	gizmoBuf []projTri
 	depthOne []float32
+	bgPix    []byte
+	bgW      int
+	bgH      int
+	bgDark   bool
 }
 
 // NewFramebuffer allocates a Framebuffer of exact physical dimensions (w, h).
@@ -471,69 +475,96 @@ func clearBackground(fb *Framebuffer, dark bool) {
 	clearBackgroundWithPitch(fb, dark, 0.44)
 }
 
+func ensureCachedBackground(fb *Framebuffer, dark bool) {
+	w, h := fb.Width, fb.Height
+	stride := fb.Image.Stride
+	need := h * stride
+	if len(fb.bgPix) == need && fb.bgW == w && fb.bgH == h && fb.bgDark == dark {
+		return
+	}
+	if cap(fb.bgPix) < need {
+		fb.bgPix = make([]byte, need)
+	} else {
+		fb.bgPix = fb.bgPix[:need]
+	}
+	rowBytes := w * 4
+	invW := float32(1.0) / float32(max(w-1, 1))
+	invH := float32(1.0) / float32(max(h-1, 1))
+	for y := 0; y < h; y++ {
+		row := fb.bgPix[y*stride : y*stride+rowBytes]
+		if dark {
+			// Pure OLED black (#000000) outer clear with ultra-subtle radial #090A0E center lift.
+			dy := (float32(y)*invH - 0.5) * 2.0
+			dy2 := dy * dy
+			for x := 0; x < w; x++ {
+				dx := (float32(x)*invW - 0.5) * 2.0
+				r2 := dx*dx + dy2
+				off := x * 4
+				if r2 >= 1.0 {
+					row[off] = 0
+					row[off+1] = 0
+					row[off+2] = 0
+					row[off+3] = 255
+					continue
+				}
+				r := float32(math.Sqrt(float64(r2)))
+				s := r * r * (3.0 - 2.0*r)
+				lift := (1.0 - s) * (1.0 - s)
+				row[off] = uint8(9.0*lift + 0.5)
+				row[off+1] = uint8(10.0*lift + 0.5)
+				row[off+2] = uint8(14.0*lift + 0.5)
+				row[off+3] = 255
+			}
+		} else {
+			// Crisp warm drafting vellum (#E8E6DF) matching gpuvk TechnicalDaylight.
+			row[0] = 232
+			row[1] = 230
+			row[2] = 223
+			row[3] = 255
+			for filled := 4; filled < rowBytes; filled *= 2 {
+				copy(row[filled:], row[:filled])
+			}
+		}
+	}
+	fb.bgW = w
+	fb.bgH = h
+	fb.bgDark = dark
+}
+
+func clearBackgroundRows(fb *Framebuffer, y0, y1 int) {
+	w := fb.Width
+	stride := fb.Image.Stride
+	clear(fb.PickIDs[y0*w : y1*w])
+	copy(fb.Image.Pix[y0*stride:y1*stride], fb.bgPix[y0*stride:y1*stride])
+	depthOne := fb.depthOne
+	depth := fb.Depth
+	for y := y0; y < y1; y++ {
+		copy(depth[y*w:(y+1)*w], depthOne)
+	}
+}
+
 func clearBackgroundWithPitch(fb *Framebuffer, dark bool, _ float64) {
 	fb.DecalHitPixels = 0
 	w, h := fb.Width, fb.Height
-	pix := fb.Image.Pix
-	stride := fb.Image.Stride
-	rowBytes := w * 4
-
 	if len(fb.depthOne) != w {
 		fb.depthOne = make([]float32, w)
 		for i := range fb.depthOne {
 			fb.depthOne[i] = 1.0
 		}
 	}
+	ensureCachedBackground(fb, dark)
 
-	invW := float32(1.0) / float32(max(w-1, 1))
-	invH := float32(1.0) / float32(max(h-1, 1))
-	workers := parallelBandWorkers(h)
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for wi := 0; wi < workers; wi++ {
-		yStart := wi * h / workers
-		yEnd := (wi + 1) * h / workers
-		go func(y0, y1 int) {
-			defer wg.Done()
-			clear(fb.PickIDs[y0*w : y1*w])
-			for y := y0; y < y1; y++ {
-				row := pix[y*stride : y*stride+rowBytes]
-				if dark {
-					// Pure OLED black (#000000) outer clear with ultra-subtle radial #090A0E center lift.
-					dy := (float32(y)*invH - 0.5) * 2.0
-					dy2 := dy * dy
-					for x := 0; x < w; x++ {
-						dx := (float32(x)*invW - 0.5) * 2.0
-						r2 := dx*dx + dy2
-						off := x * 4
-						if r2 >= 1.0 {
-							row[off] = 0
-							row[off+1] = 0
-							row[off+2] = 0
-							row[off+3] = 255
-							continue
-						}
-						r := float32(math.Sqrt(float64(r2)))
-						s := r * r * (3.0 - 2.0*r)
-						lift := (1.0 - s) * (1.0 - s)
-						row[off] = uint8(9.0*lift + 0.5)
-						row[off+1] = uint8(10.0*lift + 0.5)
-						row[off+2] = uint8(14.0*lift + 0.5)
-						row[off+3] = 255
-					}
-				} else {
-					// Crisp warm drafting vellum (#E8E6DF) matching gpuvk TechnicalDaylight.
-					row[0] = 232
-					row[1] = 230
-					row[2] = 223
-					row[3] = 255
-					for filled := 4; filled < rowBytes; filled *= 2 {
-						copy(row[filled:], row[:filled])
-					}
-				}
-				copy(fb.Depth[y*w:(y+1)*w], fb.depthOne)
-			}
-		}(yStart, yEnd)
+	if w*h >= 16384 && h >= 64 {
+		pool := getRowPool()
+		if pool.workers > 1 && pool.mu.TryLock() {
+			tileH := max(32, h/(pool.workers*4))
+			helpers := min(pool.workers-1, max(1, h/tileH-1))
+			pool.clearFB = fb
+			pool.dispatch(rowTaskClearBg, h, tileH, helpers)
+			pool.clearFB = nil
+			pool.mu.Unlock()
+			return
+		}
 	}
-	wg.Wait()
+	clearBackgroundRows(fb, 0, h)
 }
