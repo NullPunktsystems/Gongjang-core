@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/crypto/pqc"
 )
 
 const (
@@ -296,6 +299,29 @@ func VerifyDelegatedSeatChain(bundle DelegatedSeatBundle, rootPub ed25519.Public
 	if !ed25519.Verify(orgPub, canonicalDelegatedSeatLeaseBytes(lc), orgSig) {
 		return ErrInvalidLeaseSignature
 	}
+	pqPresent := strings.TrimSpace(bundle.OrgCert.Claims.OrgPQPubB64) != "" ||
+		strings.TrimSpace(bundle.OrgCert.Claims.PQAlg) != "" ||
+		strings.TrimSpace(bundle.Lease.OrgPQSignatureB64) != ""
+	if pqPresent {
+		if bundle.OrgCert.Claims.PQAlg != pqc.AlgHybridSig {
+			return ErrInvalidOrgCertSignature
+		}
+		orgPQPubBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(bundle.OrgCert.Claims.OrgPQPubB64))
+		if err != nil {
+			return ErrInvalidOrgCertSignature
+		}
+		orgPQPub, err := pqc.ParseMLDSA65PublicKey(orgPQPubBytes)
+		if err != nil {
+			return ErrInvalidOrgCertSignature
+		}
+		pqSig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(bundle.Lease.OrgPQSignatureB64))
+		if err != nil || len(pqSig) != pqc.MLDSA65SignatureSize {
+			return ErrInvalidLeaseSignature
+		}
+		if err := mldsa.Verify(orgPQPub, canonicalDelegatedSeatLeaseBytes(lc), pqSig, &mldsa.Options{Context: delegatedSeatLeasePQContext}); err != nil {
+			return ErrInvalidLeaseSignature
+		}
+	}
 	return nil
 }
 
@@ -462,6 +488,10 @@ func (s *Server) handleAcquireDelegatedSeatLease(w http.ResponseWriter, r *http.
 	}
 	ttl := MaxDelegatedLeaseTTL
 	if req.TTLHours > 0 {
+		if req.TTLHours > int(MaxDelegatedLeaseTTL/time.Hour) {
+			writeAPIError(w, http.StatusBadRequest, "lease_ttl_too_long", ErrDelegatedLeaseTTLTooLong.Error())
+			return
+		}
 		ttl = time.Duration(req.TTLHours) * time.Hour
 	}
 
