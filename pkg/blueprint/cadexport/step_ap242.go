@@ -4,10 +4,12 @@
 package cadexport
 
 import (
-	"bytes"
 	"fmt"
 	"math"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
@@ -68,7 +70,32 @@ type STEPPMIOptions struct {
 const (
 	stepVertexQuant   = 1e5  // 1e-5 mm vertex weld tolerance
 	stepMinTriAreaMM2 = 1e-8 // degenerate triangle filter threshold [mm^2]
+	stepMaxPoolCap    = 2 << 20
 )
+
+var stepChunkPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 64<<10)
+		return &b
+	},
+}
+
+func getStepChunkBuf(capHint int) *[]byte {
+	bp := stepChunkPool.Get().(*[]byte)
+	if cap(*bp) < capHint {
+		*bp = make([]byte, 0, capHint)
+	} else {
+		*bp = (*bp)[:0]
+	}
+	return bp
+}
+
+func putStepChunkBuf(bp *[]byte) {
+	if cap(*bp) <= stepMaxPoolCap {
+		*bp = (*bp)[:0]
+		stepChunkPool.Put(bp)
+	}
+}
 
 func stepString(s string) string {
 	var b strings.Builder
@@ -99,12 +126,18 @@ func stepCleanFloat(v float64) float64 {
 }
 
 type stepWriter struct {
-	b      bytes.Buffer
+	buf    []byte
 	nextID int
 }
 
-func newStepWriter() *stepWriter {
-	return &stepWriter{nextID: 10}
+func newStepWriter(capHint int) *stepWriter {
+	if capHint < 4096 {
+		capHint = 4096
+	}
+	return &stepWriter{
+		buf:    make([]byte, 0, capHint),
+		nextID: 10,
+	}
 }
 
 func (w *stepWriter) alloc() int {
@@ -113,17 +146,42 @@ func (w *stepWriter) alloc() int {
 	return id
 }
 
+func (w *stepWriter) appendRef(id int) {
+	w.buf = append(w.buf, '#')
+	w.buf = strconv.AppendInt(w.buf, int64(id), 10)
+}
+
+func (w *stepWriter) appendFloat(v float64, prec int) {
+	w.buf = strconv.AppendFloat(w.buf, stepCleanFloat(v), 'f', prec, 64)
+}
+
 func (w *stepWriter) emitPoint(name string, p math3d.Vec3) int {
 	id := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=CARTESIAN_POINT('%s',(%.12f,%.12f,%.12f));\n",
-		id, name, stepCleanFloat(p.X), stepCleanFloat(p.Y), stepCleanFloat(p.Z))
+	w.appendRef(id)
+	w.buf = append(w.buf, "=CARTESIAN_POINT('"...)
+	w.buf = append(w.buf, name...)
+	w.buf = append(w.buf, "',("...)
+	w.appendFloat(p.X, 12)
+	w.buf = append(w.buf, ',')
+	w.appendFloat(p.Y, 12)
+	w.buf = append(w.buf, ',')
+	w.appendFloat(p.Z, 12)
+	w.buf = append(w.buf, "));\n"...)
 	return id
 }
 
 func (w *stepWriter) emitDirection(name string, d math3d.Vec3) int {
 	id := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=DIRECTION('%s',(%.15f,%.15f,%.15f));\n",
-		id, name, stepCleanFloat(d.X), stepCleanFloat(d.Y), stepCleanFloat(d.Z))
+	w.appendRef(id)
+	w.buf = append(w.buf, "=DIRECTION('"...)
+	w.buf = append(w.buf, name...)
+	w.buf = append(w.buf, "',("...)
+	w.appendFloat(d.X, 15)
+	w.buf = append(w.buf, ',')
+	w.appendFloat(d.Y, 15)
+	w.buf = append(w.buf, ',')
+	w.appendFloat(d.Z, 15)
+	w.buf = append(w.buf, "));\n"...)
 	return id
 }
 
@@ -133,13 +191,44 @@ func (w *stepWriter) emitLineEdge(vStart, vEnd, ptStart int, pStart, pEnd math3d
 		dir = math3d.Vec3{X: 1}
 	}
 	dirID := w.emitDirection("", dir)
+
 	vecID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=VECTOR('',#%d,1.);\n", vecID, dirID)
+	w.appendRef(vecID)
+	w.buf = append(w.buf, "=VECTOR('',"...)
+	w.appendRef(dirID)
+	w.buf = append(w.buf, ",1.);\n"...)
+
 	lineID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=LINE('',#%d,#%d);\n", lineID, ptStart, vecID)
+	w.appendRef(lineID)
+	w.buf = append(w.buf, "=LINE('',"...)
+	w.appendRef(ptStart)
+	w.buf = append(w.buf, ',')
+	w.appendRef(vecID)
+	w.buf = append(w.buf, ");\n"...)
+
 	edgeID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);\n", edgeID, vStart, vEnd, lineID)
+	w.appendRef(edgeID)
+	w.buf = append(w.buf, "=EDGE_CURVE('',"...)
+	w.appendRef(vStart)
+	w.buf = append(w.buf, ',')
+	w.appendRef(vEnd)
+	w.buf = append(w.buf, ',')
+	w.appendRef(lineID)
+	w.buf = append(w.buf, ",.T.);\n"...)
 	return edgeID
+}
+
+func (w *stepWriter) emitOrientedEdge(i, j, edgeID int) int {
+	oeID := w.alloc()
+	w.appendRef(oeID)
+	w.buf = append(w.buf, "=ORIENTED_EDGE('',*,*,"...)
+	w.appendRef(edgeID)
+	if i > j {
+		w.buf = append(w.buf, ",.F.);\n"...)
+	} else {
+		w.buf = append(w.buf, ",.T.);\n"...)
+	}
+	return oeID
 }
 
 type quantVertexKey struct {
@@ -219,34 +308,40 @@ func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID 
 	}
 
 	// Count forward/reverse half-edges on each canonical undirected edge.
-	edgeCounts := make(map[undirectedEdgeKey]*edgeHalfCounts, len(tris)*3/2)
-	edgeOrder := make([]undirectedEdgeKey, 0, len(tris)*3/2)
-	recordHalfEdge := func(i, j int) {
+	edgeCap := len(tris)*3/2 + 1
+	edgeIndex := make(map[undirectedEdgeKey]int, edgeCap)
+	edgeOrder := make([]undirectedEdgeKey, 0, edgeCap)
+	edgeCounts := make([]edgeHalfCounts, 0, edgeCap)
+	triEdges := make([][3]int, len(tris))
+	recordHalfEdge := func(i, j int) int {
 		k := makeUndirectedEdgeKey(i, j)
-		c, ok := edgeCounts[k]
+		idx, ok := edgeIndex[k]
 		if !ok {
-			c = &edgeHalfCounts{}
-			edgeCounts[k] = c
+			idx = len(edgeOrder)
+			edgeIndex[k] = idx
 			edgeOrder = append(edgeOrder, k)
+			edgeCounts = append(edgeCounts, edgeHalfCounts{})
 		}
 		if i < j {
-			c.fwd++
+			edgeCounts[idx].fwd++
 		} else {
-			c.rev++
+			edgeCounts[idx].rev++
 		}
+		return idx
 	}
-	for _, tri := range tris {
-		recordHalfEdge(tri.a, tri.b)
-		recordHalfEdge(tri.b, tri.c)
-		recordHalfEdge(tri.c, tri.a)
+	for ti, tri := range tris {
+		triEdges[ti] = [3]int{
+			recordHalfEdge(tri.a, tri.b),
+			recordHalfEdge(tri.b, tri.c),
+			recordHalfEdge(tri.c, tri.a),
+		}
 	}
 
 	// Verify closed 2-manifold condition: >= 4 faces and every undirected edge
 	// shared by exactly 2 opposite half-edges (1 forward, 1 reverse).
 	isClosed := len(tris) >= 4
 	if isClosed {
-		for _, k := range edgeOrder {
-			c := edgeCounts[k]
+		for _, c := range edgeCounts {
 			if c.fwd != 1 || c.rev != 1 {
 				isClosed = false
 				break
@@ -263,6 +358,7 @@ func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID 
 		if vol6 < 0 {
 			for i := range tris {
 				tris[i].b, tris[i].c = tris[i].c, tris[i].b
+				triEdges[i][0], triEdges[i][2] = triEdges[i][2], triEdges[i][0]
 			}
 		}
 	}
@@ -280,79 +376,162 @@ func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID 
 		if !usedVert[i] {
 			continue
 		}
-		ptIDs[i] = w.emitPoint("", p)
+		ptID := w.emitPoint("", p)
+		ptIDs[i] = ptID
 		vid := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=VERTEX_POINT('',#%d);\n", vid, ptIDs[i])
+		w.appendRef(vid)
+		w.buf = append(w.buf, "=VERTEX_POINT('',"...)
+		w.appendRef(ptID)
+		w.buf = append(w.buf, ");\n"...)
 		vertIDs[i] = vid
 	}
 
-	// Emit each unique undirected edge (u < v) once as LINE + EDGE_CURVE.
-	edgeIDs := make(map[undirectedEdgeKey]int, len(edgeOrder))
-	for _, k := range edgeOrder {
-		edgeIDs[k] = w.emitLineEdge(vertIDs[k.u], vertIDs[k.v], ptIDs[k.u], verts[k.u], verts[k.v])
-	}
+	edgeBaseID := w.nextID
+	faceBaseID := edgeBaseID + len(edgeOrder)*40
+	w.nextID = faceBaseID + len(tris)*100
 
-	// Emit planar ADVANCED_FACE for each triangle with exact ORIENTED_EDGE polarity.
-	faceIDs := make([]int, 0, len(tris))
-	emitOrientedEdge := func(i, j int) int {
-		k := makeUndirectedEdgeKey(i, j)
-		sense := ".T."
-		if i > j {
-			sense = ".F."
+	emitEdges := func(dst *stepWriter, start, end int) {
+		for i := start; i < end; i++ {
+			k := edgeOrder[i]
+			dst.emitLineEdge(vertIDs[k.u], vertIDs[k.v], ptIDs[k.u], verts[k.u], verts[k.v])
 		}
-		oeID := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=ORIENTED_EDGE('',*,*,#%d,%s);\n", oeID, edgeIDs[k], sense)
-		return oeID
 	}
 
-	for _, tri := range tris {
-		e1 := verts[tri.b].Sub(verts[tri.a])
-		e2 := verts[tri.c].Sub(verts[tri.a])
-		unitN := e1.Cross(e2).Normalized()
-		unitX := e1.Normalized()
+	emitFaces := func(dst *stepWriter, start, end int) {
+		for ti := start; ti < end; ti++ {
+			tri := tris[ti]
+			e1 := verts[tri.b].Sub(verts[tri.a])
+			e2 := verts[tri.c].Sub(verts[tri.a])
+			unitN := e1.Cross(e2).Normalized()
+			unitX := e1.Normalized()
 
-		dirNID := w.emitDirection("", unitN)
-		dirXID := w.emitDirection("", unitX)
-		axisID := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=AXIS2_PLACEMENT_3D('',#%d,#%d,#%d);\n", axisID, ptIDs[tri.a], dirNID, dirXID)
-		planeID := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=PLANE('',#%d);\n", planeID, axisID)
+			dirNID := dst.emitDirection("", unitN)
+			dirXID := dst.emitDirection("", unitX)
+			axisID := dst.alloc()
+			dst.appendRef(axisID)
+			dst.buf = append(dst.buf, "=AXIS2_PLACEMENT_3D('',"...)
+			dst.appendRef(ptIDs[tri.a])
+			dst.buf = append(dst.buf, ',')
+			dst.appendRef(dirNID)
+			dst.buf = append(dst.buf, ',')
+			dst.appendRef(dirXID)
+			dst.buf = append(dst.buf, ");\n"...)
 
-		oe0 := emitOrientedEdge(tri.a, tri.b)
-		oe1 := emitOrientedEdge(tri.b, tri.c)
-		oe2 := emitOrientedEdge(tri.c, tri.a)
+			planeID := dst.alloc()
+			dst.appendRef(planeID)
+			dst.buf = append(dst.buf, "=PLANE('',"...)
+			dst.appendRef(axisID)
+			dst.buf = append(dst.buf, ");\n"...)
 
-		loopID := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=EDGE_LOOP('',(#%d,#%d,#%d));\n", loopID, oe0, oe1, oe2)
-		boundID := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=FACE_OUTER_BOUND('',#%d,.T.);\n", boundID, loopID)
-		faceID := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=ADVANCED_FACE('',(#%d),#%d,.T.);\n", faceID, boundID, planeID)
-		faceIDs = append(faceIDs, faceID)
+			te := triEdges[ti]
+			oe0 := dst.emitOrientedEdge(tri.a, tri.b, edgeBaseID+te[0]*40+30)
+			oe1 := dst.emitOrientedEdge(tri.b, tri.c, edgeBaseID+te[1]*40+30)
+			oe2 := dst.emitOrientedEdge(tri.c, tri.a, edgeBaseID+te[2]*40+30)
+
+			loopID := dst.alloc()
+			dst.appendRef(loopID)
+			dst.buf = append(dst.buf, "=EDGE_LOOP('',("...)
+			dst.appendRef(oe0)
+			dst.buf = append(dst.buf, ',')
+			dst.appendRef(oe1)
+			dst.buf = append(dst.buf, ',')
+			dst.appendRef(oe2)
+			dst.buf = append(dst.buf, "));\n"...)
+
+			boundID := dst.alloc()
+			dst.appendRef(boundID)
+			dst.buf = append(dst.buf, "=FACE_OUTER_BOUND('',"...)
+			dst.appendRef(loopID)
+			dst.buf = append(dst.buf, ",.T.);\n"...)
+
+			faceID := dst.alloc()
+			dst.appendRef(faceID)
+			dst.buf = append(dst.buf, "=ADVANCED_FACE('',("...)
+			dst.appendRef(boundID)
+			dst.buf = append(dst.buf, "),#"...)
+			dst.buf = strconv.AppendInt(dst.buf, int64(planeID), 10)
+			dst.buf = append(dst.buf, ",.T.);\n"...)
+		}
+	}
+
+	workers := runtime.GOMAXPROCS(0)
+	if len(tris) < 512 || workers <= 1 {
+		serial := stepWriter{buf: w.buf, nextID: edgeBaseID}
+		emitEdges(&serial, 0, len(edgeOrder))
+		emitFaces(&serial, 0, len(tris))
+		w.buf = serial.buf
+	} else {
+		if workers > 6 {
+			workers = 6
+		}
+		runParallel := func(total, idStride, bytesPerItem int, fn func(*stepWriter, int, int), baseID int) {
+			nWorkers := min(workers, (total+255)/256)
+			if nWorkers <= 1 {
+				serial := stepWriter{buf: w.buf, nextID: baseID}
+				fn(&serial, 0, total)
+				w.buf = serial.buf
+				return
+			}
+			chunks := make([]*[]byte, nWorkers)
+			var wg sync.WaitGroup
+			wg.Add(nWorkers)
+			for wi := range nWorkers {
+				start := wi * total / nWorkers
+				end := (wi + 1) * total / nWorkers
+				go func(idx, s, e int) {
+					defer wg.Done()
+					bp := getStepChunkBuf((e - s) * bytesPerItem)
+					cw := stepWriter{buf: *bp, nextID: baseID + s*idStride}
+					fn(&cw, s, e)
+					*bp = cw.buf
+					chunks[idx] = bp
+				}(wi, start, end)
+			}
+			wg.Wait()
+			for _, bp := range chunks {
+				w.buf = append(w.buf, *bp...)
+				putStepChunkBuf(bp)
+			}
+		}
+		runParallel(len(edgeOrder), 40, 210, emitEdges, edgeBaseID)
+		runParallel(len(tris), 100, 560, emitFaces, faceBaseID)
 	}
 
 	safeID := stepString(partID)
 	shellID := w.alloc()
+	w.appendRef(shellID)
 	if isClosed {
-		fmt.Fprintf(&w.b, "#%d=CLOSED_SHELL('%s_SHELL',(", shellID, safeID)
+		w.buf = append(w.buf, "=CLOSED_SHELL('"...)
 	} else {
-		fmt.Fprintf(&w.b, "#%d=OPEN_SHELL('%s_SHELL',(", shellID, safeID)
+		w.buf = append(w.buf, "=OPEN_SHELL('"...)
 	}
-	for i, fid := range faceIDs {
-		if i > 0 {
-			w.b.WriteByte(',')
+	w.buf = append(w.buf, safeID...)
+	w.buf = append(w.buf, "_SHELL',("...)
+	for ti := range tris {
+		if ti > 0 {
+			w.buf = append(w.buf, ',')
 		}
-		fmt.Fprintf(&w.b, "#%d", fid)
+		w.appendRef(faceBaseID + ti*100 + 90)
 	}
-	w.b.WriteString("));\n")
+	w.buf = append(w.buf, "));\n"...)
 
 	if isClosed {
 		solidID := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=MANIFOLD_SOLID_BREP('%s_BREP',#%d);\n", solidID, safeID, shellID)
+		w.appendRef(solidID)
+		w.buf = append(w.buf, "=MANIFOLD_SOLID_BREP('"...)
+		w.buf = append(w.buf, safeID...)
+		w.buf = append(w.buf, "_BREP',"...)
+		w.appendRef(shellID)
+		w.buf = append(w.buf, ");\n"...)
 		return solidID, true
 	}
 	surfModelID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=SHELL_BASED_SURFACE_MODEL('%s_SURF_MODEL',(#%d));\n", surfModelID, safeID, shellID)
+	w.appendRef(surfModelID)
+	w.buf = append(w.buf, "=SHELL_BASED_SURFACE_MODEL('"...)
+	w.buf = append(w.buf, safeID...)
+	w.buf = append(w.buf, "_SURF_MODEL',("...)
+	w.appendRef(shellID)
+	w.buf = append(w.buf, "));\n"...)
 	return surfModelID, false
 }
 
@@ -377,16 +556,16 @@ func (w *stepWriter) emitNURBSOpenShell(part AssemblyPart) int {
 
 	safeID := stepString(part.ID)
 	surfID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=B_SPLINE_SURFACE_WITH_KNOTS('%s_SURF',1,3,((#%d,#%d,#%d,#%d),(#%d,#%d,#%d,#%d)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(4,4),(0.,1.),(0.,1.),.UNSPECIFIED.);\n",
+	w.buf = fmt.Appendf(w.buf, "#%d=B_SPLINE_SURFACE_WITH_KNOTS('%s_SURF',1,3,((#%d,#%d,#%d,#%d),(#%d,#%d,#%d,#%d)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(4,4),(0.,1.),(0.,1.),.UNSPECIFIED.);\n",
 		surfID, safeID,
 		ctrlIDs[0][0], ctrlIDs[0][1], ctrlIDs[0][2], ctrlIDs[0][3],
 		ctrlIDs[1][0], ctrlIDs[1][1], ctrlIDs[1][2], ctrlIDs[1][3])
 
 	v0, v1, v2, v3 := w.alloc(), w.alloc(), w.alloc(), w.alloc()
-	fmt.Fprintf(&w.b, "#%d=VERTEX_POINT('',#%d);\n", v0, ctrlIDs[0][0]) // (u=0, v=0)
-	fmt.Fprintf(&w.b, "#%d=VERTEX_POINT('',#%d);\n", v1, ctrlIDs[0][3]) // (u=0, v=1)
-	fmt.Fprintf(&w.b, "#%d=VERTEX_POINT('',#%d);\n", v2, ctrlIDs[1][3]) // (u=1, v=1)
-	fmt.Fprintf(&w.b, "#%d=VERTEX_POINT('',#%d);\n", v3, ctrlIDs[1][0]) // (u=1, v=0)
+	w.buf = fmt.Appendf(w.buf, "#%d=VERTEX_POINT('',#%d);\n", v0, ctrlIDs[0][0]) // (u=0, v=0)
+	w.buf = fmt.Appendf(w.buf, "#%d=VERTEX_POINT('',#%d);\n", v1, ctrlIDs[0][3]) // (u=0, v=1)
+	w.buf = fmt.Appendf(w.buf, "#%d=VERTEX_POINT('',#%d);\n", v2, ctrlIDs[1][3]) // (u=1, v=1)
+	w.buf = fmt.Appendf(w.buf, "#%d=VERTEX_POINT('',#%d);\n", v3, ctrlIDs[1][0]) // (u=1, v=0)
 
 	// Emit CCW wire in parametric (u, v) space: (0,0)->(1,0)->(1,1)->(0,1)->(0,0).
 	// Edge 0 (v=0, u: 0->1): linear span edge from p00 to p10.
@@ -394,38 +573,38 @@ func (w *stepWriter) emitNURBSOpenShell(part AssemblyPart) int {
 
 	// Edge 1 (u=1, v: 0->1): degree-3 B-spline curve along p10..p13.
 	c1 := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=B_SPLINE_CURVE_WITH_KNOTS('',3,(#%d,#%d,#%d,#%d),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n",
+	w.buf = fmt.Appendf(w.buf, "#%d=B_SPLINE_CURVE_WITH_KNOTS('',3,(#%d,#%d,#%d,#%d),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n",
 		c1, ctrlIDs[1][0], ctrlIDs[1][1], ctrlIDs[1][2], ctrlIDs[1][3])
 	e1 := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);\n", e1, v3, v2, c1)
+	w.buf = fmt.Appendf(w.buf, "#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);\n", e1, v3, v2, c1)
 
 	// Edge 2 (v=1, u: 1->0): linear span edge from p13 to p03.
 	e2 := w.emitLineEdge(v2, v1, ctrlIDs[1][3], part.ControlNet[1][3], part.ControlNet[0][3])
 
 	// Edge 3 (u=0, v: 1->0): degree-3 B-spline curve along p03..p00.
 	c3 := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=B_SPLINE_CURVE_WITH_KNOTS('',3,(#%d,#%d,#%d,#%d),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n",
+	w.buf = fmt.Appendf(w.buf, "#%d=B_SPLINE_CURVE_WITH_KNOTS('',3,(#%d,#%d,#%d,#%d),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n",
 		c3, ctrlIDs[0][3], ctrlIDs[0][2], ctrlIDs[0][1], ctrlIDs[0][0])
 	e3 := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);\n", e3, v1, v0, c3)
+	w.buf = fmt.Appendf(w.buf, "#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);\n", e3, v1, v0, c3)
 
 	oe0, oe1, oe2, oe3 := w.alloc(), w.alloc(), w.alloc(), w.alloc()
-	fmt.Fprintf(&w.b, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe0, e0)
-	fmt.Fprintf(&w.b, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe1, e1)
-	fmt.Fprintf(&w.b, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe2, e2)
-	fmt.Fprintf(&w.b, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe3, e3)
+	w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe0, e0)
+	w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe1, e1)
+	w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe2, e2)
+	w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe3, e3)
 
 	loopID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=EDGE_LOOP('',(#%d,#%d,#%d,#%d));\n", loopID, oe0, oe1, oe2, oe3)
+	w.buf = fmt.Appendf(w.buf, "#%d=EDGE_LOOP('',(#%d,#%d,#%d,#%d));\n", loopID, oe0, oe1, oe2, oe3)
 	boundID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=FACE_OUTER_BOUND('',#%d,.T.);\n", boundID, loopID)
+	w.buf = fmt.Appendf(w.buf, "#%d=FACE_OUTER_BOUND('',#%d,.T.);\n", boundID, loopID)
 	faceID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=ADVANCED_FACE('%s_FACE',(#%d),#%d,.T.);\n", faceID, safeID, boundID, surfID)
+	w.buf = fmt.Appendf(w.buf, "#%d=ADVANCED_FACE('%s_FACE',(#%d),#%d,.T.);\n", faceID, safeID, boundID, surfID)
 
 	shellID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=OPEN_SHELL('%s_SHELL',(#%d));\n", shellID, safeID, faceID)
+	w.buf = fmt.Appendf(w.buf, "#%d=OPEN_SHELL('%s_SHELL',(#%d));\n", shellID, safeID, faceID)
 	surfModelID := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=SHELL_BASED_SURFACE_MODEL('%s_SURF_MODEL',(#%d));\n", surfModelID, safeID, shellID)
+	w.buf = fmt.Appendf(w.buf, "#%d=SHELL_BASED_SURFACE_MODEL('%s_SURF_MODEL',(#%d));\n", surfModelID, safeID, shellID)
 	return surfModelID
 }
 
@@ -445,53 +624,57 @@ func ExportSTEPAP242(a Assembly, opts STEPPMIOptions) ([]byte, error) {
 		a.Revision = "A"
 	}
 
-	w := newStepWriter()
-	w.b.WriteString("ISO-10303-21;\nHEADER;\n")
-	fmt.Fprintf(&w.b, "FILE_DESCRIPTION(('Gongjang-core Production CAD + Semantic PMI','REV=%s','PROV=%s'),'2;1');\n",
+	totalTris := 0
+	for i := range a.Parts {
+		totalTris += len(a.Parts[i].Triangles)
+	}
+	w := newStepWriter(4096 + totalTris*920)
+	w.buf = append(w.buf, "ISO-10303-21;\nHEADER;\n"...)
+	w.buf = fmt.Appendf(w.buf, "FILE_DESCRIPTION(('Gongjang-core Production CAD + Semantic PMI','REV=%s','PROV=%s'),'2;1');\n",
 		stepString(a.Revision), stepString(opts.ProvenanceHash))
-	fmt.Fprintf(&w.b, "FILE_NAME('%s.stp','2026-01-01T00:00:00',('Gongjang-core'),('Nullpunkt Systems'),'pkg/blueprint/cadexport','Gongjang-core','PRODUCTION');\n",
+	w.buf = fmt.Appendf(w.buf, "FILE_NAME('%s.stp','2026-01-01T00:00:00',('Gongjang-core'),('Nullpunkt Systems'),'pkg/blueprint/cadexport','Gongjang-core','PRODUCTION');\n",
 		stepString(a.ID))
-	w.b.WriteString("FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'));\n")
-	w.b.WriteString("ENDSEC;\nDATA;\n")
+	w.buf = append(w.buf, "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'));\n"...)
+	w.buf = append(w.buf, "ENDSEC;\nDATA;\n"...)
 
 	appCtx := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=APPLICATION_CONTEXT('managed model based 3d engineering');\n", appCtx)
+	w.buf = fmt.Appendf(w.buf, "#%d=APPLICATION_CONTEXT('managed model based 3d engineering');\n", appCtx)
 	appProto := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2020,#%d);\n", appProto, appCtx)
+	w.buf = fmt.Appendf(w.buf, "#%d=APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2020,#%d);\n", appProto, appCtx)
 
 	lenUnit := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n", lenUnit)
+	w.buf = fmt.Appendf(w.buf, "#%d=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n", lenUnit)
 	angUnit := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n", angUnit)
+	w.buf = fmt.Appendf(w.buf, "#%d=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n", angUnit)
 	solidUnit := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());\n", solidUnit)
+	w.buf = fmt.Appendf(w.buf, "#%d=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());\n", solidUnit)
 	unc := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5),#%d,'distance_accuracy_value','CAD B-Rep tolerance');\n", unc, lenUnit)
+	w.buf = fmt.Appendf(w.buf, "#%d=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5),#%d,'distance_accuracy_value','CAD B-Rep tolerance');\n", unc, lenUnit)
 	geomCtx := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#%d))GLOBAL_UNIT_ASSIGNED_CONTEXT((#%d,#%d,#%d))REPRESENTATION_CONTEXT('CAD_FRAME','+X aft +Y right +Z up'));\n",
+	w.buf = fmt.Appendf(w.buf, "#%d=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#%d))GLOBAL_UNIT_ASSIGNED_CONTEXT((#%d,#%d,#%d))REPRESENTATION_CONTEXT('CAD_FRAME','+X aft +Y right +Z up'));\n",
 		geomCtx, unc, lenUnit, angUnit, solidUnit)
 
 	prodCtx := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=PRODUCT_CONTEXT('',#%d,'mechanical');\n", prodCtx, appCtx)
+	w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_CONTEXT('',#%d,'mechanical');\n", prodCtx, appCtx)
 	rootProd := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=PRODUCT('%s','%s','Top Assembly',(#%d));\n", rootProd, stepString(a.ID), stepString(a.Name), prodCtx)
+	w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT('%s','%s','Top Assembly',(#%d));\n", rootProd, stepString(a.ID), stepString(a.Name), prodCtx)
 	rootForm := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=PRODUCT_DEFINITION_FORMATION('A','Rev %s',#%d);\n", rootForm, stepString(a.Revision), rootProd)
+	w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_DEFINITION_FORMATION('A','Rev %s',#%d);\n", rootForm, stepString(a.Revision), rootProd)
 	defCtx := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=PRODUCT_DEFINITION_CONTEXT('part definition',#%d,'design');\n", defCtx, appCtx)
+	w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_DEFINITION_CONTEXT('part definition',#%d,'design');\n", defCtx, appCtx)
 	rootDef := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=PRODUCT_DEFINITION('design','',#%d,#%d);\n", rootDef, rootForm, defCtx)
+	w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_DEFINITION('design','',#%d,#%d);\n", rootDef, rootForm, defCtx)
 	rootShape := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=PRODUCT_DEFINITION_SHAPE('','',#%d);\n", rootShape, rootDef)
+	w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_DEFINITION_SHAPE('','',#%d);\n", rootShape, rootDef)
 
 	origPt := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=CARTESIAN_POINT('Origin',(0.,0.,0.));\n", origPt)
+	w.buf = fmt.Appendf(w.buf, "#%d=CARTESIAN_POINT('Origin',(0.,0.,0.));\n", origPt)
 	dirZ := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=DIRECTION('Z_WL',(0.,0.,1.));\n", dirZ)
+	w.buf = fmt.Appendf(w.buf, "#%d=DIRECTION('Z_WL',(0.,0.,1.));\n", dirZ)
 	dirX := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=DIRECTION('X_FS',(1.,0.,0.));\n", dirX)
+	w.buf = fmt.Appendf(w.buf, "#%d=DIRECTION('X_FS',(1.,0.,0.));\n", dirX)
 	worldAxis := w.alloc()
-	fmt.Fprintf(&w.b, "#%d=AXIS2_PLACEMENT_3D('CAD_ORIGIN',#%d,#%d,#%d);\n", worldAxis, origPt, dirZ, dirX)
+	w.buf = fmt.Appendf(w.buf, "#%d=AXIS2_PLACEMENT_3D('CAD_ORIGIN',#%d,#%d,#%d);\n", worldAxis, origPt, dirZ, dirX)
 
 	var repItems []int
 	var hasSolid, hasSurface bool
@@ -519,13 +702,13 @@ func ExportSTEPAP242(a Assembly, opts STEPPMIOptions) ([]byte, error) {
 		}
 
 		subProd := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=PRODUCT('%s','%s','Part B-Rep',(#%d));\n", subProd, stepString(part.ID), stepString(part.Name), prodCtx)
+		w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT('%s','%s','Part B-Rep',(#%d));\n", subProd, stepString(part.ID), stepString(part.Name), prodCtx)
 		subForm := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=PRODUCT_DEFINITION_FORMATION('A','',#%d);\n", subForm, subProd)
+		w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_DEFINITION_FORMATION('A','',#%d);\n", subForm, subProd)
 		subDef := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=PRODUCT_DEFINITION('design','',#%d,#%d);\n", subDef, subForm, defCtx)
+		w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_DEFINITION('design','',#%d,#%d);\n", subDef, subForm, defCtx)
 		nauo := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=NEXT_ASSEMBLY_USAGE_OCCURRENCE('%s_INST','%s','',#%d,#%d,$);\n", nauo, stepString(part.ID), stepString(part.Name), rootDef, subDef)
+		w.buf = fmt.Appendf(w.buf, "#%d=NEXT_ASSEMBLY_USAGE_OCCURRENCE('%s_INST','%s','',#%d,#%d,$);\n", nauo, stepString(part.ID), stepString(part.Name), rootDef, subDef)
 
 		repItems = append(repItems, itemID)
 		if solid {
@@ -543,46 +726,47 @@ func ExportSTEPAP242(a Assembly, opts STEPPMIOptions) ([]byte, error) {
 			repType = "MANIFOLD_SURFACE_SHAPE_REPRESENTATION"
 		}
 		brepRep := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=%s('%s_STEP',(#%d", brepRep, repType, stepString(a.ID), worldAxis)
+		w.buf = fmt.Appendf(w.buf, "#%d=%s('%s_STEP',(#%d", brepRep, repType, stepString(a.ID), worldAxis)
 		for _, itemID := range repItems {
-			fmt.Fprintf(&w.b, ",#%d", itemID)
+			w.buf = append(w.buf, ',')
+			w.appendRef(itemID)
 		}
-		fmt.Fprintf(&w.b, "),#%d);\n", geomCtx)
+		w.buf = fmt.Appendf(w.buf, "),#%d);\n", geomCtx)
 		sdr := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=SHAPE_DEFINITION_REPRESENTATION(#%d,#%d);\n", sdr, rootShape, brepRep)
+		w.buf = fmt.Appendf(w.buf, "#%d=SHAPE_DEFINITION_REPRESENTATION(#%d,#%d);\n", sdr, rootShape, brepRep)
 	}
 
 	if opts.IncludePMI {
 		dA, dB, dC := w.alloc(), w.alloc(), w.alloc()
-		fmt.Fprintf(&w.b, "#%d=DATUM('A','DATUM_A',#%d,.F.,'A');\n", dA, rootShape)
-		fmt.Fprintf(&w.b, "#%d=DATUM('B','DATUM_B',#%d,.F.,'B');\n", dB, rootShape)
-		fmt.Fprintf(&w.b, "#%d=DATUM('C','DATUM_C',#%d,.F.,'C');\n", dC, rootShape)
+		w.buf = fmt.Appendf(w.buf, "#%d=DATUM('A','DATUM_A',#%d,.F.,'A');\n", dA, rootShape)
+		w.buf = fmt.Appendf(w.buf, "#%d=DATUM('B','DATUM_B',#%d,.F.,'B');\n", dB, rootShape)
+		w.buf = fmt.Appendf(w.buf, "#%d=DATUM('C','DATUM_C',#%d,.F.,'C');\n", dC, rootShape)
 
 		dSys := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=DATUM_SYSTEM('DRF_ABC','Primary Datum Frame',#%d,.F.,(#%d,#%d,#%d));\n", dSys, rootShape, dA, dB, dC)
+		w.buf = fmt.Appendf(w.buf, "#%d=DATUM_SYSTEM('DRF_ABC','Primary Datum Frame',#%d,.F.,(#%d,#%d,#%d));\n", dSys, rootShape, dA, dB, dC)
 
 		tolVal := a.ProfileTolMM
 		if tolVal <= 0 {
 			tolVal = 0.25
 		}
 		profMag := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(%.4f),#%d);\n", profMag, tolVal, lenUnit)
+		w.buf = fmt.Appendf(w.buf, "#%d=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(%.4f),#%d);\n", profMag, tolVal, lenUnit)
 		profTol := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=SURFACE_PROFILE_TOLERANCE('OML_PROFILE','ASME Y14.5-2018 Profile',#%d,#%d);\n", profTol, profMag, rootShape)
+		w.buf = fmt.Appendf(w.buf, "#%d=SURFACE_PROFILE_TOLERANCE('OML_PROFILE','ASME Y14.5-2018 Profile',#%d,#%d);\n", profTol, profMag, rootShape)
 
 		posMag := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.0800),#%d);\n", posMag, lenUnit)
+		w.buf = fmt.Appendf(w.buf, "#%d=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.0800),#%d);\n", posMag, lenUnit)
 		posTol := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=POSITION_TOLERANCE('BORE_POS','ASME Y14.5-2018 MMC Bore Position',#%d,#%d);\n", posTol, posMag, rootShape)
+		w.buf = fmt.Appendf(w.buf, "#%d=POSITION_TOLERANCE('BORE_POS','ASME Y14.5-2018 MMC Bore Position',#%d,#%d);\n", posTol, posMag, rootShape)
 
 		matSpec := a.MaterialSpec
 		if matSpec == "" {
 			matSpec = "AL 7075-T651 AMS 4078"
 		}
 		matDes := w.alloc()
-		fmt.Fprintf(&w.b, "#%d=MATERIAL_DESIGNATION('%s',(#%d));\n", matDes, stepString(matSpec), rootShape)
+		w.buf = fmt.Appendf(w.buf, "#%d=MATERIAL_DESIGNATION('%s',(#%d));\n", matDes, stepString(matSpec), rootShape)
 	}
 
-	w.b.WriteString("ENDSEC;\nEND-ISO-10303-21;\n")
-	return w.b.Bytes(), nil
+	w.buf = append(w.buf, "ENDSEC;\nEND-ISO-10303-21;\n"...)
+	return w.buf, nil
 }

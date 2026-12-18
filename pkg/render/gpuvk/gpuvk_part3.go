@@ -10,31 +10,43 @@ import (
 	"strings"
 )
 
+type selCreaseVKey [3]int32
+
+type selCreaseEdgeKey struct {
+	comp uint32
+	a, b selCreaseVKey
+}
+
+type selCreaseEdgeInfo struct {
+	p0, p1 [3]float32
+	n0, n1 [3]float32
+	count  int32
+	sharp  bool
+}
+
+type selectedCreaseScratch struct {
+	edges map[selCreaseEdgeKey]int32
+	pool  []selCreaseEdgeInfo
+}
+
 // appendSelectedCreaseLines extracts boundary and CAD crease edges (>= 28 deg dihedral)
 // of every selected component in sc and emits a crisp theme-accent orange (#F97316) outline.
 func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.Scene) []lineVertex {
+	return appendSelectedCreaseLinesScratch(dst, m, sc, nil)
+}
+
+func appendSelectedCreaseLinesScratch(dst []lineVertex, m *scene.MeshBuffer, sc *scene.Scene, scratch *selectedCreaseScratch) []lineVertex {
 	if m == nil || sc == nil || sc.SelectedCompsFingerprint() == 0 || m.TriangleCount() == 0 {
 		return dst
 	}
-	type vKey [3]int32
-	type edgeKey struct {
-		comp uint32
-		a, b vKey
-	}
-	type edgeInfo struct {
-		p0, p1 [3]float32
-		n0, n1 [3]float32
-		count  int
-		sharp  bool
-	}
-	quant := func(x, y, z float32) vKey {
-		return vKey{
+	quant := func(x, y, z float32) selCreaseVKey {
+		return selCreaseVKey{
 			int32(math.Round(float64(x) * cadEdgeWeldScale)),
 			int32(math.Round(float64(y) * cadEdgeWeldScale)),
 			int32(math.Round(float64(z) * cadEdgeWeldScale)),
 		}
 	}
-	lessKey := func(a, b vKey) bool {
+	lessKey := func(a, b selCreaseVKey) bool {
 		if a[0] != b[0] {
 			return a[0] < b[0]
 		}
@@ -44,7 +56,22 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 		return a[2] < b[2]
 	}
 
-	edges := make(map[edgeKey]*edgeInfo, 256)
+	var edges map[selCreaseEdgeKey]int32
+	var pool []selCreaseEdgeInfo
+	if scratch != nil {
+		if scratch.edges == nil {
+			scratch.edges = make(map[selCreaseEdgeKey]int32, 256)
+		} else {
+			clear(scratch.edges)
+		}
+		edges = scratch.edges
+		pool = scratch.pool[:0]
+	} else {
+		edges = make(map[selCreaseEdgeKey]int32, 256)
+		pool = make([]selCreaseEdgeInfo, 0, 256)
+	}
+
+	cosCrease := float32(math.Cos(DefaultCADCreaseAngleDeg * math.Pi / 180.0))
 	nTris := m.TriangleCount()
 	for t := 0; t < nTris; t++ {
 		if t >= len(m.ComponentID) || !sc.IsComponentSelected(m.ComponentID[t]) {
@@ -65,7 +92,7 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 			continue
 		}
 		nx, ny, nz = nx/nLen, ny/nLen, nz/nLen
-		k := [3]vKey{
+		k := [3]selCreaseVKey{
 			quant(p[0][0], p[0][1], p[0][2]),
 			quant(p[1][0], p[1][1], p[1][2]),
 			quant(p[2][0], p[2][1], p[2][2]),
@@ -81,15 +108,21 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 				ka, kb = kb, ka
 				pa, pb = pb, pa
 			}
-			ek := edgeKey{comp: compID, a: ka, b: kb}
-			info, ok := edges[ek]
+			ek := selCreaseEdgeKey{comp: compID, a: ka, b: kb}
+			idx, ok := edges[ek]
 			if !ok {
-				edges[ek] = &edgeInfo{p0: pa, p1: pb, n0: [3]float32{nx, ny, nz}, n1: [3]float32{nx, ny, nz}, count: 1}
+				edges[ek] = int32(len(pool))
+				pool = append(pool, selCreaseEdgeInfo{
+					p0: pa, p1: pb,
+					n0: [3]float32{nx, ny, nz}, n1: [3]float32{nx, ny, nz},
+					count: 1,
+				})
 			} else {
+				info := &pool[idx]
 				info.count++
 				info.n1 = [3]float32{nx, ny, nz}
 				dot := info.n0[0]*nx + info.n0[1]*ny + info.n0[2]*nz
-				if dot <= float32(math.Cos(DefaultCADCreaseAngleDeg*math.Pi/180.0)) {
+				if dot <= cosCrease {
 					info.sharp = true
 				}
 			}
@@ -97,7 +130,8 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 	}
 
 	const r, g, b, a = float32(249.0 / 255.0), float32(115.0 / 255.0), float32(22.0 / 255.0), float32(1.0)
-	for _, info := range edges {
+	for i := range pool {
+		info := &pool[i]
 		if info.count == 1 || info.sharp {
 			// Offset slightly along the bisector normal to prevent Z-fighting against either face.
 			bx := info.n0[0] + info.n1[0]
@@ -115,6 +149,9 @@ func appendSelectedCreaseLines(dst []lineVertex, m *scene.MeshBuffer, sc *scene.
 				lineVertex{info.p1[0] + ox, info.p1[1] + oy, info.p1[2] + oz, r, g, b, a, 0},
 			)
 		}
+	}
+	if scratch != nil {
+		scratch.pool = pool[:0]
 	}
 	return dst
 }

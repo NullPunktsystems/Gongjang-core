@@ -125,6 +125,7 @@ type Renderer struct {
 	hasGroundShadow   bool
 	hardEdgeStart     int
 	hardEdgeEnd       int
+	geomScratch       geomBuildScratch
 
 	edgeCacheValid     bool
 	edgeCacheVersion   uint64
@@ -394,7 +395,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 				r.edgeCacheFocusSym == fSym {
 				cachedEdges = r.edgeCache
 			}
-			geom, extractedEdges := buildSceneGeometryWithEdges(s, opts, effMode, cachedEdges)
+			geom, extractedEdges := buildSceneGeometryWithEdgesReuse(s, opts, effMode, cachedEdges, &r.geomScratch)
 			if err := r.uploadSceneLocked(&geom); err != nil {
 				return nil, err
 			}
@@ -899,7 +900,7 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 		colormapName:   opts.ColormapName,
 	}
 	if !r.meshCacheValid || r.meshKey != key || sceneVersion == 0 {
-		geom := buildSceneGeometry(s, pickOpts)
+		geom, _ := buildSceneGeometryWithEdgesReuse(s, pickOpts, ShadingPBR, nil, &r.geomScratch)
 		if err := r.uploadSceneLocked(&geom); err == nil {
 			r.gridCenter = geom.gridCenter
 			if opts.DarkTheme {

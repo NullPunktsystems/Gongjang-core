@@ -235,10 +235,61 @@ func buildSceneGeometryWithMode(s *scene.Scene, opts swrast.Options, viewMode Vi
 	return geom
 }
 
+type geomBuildScratch struct {
+	opaqueVerts      []gpuVertex
+	wireVerts        []gpuVertex
+	translucentVerts []gpuVertex
+	overlayLines     []lineVertex
+	crease           selectedCreaseScratch
+}
+
+func estimateSceneVertCounts(s *scene.Scene) (opaqueVerts, translucentVerts int) {
+	if s == nil {
+		return 0, 0
+	}
+	if s.Primary != nil {
+		opaqueVerts += s.Primary.TriangleCount() * 3
+	}
+	for _, hp := range s.HardwareParts {
+		if hp.Mesh != nil {
+			n := hp.Mesh.TriangleCount() * 3
+			opaqueVerts += n
+			translucentVerts += n / 4
+		}
+	}
+	for _, mp := range s.MovingParts {
+		if mp.Mesh != nil {
+			n := mp.Mesh.TriangleCount() * 3
+			opaqueVerts += n
+			translucentVerts += n / 4
+		}
+	}
+	return opaqueVerts, translucentVerts
+}
+
 func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode ViewportShadingMode, cachedEdges []CADEdge) (builtSceneGeometry, []CADEdge) {
+	return buildSceneGeometryWithEdgesReuse(s, opts, viewMode, cachedEdges, nil)
+}
+
+func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewMode ViewportShadingMode, cachedEdges []CADEdge, scratch *geomBuildScratch) (builtSceneGeometry, []CADEdge) {
 	var out builtSceneGeometry
 	if s == nil {
 		return out, cachedEdges
+	}
+	var creaseScratch *selectedCreaseScratch
+	if scratch != nil {
+		out.opaqueVerts = scratch.opaqueVerts[:0]
+		out.wireVerts = scratch.wireVerts[:0]
+		out.translucentVerts = scratch.translucentVerts[:0]
+		out.overlayLines = scratch.overlayLines[:0]
+		creaseScratch = &scratch.crease
+	}
+	estOpaque, estTrans := estimateSceneVertCounts(s)
+	if cap(out.opaqueVerts) < estOpaque {
+		out.opaqueVerts = make([]gpuVertex, 0, estOpaque)
+	}
+	if cap(out.translucentVerts) < estTrans {
+		out.translucentVerts = make([]gpuVertex, 0, estTrans)
 	}
 
 	effMode := effectiveViewportShadingMode(opts.Shading, viewMode)
@@ -431,18 +482,25 @@ func buildSceneGeometryWithEdges(s *scene.Scene, opts swrast.Options, viewMode V
 	out.selLineStart = len(out.overlayLines)
 	if s.SelectedCompsFingerprint() != 0 {
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			out.overlayLines = appendSelectedCreaseLines(out.overlayLines, s.Primary, s)
+			out.overlayLines = appendSelectedCreaseLinesScratch(out.overlayLines, s.Primary, s, creaseScratch)
 		}
 		for _, hp := range s.HardwareParts {
 			if hp.Mesh != nil && hp.Mesh.TriangleCount() > 0 {
-				out.overlayLines = appendSelectedCreaseLines(out.overlayLines, hp.Mesh, s)
+				out.overlayLines = appendSelectedCreaseLinesScratch(out.overlayLines, hp.Mesh, s, creaseScratch)
 			}
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh != nil && mp.Mesh.TriangleCount() > 0 {
-				out.overlayLines = appendSelectedCreaseLines(out.overlayLines, mp.Mesh, s)
+				out.overlayLines = appendSelectedCreaseLinesScratch(out.overlayLines, mp.Mesh, s, creaseScratch)
 			}
 		}
+	}
+
+	if scratch != nil {
+		scratch.opaqueVerts = out.opaqueVerts[:0]
+		scratch.wireVerts = out.wireVerts[:0]
+		scratch.translucentVerts = out.translucentVerts[:0]
+		scratch.overlayLines = out.overlayLines[:0]
 	}
 
 	return out, outEdges
