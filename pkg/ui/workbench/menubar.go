@@ -16,6 +16,9 @@ import (
 )
 
 func (s *Shell) ensureMenuState(n int) {
+	if s.menuCloseFn == nil {
+		s.menuCloseFn = s.CloseMenu
+	}
 	if len(s.menuClicks) < n {
 		grown := make([]widget.Clickable, n)
 		copy(grown, s.menuClicks)
@@ -26,6 +29,16 @@ func (s *Shell) ensureMenuState(n int) {
 		copy(grown, s.menuOffsets)
 		s.menuOffsets = grown
 	}
+	if len(s.menuOpenFns) < n {
+		oldLen := len(s.menuOpenFns)
+		grown := make([]func(), n)
+		copy(grown, s.menuOpenFns)
+		for i := oldLen; i < n; i++ {
+			idx := i
+			grown[i] = func() { s.SetOpenMenu(idx) }
+		}
+		s.menuOpenFns = grown
+	}
 }
 
 func (s *Shell) ensureDropClicks(n int) {
@@ -33,6 +46,26 @@ func (s *Shell) ensureDropClicks(n int) {
 		grown := make([]widget.Clickable, n)
 		copy(grown, s.dropClicks)
 		s.dropClicks = grown
+	}
+	if len(s.dropTargets) < n {
+		grown := make([]func(), n)
+		copy(grown, s.dropTargets)
+		s.dropTargets = grown
+	}
+	if len(s.dropOnClicks) < n {
+		oldLen := len(s.dropOnClicks)
+		grown := make([]func(), n)
+		copy(grown, s.dropOnClicks)
+		for i := oldLen; i < n; i++ {
+			idx := i
+			grown[i] = func() {
+				s.CloseMenu()
+				if fn := s.dropTargets[idx]; fn != nil {
+					fn()
+				}
+			}
+		}
+		s.dropOnClicks = grown
 	}
 }
 
@@ -82,8 +115,8 @@ func (s *Shell) layoutMenuBar(gtx layout.Context, th *theme.Theme, appIcon func(
 				m.Label,
 				anyOpen,
 				s.openMenu == idx,
-				func() { s.SetOpenMenu(idx) },
-				func() { s.CloseMenu() },
+				s.menuOpenFns[idx],
+				s.menuCloseFn,
 			)
 		} else {
 			d = components.MenuBarItem(igtx, th, nil, m.Label, false, nil)
@@ -139,14 +172,23 @@ func countMenuSpecs(specs []MenuItemSpec) int {
 }
 
 func (s *Shell) buildMenuItems(specs []MenuItemSpec) []components.MenuItem {
-	s.ensureDropClicks(countMenuSpecs(specs))
-	idx := 0
-	return s.buildMenuItemsRec(specs, &idx)
+	total := countMenuSpecs(specs)
+	s.ensureDropClicks(total)
+	if cap(s.dropItemsPool) < total {
+		s.dropItemsPool = make([]components.MenuItem, total)
+	} else {
+		s.dropItemsPool = s.dropItemsPool[:total]
+	}
+	clickIdx := 0
+	poolIdx := 0
+	return s.buildMenuItemsRec(specs, &clickIdx, &poolIdx)
 }
 
-func (s *Shell) buildMenuItemsRec(specs []MenuItemSpec, clickIdx *int) []components.MenuItem {
-	items := make([]components.MenuItem, 0, len(specs))
-	for _, spec := range specs {
+func (s *Shell) buildMenuItemsRec(specs []MenuItemSpec, clickIdx, poolIdx *int) []components.MenuItem {
+	start := *poolIdx
+	*poolIdx += len(specs)
+	items := s.dropItemsPool[start : start+len(specs)]
+	for i, spec := range specs {
 		ci := *clickIdx
 		*clickIdx++
 		it := components.MenuItem{
@@ -158,21 +200,18 @@ func (s *Shell) buildMenuItemsRec(specs []MenuItemSpec, clickIdx *int) []compone
 			IsHeader: spec.IsHeader,
 		}
 		if len(spec.Submenu) > 0 {
-			it.Submenu = s.buildMenuItemsRec(spec.Submenu, clickIdx)
+			it.Submenu = s.buildMenuItemsRec(spec.Submenu, clickIdx, poolIdx)
 		}
 		if !spec.Disabled && !spec.Separator && !spec.IsHeader {
-			onClick := spec.OnClick
+			s.dropTargets[ci] = spec.OnClick
 			it.Click = &s.dropClicks[ci]
 			if len(it.Submenu) == 0 {
-				it.OnClick = func() {
-					s.CloseMenu()
-					if onClick != nil {
-						onClick()
-					}
-				}
+				it.OnClick = s.dropOnClicks[ci]
 			}
+		} else {
+			s.dropTargets[ci] = nil
 		}
-		items = append(items, it)
+		items[i] = it
 	}
 	return items
 }
@@ -287,9 +326,10 @@ func (s *Shell) layoutMenuOverlay(gtx layout.Context, th *theme.Theme, menuBarH 
 
 	// Clipped outside-click dismiss backdrop strictly below menuBarH so clicks
 	// and hover-switches on top menu bar items pass straight through.
-	components.MenuDismissBackdrop(gtx, menuBarH, &s.backdropClick, func() {
-		s.CloseMenu()
-	})
+	if s.menuCloseFn == nil {
+		s.menuCloseFn = s.CloseMenu
+	}
+	components.MenuDismissBackdrop(gtx, menuBarH, &s.backdropClick, s.menuCloseFn)
 	if s.openMenu < 0 {
 		return
 	}
