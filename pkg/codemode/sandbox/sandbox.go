@@ -67,6 +67,9 @@ func evalInVM(ctx context.Context, code string, lim Limits, setup vmSetupFunc) (
 	if trimmed == "" {
 		return nil, fmt.Errorf("%w: empty script", ErrScriptError)
 	}
+	if lim.MaxScriptBytes > 0 && len(trimmed) > lim.MaxScriptBytes {
+		return nil, fmt.Errorf("%w: %d > %d bytes", ErrScriptTooLarge, len(trimmed), lim.MaxScriptBytes)
+	}
 
 	prog, err := compileScript(trimmed)
 	if err != nil {
@@ -303,7 +306,11 @@ func injectFrozenApp(
 				panic(vm.NewTypeError("app.call args must be JSON-serializable: %v", err))
 			}
 			if !goja.IsUndefined(strVal) {
-				rawArgs = json.RawMessage(strVal.String())
+				s := strVal.String()
+				if lim.MaxCallArgBytes > 0 && len(s) > lim.MaxCallArgBytes {
+					panic(vm.NewGoError(fmt.Errorf("%w: %d > %d bytes", ErrCallArgTooLarge, len(s), lim.MaxCallArgBytes)))
+				}
+				rawArgs = json.RawMessage(s)
 			}
 		}
 

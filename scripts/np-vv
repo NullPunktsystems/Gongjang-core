@@ -91,13 +91,13 @@ FALLBACK_REDACT = [
     (re.compile(r"/(?:home|Users)/[^/\s`'\".,;)]+(/?)"), r"<HOME>\1"),
 ]
 
-CODE_ASSET_EXTS = {".go", ".c", ".h", ".glsl", ".wgsl", ".frag", ".vert", ".comp", ".json", ".png", ".svg"}
+CODE_ASSET_EXTS = {".go", ".c", ".h", ".glsl", ".wgsl", ".frag", ".vert", ".comp", ".json", ".png", ".svg", ".lean", ".toml"}
 CODE_ASSET_NAMES = {"go.mod", "go.sum", "flake.nix", "scripts/vv-external.py"}
 
 REPO_PROFILES = {
     "gongjang-core": {
         "ui_dirs": ["pkg/ui"],
-        "fast_pkgs": ["./pkg/license/...", "./pkg/spice/...", "./pkg/blueprint/cadexport/...", "./pkg/geom/mesh/...", "./pkg/server/..."],
+        "fast_pkgs": ["./pkg/license/...", "./pkg/formal/...", "./pkg/spice/...", "./pkg/blueprint/cadexport/...", "./pkg/geom/mesh/...", "./pkg/server/..."],
         "cli_pkg": None,
         "hygiene_pkgs": ["./cmd/np-keygen", "./cmd/np-license-api"],
         "ext_path_re": re.compile(r"^(?:go\.mod|flake\.nix|scripts/vv-external\.py|pkg/(?:blueprint|cad|geom|spice|license|math3d)/|cmd/(?:np-keygen|np-license-api)/)"),
@@ -456,8 +456,8 @@ def gate0_license_guard(root: Path, repo: str, mode: str, allow_arg: bool, reaso
 
 
 def gate1_lineguard(root: Path, log: TeeLogger) -> None:
-    exts = {".go", ".sh", ".py", ".c", ".h", ".glsl", ".wgsl", ".js", ".ts", ".tsx", ".jsx", ".css", ".frag", ".vert", ".comp", ".nix"}
-    skip_dirs = {"vendor", ".git", "node_modules", ".worktrees", ".nix-bin", "testdata", "dist", "build", "third_party"}
+    exts = {".go", ".sh", ".py", ".c", ".h", ".glsl", ".wgsl", ".js", ".ts", ".tsx", ".jsx", ".css", ".frag", ".vert", ".comp", ".nix", ".lean"}
+    skip_dirs = {"vendor", ".git", "node_modules", ".worktrees", ".nix-bin", "testdata", "dist", "build", "third_party", ".lake"}
     _, out = git_out(["ls-files", "-co", "--exclude-standard"], root)
     bad, checked = [], 0
     for rel in out.splitlines():
@@ -538,32 +538,27 @@ def gate3_ui_slop(root: Path, profile: dict, node_bin: str | None, log: TeeLogge
         return
     p = subprocess.run([node_bin, str(detect_js), *dirs, "--platform", "desktop", "--json"], cwd=str(root), capture_output=True, text=True)
     if p.returncode != 0:
-        log.err(p.stdout + p.stderr)
-        raise RuntimeError("detect.js exited non-zero")
+        log.err(p.stdout + p.stderr); raise RuntimeError("detect.js exited non-zero")
     data = json.loads(p.stdout)
     findings = data.get("findings", data if isinstance(data, list) else [])
     if findings:
-        for f in findings[:10]:
-            log.err(f"  UI slop finding: {f}")
+        for f in findings[:10]: log.err(f"  UI slop finding: {f}")
         raise RuntimeError(f"detect.js reported {len(findings)} finding(s)")
     log.info(f"[Gate 3/5] UI slop: PASS (0 findings across {', '.join(dirs)})")
 
 
 def ensure_go_env(root: Path) -> None:
-    """Resolve Nix devShell Go/CGO environment once before spawning parallel workers."""
-    if shutil.which("go") and shutil.which("gcc"):
-        return
-    if not shutil.which("nix"):
-        raise RuntimeError("missing go/gcc and nix unavailable")
+    """Resolve Nix devShell Go/CGO/Lean environment once before spawning parallel workers."""
+    need_lake = (root / "formal" / "lean").is_dir() and not shutil.which("lake")
+    if shutil.which("go") and shutil.which("gcc") and not need_lake: return
+    if not shutil.which("nix"): raise RuntimeError("missing go/gcc/lake and nix unavailable")
     p = subprocess.run(["nix", "develop", "--command", "env", "-0"], cwd=str(root), capture_output=True)
-    if p.returncode != 0:
-        raise RuntimeError(f"nix develop failed (rc={p.returncode}): {p.stderr.decode('utf-8', 'replace')[:300]}")
+    if p.returncode != 0: raise RuntimeError(f"nix develop failed (rc={p.returncode}): {p.stderr.decode('utf-8', 'replace')[:300]}")
     keep = {"PATH", "CC", "CXX", "PKG_CONFIG_PATH", "CGO_CFLAGS", "CGO_LDFLAGS", "LD_LIBRARY_PATH", "GOPATH", "GOMODCACHE", "GOCACHE", "NULLPUNKT_BUILD_LDFLAGS"}
     for item in p.stdout.decode("utf-8", "replace").split("\x00"):
         if "=" in item:
             k, v = item.split("=", 1)
-            if k in keep and not (k == "NULLPUNKT_BUILD_LDFLAGS" and os.environ.get(k)):
-                os.environ[k] = v
+            if k in keep and not (k == "NULLPUNKT_BUILD_LDFLAGS" and os.environ.get(k)): os.environ[k] = v
 
 
 def run_go(root: Path, args: list[str], log: TeeLogger, env_extra: dict | None = None) -> None:
@@ -614,26 +609,21 @@ class StepTimer:
         return int(round((time.perf_counter() - self.t_total) * 1000.0))
 
     def emit_summary(self, log: TeeLogger) -> None:
-        if not self.steps:
-            return
+        if not self.steps: return
         log.info("=== Step Timing Summary ===")
-        for label, ms in self.steps:
-            log.info(f"  {label:<44} {ms:>8} ms")
+        for label, ms in self.steps: log.info(f"  {label:<44} {ms:>8} ms")
         log.info(f"  {'TOTAL (wall-clock)':<44} {self.total_ms():>8} ms")
 
 def changed_files_for_push(root: Path) -> list[str] | None:
     base = "@{u}" if git_out(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], root)[0] == 0 else ("origin/main" if git_out(["rev-parse", "--verify", "origin/main"], root)[0] == 0 else "")
-    if not base:
-        return None
+    if not base: return None
     rc, out = git_out(["diff", "--name-only", f"{base}..HEAD"], root)
     return [f.strip() for f in out.splitlines() if f.strip()] if rc == 0 else None
 
 def changed_files_for_commit(root: Path) -> list[str] | None:
     rc, out = git_out(["diff", "--cached", "--name-only"], root)
-    if rc != 0:
-        return None
-    if staged := [f.strip() for f in out.splitlines() if f.strip()]:
-        return staged
+    if rc != 0: return None
+    if staged := [f.strip() for f in out.splitlines() if f.strip()]: return staged
     rc2, wt = git_out(["status", "--porcelain"], root)
     return ([ln[3:].strip().split(" -> ")[-1] for ln in wt.splitlines() if len(ln) > 3] or None) if rc2 == 0 else None
 
@@ -653,11 +643,9 @@ def gate5_fuzz_burst(root: Path, log: TeeLogger, timer: StepTimer | None = None)
     fuzz_re = re.compile(r"^func\s+(Fuzz[A-Za-z0-9_]+)\s*\(\s*[A-Za-z0-9_]+\s+\*testing\.F\s*\)", re.M)
     targets: list[tuple[str, str]] = []
     for rel in sorted(flist.splitlines()):
-        if not rel or rel.startswith(".worktrees/"):
-            continue
+        if not rel or rel.startswith(".worktrees/"): continue
         fp = root / rel
-        if not fp.is_file():
-            continue
+        if not fp.is_file(): continue
         text = fp.read_text(encoding="utf-8", errors="ignore")
         pkg_dir = "./" + str(Path(rel).parent).replace("\\", "/")
         for m in fuzz_re.finditer(text):
@@ -698,8 +686,7 @@ def gate5_fuzz_burst(root: Path, log: TeeLogger, timer: StepTimer | None = None)
 def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger, timer: StepTimer | None = None) -> None:
     """Build ALL shipped binaries (CLIs, MCPs, servers, AND Desktop GUIs) with -trimpath + BuildTimestamp and audit ELF bytes."""
     targets = profile.get("hygiene_pkgs") or ([profile["cli_pkg"]] if profile.get("cli_pkg") else [])
-    if not targets:
-        return
+    if not targets: return
     env_ldflags = os.environ.get("NULLPUNKT_BUILD_LDFLAGS", "").strip()
     if env_ldflags:
         ldflags = env_ldflags
@@ -743,12 +730,36 @@ def gate5_binary_hygiene(root: Path, repo: str, profile: dict, log: TeeLogger, t
             Path(tmp_bin).unlink(missing_ok=True)
 
 
+def gate4_lean_formal(root: Path, log: TeeLogger, timer: StepTimer) -> None:
+    """Verify formal/lean proofs (0 sorry, 0 admit, 0 custom axioms), lake build, and ./pkg/formal/..."""
+    lean_dir = root / "formal" / "lean"
+    if not lean_dir.is_dir(): return
+    t0, std_ax = time.perf_counter(), {"propext", "Classical.choice", "Quot.sound"}
+    lean_files = sorted(p for p in lean_dir.rglob("*.lean") if ".lake" not in p.parts)
+    if not lean_files: raise RuntimeError("formal/lean exists but contains 0 .lean files")
+    for lf in lean_files:
+        src = re.sub(r"/-.*?-/", "", re.sub(r"--[^\n]*", "", lf.read_text(encoding="utf-8")), flags=re.S)
+        for label, rx in (("sorry", r"\bsorry\b"), ("admit", r"\badmit\b"), ("custom axiom", r"(?m)^\s*(?:private\s+|protected\s+)?axiom\b")):
+            if re.search(rx, src): raise RuntimeError(f"Lean 4 audit failed: forbidden '{label}' in {lf.relative_to(root)}")
+    lake_bin = shutil.which("lake")
+    if not lake_bin: raise RuntimeError("Lean 4 formal/lean present but 'lake' not found in PATH")
+    p = subprocess.run([lake_bin, "build"], cwd=str(lean_dir), capture_output=True, text=True)
+    if p.stdout: log.raw(p.stdout)
+    if p.stderr: log.raw(p.stderr)
+    if p.returncode != 0: raise RuntimeError(f"lake build failed in formal/lean (rc={p.returncode})")
+    for m in re.finditer(r"depends on axioms:\s*\[([^\]]*)\]", p.stdout + "\n" + p.stderr):
+        bad = [a.strip() for a in m.group(1).split(",") if a.strip() and a.strip() not in std_ax]
+        if bad: raise RuntimeError(f"Lean 4 axiom audit failed: disallowed axiom(s) {bad}")
+    if (root / "pkg" / "formal").is_dir(): run_go(root, ["test", "-race", "-count=1", "./pkg/formal/..."], log)
+    log.info(f"[Gate 4/5] Lean 4 formal proofs ({len(lean_files)} files, 0 sorry, 0 custom axioms): PASS [{timer.record('Gate 4: Lean 4 formal proofs', t0)} ms]")
+
+
 def exec_gate4(root: Path, mode: str, profile: dict, log: TeeLogger, timer: StepTimer) -> None:
-    log.info(f"[Gate 4/5] Go vet & tests (mode={mode})...")
+    log.info(f"[Gate 4/5] Go vet, Lean 4 proofs & tests (mode={mode})...")
+    gate4_lean_formal(root, log, timer)
     t0 = time.perf_counter()
     run_go(root, ["vet", "./..."], log)
     log.info(f"[Gate 4/5] go vet ./...: PASS [{timer.record('Gate 4: go vet ./...', t0)} ms]")
-
     t0 = time.perf_counter()
     if mode == "pre-commit":
         run_go(root, ["test", *profile["fast_pkgs"]], log)
@@ -778,13 +789,10 @@ def exec_gate5(root: Path, repo: str, mode: str, profile: dict, run_ext: bool, r
             t0 = time.perf_counter()
             ext_args = profile["ext_args"](mode, tmp_cli, str(root))
             p_ext = subprocess.run([sys.executable, str(ext_script), *ext_args], cwd=str(root), capture_output=True, text=True)
-            if p_ext.stdout:
-                log.raw(p_ext.stdout)
-            if p_ext.stderr:
-                log.raw(p_ext.stderr)
+            if p_ext.stdout: log.raw(p_ext.stdout)
+            if p_ext.stderr: log.raw(p_ext.stderr)
             if p_ext.returncode != 0:
-                timer.record("Gate 5: External oracles (FAILED)", t0)
-                raise RuntimeError(f"vv-external.py failed (rc={p_ext.returncode})")
+                timer.record("Gate 5: External oracles (FAILED)", t0); raise RuntimeError(f"vv-external.py failed (rc={p_ext.returncode})")
             log.info(f"[Gate 5/5] External oracles: PASS [{timer.record('Gate 5: External oracles', t0)} ms]")
         else:
             timer.steps.append(("Gate 5: External oracles (SKIP)", 0))

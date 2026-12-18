@@ -36,21 +36,25 @@ var (
 
 // DelegatedOrgCertClaims holds Tier-2 Master Org Certificate claims signed by Nullpunkt's root key.
 type DelegatedOrgCertClaims struct {
-	Schema       string `json:"schema"`
-	CertID       string `json:"cert_id"`
-	RootKID      string `json:"root_kid"`
-	OrgID        string `json:"org_id"`
-	OrgName      string `json:"org_name,omitempty"`
-	OrgPubKeyB64 string `json:"org_pub_key_b64"`
-	MaxSeats     int    `json:"max_seats"`
-	NotBefore    string `json:"not_before"`
-	ExpiresAt    string `json:"expires_at"`
+	Schema        string `json:"schema"`
+	CertID        string `json:"cert_id"`
+	RootKID       string `json:"root_kid"`
+	OrgID         string `json:"org_id"`
+	OrgName       string `json:"org_name,omitempty"`
+	OrgPubKeyB64  string `json:"org_pub_key_b64"`
+	OrgPQPubB64   string `json:"org_pq_pub_key_b64,omitempty"`
+	PQAlg         string `json:"pq_alg,omitempty"`
+	MaxSeats      int    `json:"max_seats"`
+	NotBefore     string `json:"not_before"`
+	ExpiresAt     string `json:"expires_at"`
 }
 
-// DelegatedOrgCert pairs Tier-2 org certificate claims with the Nullpunkt root Ed25519 signature.
+// DelegatedOrgCert pairs Tier-2 org certificate claims with the Nullpunkt root Ed25519
+// (and optional FIPS 204 ML-DSA-65) signature.
 type DelegatedOrgCert struct {
-	Claims           DelegatedOrgCertClaims `json:"claims"`
-	RootSignatureB64 string                 `json:"root_signature_b64"`
+	Claims             DelegatedOrgCertClaims `json:"claims"`
+	RootSignatureB64   string                 `json:"root_signature_b64"`
+	RootPQSignatureB64 string                 `json:"root_pq_signature_b64,omitempty"`
 }
 
 // DelegatedSeatLeaseClaims holds Tier-3 short-lived (<=24h) seat lease claims signed by org_priv.
@@ -65,10 +69,12 @@ type DelegatedSeatLeaseClaims struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
-// DelegatedSeatLease pairs Tier-3 seat lease claims with the intermediate org_priv Ed25519 signature.
+// DelegatedSeatLease pairs Tier-3 seat lease claims with the intermediate org_priv Ed25519
+// (and optional FIPS 204 ML-DSA-65) signature.
 type DelegatedSeatLease struct {
-	Claims          DelegatedSeatLeaseClaims `json:"claims"`
-	OrgSignatureB64 string                   `json:"org_signature_b64"`
+	Claims            DelegatedSeatLeaseClaims `json:"claims"`
+	OrgSignatureB64   string                   `json:"org_signature_b64"`
+	OrgPQSignatureB64 string                   `json:"org_pq_signature_b64,omitempty"`
 }
 
 // DelegatedSeatBundle packages a Tier-2 Master Org Certificate and Tier-3 24h Seat Lease
@@ -88,6 +94,9 @@ func canonicalDelegatedOrgCertBytes(c DelegatedOrgCertClaims) []byte {
 		strconv.Itoa(c.MaxSeats) + "\n" +
 		c.NotBefore + "\n" +
 		c.ExpiresAt + "\n"
+	if c.OrgPQPubB64 != "" || c.PQAlg != "" {
+		s += c.OrgPQPubB64 + "\n" + c.PQAlg + "\n"
+	}
 	return []byte(s)
 }
 

@@ -423,7 +423,7 @@ func (s *Store) IsCITokenRevoked(ctx context.Context, tokenID string) bool {
 	var revoked sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT revoked_at FROM org_ci_tokens WHERE token_id = ?`, strings.TrimSpace(tokenID)).Scan(&revoked)
 	if err != nil {
-		return false
+		return true
 	}
 	return revoked.Valid && strings.TrimSpace(revoked.String) != ""
 }
@@ -594,20 +594,30 @@ func (s *Server) handleVerifyCIToken(w http.ResponseWriter, r *http.Request) {
 // --- Zero-Cloud-Lock-In SSO & SCIM 2.0 Directory Sync Implementation ---
 
 func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
+	if !s.checkCSRF(w, r) {
+		return
+	}
 	if s.cfg.SSOAssertionVerifier == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "sso_not_configured"})
+		return
+	}
+	expectedAud := strings.TrimSpace(s.cfg.SSOExpectedAudience)
+	if expectedAud == "" {
+		expectedAud = strings.TrimSpace(s.cfg.PublicAPIBaseURL)
+	}
+	if expectedAud == "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "sso_not_configured"})
 		return
 	}
 	var req struct {
 		Assertion string `json:"assertion"`
-		Audience  string `json:"audience,omitempty"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
 		return
 	}
 	now := s.now().UTC()
-	claims, err := s.cfg.SSOAssertionVerifier.VerifyAssertion(r.Context(), []byte(req.Assertion), req.Audience, now)
+	claims, err := s.cfg.SSOAssertionVerifier.VerifyAssertion(r.Context(), []byte(req.Assertion), expectedAud, now)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_sso_assertion"})
 		return

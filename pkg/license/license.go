@@ -115,12 +115,15 @@ func EffectiveBuildTime() (time.Time, error) {
 }
 
 // KeyEntry binds a key identifier (KID) to a 32-byte Ed25519 public key,
-// blast-radius KeyClass, and optional minimum issuance Unix epoch.
+// optional FIPS 204 ML-DSA-65 public key, blast-radius KeyClass, and optional
+// minimum issuance Unix epoch.
 type KeyEntry struct {
-	KID      string
-	PubKey   ed25519.PublicKey
-	KeyClass string
-	MinEpoch int64
+	KID        string
+	PubKey     ed25519.PublicKey
+	MLDSA65Pub []byte
+	RequirePQ  bool
+	KeyClass   string
+	MinEpoch   int64
 }
 
 // Keyring maps key identifiers (KID) to trusted Ed25519 public key entries.
@@ -174,6 +177,8 @@ type File struct {
 	KID        string `json:"kid"`
 	PayloadB64 string `json:"payload_b64"`
 	SigB64     string `json:"sig_b64"`
+	PQAlg      string `json:"pq_alg,omitempty"`
+	PQSigB64   string `json:"pq_sig_b64,omitempty"`
 }
 
 // Payload represents the cryptographically signed claims inside payload_b64.
@@ -349,6 +354,7 @@ type VerifyOptions struct {
 	BuildTime  time.Time
 	Keyring    Keyring
 	RevokedIDs map[string]string
+	RequirePQ  bool
 }
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -461,6 +467,15 @@ func VerifyBytes(raw []byte, opts VerifyOptions) Status {
 			KID:      f.KID,
 			KeyClass: entry.KeyClass,
 			Message:  "ed25519 signature verification failed",
+		}
+	}
+
+	if pqErr := verifyLicensePQ(entry, f, signingInput, opts.RequirePQ); pqErr != nil {
+		return Status{
+			Code:     CodeBadSignature,
+			KID:      f.KID,
+			KeyClass: entry.KeyClass,
+			Message:  pqErr.Error(),
 		}
 	}
 

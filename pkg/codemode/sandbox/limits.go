@@ -8,38 +8,46 @@ import (
 )
 
 const (
-	defaultTimeout        = 5 * time.Second
-	defaultMaxCalls       = 32
-	defaultMaxOutputBytes = 64 * 1024
-	defaultMaxLogBytes    = 16 * 1024
-	defaultMaxLogLines    = 128
-	maxCallStackSize      = 1024
+	defaultTimeout         = 5 * time.Second
+	defaultMaxCalls        = 32
+	defaultMaxOutputBytes  = 64 * 1024
+	defaultMaxLogBytes     = 16 * 1024
+	defaultMaxLogLines     = 128
+	defaultMaxScriptBytes  = 64 * 1024
+	defaultMaxCallArgBytes = 64 * 1024
+	maxCallStackSize       = 1024
 )
 
 var (
-	ErrTimeout        = errors.New("sandbox: execution timeout")
-	ErrCallLimit      = errors.New("sandbox: call limit exceeded")
-	ErrOutputTooLarge = errors.New("sandbox: output payload exceeds limit")
-	ErrScriptError    = errors.New("sandbox: script execution failed")
+	ErrTimeout         = errors.New("sandbox: execution timeout")
+	ErrCallLimit       = errors.New("sandbox: call limit exceeded")
+	ErrOutputTooLarge  = errors.New("sandbox: output payload exceeds limit")
+	ErrScriptTooLarge  = errors.New("sandbox: script exceeds maximum size")
+	ErrCallArgTooLarge = errors.New("sandbox: app.call argument exceeds maximum size")
+	ErrScriptError     = errors.New("sandbox: script execution failed")
 )
 
-// Limits bounds JS sandbox execution time, tool calls, output size, and logs.
+// Limits bounds JS sandbox execution time, tool calls, script size, call arg size, output size, and logs.
 type Limits struct {
-	Timeout        time.Duration // default 5s
-	MaxCalls       int           // default 32
-	MaxOutputBytes int           // default 64 * 1024
-	MaxLogBytes    int           // default 16 * 1024
-	MaxLogLines    int           // default 128
+	Timeout         time.Duration // default 5s
+	MaxCalls        int           // default 32
+	MaxOutputBytes  int           // default 64 * 1024
+	MaxLogBytes     int           // default 16 * 1024
+	MaxLogLines     int           // default 128
+	MaxScriptBytes  int           // default 64 * 1024
+	MaxCallArgBytes int           // default 64 * 1024
 }
 
 // DefaultLimits returns the default resource bounds for sandbox execution.
 func DefaultLimits() Limits {
 	return Limits{
-		Timeout:        defaultTimeout,
-		MaxCalls:       defaultMaxCalls,
-		MaxOutputBytes: defaultMaxOutputBytes,
-		MaxLogBytes:    defaultMaxLogBytes,
-		MaxLogLines:    defaultMaxLogLines,
+		Timeout:         defaultTimeout,
+		MaxCalls:        defaultMaxCalls,
+		MaxOutputBytes:  defaultMaxOutputBytes,
+		MaxLogBytes:     defaultMaxLogBytes,
+		MaxLogLines:     defaultMaxLogLines,
+		MaxScriptBytes:  defaultMaxScriptBytes,
+		MaxCallArgBytes: defaultMaxCallArgBytes,
 	}
 }
 
@@ -63,6 +71,12 @@ func resolveLimits(overrides ...Limits) Limits {
 	}
 	if ov.MaxLogLines > 0 {
 		lim.MaxLogLines = ov.MaxLogLines
+	}
+	if ov.MaxScriptBytes > 0 {
+		lim.MaxScriptBytes = ov.MaxScriptBytes
+	}
+	if ov.MaxCallArgBytes > 0 {
+		lim.MaxCallArgBytes = ov.MaxCallArgBytes
 	}
 	return lim
 }

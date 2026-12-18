@@ -614,7 +614,11 @@ func (v Ed25519SSOAssertionVerifier) VerifyAssertion(_ context.Context, rawAsser
 	if v.ExpectedIssuer != "" && claims.Issuer != v.ExpectedIssuer {
 		return nil, fmt.Errorf("sso: unexpected issuer %q", claims.Issuer)
 	}
-	if expectedAudience != "" && claims.Audience != expectedAudience {
+	expectedAudience = strings.TrimSpace(expectedAudience)
+	if expectedAudience == "" {
+		return nil, errors.New("sso: expected audience is required")
+	}
+	if subtle.ConstantTimeCompare([]byte(claims.Audience), []byte(expectedAudience)) != 1 {
 		return nil, fmt.Errorf("sso: audience mismatch %q", claims.Audience)
 	}
 	if strings.TrimSpace(claims.Subject) == "" {
@@ -707,16 +711,20 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "sso_not_configured", "SSOAssertionVerifier is not configured on this server")
 		return
 	}
+	expectedAud := strings.TrimSpace(s.cfg.SSOExpectedAudience)
+	if expectedAud == "" {
+		writeAPIError(w, http.StatusServiceUnavailable, "sso_not_configured", "SSOExpectedAudience is not configured on this server")
+		return
+	}
 	var req struct {
 		Assertion string `json:"assertion"`
-		Audience  string `json:"audience,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
 	now := s.nowUTC()
-	claims, err := s.cfg.SSOAssertionVerifier.VerifyAssertion(r.Context(), []byte(req.Assertion), req.Audience, now)
+	claims, err := s.cfg.SSOAssertionVerifier.VerifyAssertion(r.Context(), []byte(req.Assertion), expectedAud, now)
 	if err != nil {
 		s.recordAudit(User{ID: "sso_unverified", Role: RoleViewer}, "sso.login", "", "", "deny", map[string]string{"error": err.Error()})
 		writeAPIError(w, http.StatusUnauthorized, "invalid_sso_assertion", err.Error())

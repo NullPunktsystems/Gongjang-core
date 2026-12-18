@@ -80,6 +80,7 @@ type Config struct {
 	LTSPolicy            LTSPolicy                    // Optional CI LTS / version-pinning metadata & enforcement policy
 	OIDCProvider         OIDCProvider                 // Optional zero-cloud-lock-in OIDC provider hook
 	SSOAssertionVerifier SSOAssertionVerifier         // Optional zero-cloud-lock-in SSO assertion verifier hook
+	SSOExpectedAudience  string                       // Server-configured expected audience for SSO assertions
 	DelegatedRootPubKey  ed25519.PublicKey            // Optional Nullpunkt root Ed25519 public key for 3-tier offline seat chains
 	DelegatedOrgCert     *DelegatedOrgCert            // Optional air-gapped intermediate org certificate
 	DelegatedOrgPrivKey  ed25519.PrivateKey           // Optional air-gapped intermediate org signing key for 24h seat leases
@@ -407,6 +408,7 @@ func New(cfg Config) (*Server, error) {
 	s.httpServer = &http.Server{
 		Handler:           s.mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         NewPQTLSConfig(),
 	}
 	return s, nil
 }

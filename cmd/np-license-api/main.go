@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/crypto/pqc"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 )
 
@@ -122,6 +123,7 @@ type Config struct {
 	LTSPolicy                LTSPolicy
 	OIDCProvider             OIDCProvider
 	SSOAssertionVerifier     SSOAssertionVerifier
+	SSOExpectedAudience      string
 	Now                      func() time.Time
 	Logger                   *slog.Logger
 }
@@ -208,6 +210,17 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.RecoverBurst < 1 {
 		cfg.RecoverBurst = 3
+	}
+	if cfg.OAuthHTTPClient == nil {
+		tr := &http.Transport{TLSClientConfig: pqc.NewPQTLSClientConfig()}
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+			tr = dt.Clone()
+			tr.TLSClientConfig = pqc.NewPQTLSClientConfig()
+		}
+		cfg.OAuthHTTPClient = &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: tr,
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
@@ -438,20 +451,21 @@ func main() {
 		}
 	}()
 
-	httpServer := &http.Server{
-		Addr:              *listenAddr,
-		Handler:           srv,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    32 << 10,
-	}
+	httpServer := newLicenseAPIHTTPServer(*listenAddr, srv)
+
+	tlsCert := envOrDefault("NP_TLS_CERT", "")
+	tlsKey := envOrDefault("NP_TLS_KEY", "")
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("np-license-api listening", "addr", *listenAddr, "kid", *kid)
-		if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		logger.Info("np-license-api listening", "addr", *listenAddr, "kid", *kid, "tls", tlsCert != "" && tlsKey != "")
+		var serveErr error
+		if tlsCert != "" && tlsKey != "" {
+			serveErr = httpServer.ListenAndServeTLS(tlsCert, tlsKey)
+		} else {
+			serveErr = httpServer.ListenAndServe()
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
 		close(errCh)

@@ -38,6 +38,7 @@
             gopls
             glslang
             git
+            lean4
           ];
 
           buildInputs = pkgs.lib.optionals isLinux linuxGuiLibs;

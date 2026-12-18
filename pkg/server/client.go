@@ -37,10 +37,12 @@ func NewClient(baseURL string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		httpClient: &http.Client{
-			Timeout: 120 * time.Second,
+			Timeout:   120 * time.Second,
+			Transport: newPQHTTPTransport(),
 		},
 		streamClient: &http.Client{
-			Timeout: 0, // Governed by request context for long-lived SSE streams.
+			Timeout:   0, // Governed by request context for long-lived SSE streams.
+			Transport: newPQHTTPTransport(),
 		},
 		vaultFormat: vault.DefaultFormat,
 	}

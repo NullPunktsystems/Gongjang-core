@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"unsafe"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/crypto/pqc"
 )
 
 // ErrInvalidFormat is returned when a Format definition is malformed.
@@ -34,6 +36,12 @@ type Format struct {
 	// Iterations is the work factor used by Seal and the *JSON/*File helpers.
 	// Zero selects DefaultIterations.
 	Iterations uint32
+	// MinArgon2MemoryKiB is the minimum Argon2id memory floor enforced on v2 seal/open.
+	// Zero selects pqc.MinArgon2MemoryKiB on seal and 1 KiB on open.
+	MinArgon2MemoryKiB uint32
+	// Argon2Params configures Argon2id work factors for v2-pq-hybrid SealV2/MigrateToV2.
+	// Zero selects pqc.DefaultArgon2idParams().
+	Argon2Params pqc.Argon2idParams
 }
 
 // DefaultFormat is the Gongjang Core vault format used by SealBytes/OpenBytes.
@@ -73,12 +81,15 @@ func (f Format) openMin() uint32 {
 
 // Header is the unencrypted but AAD-authenticated metadata prefix of a vault blob.
 type Header struct {
-	Version    uint16
-	KDFID      uint16
-	Iterations uint32
-	BucketSize uint32
-	Salt       [SaltSize]byte
-	Nonce      [NonceSize]byte
+	Version         uint16
+	KDFID           uint16
+	Iterations      uint32
+	Argon2Time      uint32
+	Argon2MemoryKiB uint32
+	Argon2Threads   uint8
+	BucketSize      uint32
+	Salt            [SaltSize]byte
+	Nonce           [NonceSize]byte
 }
 
 // ValidatePassword rejects empty and whitespace-only passwords.
@@ -125,15 +136,20 @@ func (f Format) IsEncryptedFile(path string) (bool, error) {
 	return f.IsEncrypted(hdr), nil
 }
 
-// ParseHeader validates and decodes the 64-byte header without decrypting,
-// e.g. for server-side opaque validation. Every failure returns ErrAuthFailed.
+// ParseHeader validates and decodes the v1 (64-byte) or v2-pq-hybrid (76-byte) header
+// without decrypting, e.g. for server-side opaque validation. Every failure returns ErrAuthFailed.
 func (f Format) ParseHeader(blob []byte) (Header, error) {
 	if f.validate() != nil || len(blob) < HeaderSize+GCMTagSize || len(blob) > MaxFileSize || !f.IsEncrypted(blob) {
 		return Header{}, ErrAuthFailed
 	}
+	ver := binary.BigEndian.Uint16(blob[8:10])
+	kdfID := binary.BigEndian.Uint16(blob[10:12])
+	if ver == VersionV2 && kdfID == KDFArgon2idHKDFSHA3 {
+		return f.parseHeaderV2(blob)
+	}
 	h := Header{
-		Version:    binary.BigEndian.Uint16(blob[8:10]),
-		KDFID:      binary.BigEndian.Uint16(blob[10:12]),
+		Version:    ver,
+		KDFID:      kdfID,
 		Iterations: binary.BigEndian.Uint32(blob[12:16]),
 		BucketSize: binary.BigEndian.Uint32(blob[16:20]),
 	}
@@ -410,6 +426,9 @@ func (f Format) open(blob []byte, password string) ([]byte, error) {
 	h, err := f.ParseHeader(blob)
 	if err != nil {
 		return nil, ErrAuthFailed
+	}
+	if h.Version == VersionV2 {
+		return f.openV2(blob, h, password)
 	}
 	gcm, err := f.aead(password, h.Salt[:], h.Iterations)
 	if err != nil {

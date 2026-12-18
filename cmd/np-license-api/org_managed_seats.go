@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -123,7 +124,7 @@ func (s *Server) handleApproveOrgSeat(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	_, org, ok := s.requireOrgAdmin(w, r)
+	adminUser, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -140,6 +141,7 @@ func (s *Server) handleApproveOrgSeat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
+	s.recordOrgAdminAudit(r.Context(), adminUser, org.ID, "managed_seat.approve", seatID, nil)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"seat_id": seatID,
@@ -151,7 +153,7 @@ func (s *Server) handleApproveAllOrgSeats(w http.ResponseWriter, r *http.Request
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	_, org, ok := s.requireOrgAdmin(w, r)
+	adminUser, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -161,6 +163,7 @@ func (s *Server) handleApproveAllOrgSeats(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
+	s.recordOrgAdminAudit(r.Context(), adminUser, org.ID, "managed_seat.approve_all", "", map[string]string{"approved_count": fmt.Sprintf("%d", n)})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
 		"approved_count": n,
@@ -176,7 +179,7 @@ func (s *Server) handleResetOrgSeatAccess(w http.ResponseWriter, r *http.Request
 	if !s.checkCSRF(w, r) {
 		return
 	}
-	_, org, ok := s.requireOrgAdmin(w, r)
+	adminUser, org, ok := s.requireOrgAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -217,6 +220,7 @@ func (s *Server) handleResetOrgSeatAccess(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
+	s.recordOrgAdminAudit(r.Context(), adminUser, org.ID, "managed_seat.reset_access", seatID, map[string]string{"reset_mfa": fmt.Sprintf("%t", resetMFA)})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"seat_id":      res.SeatID,
