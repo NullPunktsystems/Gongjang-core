@@ -302,6 +302,14 @@ int vk_eng_ensure_host_import(VkEngine *eng, void *hostPtr, VkDeviceSize bytes) 
 
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(eng->device, eng->hostImportBuf, &req);
+    if (req.size > bytes) {
+        vk_eng_destroy_host_import(eng);
+        return -1;
+    }
+    if (req.alignment > 0 && ((uintptr_t)hostPtr & (uintptr_t)(req.alignment - 1)) != 0) {
+        vk_eng_destroy_host_import(eng);
+        return -1;
+    }
 
     VkMemoryHostPointerPropertiesEXT hpProps = {0};
     hpProps.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
@@ -313,9 +321,6 @@ int vk_eng_ensure_host_import(VkEngine *eng, void *hostPtr, VkDeviceSize bytes) 
     uint32_t mt = vk_eng_find_mem_type(eng, validBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
     if (mt == UINT32_MAX) {
         mt = vk_eng_find_mem_type(eng, validBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    }
-    if (mt == UINT32_MAX) {
-        mt = vk_eng_find_mem_type(eng, validBits, 0);
     }
     if (mt == UINT32_MAX) {
         vk_eng_destroy_host_import(eng);
@@ -549,7 +554,10 @@ int vk_engine_render_direct(
 
     VkDeviceSize needBytes = (VkDeviceSize)(uint32_t)eng->width * (VkDeviceSize)(uint32_t)eng->height * 4;
     if (hostDst && hostCap >= (size_t)needBytes && vk_eng_ensure_host_import(eng, hostDst, needBytes) == 0) {
-        if (render_main_to_buffer(eng, p, eng->hostImportBuf) != 0) return -1;
+        if (render_main_to_buffer(eng, p, eng->hostImportBuf) != 0) {
+            vk_eng_destroy_host_import(eng);
+            return -1;
+        }
         *outMapped = NULL;
         *outBytes = (size_t)needBytes;
         *outUsedDirect = 1;

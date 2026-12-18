@@ -509,17 +509,19 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 
 	var hostPtr *C.uint8_t
 	var hostCap C.size_t
+	prevPin := r.hostImportPin
 	if len(out.Pix) > 0 {
 		hostPtr = (*C.uint8_t)(unsafe.Pointer(&out.Pix[0]))
 		hostCap = C.size_t(len(out.Pix))
+		r.hostImportPin = out.Pix
 	}
 	rc := C.vk_engine_render_direct(r.eng, params, hostPtr, hostCap, &r.mappedPtr, &r.mappedBytes, &r.usedDirect)
 	if rc != 0 {
+		r.hostImportPin = nil
 		return nil, fmt.Errorf("gpuvk: vk_engine_render failed (%d)", int(rc))
 	}
-	if r.usedDirect != 0 {
-		r.hostImportPin = out.Pix
-	} else {
+	if r.usedDirect == 0 {
+		r.hostImportPin = prevPin
 		nBytes := int(r.mappedBytes)
 		if r.mappedPtr != nil && nBytes > 0 && nBytes <= len(out.Pix) {
 			src := unsafe.Slice((*byte)(unsafe.Pointer(r.mappedPtr)), nBytes)
