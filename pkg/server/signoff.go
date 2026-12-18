@@ -261,6 +261,9 @@ func canonicalDesignSignOffBytes(env DesignSignOffEnvelope) []byte {
 		env.SignerID + "\n" +
 		env.SignerRole + "\n" +
 		env.SignedAt + "\n"
+	if env.AuthMethod == SignOffAuthHybrid || env.AuthMethod == SignOffAuthPasskeyHybrid || strings.TrimSpace(env.PQPublicKeyB64) != "" {
+		s += env.AuthMethod + "\n" + env.PQPublicKeyB64 + "\n"
+	}
 	return []byte(s)
 }
 

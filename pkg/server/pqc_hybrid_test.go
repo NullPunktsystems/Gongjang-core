@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
@@ -151,6 +152,31 @@ func TestDesignSignOffHybridPQMatrix(t *testing.T) {
 	badPQ.PQSignatureB64 = base64.StdEncoding.EncodeToString(pqBytes)
 	if err := VerifyDesignSignOffHybrid(badPQ, stepSHA, tdpSHA, vk.Ed25519, vk.MLDSA65); !errors.Is(err, ErrSignOffInvalidSignature) {
 		t.Fatalf("corrupted ML-DSA-65: got %v, want ErrSignOffInvalidSignature", err)
+	}
+
+	// 4b. Silent classical downgrade (clearing PQ fields + setting AuthMethod="ed25519") MUST FAIL even with trustedPQPub==nil.
+	downgraded := env
+	downgraded.AuthMethod = SignOffAuthEd25519
+	downgraded.PQPublicKeyB64 = ""
+	downgraded.PQSignatureB64 = ""
+	if err := VerifyDesignSignOff(downgraded, stepSHA, tdpSHA, vk.Ed25519); !errors.Is(err, ErrSignOffInvalidSignature) {
+		t.Fatalf("silent downgrade must fail with ErrSignOffInvalidSignature, got %v", err)
+	}
+
+	// 4c. Swapping PQPublicKeyB64 + PQSignatureB64 with an attacker ML-DSA-65 keypair MUST FAIL even with trustedPQPub==nil.
+	attackerPQ, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("mldsa.GenerateKey: %v", err)
+	}
+	swapped := env
+	swapped.PQPublicKeyB64 = base64.StdEncoding.EncodeToString(attackerPQ.PublicKey().Bytes())
+	attackerSig, err := attackerPQ.Sign(rand.Reader, canonicalDesignSignOffBytes(swapped), &mldsa.Options{Context: designSignOffPQContext})
+	if err != nil {
+		t.Fatalf("attackerPQ.Sign: %v", err)
+	}
+	swapped.PQSignatureB64 = base64.StdEncoding.EncodeToString(attackerSig)
+	if err := VerifyDesignSignOff(swapped, stepSHA, tdpSHA, vk.Ed25519); !errors.Is(err, ErrSignOffInvalidSignature) {
+		t.Fatalf("PQ key swap must fail with ErrSignOffInvalidSignature, got %v", err)
 	}
 
 	// 5. Legacy v1 Ed25519 sign-off PASS.
