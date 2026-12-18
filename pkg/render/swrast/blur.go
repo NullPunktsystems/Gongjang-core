@@ -408,7 +408,18 @@ func downsampleHalfRowRangeU32(spix []byte, sstride, sw, sh int, out []uint32, d
 		p0Base := unsafe.Pointer(&r0[0])
 		p1Base := unsafe.Pointer(&r1[0])
 		outBase := unsafe.Pointer(&out[0])
-		for dx := x0; dx < fullPairs; dx++ {
+		dx := x0
+		if hasAVX2 && fullPairs-dx >= 4 {
+			n4 := (fullPairs - dx) >> 2
+			downsampleHalfRowAVX2(
+				unsafe.Add(p0Base, uintptr(dx)*8),
+				unsafe.Add(p1Base, uintptr(dx)*8),
+				unsafe.Add(outBase, uintptr(dx)*4),
+				n4,
+			)
+			dx += n4 << 2
+		}
+		for ; dx < fullPairs; dx++ {
 			off := uintptr(dx) * 8
 			q0 := *(*uint64)(unsafe.Add(p0Base, off))
 			q1 := *(*uint64)(unsafe.Add(p1Base, off))
@@ -479,6 +490,18 @@ func lightFrostedFusedRows(spix []byte, sstride, sw, sh int, dpix []byte, dstrid
 			const maskRB = uint64(0x00FF00FF00FF00FF)
 			const maskG = uint64(0x000000FF000000FF)
 			x := inner0
+			if hasAVX2 && inner1-x >= 8 {
+				n8 := (inner1 - x) >> 3
+				off0 := uintptr(x) * 4
+				kawaseRowAVX2(
+					unsafe.Add(pC, off0),
+					unsafe.Add(pM, off0),
+					unsafe.Add(pP, off0),
+					unsafe.Add(pD, off0),
+					n8,
+				)
+				x += n8 << 3
+			}
 			for ; x+1 < inner1; x += 2 {
 				off := uintptr(x) * 4
 				c := *(*uint64)(unsafe.Add(pC, off))

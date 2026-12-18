@@ -141,6 +141,9 @@ type projTri struct {
 	smoothPhong         bool
 	hasClip             bool
 	clip0, clip1, clip2 float32
+	vx, vy, vz          float32
+	hx, hy, hz          float32
+	fastView            bool
 }
 
 type shadeRenderCtx struct {
@@ -538,16 +541,20 @@ func clearBackgroundRows(fb *Framebuffer, y0, y1 int) {
 	copy(fb.Image.Pix[y0*stride:y1*stride], fb.bgPix[y0*stride:y1*stride])
 	depthOne := fb.depthOne
 	depth := fb.Depth
-	for y := y0; y < y1; y++ {
-		copy(depth[y*w:(y+1)*w], depthOne)
+	start := y0 * w
+	end := y1 * w
+	step := len(depthOne)
+	for off := start; off < end; off += step {
+		copy(depth[off:min(off+step, end)], depthOne)
 	}
 }
 
 func clearBackgroundWithPitch(fb *Framebuffer, dark bool, _ float64) {
 	fb.DecalHitPixels = 0
 	w, h := fb.Width, fb.Height
-	if len(fb.depthOne) != w {
-		fb.depthOne = make([]float32, w)
+	stripLen := w * min(16, h)
+	if len(fb.depthOne) != stripLen {
+		fb.depthOne = make([]float32, stripLen)
 		for i := range fb.depthOne {
 			fb.depthOne[i] = 1.0
 		}

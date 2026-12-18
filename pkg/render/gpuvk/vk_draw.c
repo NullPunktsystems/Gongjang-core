@@ -43,12 +43,22 @@ static void update_mesh_descriptors(VkEngine *eng) {
 }
 
 int vk_eng_upload_decal_image_data(VkEngine *eng, const uint8_t *rgba, int w, int h) {
-    if (!eng || !rgba || w < 1 || h < 1) return -1;
+    if (!eng || !rgba || w <= 0 || h <= 0 || w > 16384 || h > 16384) return -1;
+    if (eng->maxImageDimension2D > 0 && ((uint32_t)w > eng->maxImageDimension2D || (uint32_t)h > eng->maxImageDimension2D)) {
+        return -1;
+    }
+    VkDeviceSize byteLen = (VkDeviceSize)(uint32_t)w * (VkDeviceSize)(uint32_t)h * 4;
+    if (byteLen == 0 || byteLen > (VkDeviceSize)SIZE_MAX) return -1;
     VkDevice dev = eng->device;
 
     if (eng->decalImg == VK_NULL_HANDLE || eng->decalImgWidth != w || eng->decalImgHeight != h) {
         vkDeviceWaitIdle(dev);
-        vk_eng_destroy_decal_image(eng);
+
+        VkImage newImg = VK_NULL_HANDLE;
+        VkDeviceMemory newMem = VK_NULL_HANDLE;
+        VkImageView newView = VK_NULL_HANDLE;
+        VkDeviceSize newBytes = 0;
+        int newDevLocal = 0;
 
         VkImageCreateInfo ici = {0};
         ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -64,32 +74,29 @@ int vk_eng_upload_decal_image_data(VkEngine *eng, const uint8_t *rgba, int w, in
         ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        if (vkCreateImage(dev, &ici, NULL, &eng->decalImg) != VK_SUCCESS) {
+        if (vkCreateImage(dev, &ici, NULL, &newImg) != VK_SUCCESS) {
             return -1;
         }
 
         VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(dev, eng->decalImg, &req);
+        vkGetImageMemoryRequirements(dev, newImg, &req);
         uint32_t mt = vk_eng_find_mem_type(eng, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (mt == UINT32_MAX) {
             mt = vk_eng_find_mem_type(eng, req.memoryTypeBits, 0);
         }
-        if (mt == UINT32_MAX) {
-            vk_eng_destroy_decal_image(eng);
+        if (mt == UINT32_MAX || vk_eng_alloc_mem(eng, req.size, mt, &newMem, &newBytes, &newDevLocal) != 0) {
+            vkDestroyImage(dev, newImg, NULL);
             return -1;
         }
-        if (vk_eng_alloc_mem(eng, req.size, mt, &eng->decalMem, &eng->decalBytes, &eng->decalDevLocal) != 0) {
-            vk_eng_destroy_decal_image(eng);
-            return -1;
-        }
-        if (vkBindImageMemory(dev, eng->decalImg, eng->decalMem, 0) != VK_SUCCESS) {
-            vk_eng_destroy_decal_image(eng);
+        if (vkBindImageMemory(dev, newImg, newMem, 0) != VK_SUCCESS) {
+            vkDestroyImage(dev, newImg, NULL);
+            vk_eng_free_mem(eng, &newMem, &newBytes, &newDevLocal);
             return -1;
         }
 
         VkImageViewCreateInfo ivci = {0};
         ivci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        ivci.image = eng->decalImg;
+        ivci.image = newImg;
         ivci.viewType = VK_IMAGE_VIEW_TYPE_2D;
         ivci.format = VK_FORMAT_R8G8B8A8_UNORM;
         ivci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -97,16 +104,23 @@ int vk_eng_upload_decal_image_data(VkEngine *eng, const uint8_t *rgba, int w, in
         ivci.subresourceRange.levelCount = 1;
         ivci.subresourceRange.baseArrayLayer = 0;
         ivci.subresourceRange.layerCount = 1;
-        if (vkCreateImageView(dev, &ivci, NULL, &eng->decalView) != VK_SUCCESS) {
-            vk_eng_destroy_decal_image(eng);
+        if (vkCreateImageView(dev, &ivci, NULL, &newView) != VK_SUCCESS) {
+            vkDestroyImage(dev, newImg, NULL);
+            vk_eng_free_mem(eng, &newMem, &newBytes, &newDevLocal);
             return -1;
         }
+
+        vk_eng_destroy_decal_image(eng);
+        eng->decalImg = newImg;
+        eng->decalMem = newMem;
+        eng->decalView = newView;
+        eng->decalBytes = newBytes;
+        eng->decalDevLocal = newDevLocal;
         eng->decalImgWidth = w;
         eng->decalImgHeight = h;
         update_mesh_descriptors(eng);
     }
 
-    VkDeviceSize byteLen = (VkDeviceSize)w * (VkDeviceSize)h * 4;
     if (vk_eng_ensure_host_buffer(eng, &eng->decalStagingBuf, byteLen, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0) {
         return -1;
     }
@@ -173,9 +187,12 @@ int vk_eng_upload_decal_image_data(VkEngine *eng, const uint8_t *rgba, int w, in
 }
 
 static int upload_vbo(VkEngine *eng, GpuBuffer *b, const void *data, size_t count, size_t elemSize) {
-    if (!data || count == 0) {
+    if (count == 0) {
         b->count = 0;
         return 0;
+    }
+    if (!data || elemSize == 0 || count > UINT32_MAX || count > SIZE_MAX / elemSize) {
+        return -1;
     }
     VkDeviceSize bytes = (VkDeviceSize)count * (VkDeviceSize)elemSize;
     if (vk_eng_ensure_host_buffer(eng, b, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) != 0) {
@@ -239,17 +256,109 @@ int vk_engine_upload_decals(
     return vk_eng_upload_decal_image_data(eng, atlasRGBA, atlasWidth, atlasHeight);
 }
 
-int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t **outMapped, size_t *outBytes) {
-    if (!eng || !p || !outMapped || !outBytes) return -1;
-    if (vk_eng_ensure_targets(eng, p->width, p->height) != 0) return -1;
+void vk_eng_destroy_host_import(VkEngine *eng) {
+    if (!eng || !eng->device) return;
+    if (eng->hostImportBuf) {
+        vkDestroyBuffer(eng->device, eng->hostImportBuf, NULL);
+        eng->hostImportBuf = VK_NULL_HANDLE;
+    }
+    if (eng->hostImportMem) {
+        vkFreeMemory(eng->device, eng->hostImportMem, NULL);
+        eng->hostImportMem = VK_NULL_HANDLE;
+        if (eng->activeAllocations > 0) {
+            eng->activeAllocations--;
+        }
+    }
+    eng->hostImportPtr = NULL;
+    eng->hostImportSize = 0;
+}
 
-    vkResetFences(eng->device, 1, &eng->fence);
-    vkResetCommandBuffer(eng->cmdBuf, 0);
+int vk_eng_ensure_host_import(VkEngine *eng, void *hostPtr, VkDeviceSize bytes) {
+    if (!eng || !eng->hasExtHostMem || !eng->pfnGetMemHostProps || !hostPtr || bytes == 0) {
+        return -1;
+    }
+    VkDeviceSize align = eng->minHostAlign;
+    if (align == 0 || ((uintptr_t)hostPtr & (uintptr_t)(align - 1)) != 0 || (bytes & (align - 1)) != 0) {
+        return -1;
+    }
+    if (eng->hostImportBuf && eng->hostImportPtr == hostPtr && eng->hostImportSize == bytes) {
+        return 0;
+    }
+    vk_eng_destroy_host_import(eng);
+
+    VkExternalMemoryBufferCreateInfo embci = {0};
+    embci.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
+    embci.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+
+    VkBufferCreateInfo bci = {0};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.pNext = &embci;
+    bci.size = bytes;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(eng->device, &bci, NULL, &eng->hostImportBuf) != VK_SUCCESS) {
+        return -1;
+    }
+
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(eng->device, eng->hostImportBuf, &req);
+
+    VkMemoryHostPointerPropertiesEXT hpProps = {0};
+    hpProps.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
+    if (eng->pfnGetMemHostProps(eng->device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, hostPtr, &hpProps) != VK_SUCCESS) {
+        vk_eng_destroy_host_import(eng);
+        return -1;
+    }
+    uint32_t validBits = req.memoryTypeBits & hpProps.memoryTypeBits;
+    uint32_t mt = vk_eng_find_mem_type(eng, validBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    if (mt == UINT32_MAX) {
+        mt = vk_eng_find_mem_type(eng, validBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    }
+    if (mt == UINT32_MAX) {
+        mt = vk_eng_find_mem_type(eng, validBits, 0);
+    }
+    if (mt == UINT32_MAX) {
+        vk_eng_destroy_host_import(eng);
+        return -1;
+    }
+
+    VkImportMemoryHostPointerInfoEXT impInfo = {0};
+    impInfo.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
+    impInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+    impInfo.pHostPointer = hostPtr;
+
+    VkMemoryAllocateInfo mai = {0};
+    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mai.pNext = &impInfo;
+    mai.allocationSize = bytes;
+    mai.memoryTypeIndex = mt;
+    if (vkAllocateMemory(eng->device, &mai, NULL, &eng->hostImportMem) != VK_SUCCESS) {
+        vk_eng_destroy_host_import(eng);
+        return -1;
+    }
+    eng->activeAllocations++;
+    if (vkBindBufferMemory(eng->device, eng->hostImportBuf, eng->hostImportMem, 0) != VK_SUCCESS) {
+        vk_eng_destroy_host_import(eng);
+        return -1;
+    }
+    eng->hostImportPtr = hostPtr;
+    eng->hostImportSize = bytes;
+    return 0;
+}
+
+static int render_main_to_buffer(VkEngine *eng, const VkFrameParams *p, VkBuffer dstBuf) {
+    uint32_t slot = eng->frameSlot & 1u;
+    eng->frameSlot = slot ^ 1u;
+    VkCommandBuffer cmd = eng->frameCmdBufs[slot];
+    VkFence fence = eng->frameFences[slot];
+
+    vkResetFences(eng->device, 1, &fence);
+    vkResetCommandBuffer(cmd, 0);
 
     VkCommandBufferBeginInfo bi = {0};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (vkBeginCommandBuffer(eng->cmdBuf, &bi) != VK_SUCCESS) return -1;
+    if (vkBeginCommandBuffer(cmd, &bi) != VK_SUCCESS) return -1;
 
     VkClearValue clears[3] = {0};
     clears[1].depthStencil.depth = 1.0f;
@@ -264,12 +373,15 @@ int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t
     rpbi.clearValueCount = (eng->msaaSamples > VK_SAMPLE_COUNT_1_BIT) ? 3 : 2;
     rpbi.pClearValues = clears;
 
-    vkCmdBeginRenderPass(eng->cmdBuf, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
 
     VkViewport vp = {0.0f, 0.0f, (float)eng->width, (float)eng->height, 0.0f, 1.0f};
     VkRect2D   sc = {{0, 0}, {(uint32_t)eng->width, (uint32_t)eng->height}};
-    vkCmdSetViewport(eng->cmdBuf, 0, 1, &vp);
-    vkCmdSetScissor(eng->cmdBuf, 0, 1, &sc);
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &sc);
+
+    VkPipeline lastPipe = VK_NULL_HANDLE;
+    int meshDescBound = 0;
 
     // 1. Studio horizon / atmospheric sky background
     {
@@ -277,9 +389,10 @@ int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t
         memcpy(bgPC.topColor, p->bgTop, sizeof(bgPC.topColor));
         memcpy(bgPC.midColor, p->bgMid, sizeof(bgPC.midColor));
         memcpy(bgPC.botColor, p->bgBot, sizeof(bgPC.botColor));
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeBg);
-        vkCmdPushConstants(eng->cmdBuf, eng->bgLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bgPC), &bgPC);
-        vkCmdDraw(eng->cmdBuf, 3, 1, 0, 0);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeBg);
+        lastPipe = eng->pipeBg;
+        vkCmdPushConstants(cmd, eng->bgLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bgPC), &bgPC);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
     }
 
     MeshPushConst mpc = {0};
@@ -296,11 +409,13 @@ int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t
 
     // 2. Opaque meshes
     if (eng->vbOpaque.count > 0) {
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshOpaque);
-        vkCmdBindDescriptorSets(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->meshLayout, 0, 1, &eng->meshDescSet, 0, NULL);
-        vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(mpc), &mpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbOpaque.buf, &zeroOff);
-        vkCmdDraw(eng->cmdBuf, eng->vbOpaque.count, 1, 0, 0);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshOpaque);
+        lastPipe = eng->pipeMeshOpaque;
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->meshLayout, 0, 1, &eng->meshDescSet, 0, NULL);
+        meshDescBound = 1;
+        vkCmdPushConstants(cmd, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(mpc), &mpc);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &eng->vbOpaque.buf, &zeroOff);
+        vkCmdDraw(cmd, eng->vbOpaque.count, 1, 0, 0);
     }
 
     // 3. Wireframe HLR overlay
@@ -308,11 +423,15 @@ int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t
         MeshPushConst wpc = mpc;
         wpc.flags[1] = 0;
         wpc.flags[2] = 1;
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshWire);
-        vkCmdBindDescriptorSets(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->meshLayout, 0, 1, &eng->meshDescSet, 0, NULL);
-        vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(wpc), &wpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbWire.buf, &zeroOff);
-        vkCmdDraw(eng->cmdBuf, eng->vbWire.count, 1, 0, 0);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshWire);
+        lastPipe = eng->pipeMeshWire;
+        if (!meshDescBound) {
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->meshLayout, 0, 1, &eng->meshDescSet, 0, NULL);
+            meshDescBound = 1;
+        }
+        vkCmdPushConstants(cmd, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(wpc), &wpc);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &eng->vbWire.buf, &zeroOff);
+        vkCmdDraw(cmd, eng->vbWire.count, 1, 0, 0);
     }
 
     // 4. Studio floor grid + datum axes (depth-tested against opaque aircraft)
@@ -320,11 +439,14 @@ int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t
         LinePushConst lpc = {0};
         memcpy(lpc.mvp, p->mvp, sizeof(lpc.mvp));
         memcpy(lpc.gridCenter, p->gridCenter, sizeof(lpc.gridCenter));
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeLine);
-        vkCmdSetLineWidth(eng->cmdBuf, 1.0f);
-        vkCmdPushConstants(eng->cmdBuf, eng->lineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lpc), &lpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbGridLines.buf, &zeroOff);
-        vkCmdDraw(eng->cmdBuf, eng->vbGridLines.count, 1, 0, 0);
+        if (lastPipe != eng->pipeLine) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeLine);
+            lastPipe = eng->pipeLine;
+        }
+        vkCmdSetLineWidth(cmd, 1.0f);
+        vkCmdPushConstants(cmd, eng->lineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lpc), &lpc);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &eng->vbGridLines.buf, &zeroOff);
+        vkCmdDraw(cmd, eng->vbGridLines.count, 1, 0, 0);
     }
 
     // 5. Translucent meshes: two-pass back-then-front culling (zero canopy zebra artifacts)
@@ -332,45 +454,52 @@ int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t
         MeshPushConst tpc = mpc;
         tpc.flags[1] = 0;
         tpc.flags[2] = 0;
-        vkCmdBindDescriptorSets(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->meshLayout, 0, 1, &eng->meshDescSet, 0, NULL);
-        vkCmdPushConstants(eng->cmdBuf, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tpc), &tpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbTranslucent.buf, &zeroOff);
+        if (!meshDescBound) {
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->meshLayout, 0, 1, &eng->meshDescSet, 0, NULL);
+            meshDescBound = 1;
+        }
+        vkCmdPushConstants(cmd, eng->meshLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tpc), &tpc);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &eng->vbTranslucent.buf, &zeroOff);
 
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshTranslucentBack);
-        vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshTranslucentBack);
+        vkCmdDraw(cmd, eng->vbTranslucent.count, 1, 0, 0);
 
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshTranslucentFront);
-        vkCmdDraw(eng->cmdBuf, eng->vbTranslucent.count, 1, 0, 0);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeMeshTranslucentFront);
+        lastPipe = eng->pipeMeshTranslucentFront;
+        vkCmdDraw(cmd, eng->vbTranslucent.count, 1, 0, 0);
     }
 
     // 6. Overlay lines (CAD hard edges, streamlines, loops, and wide selection outlines)
     if (eng->vbOverlayLines.count > 0) {
         LinePushConst lpc = {0};
         memcpy(lpc.mvp, p->mvp, sizeof(lpc.mvp));
-        vkCmdBindPipeline(eng->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeLine);
-        vkCmdPushConstants(eng->cmdBuf, eng->lineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lpc), &lpc);
-        vkCmdBindVertexBuffers(eng->cmdBuf, 0, 1, &eng->vbOverlayLines.buf, &zeroOff);
+        if (lastPipe != eng->pipeLine) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eng->pipeLine);
+            lastPipe = eng->pipeLine;
+        }
+        vkCmdPushConstants(cmd, eng->lineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lpc), &lpc);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &eng->vbOverlayLines.buf, &zeroOff);
 
         uint32_t selStart = p->selLineStart;
         if (selStart > eng->vbOverlayLines.count) {
             selStart = eng->vbOverlayLines.count;
         }
         if (selStart > 0) {
-            vkCmdSetLineWidth(eng->cmdBuf, 1.0f);
-            vkCmdDraw(eng->cmdBuf, selStart, 1, 0, 0);
+            vkCmdSetLineWidth(cmd, 1.0f);
+            vkCmdDraw(cmd, selStart, 1, 0, 0);
         }
         if (selStart < eng->vbOverlayLines.count) {
             float selWidth = 1.0f;
             if (eng->hasWideLines && eng->maxLineWidth >= 2.0f) {
                 selWidth = (eng->maxLineWidth < 3.0f) ? eng->maxLineWidth : 3.0f;
             }
-            vkCmdSetLineWidth(eng->cmdBuf, selWidth);
-            vkCmdDraw(eng->cmdBuf, eng->vbOverlayLines.count - selStart, 1, selStart, 0);
-            vkCmdSetLineWidth(eng->cmdBuf, 1.0f);
+            vkCmdSetLineWidth(cmd, selWidth);
+            vkCmdDraw(cmd, eng->vbOverlayLines.count - selStart, 1, selStart, 0);
+            vkCmdSetLineWidth(cmd, 1.0f);
         }
     }
 
-    vkCmdEndRenderPass(eng->cmdBuf);
+    vkCmdEndRenderPass(cmd);
 
     // Copy resolved RGBA8 image -> persistently-mapped host-coherent staging buffer
     VkBufferImageCopy region = {0};
@@ -381,20 +510,54 @@ int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t
     region.imageExtent.width = (uint32_t)eng->width;
     region.imageExtent.height = (uint32_t)eng->height;
     region.imageExtent.depth = 1;
-    vkCmdCopyImageToBuffer(eng->cmdBuf, eng->resolveImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        eng->readbackBuf.buf, 1, &region);
+    vkCmdCopyImageToBuffer(cmd, eng->resolveImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        dstBuf, 1, &region);
 
-    if (vkEndCommandBuffer(eng->cmdBuf) != VK_SUCCESS) return -1;
+    if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return -1;
 
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &eng->cmdBuf;
-    if (vkQueueSubmit(eng->queue, 1, &si, eng->fence) != VK_SUCCESS) return -1;
-    if (vkWaitForFences(eng->device, 1, &eng->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return -1;
+    si.pCommandBuffers = &cmd;
+    if (vkQueueSubmit(eng->queue, 1, &si, fence) != VK_SUCCESS) return -1;
+    if (vkWaitForFences(eng->device, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return -1;
+    return 0;
+}
+
+int vk_engine_render_mapped(VkEngine *eng, const VkFrameParams *p, const uint8_t **outMapped, size_t *outBytes) {
+    if (!eng || !p || !outMapped || !outBytes) return -1;
+    if (vk_eng_ensure_targets(eng, p->width, p->height) != 0) return -1;
+    if (render_main_to_buffer(eng, p, eng->readbackBuf.buf) != 0) return -1;
 
     *outMapped = (const uint8_t *)eng->readbackBuf.mapped;
     *outBytes = (size_t)eng->width * (size_t)eng->height * 4;
+    return 0;
+}
+
+int vk_engine_render_direct(
+    VkEngine *eng,
+    const VkFrameParams *p,
+    uint8_t *hostDst,
+    size_t hostCap,
+    const uint8_t **outMapped,
+    size_t *outBytes,
+    int *outUsedDirect
+) {
+    if (!eng || !p || !outMapped || !outBytes || !outUsedDirect) return -1;
+    *outUsedDirect = 0;
+    if (vk_eng_ensure_targets(eng, p->width, p->height) != 0) return -1;
+
+    VkDeviceSize needBytes = (VkDeviceSize)(uint32_t)eng->width * (VkDeviceSize)(uint32_t)eng->height * 4;
+    if (hostDst && hostCap >= (size_t)needBytes && vk_eng_ensure_host_import(eng, hostDst, needBytes) == 0) {
+        if (render_main_to_buffer(eng, p, eng->hostImportBuf) != 0) return -1;
+        *outMapped = NULL;
+        *outBytes = (size_t)needBytes;
+        *outUsedDirect = 1;
+        return 0;
+    }
+    if (render_main_to_buffer(eng, p, eng->readbackBuf.buf) != 0) return -1;
+    *outMapped = (const uint8_t *)eng->readbackBuf.mapped;
+    *outBytes = (size_t)needBytes;
     return 0;
 }
 
@@ -410,6 +573,7 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
 int vk_engine_pick(VkEngine *eng, const VkFrameParams *p, int x, int y, uint32_t *outPickID) {
     if (!eng || !p || !outPickID) return -1;
     *outPickID = 0;
+    if (p->width <= 0 || p->height <= 0) return -1;
     if (x < 0 || y < 0 || x >= p->width || y >= p->height) return 0;
     if (vk_eng_ensure_pick_targets(eng, p->width, p->height) != 0) return -1;
 
@@ -488,7 +652,7 @@ int vk_engine_pick(VkEngine *eng, const VkFrameParams *p, int x, int y, uint32_t
 int vk_engine_pick_rect(VkEngine *eng, const VkFrameParams *p, int x0, int y0, int rw, int rh, uint32_t *outPickIDs) {
     if (!eng || !p || !outPickIDs) return -1;
     if (rw <= 0 || rh <= 0) return 0;
-    if (x0 < 0 || y0 < 0 || x0 + rw > p->width || y0 + rh > p->height) return -1;
+    if (p->width <= 0 || p->height <= 0 || x0 < 0 || y0 < 0 || rw > p->width - x0 || rh > p->height - y0) return -1;
     if (vk_eng_ensure_pick_targets(eng, p->width, p->height) != 0) return -1;
 
     vkResetFences(eng->device, 1, &eng->fence);
@@ -569,6 +733,9 @@ int vk_engine_upload_bvh(
     const VkPTTri *tris, size_t triCount
 ) {
     if (!eng || !eng->pipePT) return -1;
+    if ((nodeCount > 0 && !nodes) || (triCount > 0 && !tris)) return -1;
+    if (nodeCount > UINT32_MAX || nodeCount > SIZE_MAX / sizeof(VkBVHNode)) return -1;
+    if (triCount > UINT32_MAX || triCount > SIZE_MAX / sizeof(VkPTTri)) return -1;
     vkDeviceWaitIdle(eng->device);
 
     VkDeviceSize nodeBytes = (VkDeviceSize)nodeCount * sizeof(VkBVHNode);
