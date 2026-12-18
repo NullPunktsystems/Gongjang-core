@@ -1,0 +1,10 @@
+name = "nullpunkt-formal"
+version = "0.1.0"
+defaultTargets = ["Nullpunkt", "np-formal-oracle"]
+
+[[lean_lib]]
+name = "Nullpunkt"
+
+[[lean_exe]]
+name = "np-formal-oracle"
+root = "Main"
