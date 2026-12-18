@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -114,6 +113,14 @@ func wrapAngleDelta(rad float64) float64 {
 // ProjectViewCubeFaces projects all 6 ViewCube faces using the live camera
 // basis, filters front-facing quads, and sorts them back-to-front.
 func ProjectViewCubeFaces(cam camera.State, boxW, boxH int) ([]ProjectedFace, [8]f32.Point) {
+	var buf [6]ProjectedFace
+	visible, pts := projectViewCubeFacesInto(cam, boxW, boxH, &buf)
+	out := make([]ProjectedFace, len(visible))
+	copy(out, visible)
+	return out, pts
+}
+
+func projectViewCubeFacesInto(cam camera.State, boxW, boxH int, buf *[6]ProjectedFace) ([]ProjectedFace, [8]f32.Point) {
 	right, up, fwd := cam.Basis()
 	cubeCX := float32(boxW) * 0.34
 	cubeCY := float32(boxH) * 0.52
@@ -152,7 +159,7 @@ func ProjectViewCubeFaces(cam camera.State, boxW, boxH int) ([]ProjectedFace, [8
 		{"AFT", camera.PresetRear, [4]int{1, 2, 6, 5}, math3d.Vec3{X: 1}, 0x22},
 	}
 
-	visible := make([]ProjectedFace, 0, 3)
+	visible := buf[:0]
 	for _, sp := range specs {
 		depth := -sp.normal.Dot(fwd)
 		if depth <= 0.02 {
@@ -170,9 +177,16 @@ func ProjectViewCubeFaces(cam camera.State, boxW, boxH int) ([]ProjectedFace, [8
 			Tone:   sp.tone,
 		})
 	}
-	sort.Slice(visible, func(i, j int) bool {
-		return visible[i].Depth < visible[j].Depth
-	})
+	// Inline insertion sort (<= 3 visible faces) avoids reflect.Swapper heap allocs.
+	for i := 1; i < len(visible); i++ {
+		cur := visible[i]
+		j := i - 1
+		for j >= 0 && visible[j].Depth > cur.Depth {
+			visible[j+1] = visible[j]
+			j--
+		}
+		visible[j+1] = cur
+	}
 	return visible, pts
 }
 
@@ -294,6 +308,51 @@ type ViewCube struct {
 	dragging      bool
 	forcedHover   string
 	backdropOpts  ViewCubeOpts
+
+	labelMetric  unit.Metric
+	labelMat     *material.Theme
+	labelSizes   [6][2]image.Point
+	labelSizesOK [6][2]bool
+}
+
+func viewCubeFaceLabelIdx(lbl string) int {
+	switch lbl {
+	case "TOP":
+		return 0
+	case "BOT":
+		return 1
+	case "PORT":
+		return 2
+	case "STBD":
+		return 3
+	case "FWD":
+		return 4
+	case "AFT":
+		return 5
+	default:
+		return -1
+	}
+}
+
+func (v *ViewCube) measureFaceLabel(gtx layout.Context, th *theme.Theme, lbl string, bold bool) image.Point {
+	idx := viewCubeFaceLabelIdx(lbl)
+	if idx < 0 {
+		return measureOverlayLabel(gtx, th, lbl, bold)
+	}
+	if v.labelMetric != gtx.Metric || v.labelMat != th.Mat {
+		v.labelMetric = gtx.Metric
+		v.labelMat = th.Mat
+		v.labelSizesOK = [6][2]bool{}
+	}
+	b := 0
+	if bold {
+		b = 1
+	}
+	if !v.labelSizesOK[idx][b] {
+		v.labelSizes[idx][b] = measureOverlayLabel(gtx, th, lbl, bold)
+		v.labelSizesOK[idx][b] = true
+	}
+	return v.labelSizes[idx][b]
 }
 
 // SetBackdrop configures a cached frosted viewport backdrop and optional safe
@@ -460,7 +519,8 @@ func (v *ViewCube) drawInteractiveCube(
 	boxW, boxH int,
 	cb ViewCubeCallbacks,
 ) {
-	faces, pts := ProjectViewCubeFaces(cam, boxW, boxH)
+	var facesBuf [6]ProjectedFace
+	faces, pts := projectViewCubeFacesInto(cam, boxW, boxH, &facesBuf)
 
 	cubeArea := clip.Rect{Max: image.Pt(boxW, boxH)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &v.cubeTag)
@@ -606,8 +666,10 @@ func (v *ViewCube) drawInteractiveCube(
 	// when the face faces the camera cleanly (Depth >= 0.42), its projected width
 	// fits the measured label + 6dp margin, and it neither violates minSepX/Y
 	// (42dp x 18dp) nor overlaps any higher-depth drawn label rect.
-	drawnCenters := make([]f32.Point, 0, len(faces))
-	drawnRects := make([]image.Rectangle, 0, len(faces))
+	var drawnCentersBuf [6]f32.Point
+	var drawnRectsBuf [6]image.Rectangle
+	drawnCenters := drawnCentersBuf[:0]
+	drawnRects := drawnRectsBuf[:0]
 	minSepX := float32(gtx.Dp(unit.Dp(42)))
 	minSepY := float32(gtx.Dp(unit.Dp(18)))
 	padMarginX := gtx.Dp(unit.Dp(6))
@@ -616,7 +678,7 @@ func (v *ViewCube) drawInteractiveCube(
 
 	if hoveredFace != nil {
 		hlbl := viewCubeFaceLabel(hoveredFace.Name)
-		hsz := measureOverlayLabel(gtx, th, hlbl, true)
+		hsz := v.measureFaceLabel(gtx, th, hlbl, true)
 		hcx, hcy := int(math.Round(float64(hoveredFace.Center.X))), int(math.Round(float64(hoveredFace.Center.Y)))
 		drawnCenters = append(drawnCenters, hoveredFace.Center)
 		drawnRects = append(drawnRects, image.Rect(
@@ -634,7 +696,7 @@ func (v *ViewCube) drawInteractiveCube(
 			continue
 		}
 		lblTxt := viewCubeFaceLabel(f.Name)
-		lblSz := measureOverlayLabel(gtx, th, lblTxt, false)
+		lblSz := v.measureFaceLabel(gtx, th, lblTxt, false)
 		fBounds := quadBoundsRect(f.Quad, boxW, boxH)
 		if fBounds.Dx() < lblSz.X+padMarginX || fBounds.Dy() < lblSz.Y+padMarginY {
 			continue

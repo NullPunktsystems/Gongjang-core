@@ -622,7 +622,11 @@ func appendMovingPartVerts(
 	nTris := m.TriangleCount()
 	nVerts := len(m.Positions) / 3
 	if need := len(dst) + nTris*3; cap(dst) < need {
-		grown := make([]gpuVertex, len(dst), need)
+		newCap := cap(dst) * 2
+		if newCap < need {
+			newCap = need
+		}
+		grown := make([]gpuVertex, len(dst), newCap)
 		copy(grown, dst)
 		dst = grown
 	}
