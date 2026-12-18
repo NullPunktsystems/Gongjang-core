@@ -13,7 +13,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
@@ -40,6 +39,7 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 		menuW = gtx.Constraints.Max.X
 	}
 	rowH := gtx.Dp(unit.Dp(26))
+	padX := gtx.Dp(unit.Dp(10))
 	dangerCol := th.Pal.StatusCritical
 	if dangerCol.A == 0 {
 		dangerCol = color.NRGBA{R: 0xEF, G: 0x44, B: 0x44, A: 0xFF}
@@ -57,7 +57,8 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 		Padding:  layout.UniformInset(unit.Dp(4)),
 	}, func(gtx layout.Context) layout.Dimensions {
 		innerW := gtx.Constraints.Max.X
-		blocker := clip.Rect{Max: image.Pt(innerW, len(items)*rowH)}.Push(gtx.Ops)
+		totalH := len(items) * rowH
+		blocker := clip.Rect{Max: image.Pt(innerW, totalH)}.Push(gtx.Ops)
 		event.Op(gtx.Ops, &contextMenuBlockerTag)
 		for {
 			ev, ok := gtx.Event(pointer.Filter{
@@ -75,52 +76,82 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 		}
 		blocker.Pop()
 
-		var list layout.List
-		list.Axis = layout.Vertical
-		return list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-			it := items[i]
-			drawRow := func(gtx layout.Context) layout.Dimensions {
-				var hovered bool
-				if !it.Disabled {
-					hovered, _ = trackHover(gtx, it.Click)
-				}
-				rowRect := image.Rect(0, 0, innerW, rowH)
-				if hovered {
-					hoverBg := th.Pal.BgHover
-					if it.Danger {
-						hoverBg = withAlpha(dangerCol, 42)
-					}
-					rowR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), rowRect.Dx(), rowRect.Dy())
-					rr := clip.UniformRRect(rowRect, rowR)
-					paint.FillShape(gtx.Ops, hoverBg, rr.Op(gtx.Ops))
-				}
-				if !it.Disabled && it.Click != nil {
-					addPointerCursor(gtx, rowRect)
-				}
-				rgtx := gtx
-				rgtx.Constraints = layout.Exact(rowRect.Max)
-				layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := material.Body2(th.Mat, it.Label)
-					lbl.TextSize = unit.Sp(12)
-					lbl.MaxLines = 1
-					switch {
-					case it.Disabled:
-						lbl.Color = th.Pal.TextMuted
-					case it.Danger:
-						lbl.Color = dangerCol
-						lbl.Font.Weight = font.Medium
-					default:
-						lbl.Color = th.Pal.TextPrimary
-					}
-					return CenteredLabel(gtx, rowH, layout.W, lbl)
-				})
-				return layout.Dimensions{Size: rowRect.Max}
-			}
+		rowRect := image.Rect(0, 0, innerW, rowH)
+		rowR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), rowRect.Dx(), rowRect.Dy())
+		labelW := max(0, innerW-2*padX)
+		dangerHoverBg := withAlpha(dangerCol, 42)
 
-			if it.Disabled || it.Click == nil {
-				return drawRow(gtx)
+		drawRowAt := func(gtx layout.Context, it ContextMenuItem) layout.Dimensions {
+			var hovered bool
+			if !it.Disabled {
+				hovered, _ = trackHover(gtx, it.Click)
 			}
-			return it.Click.Layout(gtx, drawRow)
-		})
+			if hovered {
+				hoverBg := th.Pal.BgHover
+				if it.Danger {
+					hoverBg = dangerHoverBg
+				}
+				rr := clip.UniformRRect(rowRect, rowR)
+				paint.FillShape(gtx.Ops, hoverBg, rr.Op(gtx.Ops))
+			}
+			if !it.Disabled && it.Click != nil {
+				addPointerCursor(gtx, rowRect)
+			}
+			lbl := LabelStyle{
+				Text:     it.Label,
+				TextSize: unit.Sp(12),
+				MaxLines: 1,
+			}
+			switch {
+			case it.Disabled:
+				lbl.Color = th.Pal.TextMuted
+			case it.Danger:
+				lbl.Color = dangerCol
+				lbl.Font.Weight = font.Medium
+			default:
+				lbl.Color = th.Pal.TextPrimary
+			}
+			off := op.Offset(image.Pt(padX, 0)).Push(gtx.Ops)
+			lgtx := gtx
+			lgtx.Constraints = layout.Constraints{
+				Min: image.Point{},
+				Max: image.Pt(labelW, rowH),
+			}
+			CenteredText(lgtx, th, rowH, layout.W, lbl)
+			off.Pop()
+			return layout.Dimensions{Size: rowRect.Max}
+		}
+
+		if gtx.Constraints.Max.Y > 0 && totalH > gtx.Constraints.Max.Y {
+			var list layout.List
+			list.Axis = layout.Vertical
+			return list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+				it := items[i]
+				if it.Disabled || it.Click == nil {
+					return drawRowAt(gtx, it)
+				}
+				return it.Click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return drawRowAt(gtx, it)
+				})
+			})
+		}
+
+		curY := 0
+		for i := range items {
+			it := items[i]
+			off := op.Offset(image.Pt(0, curY)).Push(gtx.Ops)
+			rgtx := gtx
+			rgtx.Constraints = layout.Exact(rowRect.Max)
+			if it.Disabled || it.Click == nil {
+				drawRowAt(rgtx, it)
+			} else {
+				it.Click.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
+					return drawRowAt(gtx, it)
+				})
+			}
+			off.Pop()
+			curY += rowH
+		}
+		return layout.Dimensions{Size: image.Pt(innerW, totalH)}
 	})
 }
