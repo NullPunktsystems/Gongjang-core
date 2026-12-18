@@ -139,3 +139,99 @@ func TestPooledSearchConcurrentStressAndNoGoroutineLeaks(t *testing.T) {
 		t.Fatalf("goroutine leak after concurrent pooled search stress: before=%d after=%d", before, after)
 	}
 }
+
+func TestCVE_SWARM_2026_001_GlobalThisAndIteratorPrototypeIsolation(t *testing.T) {
+	spec := buildBenchSpec104()
+	ctx := context.Background()
+
+	attacks := []struct {
+		name string
+		code string
+	}{
+		{
+			name: "globalThis_reassignment",
+			code: `() => { globalThis = { leaked: "from-call-1" }; return 1; }`,
+		},
+		{
+			name: "array_iterator_proto",
+			code: `() => { Object.getPrototypeOf([][Symbol.iterator]()).leaked = "arr-iter"; return 2; }`,
+		},
+		{
+			name: "base_iterator_proto",
+			code: `() => {
+				const arrIterProto = Object.getPrototypeOf([][Symbol.iterator]());
+				Object.getPrototypeOf(arrIterProto).leakedBase = "base-iter";
+				return 3;
+			}`,
+		},
+		{
+			name: "string_iterator_proto",
+			code: `() => { Object.getPrototypeOf(""[Symbol.iterator]()).leaked = "str-iter"; return 4; }`,
+		},
+		{
+			name: "map_iterator_proto",
+			code: `() => { Object.getPrototypeOf((new Map())[Symbol.iterator]()).leaked = "map-iter"; return 5; }`,
+		},
+		{
+			name: "set_iterator_proto",
+			code: `() => { Object.getPrototypeOf((new Set())[Symbol.iterator]()).leaked = "set-iter"; return 6; }`,
+		},
+		{
+			name: "regexp_string_iterator_proto",
+			code: `() => { Object.getPrototypeOf("a".matchAll(/a/g)).leaked = "re-iter"; return 7; }`,
+		},
+		{
+			name: "generator_proto",
+			code: `() => { Object.getPrototypeOf((function*(){})()).leaked = "gen-iter"; return 8; }`,
+		},
+		{
+			name: "typed_array_proto",
+			code: `() => { Object.getPrototypeOf(Int8Array).leaked = "ta-ctor"; Object.getPrototypeOf(Int8Array.prototype).leaked = "ta-proto"; return 9; }`,
+		},
+	}
+
+	verifyCode := `() => {
+		const arrIterProto = Object.getPrototypeOf([][Symbol.iterator]());
+		const baseIterProto = Object.getPrototypeOf(arrIterProto);
+		const strIterProto = Object.getPrototypeOf(""[Symbol.iterator]());
+		const mapIterProto = Object.getPrototypeOf((new Map())[Symbol.iterator]());
+		const setIterProto = Object.getPrototypeOf((new Set())[Symbol.iterator]());
+		const reIterProto = Object.getPrototypeOf("a".matchAll(/a/g));
+		const genProto = Object.getPrototypeOf((function*(){})());
+		return {
+			globalThisIntact: typeof globalThis === "object" && globalThis !== null && typeof globalThis.leaked === "undefined" && Array.isArray(globalThis.tools),
+			noArrIterLeak: !("leaked" in arrIterProto),
+			noBaseIterLeak: !("leakedBase" in baseIterProto),
+			noStrIterLeak: !("leaked" in strIterProto),
+			noMapIterLeak: !("leaked" in mapIterProto),
+			noSetIterLeak: !("leaked" in setIterProto),
+			noReIterLeak: !("leaked" in reIterProto),
+			noGenLeak: !("leaked" in genProto),
+			noTypedArrLeak: !("leaked" in Object.getPrototypeOf(Int8Array)) && !("leaked" in Object.getPrototypeOf(Int8Array.prototype)),
+			toolCount: tools.length
+		};
+	}`
+
+	for _, atk := range attacks {
+		_, _ = EvalSearch(ctx, spec, atk.code)
+		res, err := EvalSearch(ctx, spec, verifyCode)
+		if err != nil {
+			t.Fatalf("after %s: verify failed: %v", atk.name, err)
+		}
+		got, ok := res.Value.(map[string]any)
+		if !ok {
+			t.Fatalf("after %s: unexpected result type %T", atk.name, res.Value)
+		}
+		for k, v := range got {
+			if k == "toolCount" {
+				if v != float64(104) {
+					t.Fatalf("after %s: toolCount = %v, want 104", atk.name, v)
+				}
+				continue
+			}
+			if v != true {
+				t.Fatalf("after %s: invariant %q = %v, want true", atk.name, k, v)
+			}
+		}
+	}
+}

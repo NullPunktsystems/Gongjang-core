@@ -42,19 +42,26 @@ const scrubGlobalsScript = `(function() {
   var baseCount = baseNames.length;
   var baseSymCount = getOwnSyms ? getOwnSyms(global).length : 0;
   return function() {
+    if (global.globalThis !== global) {
+      return false;
+    }
     var names = getOwnNames(global);
-    if (names.length !== baseCount) {
-      for (var i = 0; i < names.length; i++) {
-        var k = names[i];
-        if (!baseMap[k]) {
-          if (!delete global[k] || hasOwn.call(global, k)) {
-            return false;
-          }
+    var removed = false;
+    for (var i = 0; i < names.length; i++) {
+      var k = names[i];
+      if (!baseMap[k]) {
+        if (!delete global[k] || hasOwn.call(global, k)) {
+          return false;
         }
+        removed = true;
       }
+    }
+    if (removed) {
       if (getOwnNames(global).length !== baseCount) {
         return false;
       }
+    } else if (names.length !== baseCount) {
+      return false;
     }
     if (getOwnSyms && getOwnSyms(global).length !== baseSymCount) {
       return false;
@@ -124,31 +131,31 @@ const freezeIntrinsicsScript = `(function() {
     } catch (_) {}
   }
 
-  var globalNames = Object.getOwnPropertyNames(this);
+  var global = this;
+  var globalNames = Object.getOwnPropertyNames(global);
   for (var i = 0; i < globalNames.length; i++) {
     var name = globalNames[i];
-    if (name === "globalThis") continue;
     var desc;
     try {
-      desc = Object.getOwnPropertyDescriptor(this, name);
+      desc = Object.getOwnPropertyDescriptor(global, name);
     } catch (_) {
       continue;
     }
     if (!desc) continue;
-    if ("value" in desc) {
+    if ("value" in desc && desc.value !== global) {
       deepFreeze(desc.value);
     }
     if (desc.configurable) {
       try {
         if ("value" in desc) {
-          Object.defineProperty(this, name, {
+          Object.defineProperty(global, name, {
             value: desc.value,
             writable: false,
             enumerable: desc.enumerable,
             configurable: false
           });
         } else {
-          Object.defineProperty(this, name, {
+          Object.defineProperty(global, name, {
             get: desc.get,
             set: desc.set,
             enumerable: desc.enumerable,
@@ -156,16 +163,27 @@ const freezeIntrinsicsScript = `(function() {
           });
         }
       } catch (_) {}
+    } else if ("value" in desc && desc.writable) {
+      try {
+        Object.defineProperty(global, name, {
+          value: desc.value,
+          writable: false
+        });
+      } catch (_) {}
     }
   }
+  try { deepFreeze(Object.getPrototypeOf(async function(){})); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf(function*(){})); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf((function*(){})())); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf([][Symbol.iterator]())); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf(""[Symbol.iterator]())); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf((new Map())[Symbol.iterator]())); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf((new Set())[Symbol.iterator]())); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf("a".matchAll(/a/g))); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf(Int8Array)); } catch (_) {}
+  try { deepFreeze(Object.getPrototypeOf(Int8Array.prototype)); } catch (_) {}
   try {
-    deepFreeze(Object.getPrototypeOf(async function(){}));
-  } catch (_) {}
-  try {
-    deepFreeze(Object.getPrototypeOf(function*(){}));
-  } catch (_) {}
-  try {
-    var gProto = Object.getPrototypeOf(this);
+    var gProto = Object.getPrototypeOf(global);
     if (gProto) deepFreeze(gProto);
   } catch (_) {}
 })();`
