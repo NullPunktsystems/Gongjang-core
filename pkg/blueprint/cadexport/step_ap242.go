@@ -146,7 +146,7 @@ func stepString(s string) string {
 }
 
 func stepCleanFloat(v float64) float64 {
-	if math.Abs(v) < 1e-15 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) < 1e-15 {
 		return 0
 	}
 	return v
@@ -281,9 +281,16 @@ func makeUndirectedEdgeKey(a, b int) undirectedEdgeKey {
 	return undirectedEdgeKey{u: b, v: a}
 }
 
+func packUndirectedEdgeKey(a, b int) uint64 {
+	if a < b {
+		return uint64(uint32(a))<<32 | uint64(uint32(b))
+	}
+	return uint64(uint32(b))<<32 | uint64(uint32(a))
+}
+
 type edgeHalfCounts struct {
-	fwd int
-	rev int
+	fwd int32
+	rev int32
 }
 
 type indexedTri struct {
@@ -295,8 +302,9 @@ type indexedTri struct {
 // volume) and emitted as CLOSED_SHELL -> MANIFOLD_SOLID_BREP; open meshes are
 // emitted as OPEN_SHELL -> SHELL_BASED_SURFACE_MODEL.
 func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID int, isSolid bool) {
-	vertIndex := make(map[quantVertexKey]int, len(raw))
-	verts := make([]math3d.Vec3, 0, len(raw))
+	vertCap := len(raw)/2 + 16
+	vertIndex := make(map[quantVertexKey]int, vertCap)
+	verts := make([]math3d.Vec3, 0, vertCap)
 	tris := make([]indexedTri, 0, len(raw))
 
 	addVertex := func(p math3d.Vec3) int {
@@ -334,19 +342,24 @@ func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID 
 		return 0, false
 	}
 
-	// Count forward/reverse half-edges on each canonical undirected edge.
+	// Count forward/reverse half-edges on each canonical undirected edge using
+	// packed uint64 keys to cut hash-map footprint and lookup overhead in half.
 	edgeCap := len(tris)*3/2 + 1
-	edgeIndex := make(map[undirectedEdgeKey]int, edgeCap)
+	edgeIndex := make(map[uint64]int, edgeCap)
 	edgeOrder := make([]undirectedEdgeKey, 0, edgeCap)
 	edgeCounts := make([]edgeHalfCounts, 0, edgeCap)
 	triEdges := make([][3]int, len(tris))
 	recordHalfEdge := func(i, j int) int {
-		k := makeUndirectedEdgeKey(i, j)
-		idx, ok := edgeIndex[k]
+		pk := packUndirectedEdgeKey(i, j)
+		idx, ok := edgeIndex[pk]
 		if !ok {
 			idx = len(edgeOrder)
-			edgeIndex[k] = idx
-			edgeOrder = append(edgeOrder, k)
+			edgeIndex[pk] = idx
+			if i < j {
+				edgeOrder = append(edgeOrder, undirectedEdgeKey{u: i, v: j})
+			} else {
+				edgeOrder = append(edgeOrder, undirectedEdgeKey{u: j, v: i})
+			}
 			edgeCounts = append(edgeCounts, edgeHalfCounts{})
 		}
 		if i < j {

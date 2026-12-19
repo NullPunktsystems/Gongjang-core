@@ -588,14 +588,21 @@ func ResetVertexTangents(sec Section, selected []int, xMirror, yMirror bool) Sec
 }
 
 func scaleVertexMetaTangents(s *Section, scaleY, scaleZ float64) {
+	if math.IsNaN(scaleY) || math.IsInf(scaleY, 0) || math.IsNaN(scaleZ) || math.IsInf(scaleZ, 0) {
+		return
+	}
 	for i := range s.VertexMeta {
 		if s.VertexMeta[i].HasInTangent {
-			s.VertexMeta[i].TangentIn[0] = clampF64(s.VertexMeta[i].TangentIn[0]*scaleY, -MaxCoordM, MaxCoordM)
-			s.VertexMeta[i].TangentIn[1] = clampF64(s.VertexMeta[i].TangentIn[1]*scaleZ, -MaxCoordM, MaxCoordM)
+			s.VertexMeta[i].TangentIn = sanitizeOffset([2]float64{
+				s.VertexMeta[i].TangentIn[0] * scaleY,
+				s.VertexMeta[i].TangentIn[1] * scaleZ,
+			})
 		}
 		if s.VertexMeta[i].HasOutTangent {
-			s.VertexMeta[i].TangentOut[0] = clampF64(s.VertexMeta[i].TangentOut[0]*scaleY, -MaxCoordM, MaxCoordM)
-			s.VertexMeta[i].TangentOut[1] = clampF64(s.VertexMeta[i].TangentOut[1]*scaleZ, -MaxCoordM, MaxCoordM)
+			s.VertexMeta[i].TangentOut = sanitizeOffset([2]float64{
+				s.VertexMeta[i].TangentOut[0] * scaleY,
+				s.VertexMeta[i].TangentOut[1] * scaleZ,
+			})
 		}
 	}
 }

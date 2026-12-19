@@ -139,17 +139,7 @@ func ComputeBundleDigests(stepPath, tdpPath string) (stepSHA, tdpSHA, bundleSHA 
 		return "", "", "", errors.New("signoff: path traversal '..' is forbidden")
 	}
 
-	stepInfo, err := os.Lstat(stepPath)
-	if err != nil {
-		return "", "", "", fmt.Errorf("signoff: stat step file: %w", err)
-	}
-	if !stepInfo.Mode().IsRegular() {
-		return "", "", "", errors.New("signoff: step path must be a regular file")
-	}
-	if stepInfo.Size() > maxSignOffArtifactBytes {
-		return "", "", "", errors.New("signoff: step file exceeds size limit")
-	}
-	stepRaw, err := os.ReadFile(stepPath)
+	stepRaw, err := readRegularFileNoFollow(stepPath, maxSignOffArtifactBytes)
 	if err != nil {
 		return "", "", "", fmt.Errorf("signoff: read step file: %w", err)
 	}
@@ -169,13 +159,7 @@ func ComputeBundleDigests(stepPath, tdpPath string) (stepSHA, tdpSHA, bundleSHA 
 			return "", "", "", err
 		}
 	} else {
-		if !tdpInfo.Mode().IsRegular() {
-			return "", "", "", errors.New("signoff: tdp path must be a regular file or directory")
-		}
-		if tdpInfo.Size() > maxSignOffArtifactBytes {
-			return "", "", "", errors.New("signoff: tdp archive exceeds size limit")
-		}
-		tdpRaw, err := os.ReadFile(tdpPath)
+		tdpRaw, err := readRegularFileNoFollow(tdpPath, maxSignOffArtifactBytes)
 		if err != nil {
 			return "", "", "", fmt.Errorf("signoff: read tdp file: %w", err)
 		}
@@ -213,14 +197,6 @@ func computeTDPDirSHA256(root string) (string, error) {
 		if !d.Type().IsRegular() {
 			return errors.New("signoff: non-regular file inside TDP directory")
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		total += info.Size()
-		if total > maxSignOffArtifactBytes {
-			return errors.New("signoff: TDP directory exceeds total size limit")
-		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
@@ -229,9 +205,17 @@ func computeTDPDirSHA256(root string) (string, error) {
 		if relSlash == "" || strings.HasPrefix(relSlash, "../") || relSlash == ".." {
 			return errors.New("signoff: invalid relative path in TDP directory")
 		}
-		raw, err := os.ReadFile(path)
+		rem := maxSignOffArtifactBytes - total
+		if rem < 0 {
+			return errors.New("signoff: TDP directory exceeds total size limit")
+		}
+		raw, err := readRegularFileNoFollow(path, rem)
 		if err != nil {
 			return err
+		}
+		total += int64(len(raw))
+		if total > maxSignOffArtifactBytes {
+			return errors.New("signoff: TDP directory exceeds total size limit")
 		}
 		sum := sha256.Sum256(raw)
 		items = append(items, item{rel: relSlash, sha: hex.EncodeToString(sum[:])})

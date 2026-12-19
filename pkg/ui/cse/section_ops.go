@@ -360,6 +360,9 @@ func signPow(x, p float64) float64 {
 }
 
 func clampF64(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

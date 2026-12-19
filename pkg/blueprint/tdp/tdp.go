@@ -160,6 +160,22 @@ func BuildDeterministicZIP(
 	}, nil
 }
 
+const (
+	maxTDPEntryBytes int64 = 64 << 20  // 64 MiB per zip entry
+	maxTDPTotalBytes int64 = 256 << 20 // 256 MiB total decompressed archive payload
+)
+
+func readBoundedZipEntry(rc io.Reader, name string, maxEntry int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(rc, maxEntry+1))
+	if err != nil {
+		return nil, fmt.Errorf("tdp: read archive entry %q: %w", name, err)
+	}
+	if int64(len(data)) > maxEntry {
+		return nil, fmt.Errorf("tdp: archive entry %q exceeds %d byte limit", name, maxEntry)
+	}
+	return data, nil
+}
+
 // AppendToDeterministicZIP merges extra payload files into an existing deterministic
 // Engineering TDP archive and re-signs the manifest and SHA-256 sums deterministically.
 func AppendToDeterministicZIP(
@@ -180,21 +196,29 @@ func AppendToDeterministicZIP(
 	}
 
 	payload := make(map[string][]byte, len(zr.File)+len(extra))
+	var totalBytes int64
 	for _, f := range zr.File {
 		if strings.HasPrefix(f.Name, "00_MANIFEST/") || f.Name == "00_MANIFEST" {
 			continue
+		}
+		if f.UncompressedSize64 > uint64(maxTDPEntryBytes) {
+			return nil, fmt.Errorf("tdp: archive entry %q declared size %d exceeds %d byte limit", f.Name, f.UncompressedSize64, maxTDPEntryBytes)
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, fmt.Errorf("tdp: open archive entry %q: %w", f.Name, err)
 		}
-		data, readErr := io.ReadAll(rc)
+		data, readErr := readBoundedZipEntry(rc, f.Name, maxTDPEntryBytes)
 		closeErr := rc.Close()
 		if readErr != nil {
-			return nil, fmt.Errorf("tdp: read archive entry %q: %w", f.Name, readErr)
+			return nil, readErr
 		}
 		if closeErr != nil {
 			return nil, fmt.Errorf("tdp: close archive entry %q: %w", f.Name, closeErr)
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxTDPTotalBytes {
+			return nil, fmt.Errorf("tdp: archive decompressed payload exceeds %d byte limit", maxTDPTotalBytes)
 		}
 		payload[f.Name] = data
 	}

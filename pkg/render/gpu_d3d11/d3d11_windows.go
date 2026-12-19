@@ -398,10 +398,9 @@ func (d *windowsD3D11Context) RenderFrame(dst []byte, w, h int, clearRGBA [4]flo
 	if d.closed || d.device == nil || d.ctx == nil {
 		return ErrUnavailable
 	}
-	rowBytes := w * 4
-	need := rowBytes * h
-	if w < 1 || h < 1 || len(dst) < need {
-		return fmt.Errorf("gpu_d3d11: invalid render target bounds %dx%d (dst=%d)", w, h, len(dst))
+	rowBytes, need, err := validateRenderTargetBounds(w, h, len(dst))
+	if err != nil {
+		return err
 	}
 	if err := d.ensureTargetsLocked(w, h); err != nil {
 		return err
