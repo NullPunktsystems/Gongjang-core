@@ -59,10 +59,16 @@ func (w *stepWriter) emitPartColorStyle(itemID int, rgb [3]float64) int {
 	w.appendRef(fillStyleID)
 	w.buf = append(w.buf, ");\n"...)
 
+	surfSideID := w.alloc()
+	w.appendRef(surfSideID)
+	w.buf = append(w.buf, "=SURFACE_SIDE_STYLE('',("...)
+	w.appendRef(surfFillID)
+	w.buf = append(w.buf, "));\n"...)
+
 	surfUsageID := w.alloc()
 	w.appendRef(surfUsageID)
 	w.buf = append(w.buf, "=SURFACE_STYLE_USAGE(.BOTH.,"...)
-	w.appendRef(surfFillID)
+	w.appendRef(surfSideID)
 	w.buf = append(w.buf, ");\n"...)
 
 	psaID := w.alloc()
@@ -300,30 +306,32 @@ func (w *stepWriter) emitGeneralNURBSSurfaceModel(part AssemblyPart) int {
 		w.buf = fmt.Appendf(w.buf, "#%d=VERTEX_POINT('',#%d);\n", v2, ctrlIDs[nu-1][nv-1])
 		w.buf = fmt.Appendf(w.buf, "#%d=VERTEX_POINT('',#%d);\n", v3, ctrlIDs[nu-1][0])
 
-		// 4 boundary curves along (0,0)->(nu-1,0)->(nu-1,nv-1)->(0,nv-1)->(0,0).
+		// 4 boundary curves in forward parametric direction (preserving non-symmetric knot vectors);
+		// oe2 and oe3 traverse e2 (v1->v2) and e3 (v0->v1) in reverse (.F.) to form CCW loop
+		// (0,0)->(nu-1,0)->(nu-1,nv-1)->(0,nv-1)->(0,0).
 		edgeU0 := make([]int, nu)
 		edgeU1 := make([]int, nu)
 		for u := 0; u < nu; u++ {
 			edgeU0[u] = ctrlIDs[u][0]
-			edgeU1[u] = ctrlIDs[nu-1-u][nv-1]
+			edgeU1[u] = ctrlIDs[u][nv-1]
 		}
 		edgeV0 := make([]int, nv)
 		edgeV1 := make([]int, nv)
 		for v := 0; v < nv; v++ {
 			edgeV0[v] = ctrlIDs[nu-1][v]
-			edgeV1[v] = ctrlIDs[0][nv-1-v]
+			edgeV1[v] = ctrlIDs[0][v]
 		}
 
 		e0 := w.emitBSplineCurveEdge(v0, v3, edgeU0, degU, uMults, uVals)
 		e1 := w.emitBSplineCurveEdge(v3, v2, edgeV0, degV, vMults, vVals)
-		e2 := w.emitBSplineCurveEdge(v2, v1, edgeU1, degU, uMults, uVals)
-		e3 := w.emitBSplineCurveEdge(v1, v0, edgeV1, degV, vMults, vVals)
+		e2 := w.emitBSplineCurveEdge(v1, v2, edgeU1, degU, uMults, uVals)
+		e3 := w.emitBSplineCurveEdge(v0, v1, edgeV1, degV, vMults, vVals)
 
 		oe0, oe1, oe2, oe3 := w.alloc(), w.alloc(), w.alloc(), w.alloc()
 		w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe0, e0)
 		w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe1, e1)
-		w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe2, e2)
-		w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.T.);\n", oe3, e3)
+		w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.F.);\n", oe2, e2)
+		w.buf = fmt.Appendf(w.buf, "#%d=ORIENTED_EDGE('',*,*,#%d,.F.);\n", oe3, e3)
 
 		loopID := w.alloc()
 		w.buf = fmt.Appendf(w.buf, "#%d=EDGE_LOOP('',(#%d,#%d,#%d,#%d));\n", loopID, oe0, oe1, oe2, oe3)

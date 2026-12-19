@@ -194,6 +194,7 @@ func TestSTEPAP242_PerPartColorsAndMaterials(t *testing.T) {
 		"FILL_AREA_STYLE_COLOUR(",
 		"FILL_AREA_STYLE(",
 		"SURFACE_STYLE_FILL_AREA(",
+		"SURFACE_SIDE_STYLE(",
 		"SURFACE_STYLE_USAGE(.BOTH.,",
 		"PRESENTATION_STYLE_ASSIGNMENT(",
 		"STYLED_ITEM(",
@@ -294,4 +295,58 @@ func TestLoftAnnularDuct_ValidationErrors(t *testing.T) {
 	if _, err := LoftAnnularDuctTriangles(nanSt); err == nil {
 		t.Fatalf("expected error for NaN vertex")
 	}
+}
+
+func TestSTEPAP242_GeneralNURBSNonSymmetricKnotsForwardEdges(t *testing.T) {
+	t.Parallel()
+
+	// 4x5 degree-(2,2) surface with intentionally non-symmetric knot vectors:
+	// KnotsU = [0,0,0,0.2,1,1,1] (7 = 4+2+1), KnotsV = [0,0,0,0.25,0.85,1,1,1] (8 = 5+2+1).
+	ctrl := make([][]math3d.Vec3, 4)
+	for u := 0; u < 4; u++ {
+		ctrl[u] = make([]math3d.Vec3, 5)
+		for v := 0; v < 5; v++ {
+			ctrl[u][v] = math3d.Vec3{
+				X: float64(u) * 100.0,
+				Y: float64(v) * 60.0,
+				Z: 10.0 * math.Sin(float64(u+v)),
+			}
+		}
+	}
+	assy := Assembly{
+		ID:   "NONSYM_NURBS",
+		Name: "Non-Symmetric Knots",
+		Parts: []AssemblyPart{
+			{
+				ID:   "PATCH_NS",
+				Name: "Non-Symmetric Patch",
+				NURBSSurfaces: []NURBSSurface{
+					{
+						Label:         "NS",
+						DegreeU:       2,
+						DegreeV:       2,
+						KnotsU:        []float64{0, 0, 0, 0.2, 1, 1, 1},
+						KnotsV:        []float64{0, 0, 0, 0.25, 0.85, 1, 1, 1},
+						ControlPoints: ctrl,
+					},
+				},
+			},
+		},
+	}
+
+	stp, err := ExportSTEPAP242(assy, STEPPMIOptions{Mode: NURBSPatches})
+	if err != nil {
+		t.Fatalf("ExportSTEPAP242 failed: %v", err)
+	}
+	s := string(stp)
+	if !strings.Contains(s, "(3,1,3),(3,1,1,3),(0.0000000000,0.2000000000,1.0000000000),(0.0000000000,0.2500000000,0.8500000000,1.0000000000)") {
+		t.Fatalf("expected non-symmetric knot multiplicities and values in B_SPLINE_SURFACE_WITH_KNOTS")
+	}
+	if got := strings.Count(s, ",.F.);\n"); got < 2 {
+		t.Fatalf("expected >= 2 reverse-oriented boundary ORIENTED_EDGE (.F.) entries, got %d", got)
+	}
+	if got := strings.Count(s, "=B_SPLINE_CURVE_WITH_KNOTS("); got != 4 {
+		t.Fatalf("expected 4 boundary B_SPLINE_CURVE_WITH_KNOTS, got %d", got)
+	}
+	assertSTEPNoEdgeCurvePointsToSurface(t, stp)
 }
