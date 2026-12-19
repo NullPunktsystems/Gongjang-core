@@ -549,3 +549,44 @@ func TestHubOpenFileHook(t *testing.T) {
 		}
 	}
 }
+
+func TestNarrowTiledResponsiveSections(t *testing.T) {
+	hub := startscreen.New(startscreen.Config{
+		AppName:    "APERTURE",
+		FileExt:    ".aperture",
+		Subtitle:   "Project Hub",
+		StorageDir: "/home/engineer/.local/share/aperture/projects",
+		Templates: []startscreen.TemplateCard{
+			{ID: "blank", Title: "Blank Airframe Workspace", Description: "Clean parametric canvas", Tag: "BLANK"},
+			{ID: "uav", Title: "2m Electric UAV", Description: "Fixed-wing baseline", Tag: "PRESET"},
+		},
+		OnOpenFile:       func() {},
+		OnRefresh:        func() []startscreen.ProjectEntry { return nil },
+		OnBlankWorkspace: func() error { return nil },
+	})
+	hub.SetProjects([]startscreen.ProjectEntry{
+		{Name: "baseline_wing", Path: "/home/engineer/.local/share/aperture/projects/baseline_wing.aperture", Modified: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), SizeBytes: 1330},
+	})
+
+	sizes := []image.Point{{1280, 800}, {760, 600}, {720, 500}, {480, 360}, {360, 300}}
+	sections := []int{startscreen.SectionProjects, startscreen.SectionTemplates, startscreen.SectionNewProject}
+
+	for _, dark := range []bool{true, false} {
+		th := theme.New()
+		if !dark {
+			th.ToggleTheme()
+		}
+		for _, sz := range sizes {
+			for _, sec := range sections {
+				hub.SetActiveSection(sec)
+				if hub.ActiveSection() != sec {
+					t.Fatalf("ActiveSection() = %d, want %d", hub.ActiveSection(), sec)
+				}
+				d := hub.Layout(testContext(sz.X, sz.Y), th)
+				if d.Size != sz {
+					t.Fatalf("Hub.Layout(sec=%d, sz=%v, dark=%v) = %v, want %v", sec, sz, dark, d.Size, sz)
+				}
+			}
+		}
+	}
+}

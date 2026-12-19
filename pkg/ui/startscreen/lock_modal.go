@@ -199,10 +199,7 @@ func (h *Hub) LayoutLockModal(gtx layout.Context, th *theme.Theme) layout.Dimens
 				applyLbl = "Sealing Vault..."
 			}
 
-			return components.GlassSurface(mgtx, th, components.GlassOpts{
-				Radius:   th.RadiusCard,
-				Elevated: true,
-			}, func(gtx layout.Context) layout.Dimensions {
+			return industrialPanel(mgtx, th, true, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.DockHeader(gtx, th, title, func(gtx layout.Context) layout.Dimensions {
