@@ -506,17 +506,46 @@ static int render_main_to_buffer(VkEngine *eng, const VkFrameParams *p, VkBuffer
 
     vkCmdEndRenderPass(cmd);
 
-    // Copy resolved RGBA8 image -> persistently-mapped host-coherent staging buffer
-    VkBufferImageCopy region = {0};
-    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.mipLevel = 0;
-    region.imageSubresource.baseArrayLayer = 0;
-    region.imageSubresource.layerCount = 1;
-    region.imageExtent.width = (uint32_t)eng->width;
-    region.imageExtent.height = (uint32_t)eng->height;
-    region.imageExtent.depth = 1;
-    vkCmdCopyImageToBuffer(cmd, eng->resolveImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        dstBuf, 1, &region);
+    if (dstBuf != VK_NULL_HANDLE) {
+        // Copy resolved RGBA8 image -> persistently-mapped host-coherent staging buffer
+        VkBufferImageCopy region = {0};
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.mipLevel = 0;
+        region.imageSubresource.baseArrayLayer = 0;
+        region.imageSubresource.layerCount = 1;
+        region.imageExtent.width = (uint32_t)eng->width;
+        region.imageExtent.height = (uint32_t)eng->height;
+        region.imageExtent.depth = 1;
+        vkCmdCopyImageToBuffer(cmd, eng->resolveImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            dstBuf, 1, &region);
+        eng->resolveLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    } else {
+        // Zero-copy GPU-only path: transition resolveImg for shader sampling without CPU readback.
+        VkImageMemoryBarrier barrier = {0};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = eng->resolveImg;
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseMipLevel = 0;
+        barrier.subresourceRange.levelCount = 1;
+        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.layerCount = 1;
+        barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            cmd,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            0,
+            0, NULL,
+            0, NULL,
+            1, &barrier
+        );
+        eng->resolveLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
 
     if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return -1;
 
@@ -575,6 +604,29 @@ int vk_engine_render(VkEngine *eng, const VkFrameParams *p, uint8_t *dstRGBA) {
     size_t bytes = 0;
     if (vk_engine_render_mapped(eng, p, &mapped, &bytes) != 0) return -1;
     memcpy(dstRGBA, mapped, bytes);
+    return 0;
+}
+
+int vk_engine_export_resolve_image(const VkEngine *eng, VkExportedImage *out) {
+    if (!eng || !out || eng->resolveImg == VK_NULL_HANDLE || eng->width <= 0 || eng->height <= 0) {
+        return -1;
+    }
+    out->vkImage  = (uint64_t)(uintptr_t)eng->resolveImg;
+    out->vkView   = (uint64_t)(uintptr_t)eng->resolveView;
+    out->vkFormat = (int32_t)VK_FORMAT_R8G8B8A8_UNORM;
+    out->vkLayout = (int32_t)eng->resolveLayout;
+    out->width    = (int32_t)eng->width;
+    out->height   = (int32_t)eng->height;
+    return 0;
+}
+
+int vk_engine_render_gpu(VkEngine *eng, const VkFrameParams *p, VkExportedImage *outExport) {
+    if (!eng || !p) return -1;
+    if (vk_eng_ensure_targets(eng, p->width, p->height) != 0) return -1;
+    if (render_main_to_buffer(eng, p, VK_NULL_HANDLE) != 0) return -1;
+    if (outExport) {
+        return vk_engine_export_resolve_image(eng, outExport);
+    }
     return 0;
 }
 

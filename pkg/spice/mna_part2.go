@@ -160,7 +160,9 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 	if c == nil {
 		return nil, ErrNilCircuit
 	}
-	if cfg.StopS <= 0 || cfg.StepS <= 0 {
+	if math.IsNaN(cfg.StepS) || math.IsInf(cfg.StepS, 0) ||
+		math.IsNaN(cfg.StopS) || math.IsInf(cfg.StopS, 0) ||
+		cfg.StopS <= 0 || cfg.StepS <= 0 {
 		return nil, fmt.Errorf("spice: invalid transient config step=%.3g stop=%.3g", cfg.StepS, cfg.StopS)
 	}
 	maxStep := cfg.MaxStepS
@@ -223,6 +225,15 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 	}
 
 	mat := newDenseMat(idx.size)
+	var luMat *denseMat
+	var luPiv []int
+	luValid := false
+	luDT := 0.0
+	luTrap := false
+	if !idx.hasNonlinear {
+		luMat = newDenseMat(idx.size)
+		luPiv = make([]int, idx.size)
+	}
 	xCur := make([]float64, idx.size)
 	xNew := make([]float64, idx.size)
 
@@ -258,7 +269,24 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 
 		useTrap := cfg.Method == MethodTrapezoidal && stepNum > 0 && !prevLandedOnBP
 
-		xNext, err := c.solveTransientStepScratch(idx, t+curDT, curDT, useTrap, xPrev, capIPrev, indVPrev, mat, xCur, xNew)
+		var xNext []float64
+		var err error
+		if !idx.hasNonlinear {
+			if !luValid || curDT != luDT || useTrap != luTrap {
+				if err = c.factorLinearTransientLU(idx, curDT, useTrap, 1e-12, luMat, luPiv); err == nil {
+					luValid = true
+					luDT = curDT
+					luTrap = useTrap
+				}
+			}
+			if err == nil {
+				c.stampLinearTransientRHS(idx, t+curDT, curDT, useTrap, xPrev, capIPrev, indVPrev, mat)
+				err = solveRealLU(luMat, luPiv, mat.b, xNew)
+				xNext = xNew
+			}
+		} else {
+			xNext, err = c.solveTransientStepScratch(idx, t+curDT, curDT, useTrap, xPrev, capIPrev, indVPrev, mat, xCur, xNew)
+		}
 		if err != nil {
 			if curDT > minStep*2 {
 				dt = curDT * 0.5
@@ -503,8 +531,8 @@ func (c *Circuit) solveTransientStepGmin(
 					vdLim := pnjlim(vdNew, vdOld, vt, vCrit)
 					if vdLim != vdNew {
 						delta := vdLim - vdNew
-						naFixed := na > 0 && isGroundedVSourceNode(idx, na)
-						nkFixed := nk > 0 && isGroundedVSourceNode(idx, nk)
+						naFixed := na > 0 && idx.fixedNode[na]
+						nkFixed := nk > 0 && idx.fixedNode[nk]
 						if na > 0 && !naFixed {
 							xNew[na-1] += delta
 						} else if nk > 0 && !nkFixed {
@@ -577,7 +605,9 @@ func (c *Circuit) AnalyzeNoise(cfg NoiseConfig) (*NoiseResult, error) {
 	if c == nil {
 		return nil, ErrNilCircuit
 	}
-	if cfg.StartHz <= 0 || cfg.StopHz < cfg.StartHz {
+	if math.IsNaN(cfg.StartHz) || math.IsInf(cfg.StartHz, 0) ||
+		math.IsNaN(cfg.StopHz) || math.IsInf(cfg.StopHz, 0) ||
+		cfg.StartHz <= 0 || cfg.StopHz < cfg.StartHz {
 		return nil, fmt.Errorf("spice: invalid noise frequency range [%.3g, %.3g]", cfg.StartHz, cfg.StopHz)
 	}
 	tempK := cfg.TempK

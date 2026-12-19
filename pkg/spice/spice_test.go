@@ -529,3 +529,29 @@ func TestSpiceRejectsNaNAndInfValues(t *testing.T) {
 		}
 	}
 }
+
+func TestSpiceRejectsNaNAndInfConfigs(t *testing.T) {
+	t.Parallel()
+	c := NewCircuit("rc")
+	c.AddVSource("V1", "in", "0", 5.0, 1.0)
+	c.AddResistor("R1", "in", "out", 1000.0)
+	c.AddCapacitor("C1", "out", "0", 1e-6)
+
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := c.SimulateTransient(TransientConfig{StepS: bad, StopS: 1e-3}); err == nil {
+			t.Errorf("SimulateTransient accepted StepS=%v without error", bad)
+		}
+		if _, err := c.SimulateTransient(TransientConfig{StepS: 1e-5, StopS: bad}); err == nil {
+			t.Errorf("SimulateTransient accepted StopS=%v without error", bad)
+		}
+		if _, err := c.SweepAC(ACSweepConfig{StartHz: bad, StopHz: 1e4, LinearPoints: 10}); err == nil {
+			t.Errorf("SweepAC accepted StartHz=%v without error", bad)
+		}
+		if _, err := c.SweepAC(ACSweepConfig{StartHz: 10, StopHz: bad, LinearPoints: 10}); err == nil {
+			t.Errorf("SweepAC accepted StopHz=%v without error", bad)
+		}
+		if _, err := c.AnalyzeNoise(NoiseConfig{OutputNode: "out", StartHz: bad, StopHz: 1e4, PointsPerDec: 10}); err == nil {
+			t.Errorf("AnalyzeNoise accepted StartHz=%v without error", bad)
+		}
+	}
+}

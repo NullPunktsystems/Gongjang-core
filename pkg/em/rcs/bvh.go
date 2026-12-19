@@ -8,8 +8,9 @@
 package rcs
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
@@ -299,18 +300,21 @@ func (b *BVH) buildNode(start, end int) int32 {
 	}
 
 	sub := b.triIndices[start:end]
-	sort.Slice(sub, func(i, j int) bool {
-		ci := b.Tris[sub[i]].Centroid
-		cj := b.Tris[sub[j]].Centroid
-		switch axis {
-		case 0:
-			return ci.X < cj.X
-		case 1:
-			return ci.Y < cj.Y
-		default:
-			return ci.Z < cj.Z
-		}
-	})
+	tris := b.Tris
+	switch axis {
+	case 0:
+		slices.SortFunc(sub, func(a, c int32) int {
+			return cmp.Compare(tris[a].Centroid.X, tris[c].Centroid.X)
+		})
+	case 1:
+		slices.SortFunc(sub, func(a, c int32) int {
+			return cmp.Compare(tris[a].Centroid.Y, tris[c].Centroid.Y)
+		})
+	default:
+		slices.SortFunc(sub, func(a, c int32) int {
+			return cmp.Compare(tris[a].Centroid.Z, tris[c].Centroid.Z)
+		})
+	}
 
 	mid := start + count/2
 	left := b.buildNode(start, mid)
@@ -488,20 +492,26 @@ func (b *BVH) intersectPrecomp(orig, dir, invDir math3d.Vec3, tMin, tMax float64
 				tR, hitR = rayIntersectsBBoxNear(orig, invDir, &nodes[node.Right].BBox, tMin, bestT)
 			}
 			if hitL && hitR {
-				if tL <= tR {
-					stack[sp] = node.Right
-					stack[sp+1] = node.Left
-				} else {
-					stack[sp] = node.Left
-					stack[sp+1] = node.Right
+				if sp+2 <= len(stack) {
+					if tL <= tR {
+						stack[sp] = node.Right
+						stack[sp+1] = node.Left
+					} else {
+						stack[sp] = node.Left
+						stack[sp+1] = node.Right
+					}
+					sp += 2
 				}
-				sp += 2
 			} else if hitL {
-				stack[sp] = node.Left
-				sp++
+				if sp < len(stack) {
+					stack[sp] = node.Left
+					sp++
+				}
 			} else if hitR {
-				stack[sp] = node.Right
-				sp++
+				if sp < len(stack) {
+					stack[sp] = node.Right
+					sp++
+				}
 			}
 		}
 	}
@@ -549,11 +559,11 @@ func (b *BVH) occludedPrecomp(orig, dir, invDir math3d.Vec3, tMin, tMax float64)
 				}
 			}
 		} else {
-			if node.Left >= 0 {
+			if node.Left >= 0 && sp < len(stack) {
 				stack[sp] = node.Left
 				sp++
 			}
-			if node.Right >= 0 {
+			if node.Right >= 0 && sp < len(stack) {
 				stack[sp] = node.Right
 				sp++
 			}
