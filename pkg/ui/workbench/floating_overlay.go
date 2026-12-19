@@ -478,9 +478,9 @@ func (s *Shell) layoutFloatingTopBar(
 
 	s.layoutFloatingPill(gtx, th, image.Pt(pillX, topY), image.Pt(capW, pillH), lens, func(gtx layout.Context) layout.Dimensions {
 		innerW := max(0, capW-capPadX*2)
-		innerPadY := gtx.Dp(unit.Dp(4))
+		innerPadY := gtx.Dp(unit.Dp(3))
 		innerH := max(1, pillH-innerPadY*2)
-		innerRad := min(gtx.Dp(th.RadiusPill), innerH/2)
+		innerRad := min(gtx.Dp(th.RadiusCADControl), innerH/2)
 
 		visCount := endIdx - startIdx
 		if cap(s.tabVisOffsets) < visCount {
@@ -507,12 +507,7 @@ func (s *Shell) layoutFloatingTopBar(
 				aRect := image.Rect(ax, innerPadY, ax+aw, innerPadY+innerH)
 				aRR := clip.UniformRRect(aRect, innerRad)
 				paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
-				topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+max(2, aRect.Dy()/3))}.Push(gtx.Ops)
-				paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
-				topEdge.Pop()
-				botEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Max.Y-max(2, aRect.Dy()/4)), Max: aRect.Max}.Push(gtx.Ops)
-				paint.FillShape(gtx.Ops, th.Pal.GlassInnerHighlight, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
-				botEdge.Pop()
+				components.DrawCADIndicatorBar(gtx.Ops, gtx, th, aRect, false, th.Pal.AccentPrimary)
 			}
 		}
 
@@ -623,8 +618,8 @@ func (s *Shell) layoutFloatingGlassSheet(
 	off := op.Offset(pos).Push(gtx.Ops)
 	pgtx := gtx
 	pgtx.Constraints = layout.Exact(size)
-	components.GlassSurface(pgtx, th, components.GlassOpts{
-		Radius:           th.RadiusDock,
+	components.CADSurface(pgtx, th, components.CADSurfaceOpts{
+		Radius:           th.RadiusCADPanel,
 		BackdropOp:       lens.op,
 		BackdropImg:      sheetImg,
 		BackdropVersion:  lens.version,
@@ -654,9 +649,9 @@ func (s *Shell) layoutFloatingPill(
 	off := op.Offset(pos).Push(gtx.Ops)
 	pgtx := gtx
 	pgtx.Constraints = layout.Exact(size)
-	components.GlassSurface(pgtx, th, components.GlassOpts{
-		Radius:           th.RadiusPill,
-		Clear:            true,
+	components.CADSurface(pgtx, th, components.CADSurfaceOpts{
+		Radius:           th.RadiusCADControl,
+		Translucent:      true,
 		BackdropOp:       lens.op,
 		SharpBackdropImg: lens.sharp,
 		BackdropImg:      lens.img,

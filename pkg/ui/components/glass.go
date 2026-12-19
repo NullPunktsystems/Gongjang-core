@@ -35,29 +35,31 @@ func AllGlassStyles() []GlassStyle {
 	return liquidglass.AllStyles()
 }
 
-// GlassOpts configures a canonical iOS-26 Liquid Glass surface.
+// GlassOpts configures an Industrial CAD translucent or opaque surface.
 type GlassOpts struct {
-	Radius           unit.Dp                    // Defaults to th.RadiusCard (12dp) when <= 0
+	Radius           unit.Dp                    // Defaults to th.RadiusCADPanel (3dp) when <= 0
 	Elevated         bool                       // Uses th.Pal.GlassFillElevated instead of GlassFill
-	Clear            bool                       // Apple HIG Clear Liquid Glass for floating HUD pills over 3D canvas
+	Clear            bool                       // Smoked translucent HUD glass for floating bars over 3D canvas
 	UseStyle         bool                       // Use explicit Santokki Style preset via liquidglass.ParamsForStyle
 	Style            GlassStyle                 // Optical style preset (Clear, Frosted, DarkObsidian, Tinted, Prism, UltraThin, Industrial)
 	BackdropLuma     float32                    // Optional measured backdrop luminance in [0..1] (defaults by theme when <= 0)
 	FillOverride     color.NRGBA                // Optional tint override when A > 0
-	BackdropOp       paint.ImageOp // Legacy pre-blurred viewport backdrop ImageOp (0ms idle upload)
-	BackdropImg      *image.RGBA              // Frosted viewport RGBA for Snell's Law Liquid Glass optics on Regular sheets
-	SharpBackdropImg *image.RGBA              // Crisp full-res viewport RGBA preferred for Clear pills so Snell's Law bends sharp geometry
+	BorderColor      color.NRGBA                // Optional 1px HairlinePx border override (defaults to BorderSubtle / BorderStrong on hover)
+	NoBorder         bool                       // Suppress 1px HairlinePx perimeter border
+	BackdropOp       paint.ImageOp              // Legacy pre-blurred viewport backdrop ImageOp (0ms idle upload)
+	BackdropImg      *image.RGBA                // Frosted viewport RGBA for Snell's Law Liquid Glass optics on Regular sheets
+	SharpBackdropImg *image.RGBA                // Crisp full-res viewport RGBA preferred for Clear HUDs
 	ExternalBackdrop *paint.ExternalImageHandle // Optional zero-copy GPU texture handle for native Vulkan/Metal/D3D11 Liquid Glass passes
-	BackdropVersion  uint64        // Monotonic scene version keying the 32-slot lens + ImageOp cache (0ms idle)
-	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp / BackdropImg spans
-	BackdropOffset   image.Point   // Top-left offset of this GlassSurface inside the viewport
-	Padding          layout.Inset  // Optional inner padding
-	NoShadow         bool          // Suppress outer drop shadow
-	Hovered          bool          // Subtle specular brightness/rim lift
+	BackdropVersion  uint64                     // Monotonic scene version keying the 48-slot lens + ImageOp cache (0ms idle)
+	BackdropFullSize image.Point                // Full viewport pixel size that BackdropOp / BackdropImg spans
+	BackdropOffset   image.Point                // Top-left offset of this GlassSurface inside the viewport
+	Padding          layout.Inset               // Optional inner padding
+	NoShadow         bool                       // Suppress outer drop shadow
+	Hovered          bool                       // Subtle specular brightness/rim lift
 }
 
-// TonalCard renders a borderless rounded inner grouping sub-card using
-// th.Pal.BgCardInset and th.RadiusCard (12dp) with zero outline strokes.
+// TonalCard renders an Industrial CAD inner grouping sub-card using
+// th.Pal.BgCardInset, th.RadiusCard (3dp), and a crisp 1px HairlinePx border.
 // When pad is zero, a default 12dp uniform inset is applied.
 func TonalCard(gtx layout.Context, th *theme.Theme, pad layout.Inset, body layout.Widget) layout.Dimensions {
 	if pad == (layout.Inset{}) {
@@ -93,7 +95,7 @@ func TonalCard(gtx layout.Context, th *theme.Theme, pad layout.Inset, body layou
 	}
 
 	rect := image.Rect(0, 0, w, h)
-	r := themeRadiusPx(gtx, th.RadiusCard, unit.Dp(12), w, h)
+	r := themeRadiusPx(gtx, th.RadiusCard, unit.Dp(3), w, h)
 	rr := clip.UniformRRect(rect, r)
 	bg := th.Pal.BgCardInset
 	if bg.A == 0 {
@@ -105,6 +107,7 @@ func TonalCard(gtx layout.Context, th *theme.Theme, pad layout.Inset, body layou
 	cl := rr.Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	cl.Pop()
+	DrawCADBorder(gtx.Ops, gtx, th, rect, r, th.Pal.BorderSubtle)
 	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
 }
 
@@ -144,9 +147,12 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 
 	radDp := opts.Radius
 	if radDp <= 0 {
-		radDp = th.RadiusCard
+		radDp = th.RadiusCADPanel
 		if radDp <= 0 {
-			radDp = unit.Dp(12)
+			radDp = th.RadiusCard
+		}
+		if radDp <= 0 {
+			radDp = unit.Dp(3)
 		}
 	}
 	r := clampRadiusPx(gtx.Dp(radDp), w, h)
@@ -201,6 +207,9 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 			rrClip := rr.Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			rrClip.Pop()
+			if !opts.NoBorder {
+				DrawCADBorder(gtx.Ops, gtx, th, rect, r, cadBorderColor(th, opts.BorderColor, opts.Hovered))
+			}
 			return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
 		}
 		params := swrast.DefaultLiquidLensParams(th.Dark, opts.Clear, fill, float32(r))
@@ -238,6 +247,9 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 			rrClip := rr.Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			rrClip.Pop()
+			if !opts.NoBorder {
+				DrawCADBorder(gtx.Ops, gtx, th, rect, r, cadBorderColor(th, opts.BorderColor, opts.Hovered))
+			}
 			return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
 		}
 	}
@@ -271,8 +283,12 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	call.Add(gtx.Ops)
 	rrClip.Pop()
 
-	// 5b. Razor-thin 1px tapered specular rim stroke.
-	drawGlassRim(gtx.Ops, th, rect, r, opts.Hovered)
+	// 5b. Crisp 1px HairlinePx Industrial CAD perimeter border.
+	if !opts.NoBorder {
+		DrawCADBorder(gtx.Ops, gtx, th, rect, r, cadBorderColor(th, opts.BorderColor, opts.Hovered))
+	} else {
+		drawGlassRim(gtx.Ops, th, rect, r, opts.Hovered)
+	}
 
 	return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
 }

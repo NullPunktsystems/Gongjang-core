@@ -212,7 +212,7 @@ func (s *Shell) layoutStatusCell(gtx layout.Context, th *theme.Theme, item Resol
 			padY := gtx.Dp(unit.Dp(2))
 			pillH := max(1, h-padY*2)
 			pillRect := image.Rect(0, padY, d.Size.X, padY+pillH)
-			rr := clip.UniformRRect(pillRect, min(gtx.Dp(th.RadiusPill), pillH/2))
+			rr := clip.UniformRRect(pillRect, min(gtx.Dp(th.RadiusCADControl), pillH/2))
 			paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
 		}
 		call.Add(gtx.Ops)
