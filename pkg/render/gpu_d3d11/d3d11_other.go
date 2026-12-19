@@ -25,3 +25,7 @@ func ProbeCapabilities() CapabilityReport {
 func Available() bool {
 	return false
 }
+
+func newNativeD3D11Context(int) (nativeD3D11Context, error) {
+	return nil, ErrUnavailable
+}

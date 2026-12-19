@@ -172,3 +172,30 @@ func TestMacAppleScriptBuildersAndEscaping(t *testing.T) {
 		t.Fatalf("newline leaked into AppleScript output")
 	}
 }
+
+func TestPortalHelpersAndURIDecoding(t *testing.T) {
+	t.Parallel()
+
+	if got := portalRequestObjectPath(":1.42", "np_100_1"); got != "/org/freedesktop/portal/desktop/request/1_42/np_100_1" {
+		t.Fatalf("portalRequestObjectPath = %q", got)
+	}
+
+	specs := buildPortalFilterSpecs("CAD Files", "*.step *.stp")
+	if len(specs) != 2 || specs[0].Name != "CAD Files" || len(specs[0].Rules) != 2 || specs[1].Name != "All Files (*)" {
+		t.Fatalf("unexpected portal filter specs: %+v", specs)
+	}
+	if allSpecs := buildPortalFilterSpecs("All", "*"); len(allSpecs) != 1 {
+		t.Fatalf("expected 1 filter spec for wildcard pattern, got %+v", allSpecs)
+	}
+
+	gotPath, err := parsePortalFileURI("file:///home/user/My%20Wing%20v1.aperture")
+	if err != nil || gotPath != "/home/user/My Wing v1.aperture" {
+		t.Fatalf("parsePortalFileURI = (%q, %v)", gotPath, err)
+	}
+	if _, err := parsePortalFileURI("https://example.com/file.step"); err == nil {
+		t.Fatalf("expected error for non-file URI scheme")
+	}
+	if _, err := parsePortalFileURI(""); !errors.Is(err, ErrCanceled) {
+		t.Fatalf("expected ErrCanceled for empty URI, got %v", err)
+	}
+}
