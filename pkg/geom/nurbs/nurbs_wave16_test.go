@@ -33,6 +33,20 @@ func TestDersBasisFunsAndBasisFunsBoundsGuards(t *testing.T) {
 	}
 }
 
+func TestNURBSCurveEvalDerivZeroAlloc(t *testing.T) {
+	c := ExactUnitQuarterCircle()
+	pt, d1 := c.EvalDeriv(0.5)
+	if math.Abs(pt.Norm()-1.0) > 1e-9 || d1.Norm() < 0.1 {
+		t.Fatalf("unexpected EvalDeriv(0.5): pt=%v d1=%v", pt, d1)
+	}
+	allocs := testing.AllocsPerRun(200, func() {
+		_, _ = c.EvalDeriv(0.37)
+	})
+	if allocs > 0 {
+		t.Fatalf("NURBSCurve.EvalDeriv allocated %.1f allocs/run, want 0", allocs)
+	}
+}
+
 func BenchmarkDersBasisFuns(b *testing.B) {
 	knots := ClampedUniformKnots(16, 3)
 	span := FindSpan(15, 3, 0.42, knots)

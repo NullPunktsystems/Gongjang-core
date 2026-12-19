@@ -201,3 +201,37 @@ func TestCheckAssemblyClash_DegenerateSliverTrianglesNoNaN(t *testing.T) {
 		t.Fatalf("json.Marshal(ClashReport) failed (NaN leak): %v", err)
 	}
 }
+
+func TestCoplanarStarOfDavidEdgeCrossingIntersection(t *testing.T) {
+	// Two coplanar equilateral triangles in z=0 forming a Star of David:
+	// no vertex of either triangle lies inside the other, only edges cross.
+	meshA := &scene.MeshBuffer{
+		Positions: []float32{
+			0, 1, 0,
+			-0.8660254, -0.5, 0,
+			0.8660254, -0.5, 0,
+		},
+		Indices: []uint32{0, 1, 2},
+	}
+	meshA.ComputeBBox()
+	meshB := &scene.MeshBuffer{
+		Positions: []float32{
+			0, -1, 0,
+			0.8660254, 0.5, 0,
+			-0.8660254, 0.5, 0,
+		},
+		Indices: []uint32{0, 1, 2},
+	}
+	meshB.ComputeBBox()
+
+	rep, err := CheckAssemblyClash([]AssemblyItem{
+		{ID: "STAR_A", Meshes: []*scene.MeshBuffer{meshA}},
+		{ID: "STAR_B", Meshes: []*scene.MeshBuffer{meshB}},
+	}, 5.0)
+	if err != nil {
+		t.Fatalf("CheckAssemblyClash: %v", err)
+	}
+	if rep.Passed || rep.IntersectionCount != 1 {
+		t.Fatalf("expected coplanar edge-crossing Star of David to report INTERSECTION, got %+v", rep)
+	}
+}

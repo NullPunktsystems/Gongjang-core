@@ -285,36 +285,76 @@ func reflectField(eIn cVec3, dIn, n math3d.Vec3, stack *ram.Stack, freqHz float6
 	return eOut, dOut, rEffMag
 }
 
+func unitPhaseExp(phase float64) complex128 {
+	s, c := math.Sincos(phase)
+	return complex(c, s)
+}
+
+func cmplxNormSq(z complex128) float64 {
+	r, im := real(z), imag(z)
+	return r*r + im*im
+}
+
 // gordonTriangleIntegral computes the exact closed-form Gordon (1975) polygonal
 // Physical Optics surface integral I = \iint_T exp(j * w . r) dS.
-func gordonTriangleIntegral(v0, v1, v2, n, w math3d.Vec3, area float64) complex128 {
+func gordonTriangleIntegral(tri *Tri, w math3d.Vec3) complex128 {
+	n := tri.Normal
 	wn := w.Dot(n)
-	wPerp := w.Sub(n.Scale(wn))
-	wPerpSq := wPerp.NormSq()
+	wPerp := math3d.Vec3{X: w.X - n.X*wn, Y: w.Y - n.Y*wn, Z: w.Z - n.Z*wn}
+	wPerpSq := wPerp.X*wPerp.X + wPerp.Y*wPerp.Y + wPerp.Z*wPerp.Z
 
-	centroid := v0.Add(v1).Add(v2).Scale(1.0 / 3.0)
-	if wPerpSq*area < 1e-8 {
-		phase := w.Dot(centroid)
-		return complex(area, 0) * cmplx.Exp(complex(0, phase))
+	if wPerpSq*tri.Area < 1e-8 {
+		phase := w.Dot(tri.Centroid)
+		s, c := math.Sincos(phase)
+		return complex(tri.Area*c, tri.Area*s)
 	}
 
 	nxw := n.Cross(wPerp)
-	verts := [3]math3d.Vec3{v0, v1, v2}
-	var sum complex128
-	for m := 0; m < 3; m++ {
-		pA := verts[m]
-		pB := verts[(m+1)%3]
-		edge := pB.Sub(pA)
-		mid := pA.Add(pB).Scale(0.5)
-		coeff := nxw.Dot(edge)
-		halfArg := 0.5 * w.Dot(edge)
-		sinc := 1.0
+	v0, v1, v2 := tri.V0, tri.V1, tri.V2
+
+	var sumRe, sumIm float64
+	// Edge 0: v0 -> v1 (tri.E1)
+	{
+		e := tri.E1
+		coeff := nxw.X*e.X + nxw.Y*e.Y + nxw.Z*e.Z
+		halfArg := 0.5 * (w.X*e.X + w.Y*e.Y + w.Z*e.Z)
 		if math.Abs(halfArg) > 1e-8 {
-			sinc = math.Sin(halfArg) / halfArg
+			coeff *= math.Sin(halfArg) / halfArg
 		}
-		sum += complex(coeff*sinc, 0) * cmplx.Exp(complex(0, w.Dot(mid)))
+		phase := 0.5 * (w.X*(v0.X+v1.X) + w.Y*(v0.Y+v1.Y) + w.Z*(v0.Z+v1.Z))
+		s, c := math.Sincos(phase)
+		sumRe += coeff * c
+		sumIm += coeff * s
 	}
-	return sum / complex(0, wPerpSq)
+	// Edge 1: v1 -> v2 (tri.E2 - tri.E1)
+	{
+		ex, ey, ez := tri.E2.X-tri.E1.X, tri.E2.Y-tri.E1.Y, tri.E2.Z-tri.E1.Z
+		coeff := nxw.X*ex + nxw.Y*ey + nxw.Z*ez
+		halfArg := 0.5 * (w.X*ex + w.Y*ey + w.Z*ez)
+		if math.Abs(halfArg) > 1e-8 {
+			coeff *= math.Sin(halfArg) / halfArg
+		}
+		phase := 0.5 * (w.X*(v1.X+v2.X) + w.Y*(v1.Y+v2.Y) + w.Z*(v1.Z+v2.Z))
+		s, c := math.Sincos(phase)
+		sumRe += coeff * c
+		sumIm += coeff * s
+	}
+	// Edge 2: v2 -> v0 (-tri.E2)
+	{
+		ex, ey, ez := -tri.E2.X, -tri.E2.Y, -tri.E2.Z
+		coeff := nxw.X*ex + nxw.Y*ey + nxw.Z*ez
+		halfArg := 0.5 * (w.X*ex + w.Y*ey + w.Z*ez)
+		if math.Abs(halfArg) > 1e-8 {
+			coeff *= math.Sin(halfArg) / halfArg
+		}
+		phase := 0.5 * (w.X*(v2.X+v0.X) + w.Y*(v2.Y+v0.Y) + w.Z*(v2.Z+v0.Z))
+		s, c := math.Sincos(phase)
+		sumRe += coeff * c
+		sumIm += coeff * s
+	}
+	// sum / (i * wPerpSq) == (sumIm / wPerpSq) - i * (sumRe / wPerpSq)
+	inv := 1.0 / wPerpSq
+	return complex(sumIm*inv, -sumRe*inv)
 }
 
 // SolveAspect evaluates monostatic RCS at look angle (azRad, elRad) in CAD frame.
@@ -369,17 +409,16 @@ func (s *Solver) solvePair(kInc, kScat math3d.Vec3, facetEnergy []float64) Aspec
 
 		stack := s.stackForComp(tri.CompID)
 		rPol := poPolFactor(eInc, eRec, kInc, tri.Normal, stack, s.Cfg.FreqHz)
-		if cmplx.Abs(rPol) < 1e-12 {
+		if cmplxNormSq(rPol) < 1e-24 {
 			continue
 		}
 
-		I := gordonTriangleIntegral(tri.V0, tri.V1, tri.V2, tri.Normal, w, tri.Area)
+		I := gordonTriangleIntegral(tri, w)
 		si := complex(0, k0*invSqrtPi*cosInc) * rPol * I
 		sPO += si
 
 		if facetEnergy != nil && int(tri.FaceID) < len(facetEnergy) {
-			mag := cmplx.Abs(si)
-			facetEnergy[tri.FaceID] += mag * mag
+			facetEnergy[tri.FaceID] += cmplxNormSq(si)
 		}
 	}
 
@@ -397,14 +436,10 @@ func (s *Solver) solvePair(kInc, kScat math3d.Vec3, facetEnergy []float64) Aspec
 	}
 
 	sTot := sPO + sSBR + sPTD
-	poM2 := cmplx.Abs(sPO)
-	poM2 *= poM2
-	sbrM2 := cmplx.Abs(sSBR)
-	sbrM2 *= sbrM2
-	ptdM2 := cmplx.Abs(sPTD)
-	ptdM2 *= ptdM2
-	totM2 := cmplx.Abs(sTot)
-	totM2 *= totM2
+	poM2 := cmplxNormSq(sPO)
+	sbrM2 := cmplxNormSq(sSBR)
+	ptdM2 := cmplxNormSq(sPTD)
+	totM2 := cmplxNormSq(sTot)
 
 	return AspectResult{
 		TotalM2:   totM2,
@@ -486,31 +521,34 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 
 	var sSBR complex128
 	multiHits := 0
+	launchRef := launchPlaneOrigin.Dot(kInc)
+	initEField := cVec3FromReal(eInc, 1)
 
 	for iu := 0; iu < s.Cfg.SBRGridN; iu++ {
 		u := uMin + (float64(iu)+0.5)*du
+		uBase := launchPlaneOrigin.Add(uAxis.Scale(u))
 		for iv := 0; iv < s.Cfg.SBRGridN; iv++ {
 			v := vMin + (float64(iv)+0.5)*dv
-			orig := launchPlaneOrigin.Add(uAxis.Scale(u)).Add(vAxis.Scale(v))
+			orig := uBase.Add(vAxis.Scale(v))
+			hit, ok := s.BVH.intersectPrecomp(orig, d0, invD0, epsRay, 1e9)
+			if !ok {
+				continue
+			}
+
 			dir := d0
-			eField := cVec3FromReal(eInc, 1)
+			eField := initEField
 			pathLen := 0.0
-			launchRef := orig.Dot(kInc)
 
 			var lastHit Hit
 			var lastDirIn math3d.Vec3
 			bounces := 0
 
 			for b := 0; b < s.Cfg.SBRMaxBounces; b++ {
-				var hit Hit
-				var ok bool
-				if b == 0 {
-					hit, ok = s.BVH.intersectPrecomp(orig, dir, invD0, epsRay, 1e9)
-				} else {
+				if b > 0 {
 					hit, ok = s.BVH.Intersect(orig, dir, epsRay, 1e9)
-				}
-				if !ok {
-					break
+					if !ok {
+						break
+					}
 				}
 				n := hit.Normal
 				if dir.Dot(n) > 0 {
@@ -553,14 +591,13 @@ func (s *Solver) solveSBR(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64, facet
 				cosIn := math.Max(1e-3, -lastDirIn.Dot(lastHit.Normal))
 				phase := k0 * (launchRef - pathLen + kScat.Dot(lastHit.Point))
 				polAmp := -eField.dotReal(eRec)
-				contrib := complex(0, k0*invSqrtPi*dArea*(cosScat/cosIn)*beamWeight) * polAmp * cmplx.Exp(complex(0, phase))
+				contrib := complex(0, k0*invSqrtPi*dArea*(cosScat/cosIn)*beamWeight) * polAmp * unitPhaseExp(phase)
 				sSBR += contrib
 
 				if facetEnergy != nil {
 					tri := &s.BVH.Tris[lastHit.TriIdx]
 					if int(tri.FaceID) < len(facetEnergy) {
-						mag := cmplx.Abs(contrib)
-						facetEnergy[tri.FaceID] += mag * mag
+						facetEnergy[tri.FaceID] += cmplxNormSq(contrib)
 					}
 				}
 			}
@@ -639,7 +676,8 @@ func (s *Solver) solvePTD(kInc, kScat, eInc, eRec math3d.Vec3, k0 float64) compl
 		}
 
 		amp := (0.5 * invSqrtPi / math.Sqrt(sin2Beta)) * e.Len * polWeight * ramScale * sinc
-		sPTD += complex(amp, 0) * cmplx.Exp(complex(0, w.Dot(e.Mid)))
+		s, c := math.Sincos(w.Dot(e.Mid))
+		sPTD += complex(amp*c, amp*s)
 	}
 	return sPTD
 }

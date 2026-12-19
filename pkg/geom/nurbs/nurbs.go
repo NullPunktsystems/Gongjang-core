@@ -283,28 +283,61 @@ func (c *NURBSCurve) EvalDeriv(u float64) (pt, d1 math3d.Vec3) {
 	}
 	n := len(c.CtrlPts) - 1
 	span := FindSpan(n, c.Degree, u, c.Knots)
-	ders := DersBasisFuns(span, u, c.Degree, 1, c.Knots)
-	var a0, a1 math3d.Vec3
+	nDers := 1
+	if c.Degree == 0 {
+		nDers = 0
+	}
+	stride := c.Degree + 1
+	var dStack [18]float64
+	var dFlat []float64
+	if (nDers+1)*stride <= len(dStack) {
+		dFlat = dStack[:(nDers+1)*stride]
+	} else {
+		dFlat = make([]float64, (nDers+1)*stride)
+	}
+	dersBasisFunsFlat(dFlat, span, u, c.Degree, nDers, c.Knots)
+	d0Row := dFlat[:stride]
+	var d1Row []float64
+	if nDers >= 1 {
+		d1Row = dFlat[stride : 2*stride]
+	}
+
+	var a0X, a0Y, a0Z float64
+	var a1X, a1Y, a1Z float64
 	var w0, w1 float64
+	weights := c.Weights
+	ctrl := c.CtrlPts
+	base := span - c.Degree
 	for j := 0; j <= c.Degree; j++ {
-		idx := span - c.Degree + j
+		idx := base + j
 		w := 1.0
-		if len(c.Weights) > idx {
-			w = c.Weights[idx]
+		if len(weights) > idx {
+			w = weights[idx]
 		}
-		p := c.CtrlPts[idx]
-		a0 = a0.Add(p.Scale(ders[0][j] * w))
-		w0 += ders[0][j] * w
-		if len(ders) > 1 {
-			a1 = a1.Add(p.Scale(ders[1][j] * w))
-			w1 += ders[1][j] * w
+		p := ctrl[idx]
+		b0 := d0Row[j] * w
+		a0X += p.X * b0
+		a0Y += p.Y * b0
+		a0Z += p.Z * b0
+		w0 += b0
+		if len(d1Row) > 0 {
+			b1 := d1Row[j] * w
+			a1X += p.X * b1
+			a1Y += p.Y * b1
+			a1Z += p.Z * b1
+			w1 += b1
 		}
 	}
 	if w0 == 0 {
 		return math3d.Vec3{}, math3d.Vec3{}
 	}
-	pt = a0.Scale(1.0 / w0)
-	d1 = a1.Sub(pt.Scale(w1)).Scale(1.0 / w0)
+	invW := 1.0 / w0
+	pt = math3d.Vec3{X: a0X * invW, Y: a0Y * invW, Z: a0Z * invW}
+	d1 = math3d.Vec3{
+		X: (a1X - pt.X*w1) * invW,
+		Y: (a1Y - pt.Y*w1) * invW,
+		Z: (a1Z - pt.Z*w1) * invW,
+	}
 	return pt, d1
 }
 
@@ -352,26 +385,36 @@ func (s *NURBSSurface) Eval(u, v float64) math3d.Vec3 {
 	basisFunsInto(Nu, spanU, u, s.DegreeU, s.KnotsU)
 	basisFunsInto(Nv, spanV, v, s.DegreeV, s.KnotsV)
 
-	var num math3d.Vec3
+	var numX, numY, numZ float64
 	var den float64
+	weights := s.Weights
+	ctrl := s.CtrlPts
+	hasAllWeights := len(weights) >= s.NumU*s.NumV
+	baseU := spanU - s.DegreeU
+	baseV := spanV - s.DegreeV
 	for i := 0; i <= s.DegreeU; i++ {
-		iu := spanU - s.DegreeU + i
+		rowOff := (baseU+i)*s.NumV + baseV
+		nui := Nu[i]
 		for j := 0; j <= s.DegreeV; j++ {
-			jv := spanV - s.DegreeV + j
-			idx := iu*s.NumV + jv
-			w := 1.0
-			if len(s.Weights) > idx {
-				w = s.Weights[idx]
+			idx := rowOff + j
+			nw := nui * Nv[j]
+			if hasAllWeights {
+				nw *= weights[idx]
+			} else if len(weights) > idx {
+				nw *= weights[idx]
 			}
-			nw := Nu[i] * Nv[j] * w
-			num = num.Add(s.CtrlPts[idx].Scale(nw))
+			p := ctrl[idx]
+			numX += p.X * nw
+			numY += p.Y * nw
+			numZ += p.Z * nw
 			den += nw
 		}
 	}
 	if den == 0 {
 		return math3d.Vec3{}
 	}
-	return num.Scale(1.0 / den)
+	invDen := 1.0 / den
+	return math3d.Vec3{X: numX * invDen, Y: numY * invDen, Z: numZ * invDen}
 }
 
 // EvalDeriv evaluates S(u,v), partial derivatives Su, Sv, and unit normal (Su x Sv).Normalized().
@@ -417,36 +460,51 @@ func (s *NURBSSurface) EvalDeriv(u, v float64) (pt, su, sv, normal math3d.Vec3) 
 		dv1 = dvFlat[strideV : 2*strideV]
 	}
 
-	var a0, au, av math3d.Vec3
+	var a0X, a0Y, a0Z float64
+	var auX, auY, auZ float64
+	var avX, avY, avZ float64
 	var w0, wu, wv float64
+	weights := s.Weights
+	ctrl := s.CtrlPts
+	hasAllWeights := len(weights) >= s.NumU*s.NumV
+	hasDU1 := len(du1) > 0
+	hasDV1 := len(dv1) > 0
+	baseU := spanU - s.DegreeU
+	baseV := spanV - s.DegreeV
 	for i := 0; i <= s.DegreeU; i++ {
-		iu := spanU - s.DegreeU + i
-		rowOff := iu * s.NumV
+		rowOff := (baseU+i)*s.NumV + baseV
 		u0 := du0[i]
 		u1 := 0.0
-		if len(du1) > 0 {
+		if hasDU1 {
 			u1 = du1[i]
 		}
 		for j := 0; j <= s.DegreeV; j++ {
-			jv := spanV - s.DegreeV + j
-			idx := rowOff + jv
+			idx := rowOff + j
 			w := 1.0
-			if len(s.Weights) > idx {
-				w = s.Weights[idx]
+			if hasAllWeights {
+				w = weights[idx]
+			} else if len(weights) > idx {
+				w = weights[idx]
 			}
-			p := s.CtrlPts[idx]
+			p := ctrl[idx]
 			v0w := dv0[j] * w
 			b00 := u0 * v0w
-			a0 = a0.Add(p.Scale(b00))
+			a0X += p.X * b00
+			a0Y += p.Y * b00
+			a0Z += p.Z * b00
 			w0 += b00
-			if len(du1) > 0 {
+			if hasDU1 {
 				b10 := u1 * v0w
-				au = au.Add(p.Scale(b10))
+				auX += p.X * b10
+				auY += p.Y * b10
+				auZ += p.Z * b10
 				wu += b10
 			}
-			if len(dv1) > 0 {
+			if hasDV1 {
 				b01 := u0 * dv1[j] * w
-				av = av.Add(p.Scale(b01))
+				avX += p.X * b01
+				avY += p.Y * b01
+				avZ += p.Z * b01
 				wv += b01
 			}
 		}
@@ -455,9 +513,9 @@ func (s *NURBSSurface) EvalDeriv(u, v float64) (pt, su, sv, normal math3d.Vec3) 
 		return math3d.Vec3{}, math3d.Vec3{}, math3d.Vec3{}, math3d.Vec3{}
 	}
 	invW := 1.0 / w0
-	pt = a0.Scale(invW)
-	su = au.Sub(pt.Scale(wu)).Scale(invW)
-	sv = av.Sub(pt.Scale(wv)).Scale(invW)
+	pt = math3d.Vec3{X: a0X * invW, Y: a0Y * invW, Z: a0Z * invW}
+	su = math3d.Vec3{X: (auX - pt.X*wu) * invW, Y: (auY - pt.Y*wu) * invW, Z: (auZ - pt.Z*wu) * invW}
+	sv = math3d.Vec3{X: (avX - pt.X*wv) * invW, Y: (avY - pt.Y*wv) * invW, Z: (avZ - pt.Z*wv) * invW}
 	normal = su.Cross(sv).Normalized()
 	return pt, su, sv, normal
 }

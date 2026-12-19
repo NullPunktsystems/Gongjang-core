@@ -238,11 +238,11 @@ func buildMeshTopology(tris []Tri3D) []topoEdge {
 		e1 := tr.B.Sub(tr.A)
 		e2 := tr.C.Sub(tr.A)
 		n := e1.Cross(e2)
-		nLen := math.Sqrt(n.Dot(n))
-		if nLen < 1e-12 || math.IsNaN(nLen) || math.IsInf(nLen, 0) {
+		nLenSq := n.X*n.X + n.Y*n.Y + n.Z*n.Z
+		if nLenSq < 1e-24 || math.IsNaN(nLenSq) || math.IsInf(nLenSq, 0) {
 			continue
 		}
-		n = n.Scale(1.0 / nLen)
+		n = n.Scale(1.0 / math.Sqrt(nLenSq))
 		id0 := wt.intern(tr.A)
 		id1 := wt.intern(tr.B)
 		id2 := wt.intern(tr.C)

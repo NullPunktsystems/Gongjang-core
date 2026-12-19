@@ -149,6 +149,7 @@ type mnaIndex struct {
 	numBranch    int
 	size         int
 	elems        []compiledElem
+	fixedNode    []bool
 	numCaps      int
 	numInds      int
 	hasNonlinear bool
@@ -225,6 +226,7 @@ func buildMNAIndex(c *Circuit) *mnaIndex {
 		idx.elems = append(idx.elems, ce)
 	}
 	idx.size = idx.numNodes + idx.numBranch
+	idx.fixedNode = make([]bool, idx.numNodes+1)
 	for i := range idx.elems {
 		e := c.Elements[idx.elems[i].elemIdx]
 		if len(e.Nodes) > 0 {
@@ -241,6 +243,13 @@ func buildMNAIndex(c *Circuit) *mnaIndex {
 		}
 		if e.Kind == ElemVSource || e.Kind == ElemInductor || e.Kind == ElemVCVS {
 			idx.elems[i].br = idx.branchRow(e.Name)
+		}
+		if e.Kind == ElemVSource {
+			if idx.elems[i].n0 > 0 && idx.elems[i].n1 == 0 {
+				idx.fixedNode[idx.elems[i].n0] = true
+			} else if idx.elems[i].n1 > 0 && idx.elems[i].n0 == 0 {
+				idx.fixedNode[idx.elems[i].n1] = true
+			}
 		}
 	}
 	return idx
@@ -356,11 +365,11 @@ func solveRealInPlace(m *denseMat, x []float64) error {
 			b[col], b[pivotRow] = b[pivotRow], b[col]
 		}
 		colRow := a[colBase : colBase+n]
-		piv := colRow[col]
+		invPiv := 1.0 / colRow[col]
 		bCol := b[col]
 		for row := col + 1; row < n; row++ {
 			rowSlice := a[row*n : row*n+n]
-			factor := rowSlice[col] / piv
+			factor := rowSlice[col] * invPiv
 			if factor == 0 {
 				continue
 			}
@@ -381,6 +390,87 @@ func solveRealInPlace(m *denseMat, x []float64) error {
 		if math.IsNaN(x[row]) || math.IsInf(x[row], 0) {
 			return ErrSingularMatrix
 		}
+	}
+	return nil
+}
+
+// factorRealLU computes an in-place partial-pivoting LU factorization of m.a,
+// recording row permutations in piv (len >= m.n).
+func factorRealLU(m *denseMat, piv []int) error {
+	n := m.n
+	if n == 0 {
+		return nil
+	}
+	a := m.a
+	for i := 0; i < n; i++ {
+		piv[i] = i
+	}
+	for col := 0; col < n; col++ {
+		colBase := col * n
+		pivotRow := col
+		maxAbs := math.Abs(a[colBase+col])
+		for row := col + 1; row < n; row++ {
+			v := math.Abs(a[row*n+col])
+			if v > maxAbs {
+				maxAbs = v
+				pivotRow = row
+			}
+		}
+		if maxAbs < 1e-18 || math.IsNaN(maxAbs) || math.IsInf(maxAbs, 0) {
+			return ErrSingularMatrix
+		}
+		if pivotRow != col {
+			pivBase := pivotRow * n
+			colRow := a[colBase : colBase+n]
+			pivRow := a[pivBase : pivBase+n]
+			for k := 0; k < n; k++ {
+				colRow[k], pivRow[k] = pivRow[k], colRow[k]
+			}
+			piv[col], piv[pivotRow] = piv[pivotRow], piv[col]
+		}
+		colRow := a[colBase : colBase+n]
+		invPiv := 1.0 / colRow[col]
+		for row := col + 1; row < n; row++ {
+			rowSlice := a[row*n : row*n+n]
+			factor := rowSlice[col] * invPiv
+			rowSlice[col] = factor
+			if factor == 0 {
+				continue
+			}
+			for k := col + 1; k < n; k++ {
+				rowSlice[k] -= factor * colRow[k]
+			}
+		}
+	}
+	return nil
+}
+
+// solveRealLU solves A*x = b using a cached LU factorization from factorRealLU.
+func solveRealLU(lu *denseMat, piv []int, b, x []float64) error {
+	n := lu.n
+	if n == 0 {
+		return nil
+	}
+	a := lu.a
+	for row := 0; row < n; row++ {
+		rowSlice := a[row*n : row*n+n]
+		sum := b[piv[row]]
+		for k := 0; k < row; k++ {
+			sum -= rowSlice[k] * x[k]
+		}
+		x[row] = sum
+	}
+	for row := n - 1; row >= 0; row-- {
+		rowSlice := a[row*n : row*n+n]
+		sum := x[row]
+		for k := row + 1; k < n; k++ {
+			sum -= rowSlice[k] * x[k]
+		}
+		xr := sum / rowSlice[row]
+		if math.IsNaN(xr) || math.IsInf(xr, 0) {
+			return ErrSingularMatrix
+		}
+		x[row] = xr
 	}
 	return nil
 }
@@ -442,15 +532,17 @@ func solveComplexInPlace(m *complexMat, x []complex128) error {
 	for col := 0; col < n; col++ {
 		colBase := col * n
 		pivotRow := col
-		maxAbs := cmplx.Abs(a[colBase+col])
+		pv := a[colBase+col]
+		maxAbsSq := real(pv)*real(pv) + imag(pv)*imag(pv)
 		for row := col + 1; row < n; row++ {
-			v := cmplx.Abs(a[row*n+col])
-			if v > maxAbs {
-				maxAbs = v
+			rv := a[row*n+col]
+			vSq := real(rv)*real(rv) + imag(rv)*imag(rv)
+			if vSq > maxAbsSq {
+				maxAbsSq = vSq
 				pivotRow = row
 			}
 		}
-		if maxAbs < 1e-18 || math.IsNaN(maxAbs) || math.IsInf(maxAbs, 0) {
+		if maxAbsSq < 1e-36 || math.IsNaN(maxAbsSq) || math.IsInf(maxAbsSq, 0) {
 			return ErrSingularMatrix
 		}
 		if pivotRow != col {
@@ -463,11 +555,11 @@ func solveComplexInPlace(m *complexMat, x []complex128) error {
 			b[col], b[pivotRow] = b[pivotRow], b[col]
 		}
 		colRow := a[colBase : colBase+n]
-		piv := colRow[col]
+		invPiv := 1.0 / colRow[col]
 		bCol := b[col]
 		for row := col + 1; row < n; row++ {
 			rowSlice := a[row*n : row*n+n]
-			factor := rowSlice[col] / piv
+			factor := rowSlice[col] * invPiv
 			if factor == 0 {
 				continue
 			}
@@ -679,17 +771,7 @@ func (c *Circuit) solveDCVec(idx *mnaIndex, gmin, srcScale float64, xInit []floa
 	if hasNL {
 		maxIter = 120
 	}
-	fixedNode := make([]bool, idx.numNodes+1)
-	for i := range idx.elems {
-		ce := &idx.elems[i]
-		if ce.kind == ElemVSource {
-			if ce.n0 > 0 && ce.n1 == 0 {
-				fixedNode[ce.n0] = true
-			} else if ce.n1 > 0 && ce.n0 == 0 {
-				fixedNode[ce.n1] = true
-			}
-		}
-	}
+	fixedNode := idx.fixedNode
 	mat := newDenseMat(idx.size)
 
 	for iter := 1; iter <= maxIter; iter++ {
@@ -821,7 +903,9 @@ func (c *Circuit) SweepAC(cfg ACSweepConfig) (*ACResult, error) {
 	if c == nil {
 		return nil, ErrNilCircuit
 	}
-	if cfg.StartHz <= 0 || cfg.StopHz < cfg.StartHz {
+	if math.IsNaN(cfg.StartHz) || math.IsInf(cfg.StartHz, 0) ||
+		math.IsNaN(cfg.StopHz) || math.IsInf(cfg.StopHz, 0) ||
+		cfg.StartHz <= 0 || cfg.StopHz < cfg.StartHz {
 		return nil, fmt.Errorf("spice: invalid AC sweep range [%.3g, %.3g]", cfg.StartHz, cfg.StopHz)
 	}
 	idx := buildMNAIndex(c)
@@ -841,11 +925,15 @@ func (c *Circuit) SweepAC(cfg ACSweepConfig) (*ACResult, error) {
 	nodeComplex := make([][]complex128, idx.numNodes)
 	nodeMag := make([][]float64, idx.numNodes)
 	nodePhase := make([][]float64, idx.numNodes)
+	cSlab := make([]complex128, idx.numNodes*nFreq)
+	mSlab := make([]float64, idx.numNodes*nFreq)
+	pSlab := make([]float64, idx.numNodes*nFreq)
 	for i := 0; i < idx.numNodes; i++ {
 		name := idx.nodeNames[i+1]
-		cBuf := make([]complex128, nFreq)
-		mBuf := make([]float64, nFreq)
-		pBuf := make([]float64, nFreq)
+		off := i * nFreq
+		cBuf := cSlab[off : off+nFreq : off+nFreq]
+		mBuf := mSlab[off : off+nFreq : off+nFreq]
+		pBuf := pSlab[off : off+nFreq : off+nFreq]
 		nodeComplex[i] = cBuf
 		nodeMag[i] = mBuf
 		nodePhase[i] = pBuf
@@ -856,6 +944,7 @@ func (c *Circuit) SweepAC(cfg ACSweepConfig) (*ACResult, error) {
 
 	mat := newComplexMat(idx.size)
 	sol := make([]complex128, idx.size)
+	const radToDeg = 180.0 / math.Pi
 	for fi, fHz := range freqs {
 		omega := 2.0 * math.Pi * fHz
 		c.assembleACMatrixInto(mat, idx, dcX, omega, true)
@@ -864,14 +953,14 @@ func (c *Circuit) SweepAC(cfg ACSweepConfig) (*ACResult, error) {
 		}
 		for i := 0; i < idx.numNodes; i++ {
 			v := sol[i]
-			mag := cmplx.Abs(v)
+			magSq := real(v)*real(v) + imag(v)*imag(v)
 			magDB := -200.0
-			if mag > 1e-15 {
-				magDB = 20.0 * math.Log10(mag)
+			if magSq > 1e-30 {
+				magDB = 10.0 * math.Log10(magSq)
 			}
 			nodeComplex[i][fi] = v
 			nodeMag[i][fi] = magDB
-			nodePhase[i][fi] = cmplx.Phase(v) * 180.0 / math.Pi
+			nodePhase[i][fi] = math.Atan2(imag(v), real(v)) * radToDeg
 		}
 	}
 	return res, nil

@@ -433,11 +433,11 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 		return nil
 	}
 	creaseDeg := opts.CreaseDeg
-	if creaseDeg <= 0 {
+	if math.IsNaN(creaseDeg) || math.IsInf(creaseDeg, 0) || creaseDeg <= 0 {
 		creaseDeg = 30.0
 	}
 	strongDeg := opts.StrongCreaseDeg
-	if strongDeg <= 0 {
+	if math.IsNaN(strongDeg) || math.IsInf(strongDeg, 0) || strongDeg <= 0 {
 		strongDeg = 45.0
 	}
 	baseSamples := opts.SubSamples
@@ -445,7 +445,7 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 		baseSamples = 4
 	}
 	minPaperMM := opts.MinPaperMM
-	if minPaperMM <= 0 {
+	if math.IsNaN(minPaperMM) || math.IsInf(minPaperMM, 0) || minPaperMM <= 0 {
 		minPaperMM = 0.35
 	}
 
@@ -460,8 +460,8 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 	sc.grid.build(mp.tris, cam)
 
 	minLenM := opts.MinEdgeLenM
-	if minLenM <= 0 {
-		if opts.PaperScale > 0 {
+	if math.IsNaN(minLenM) || math.IsInf(minLenM, 0) || minLenM <= 0 {
+		if !math.IsNaN(opts.PaperScale) && !math.IsInf(opts.PaperScale, 0) && opts.PaperScale > 0 {
 			minLenM = minPaperMM / opts.PaperScale
 		} else {
 			minLenM = math.Max(1e-5, sc.grid.diag2D*0.002)
@@ -525,7 +525,7 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 			}
 			p0 := math3d.Vec2{X: q0.X + t0*dqx, Y: q0.Y + t0*dqy}
 			p1 := math3d.Vec2{X: q0.X + t1*dqx, Y: q0.Y + t1*dqy}
-			if hasCur && cur.Layer == layer && cur.Hidden == hidden && cur.B.Dist(p0) < 1e-7 {
+			if hasCur && cur.Layer == layer && cur.Hidden == hidden {
 				cur.B = p1
 			} else {
 				if hasCur {
