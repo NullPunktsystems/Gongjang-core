@@ -33,7 +33,7 @@ func insertVertexOnEdgeWithCount(sec Section, edgeIdx int, t float64, xMirror, y
 	}
 	t = clampF64(t, 0.05, 0.95)
 	inserts := make(map[int][2]float64, 4)
-	addEdgeInsertWithMirrors(out.ContourYZ, out.OpenLoop, axisY, edgeIdx, t, xMirror, yMirror, inserts)
+	addEdgeInsertWithMirrors(out, axisY, edgeIdx, t, xMirror, yMirror, inserts)
 	return applyEdgeInserts(out, inserts)
 }
 
@@ -106,19 +106,30 @@ func subdivideSelectedEdgesWithCount(sec Section, selected []int, xMirror, yMirr
 
 	inserts := make(map[int][2]float64, len(targetEdges)*2)
 	for _, eIdx := range targetEdges {
-		addEdgeInsertWithMirrors(out.ContourYZ, out.OpenLoop, axisY, eIdx, 0.5, xMirror, yMirror, inserts)
+		addEdgeInsertWithMirrors(out, axisY, eIdx, 0.5, xMirror, yMirror, inserts)
 	}
 	return applyEdgeInserts(out, inserts)
 }
 
-func addEdgeInsertWithMirrors(pts [][2]float64, open bool, axisY float64, edgeIdx int, t float64, xMirror, yMirror bool, inserts map[int][2]float64) {
+func addEdgeInsertWithMirrors(sec Section, axisY float64, edgeIdx int, t float64, xMirror, yMirror bool, inserts map[int][2]float64) {
+	pts := sec.ContourYZ
+	open := sec.OpenLoop
 	n := len(pts)
 	i := edgeIdx
 	j := (edgeIdx + 1) % n
 	p0, p1 := pts[i], pts[j]
-	newPt := [2]float64{
-		clampF64(p0[0]+t*(p1[0]-p0[0]), -MaxCoordM, MaxCoordM),
-		clampF64(p0[1]+t*(p1[1]-p0[1]), -MaxCoordM, MaxCoordM),
+	var newPt [2]float64
+	if sec.SmoothContour {
+		if bp0, bc1, bc2, bp1, ok := SegmentBezier(sec, edgeIdx); ok {
+			newPt = EvalCubicBezier(bp0, bc1, bc2, bp1, t)
+		} else {
+			newPt = sanitizePoint([2]float64{p0[0] + t*(p1[0]-p0[0]), p0[1] + t*(p1[1]-p0[1])})
+		}
+	} else {
+		newPt = [2]float64{
+			clampF64(p0[0]+t*(p1[0]-p0[0]), -MaxCoordM, MaxCoordM),
+			clampF64(p0[1]+t*(p1[1]-p0[1]), -MaxCoordM, MaxCoordM),
+		}
 	}
 	if _, exists := inserts[edgeIdx]; !exists {
 		inserts[edgeIdx] = newPt
@@ -217,6 +228,7 @@ func applyEdgeInserts(out Section, inserts map[int][2]float64) (Section, []int) 
 		}
 	}
 	out.ContourYZ = nextPts
+	out.VertexMeta = insertVertexMetaOnEdges(out.VertexMeta, n, inserts)
 	recomputeSectionBounds(&out)
 	return out, insertedIdx
 }
@@ -338,4 +350,31 @@ func parseCoordMeters(raw string) (float64, bool) {
 		return 0, false
 	}
 	return clampF64(v*scale, -MaxCoordM, MaxCoordM), true
+}
+
+func signPow(x, p float64) float64 {
+	if x < 0 {
+		return -math.Pow(-x, p)
+	}
+	return math.Pow(x, p)
+}
+
+func clampF64(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
