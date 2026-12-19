@@ -1,10 +1,11 @@
 package vault
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 )
 
 // ErrSchemaMismatch is returned when a bundle declares an unexpected schema.
@@ -42,7 +43,7 @@ func (e Envelope[T]) CheckSchema(want string) error {
 // implements Validator.
 func UnmarshalBundle[T any](raw []byte) (*T, error) {
 	var out T
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := fastjson.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("vault: parse bundle: %w", err)
 	}
 	if v, ok := any(&out).(Validator); ok {
@@ -58,7 +59,7 @@ func (f Format) SealJSON(v any, password string) ([]byte, error) {
 	if err := ValidatePassword(password); err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(v)
+	raw, err := fastjson.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("vault: marshal bundle: %w", err)
 	}
@@ -68,7 +69,7 @@ func (f Format) SealJSON(v any, password string) ([]byte, error) {
 
 // SealJSONWithSecret is SealJSON with a guarded SecretBuf password.
 func (f Format) SealJSONWithSecret(v any, secret *SecretBuf) ([]byte, error) {
-	raw, err := json.Marshal(v)
+	raw, err := fastjson.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("vault: marshal bundle: %w", err)
 	}
@@ -136,7 +137,7 @@ func LoadJSONWithSecret[T any](f Format, path string, secret *SecretBuf) (*T, er
 
 // SavePlainJSON writes v as an unencrypted, newline-terminated JSON file (0644).
 func SavePlainJSON(path string, v any) error {
-	raw, err := json.Marshal(v)
+	raw, err := fastjson.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("vault: marshal bundle: %w", err)
 	}

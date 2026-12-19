@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"slices"
@@ -19,7 +20,7 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *RP
 			ProgressToken any `json:"progressToken"`
 		} `json:"_meta"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil || p.Name == "" {
+	if err := fastjson.Unmarshal(params, &p); err != nil || p.Name == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "tools/call requires a tool name"}
 	}
 	args := p.Arguments
@@ -116,12 +117,12 @@ func asyncRequested(args json.RawMessage) bool {
 			Mode string `json:"mode"`
 		} `json:"execution"`
 	}
-	return json.Unmarshal(args, &peek) == nil && peek.Execution.Mode == "async"
+	return fastjson.Unmarshal(args, &peek) == nil && peek.Execution.Mode == "async"
 }
 
 func toolCacheKey(name string, args json.RawMessage) (string, error) {
 	var v any
-	if err := json.Unmarshal(args, &v); err != nil {
+	if err := fastjson.Unmarshal(args, &v); err != nil {
 		return "", err
 	}
 	return CacheKey(name, v)
@@ -223,7 +224,7 @@ func (s *Server) readResource(ctx context.Context, params json.RawMessage) (any,
 	var p struct {
 		URI string `json:"uri"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil || p.URI == "" {
+	if err := fastjson.Unmarshal(params, &p); err != nil || p.URI == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "resources/read requires uri"}
 	}
 	s.mu.RLock()
@@ -272,7 +273,7 @@ func (s *Server) getPrompt(ctx context.Context, params json.RawMessage) (any, *R
 		Name      string            `json:"name"`
 		Arguments map[string]string `json:"arguments"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil || p.Name == "" {
+	if err := fastjson.Unmarshal(params, &p); err != nil || p.Name == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "prompts/get requires name"}
 	}
 	s.mu.RLock()

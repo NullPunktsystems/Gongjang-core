@@ -4,6 +4,7 @@ package aero
 
 import (
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"math"
@@ -96,7 +97,7 @@ func EncodeArgs(toolSpec neural.AeroPolicyToolSpec, schema map[string]any, argMe
 		obj[name] = clamped
 	}
 
-	raw, err := json.Marshal(obj)
+	raw, err := fastjson.Marshal(obj)
 	if err != nil {
 		return nil, fmt.Errorf("%w: marshal args: %v", ErrInvalidArgs, err)
 	}

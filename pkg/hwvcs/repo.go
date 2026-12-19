@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"slices"
@@ -563,14 +564,14 @@ func (r *Repo[T]) AddComment(c Comment) (Comment, error) {
 func (r *Repo[T]) MarshalJSON() ([]byte, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return json.Marshal(&r.st)
+	return fastjson.Marshal(&r.st)
 }
 
 // SaveToFile atomically writes the repository to path (0600, <= 32 MiB),
 // rejecting traversal segments and symlinked paths.
 func (r *Repo[T]) SaveToFile(path string) error {
 	r.mu.RLock()
-	data, err := json.MarshalIndent(&r.st, "", "  ")
+	data, err := fastjson.MarshalIndent(&r.st, "", "  ")
 	r.mu.RUnlock()
 	if err != nil {
 		return fmt.Errorf("hwvcs: marshal repo: %w", err)
@@ -597,7 +598,7 @@ func ParseRepo[T any](data []byte, opts Options[T]) (*Repo[T], error) {
 		opts.Schema = DefaultSchema
 	}
 	var st repoState
-	if err := json.Unmarshal(data, &st); err != nil {
+	if err := fastjson.Unmarshal(data, &st); err != nil {
 		return nil, fmt.Errorf("hwvcs: parse repo: %w", err)
 	}
 	if st.Schema == "" {
@@ -679,7 +680,7 @@ func (r *Repo[T]) buildCommit(snapshot T, parents []string, branch, author, msg 
 			return nil, fmt.Errorf("hwvcs: validate snapshot: %w", err)
 		}
 	}
-	snap, err := json.Marshal(snapshot)
+	snap, err := fastjson.Marshal(snapshot)
 	if err != nil {
 		return nil, fmt.Errorf("hwvcs: marshal snapshot: %w", err)
 	}

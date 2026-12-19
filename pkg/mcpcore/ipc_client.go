@@ -3,6 +3,7 @@ package mcpcore
 import (
 	"context"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"strings"
@@ -96,9 +97,9 @@ func (c *IPCClient) CallAt(ctx context.Context, socketPath, method string, param
 	}
 	out := map[string]any{}
 	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &out); err != nil {
+		if err := fastjson.Unmarshal(raw, &out); err != nil {
 			var v any
-			if err2 := json.Unmarshal(raw, &v); err2 != nil {
+			if err2 := fastjson.Unmarshal(raw, &v); err2 != nil {
 				return sock, nil, fmt.Errorf("mcpcore: decode %s result: %w", method, err2)
 			}
 			out = map[string]any{"result": v}
@@ -153,7 +154,7 @@ func (c *IPCClient) ToolHandler(ipcMethod string) ToolHandler {
 	return func(ctx context.Context, raw json.RawMessage) (any, error) {
 		args := map[string]any{}
 		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &args); err != nil {
+			if err := fastjson.Unmarshal(raw, &args); err != nil {
 				return nil, &DomainError{Code: ErrInvalidParameter, Message: "arguments must be a JSON object: " + err.Error()}
 			}
 		}

@@ -2,6 +2,7 @@ package codemode
 
 import (
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"math"
 	"sort"
 	"strings"
@@ -81,7 +82,7 @@ func (r *Registry) Spec(binaryName ...string) Spec {
 
 // ToMap converts Spec into a JSON-safe map suitable for sandbox injection.
 func (s Spec) ToMap() map[string]any {
-	raw, err := json.Marshal(s)
+	raw, err := fastjson.Marshal(s)
 	if err != nil {
 		return map[string]any{
 			"tool_count": 0,
@@ -90,7 +91,7 @@ func (s Spec) ToMap() map[string]any {
 		}
 	}
 	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := fastjson.Unmarshal(raw, &out); err != nil {
 		return map[string]any{
 			"tool_count": 0,
 			"categories": []any{},

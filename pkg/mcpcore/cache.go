@@ -4,7 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"fmt"
 	"sync"
 	"time"
@@ -134,7 +134,7 @@ func (c *Cache[V]) removeElement(el *list.Element) {
 // CacheKey returns a hex SHA-256 digest of the JSON encoding of parts.
 // encoding/json sorts map keys, so equal maps yield equal keys.
 func CacheKey(parts ...any) (string, error) {
-	raw, err := json.Marshal(parts)
+	raw, err := fastjson.Marshal(parts)
 	if err != nil {
 		return "", fmt.Errorf("mcpcore: cache key: %w", err)
 	}

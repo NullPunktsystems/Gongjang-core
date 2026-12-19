@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +27,7 @@ type peerConn struct {
 }
 
 func (p *peerConn) send(env Envelope) error {
-	raw, err := json.Marshal(env)
+	raw, err := fastjson.MarshalFast(env)
 	if err != nil {
 		return err
 	}
@@ -194,7 +195,7 @@ func (b *Broker) handlePeer(p *peerConn) {
 			continue
 		}
 		var env Envelope
-		if err := json.Unmarshal(line, &env); err != nil {
+		if err := fastjson.UnmarshalFast(line, &env); err != nil {
 			_ = p.send(Envelope{Kind: "error", Error: "invalid json frame"})
 			continue
 		}
@@ -234,7 +235,7 @@ func (b *Broker) disconnectPeer(p *peerConn) {
 		})
 	}
 	if wasRegistered {
-		raw, _ := json.Marshal(offlineInfo)
+		raw, _ := fastjson.MarshalFast(offlineInfo)
 		b.broadcast(TopicAppOffline, offlineInfo.AppID, raw, p.id)
 	}
 }
@@ -246,7 +247,7 @@ func (b *Broker) dispatch(p *peerConn, env Envelope) {
 
 	case "register":
 		var info AppInfo
-		if err := json.Unmarshal(env.Payload, &info); err != nil || strings.TrimSpace(info.AppID) == "" {
+		if err := fastjson.UnmarshalFast(env.Payload, &info); err != nil || strings.TrimSpace(info.AppID) == "" {
 			_ = p.send(Envelope{Kind: "error", ReqID: env.ReqID, Error: ErrInvalidAppID.Error()})
 			return
 		}
@@ -258,12 +259,12 @@ func (b *Broker) dispatch(p *peerConn, env Envelope) {
 		b.byAppID[info.AppID] = p
 		b.mu.Unlock()
 
-		ackPayload, _ := json.Marshal(info)
+		ackPayload, _ := fastjson.MarshalFast(info)
 		_ = p.send(Envelope{Kind: "ack", ReqID: env.ReqID, Payload: ackPayload})
 		b.broadcast(TopicAppOnline, info.AppID, ackPayload, p.id)
 
 	case "list_apps":
-		raw, _ := json.Marshal(b.ConnectedApps())
+		raw, _ := fastjson.MarshalFast(b.ConnectedApps())
 		_ = p.send(Envelope{Kind: "ack", ReqID: env.ReqID, Payload: raw})
 
 	case "subscribe":
@@ -294,7 +295,7 @@ func (b *Broker) dispatch(p *peerConn, env Envelope) {
 
 	case "share_artifact":
 		var art Artifact
-		if err := json.Unmarshal(env.Payload, &art); err != nil || strings.TrimSpace(art.ID) == "" {
+		if err := fastjson.UnmarshalFast(env.Payload, &art); err != nil || strings.TrimSpace(art.ID) == "" {
 			_ = p.send(Envelope{Kind: "error", ReqID: env.ReqID, Error: "artifact id required"})
 			return
 		}
@@ -311,7 +312,7 @@ func (b *Broker) dispatch(p *peerConn, env Envelope) {
 		b.artifacts[art.ID] = art
 		b.mu.Unlock()
 
-		raw, _ := json.Marshal(art)
+		raw, _ := fastjson.MarshalFast(art)
 		_ = p.send(Envelope{Kind: "ack", ReqID: env.ReqID, Payload: raw})
 		b.broadcast(TopicArtifactUpdate, art.OwnerAppID, raw, p.id)
 
@@ -319,7 +320,7 @@ func (b *Broker) dispatch(p *peerConn, env Envelope) {
 		var req struct {
 			ID string `json:"id"`
 		}
-		if err := json.Unmarshal(env.Payload, &req); err != nil || strings.TrimSpace(req.ID) == "" {
+		if err := fastjson.UnmarshalFast(env.Payload, &req); err != nil || strings.TrimSpace(req.ID) == "" {
 			_ = p.send(Envelope{Kind: "error", ReqID: env.ReqID, Error: "artifact id required"})
 			return
 		}
@@ -330,7 +331,7 @@ func (b *Broker) dispatch(p *peerConn, env Envelope) {
 			_ = p.send(Envelope{Kind: "error", ReqID: env.ReqID, Error: ErrArtifactNotFound.Error()})
 			return
 		}
-		raw, _ := json.Marshal(art)
+		raw, _ := fastjson.MarshalFast(art)
 		_ = p.send(Envelope{Kind: "ack", ReqID: env.ReqID, Payload: raw})
 
 	case "rpc_call":

@@ -9,7 +9,7 @@
 package appmesh
 
 import (
-	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"os"
@@ -153,7 +153,7 @@ func (s *ManifestStore) Save(m AppManifest) error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return fmt.Errorf("appmesh: create registry dir: %w", err)
 	}
-	raw, err := json.MarshalIndent(m, "", "  ")
+	raw, err := fastjson.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func (s *ManifestStore) LoadAll() ([]AppManifest, error) {
 			continue
 		}
 		var m AppManifest
-		if err := json.Unmarshal(raw, &m); err != nil || strings.TrimSpace(m.AppID) == "" {
+		if err := fastjson.Unmarshal(raw, &m); err != nil || strings.TrimSpace(m.AppID) == "" {
 			continue
 		}
 		out = append(out, m)
