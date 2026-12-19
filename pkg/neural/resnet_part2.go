@@ -35,7 +35,7 @@ func (e *ResNetEnsemble) PredictInto(x []float64, dst *ResNetPrediction) {
 	hDim := ck.HiddenDim
 	mCount := len(ck.Members)
 
-	parallel := hDim >= 96 && mCount >= 2
+	parallel := hDim >= 256 && mCount >= 2
 	// Pad each member's scratch stride to a multiple of 8 float64s (64-byte cache line)
 	// when running members concurrently to prevent false sharing across CPU cores.
 	memberStride := 4*hDim + 2*outDim

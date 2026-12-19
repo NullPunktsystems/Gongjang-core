@@ -10,7 +10,7 @@
 package neural
 
 import (
-	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"math"
@@ -735,13 +735,13 @@ func (e *Ensemble) AcquisitionLCB(x []float64, beta float64) (lcb float64, mean 
 
 // SaveJSON serializes the trained ensemble weights and normalization statistics to JSON.
 func (e *Ensemble) SaveJSON() ([]byte, error) {
-	return json.Marshal(e)
+	return fastjson.Marshal(e)
 }
 
 // LoadJSON restores a trained ensemble from a JSON weight checkpoint.
 func LoadJSON(data []byte) (*Ensemble, error) {
 	var e Ensemble
-	if err := json.Unmarshal(data, &e); err != nil {
+	if err := fastjson.Unmarshal(data, &e); err != nil {
 		return nil, err
 	}
 	if len(e.Models) == 0 {

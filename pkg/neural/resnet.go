@@ -2,15 +2,15 @@ package neural
 
 import (
 	"bytes"
-	"github.com/klauspost/compress/gzip"
-	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"math/rand"
 	"sync"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
+	"github.com/klauspost/compress/gzip"
 )
 
 // LayerNormParams holds affine LayerNorm parameters matching PyTorch nn.LayerNorm(H, eps=1e-5).
@@ -234,7 +234,7 @@ func (e *ResNetEnsemble) initAdamState() {
 
 // SaveResNetCheckpoint serializes the ResNet-MLP ensemble to JSON.
 func (e *ResNetEnsemble) SaveResNetCheckpoint() ([]byte, error) {
-	return json.Marshal(e.Checkpoint)
+	return fastjson.Marshal(e.Checkpoint)
 }
 
 // SaveCheckpoint aliases SaveResNetCheckpoint.
@@ -266,7 +266,8 @@ func (e *ResNetEnsemble) SaveResNetCheckpointGZ() ([]byte, error) {
 // LoadResNetCheckpoint loads and validates a JSON ResNetCheckpoint.
 func LoadResNetCheckpoint(data []byte) (*ResNetEnsemble, error) {
 	var ckpt ResNetCheckpoint
-	if err := json.Unmarshal(data, &ckpt); err != nil {
+	preallocateResNetSlab(data, &ckpt)
+	if err := fastjson.Unmarshal(data, &ckpt); err != nil {
 		return nil, fmt.Errorf("neural: parse ResNetCheckpoint: %w", err)
 	}
 	if len(ckpt.Members) == 0 {
@@ -340,32 +341,21 @@ func LoadCheckpoint(data []byte) (*ResNetEnsemble, error) {
 
 // LoadResNetCheckpointGZ loads a gzip-compressed `.json.gz` ResNetCheckpoint.
 func LoadResNetCheckpointGZ(gzData []byte) (*ResNetEnsemble, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(gzData))
+	zr, err := borrowNeuralGzipReader(bytes.NewReader(gzData))
 	if err != nil {
 		return nil, fmt.Errorf("neural: gzip open: %w", err)
 	}
-	defer zr.Close()
+	defer releaseNeuralGzipReader(zr)
 
-	// Pre-size output buffer from the gzip ISIZE trailer (capped at 64 MiB) to avoid
-	// repeated slice reallocations during decompression.
-	capHint := len(gzData) * 3
-	if len(gzData) >= 4 {
-		isize := int(binary.LittleEndian.Uint32(gzData[len(gzData)-4:]))
-		if isize > capHint && isize <= 64<<20 {
-			capHint = isize
-		}
-	}
-	const maxDecompressedBytes = 64 << 20
-	if capHint > maxDecompressedBytes {
-		capHint = maxDecompressedBytes
-	}
-	var buf bytes.Buffer
-	buf.Grow(capHint)
-	if _, err := io.Copy(&buf, io.LimitReader(zr, maxDecompressedBytes+1)); err != nil {
+	capHint := gzipCapHint(gzData, maxResNetDecompressedBytes)
+	buf := getNeuralDecompBuf(capHint, maxResNetDecompressedBytes)
+	defer putNeuralDecompBuf(buf)
+
+	if _, err := buf.ReadFrom(io.LimitReader(zr, maxResNetDecompressedBytes+1)); err != nil {
 		return nil, fmt.Errorf("neural: gzip read: %w", err)
 	}
-	if buf.Len() > maxDecompressedBytes {
-		return nil, fmt.Errorf("neural: gzip checkpoint exceeds %d bytes", maxDecompressedBytes)
+	if buf.Len() > maxResNetDecompressedBytes {
+		return nil, fmt.Errorf("neural: gzip checkpoint exceeds %d bytes", maxResNetDecompressedBytes)
 	}
 	return LoadResNetCheckpoint(buf.Bytes())
 }

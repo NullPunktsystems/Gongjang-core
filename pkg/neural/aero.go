@@ -2,14 +2,14 @@ package neural
 
 import (
 	"bytes"
-	"github.com/klauspost/compress/gzip"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"sort"
 	"sync"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 )
 
 // ErrAeroUnknownTask is returned when a requested task ID is absent from an AeroModel.
@@ -154,7 +154,7 @@ const aeroAsinhClamp = 20.0
 // arithmetic, and fusing LayerNorm+FiLM and InputProj.B+TaskBias at load time).
 func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 	var ck AeroCheckpoint
-	if err := json.Unmarshal(data, &ck); err != nil {
+	if err := fastjson.Unmarshal(data, &ck); err != nil {
 		return nil, fmt.Errorf("neural: decode aero checkpoint: %w", err)
 	}
 	if ck.HiddenDim <= 0 || ck.NumBlocks < 0 || len(ck.Members) == 0 || (len(ck.Tasks) == 0 && len(ck.Policies) == 0 && len(ck.Intents) == 0) {
@@ -366,16 +366,23 @@ func LoadAeroCheckpoint(data []byte) (*AeroModel, error) {
 
 // LoadAeroCheckpointGZ decompresses and loads a gzip-compressed AeroCheckpoint.
 func LoadAeroCheckpointGZ(gzData []byte) (*AeroModel, error) {
-	gr, err := gzip.NewReader(bytes.NewReader(gzData))
+	gr, err := borrowNeuralGzipReader(bytes.NewReader(gzData))
 	if err != nil {
 		return nil, fmt.Errorf("neural: gzip aero checkpoint: %w", err)
 	}
-	defer gr.Close()
-	raw, err := io.ReadAll(gr)
-	if err != nil {
+	defer releaseNeuralGzipReader(gr)
+
+	capHint := gzipCapHint(gzData, maxAeroDecompressedBytes)
+	buf := getNeuralDecompBuf(capHint, maxAeroDecompressedBytes)
+	defer putNeuralDecompBuf(buf)
+
+	if _, err := buf.ReadFrom(io.LimitReader(gr, maxAeroDecompressedBytes+1)); err != nil {
 		return nil, fmt.Errorf("neural: read gzip aero checkpoint: %w", err)
 	}
-	return LoadAeroCheckpoint(raw)
+	if buf.Len() > maxAeroDecompressedBytes {
+		return nil, fmt.Errorf("neural: gzip aero checkpoint exceeds %d bytes", maxAeroDecompressedBytes)
+	}
+	return LoadAeroCheckpoint(buf.Bytes())
 }
 
 // TaskIDs returns the sorted list of task IDs supported by this AeroModel.
