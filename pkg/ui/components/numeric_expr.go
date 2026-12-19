@@ -210,9 +210,9 @@ func (p *exprParser) parseNumber() (float64, error) {
 var knownUnitSuffixes = []string{
 	"meters", "inches", "meter", "slugs", "knots",
 	"km/h", "ft/s", "m/s", "inhg", "inch", "feet", "slug", "dbms", "dbsm",
-	"lbm", "lbs", "kph", "mph", "kts", "fps", "fpm", "mps", "deg", "rad", "kpa", "psi", "psf", "atm", "bar", "rpm",
+	"lbm", "lbs", "lbf", "kph", "mph", "kts", "fps", "fpm", "mps", "deg", "rad", "kpa", "psi", "psf", "atm", "bar", "rpm",
 	"mm", "cm", "km", "ft", "in", "nm", "kg", "mg", "lb", "oz", "kt", "kn", "pa", "m²", "ft²",
-	"°c", "°f", "°", "%", "m", "g", "s", "k",
+	"°c", "°f", "°", "%", "m", "g", "s", "k", "n",
 }
 
 // splitExprUnit separates an optional trailing unit suffix from an arithmetic
@@ -307,6 +307,17 @@ func ParseNumericInput(raw, unitHint string, sys units.UnitSystem) (float64, err
 		default:
 			return val, nil
 		}
+	case "kt":
+		return units.KnotsToMPS(val), nil
+	case "ft/s":
+		return units.FPSToMPS(val), nil
+	case "force", "n":
+		if sys == units.SystemAviation || sys == units.SystemImperial {
+			return units.LbfToNewtons(val), nil
+		}
+		return val, nil
+	case "lbf":
+		return units.LbfToNewtons(val), nil
 	case "area", "m²", "m^2":
 		if sys == units.SystemAviation || sys == units.SystemImperial {
 			return units.SqFeetToSqMeters(val), nil
@@ -375,6 +386,12 @@ func convertExplicitUnit(val float64, u, hint string) (float64, error) {
 		return units.FPMToMPS(val), nil
 	case "km/h", "kph":
 		return units.KPHToMPS(val), nil
+
+	// Force -> SI N
+	case "n":
+		return val, nil
+	case "lbf":
+		return units.LbfToNewtons(val), nil
 
 	// Area -> SI m^2
 	case "m²":
