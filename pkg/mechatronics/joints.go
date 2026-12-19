@@ -99,6 +99,9 @@ func (j *KinematicJoint) Step(dt, cmd, loadTorqueNm float64) {
 	}
 }
 
+//syubil:requires finite(lo) && finite(hi) && lo <= hi
+//syubil:ensures finite(result) && result >= lo && result <= hi
+//syubil:no_nan
 func clampFloat(x, lo, hi float64) float64 {
 	if math.IsNaN(x) {
 		return lo

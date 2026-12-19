@@ -75,6 +75,8 @@ type FrameMassEstimate struct {
 	MassKg      float64 `json:"mass_kg"`
 }
 
+//syubil:ensures finite(result) && result > 0
+//syubil:no_nan
 func frameMaterialDensity(materialID string) float64 {
 	switch materialID {
 	case "ti_6al_4v":

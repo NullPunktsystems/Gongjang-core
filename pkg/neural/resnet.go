@@ -360,6 +360,10 @@ func LoadResNetCheckpointGZ(gzData []byte) (*ResNetEnsemble, error) {
 	return LoadResNetCheckpoint(buf.Bytes())
 }
 
+//syubil:requires finite(z) && z >= -1e6 && z <= 1e6
+//syubil:ensures finite(result)
+//syubil:no_nan
+//syubil:no_div_zero
 func silu(z float64) float64 {
 	if z < -30 {
 		return 0
@@ -384,6 +388,22 @@ func resnetActForward(z float64, act string) float64 {
 	default:
 		return silu(z)
 	}
+}
+
+//syubil:requires finite(lv)
+//syubil:ensures finite(result) && result >= -10.0 && result <= 4.0
+//syubil:no_nan
+func clampLogVar(lv float64) float64 {
+	if math.IsNaN(lv) {
+		return 0.0
+	}
+	if lv < -10.0 {
+		return -10.0
+	}
+	if lv > 4.0 {
+		return 4.0
+	}
+	return lv
 }
 
 func resnetActDeriv(z float64, act string) float64 {
@@ -486,16 +506,56 @@ func linearIntoGeneric(d *DenseParams, in, out []float64) {
 }
 
 func linearBackwardInto(d *DenseParams, dOut, dIn []float64) {
-	for i := range dIn {
-		dIn[i] = 0
+	inDim := d.InDim
+	outDim := d.OutDim
+	if inDim <= 0 || outDim <= 0 {
+		return
 	}
-	for o := 0; o < d.OutDim; o++ {
+	dIn = dIn[:inDim:inDim]
+	clear(dIn)
+	dOut = dOut[:outDim:outDim]
+	w := d.W[:outDim*inDim]
+
+	o := 0
+	for ; o+3 < outDim; o += 4 {
+		g0, g1, g2, g3 := dOut[o], dOut[o+1], dOut[o+2], dOut[o+3]
+		if g0 == 0 && g1 == 0 && g2 == 0 && g3 == 0 {
+			continue
+		}
+		off0 := o * inDim
+		off1 := off0 + inDim
+		off2 := off1 + inDim
+		off3 := off2 + inDim
+		r0 := w[off0 : off0+inDim : off0+inDim]
+		r1 := w[off1 : off1+inDim : off1+inDim]
+		r2 := w[off2 : off2+inDim : off2+inDim]
+		r3 := w[off3 : off3+inDim : off3+inDim]
+		i := 0
+		for ; i+3 < inDim; i += 4 {
+			dIn[i] += r0[i]*g0 + r1[i]*g1 + r2[i]*g2 + r3[i]*g3
+			dIn[i+1] += r0[i+1]*g0 + r1[i+1]*g1 + r2[i+1]*g2 + r3[i+1]*g3
+			dIn[i+2] += r0[i+2]*g0 + r1[i+2]*g1 + r2[i+2]*g2 + r3[i+2]*g3
+			dIn[i+3] += r0[i+3]*g0 + r1[i+3]*g1 + r2[i+3]*g2 + r3[i+3]*g3
+		}
+		for ; i < inDim; i++ {
+			dIn[i] += r0[i]*g0 + r1[i]*g1 + r2[i]*g2 + r3[i]*g3
+		}
+	}
+	for ; o < outDim; o++ {
 		g := dOut[o]
 		if g == 0 {
 			continue
 		}
-		row := d.W[o*d.InDim : (o+1)*d.InDim]
-		for i := 0; i < d.InDim; i++ {
+		off := o * inDim
+		row := w[off : off+inDim : off+inDim]
+		i := 0
+		for ; i+3 < inDim; i += 4 {
+			dIn[i] += row[i] * g
+			dIn[i+1] += row[i+1] * g
+			dIn[i+2] += row[i+2] * g
+			dIn[i+3] += row[i+3] * g
+		}
+		for ; i < inDim; i++ {
 			dIn[i] += row[i] * g
 		}
 	}
@@ -601,26 +661,48 @@ type resnetForwardCache struct {
 	feat          []float64
 }
 
-func (m *ResNetMember) forwardFeaturesWithCache(xNorm []float64, eps float64, act string) resnetForwardCache {
-	hDim := m.InputProj.OutDim
-	h := make([]float64, hDim)
-	linearInto(&m.InputProj, xNorm, h)
+type gradScratch struct {
+	buf    []float64
+	blocks []resnetBlockCache
+}
 
+var gradScratchPool = sync.Pool{
+	New: func() any {
+		return &gradScratch{buf: make([]float64, 0, 4096)}
+	},
+}
+
+func (m *ResNetMember) forwardFeaturesWithCacheInto(xNorm []float64, eps float64, act string, sc *gradScratch, slab []float64) resnetForwardCache {
+	hDim := m.InputProj.OutDim
 	nBlk := len(m.Blocks)
-	bCaches := make([]resnetBlockCache, nBlk)
-	u := make([]float64, hDim)
-	a := make([]float64, hDim)
-	r := make([]float64, hDim)
+	if cap(sc.blocks) < nBlk {
+		sc.blocks = make([]resnetBlockCache, nBlk)
+	}
+	bCaches := sc.blocks[:nBlk]
+
+	off := 0
+	h := slab[off : off+hDim]
+	off += hDim
+	u := slab[off : off+hDim]
+	off += hDim
+	a := slab[off : off+hDim]
+	off += hDim
+	r := slab[off : off+hDim]
+	off += hDim
+
+	linearInto(&m.InputProj, xNorm, h)
 
 	for bi := range m.Blocks {
 		blk := &m.Blocks[bi]
-		xHat := make([]float64, hDim)
-		z1 := make([]float64, blk.FC1.OutDim)
+		xHat := slab[off : off+hDim]
+		off += hDim
+		z1Len := blk.FC1.OutDim
+		z1 := slab[off : off+z1Len]
+		off += z1Len
 		invStd := layerNormForwardCache(&blk.LN, h, xHat, u, eps)
 		linearInto(&blk.FC1, u, z1)
-		for i := range z1 {
-			a[i] = resnetActForward(z1[i], act)
-		}
+		copy(a, z1)
+		applyActivationInPlace(a, act)
 		linearInto(&blk.FC2, a, r)
 		for i := range h {
 			h[i] += r[i]
@@ -632,8 +714,9 @@ func (m *ResNetMember) forwardFeaturesWithCache(xNorm []float64, eps float64, ac
 		}
 	}
 
-	finalXHat := make([]float64, hDim)
-	feat := make([]float64, hDim)
+	finalXHat := slab[off : off+hDim]
+	off += hDim
+	feat := slab[off : off+hDim]
 	finalInvStd := layerNormForwardCache(&m.FinalLN, h, finalXHat, feat, eps)
 
 	return resnetForwardCache{
@@ -644,37 +727,47 @@ func (m *ResNetMember) forwardFeaturesWithCache(xNorm []float64, eps float64, ac
 	}
 }
 
-// backwardToInputNorm propagates an upstream gradient dHeadMu (len == outDim)
-// w.r.t. the member's normalized mean head output back to dXNorm (len == inDim).
-func (m *ResNetMember) backwardToInputNorm(cache *resnetForwardCache, dHeadMu []float64, act string, dXNorm []float64) {
+// backwardToInputNormInto propagates an upstream gradient dHeadMu (len == outDim)
+// w.r.t. the member's normalized mean head output back to dXNorm (len == inDim)
+// using caller-provided scratch of length 5*hDim (zero heap allocations).
+func (m *ResNetMember) backwardToInputNormInto(cache *resnetForwardCache, dHeadMu []float64, act string, dXNorm, bwdScratch []float64) {
 	hDim := m.InputProj.OutDim
 	outDim := len(dHeadMu)
 
-	dFeat := make([]float64, hDim)
+	dFeat := bwdScratch[0:hDim]
+	dH := bwdScratch[hDim : 2*hDim]
+	dA := bwdScratch[2*hDim : 3*hDim]
+	dU := bwdScratch[3*hDim : 4*hDim]
+	dBranch := bwdScratch[4*hDim : 5*hDim]
+
+	clear(dFeat)
 	for d := 0; d < outDim; d++ {
 		g := dHeadMu[d]
 		if g == 0 {
 			continue
 		}
 		row := m.Head.W[d*hDim : (d+1)*hDim]
-		for j := 0; j < hDim; j++ {
-			dFeat[j] += row[j] * g
+		i := 0
+		for ; i+3 < hDim; i += 4 {
+			dFeat[i] += row[i] * g
+			dFeat[i+1] += row[i+1] * g
+			dFeat[i+2] += row[i+2] * g
+			dFeat[i+3] += row[i+3] * g
+		}
+		for ; i < hDim; i++ {
+			dFeat[i] += row[i] * g
 		}
 	}
 
-	dH := make([]float64, hDim)
 	layerNormBackwardInto(&m.FinalLN, cache.finalLNXHat, cache.finalLNInvStd, dFeat, dH)
-
-	dA := make([]float64, hDim)
-	dU := make([]float64, hDim)
-	dBranch := make([]float64, hDim)
 
 	for bi := len(m.Blocks) - 1; bi >= 0; bi-- {
 		blk := &m.Blocks[bi]
 		bc := &cache.blocks[bi]
 		linearBackwardInto(&blk.FC2, dH, dA)
+		z1 := bc.z1
 		for i := range dA {
-			dA[i] *= resnetActDeriv(bc.z1[i], act)
+			dA[i] *= resnetActDeriv(z1[i], act)
 		}
 		linearBackwardInto(&blk.FC1, dA, dU)
 		layerNormBackwardInto(&blk.LN, bc.lnXHat, bc.lnInvStd, dU, dBranch)

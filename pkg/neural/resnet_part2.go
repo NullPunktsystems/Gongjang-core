@@ -189,10 +189,58 @@ func (e *ResNetEnsemble) ForwardWithGrad(x []float64, dLossDOut []float64) (pred
 	ck := &e.Checkpoint
 	inDim := len(ck.InputNames)
 	outDim := len(ck.OutputNames)
+	hDim := ck.HiddenDim
 	mCount := len(ck.Members)
 
-	xNorm := make([]float64, inDim)
-	invXStd := make([]float64, inDim)
+	maxBlkFloats := 0
+	for mi := range ck.Members {
+		needBlk := 6 * hDim
+		for bi := range ck.Members[mi].Blocks {
+			needBlk += hDim + ck.Members[mi].Blocks[bi].FC1.OutDim
+		}
+		if needBlk > maxBlkFloats {
+			maxBlkFloats = needBlk
+		}
+	}
+	need := 3*inDim + 7*outDim + maxBlkFloats + 5*hDim
+	sc, ok := gradScratchPool.Get().(*gradScratch)
+	if !ok {
+		sc = &gradScratch{}
+	}
+	if cap(sc.buf) < need {
+		sc.buf = make([]float64, need)
+	}
+	buf := sc.buf[:need]
+	defer gradScratchPool.Put(sc)
+
+	off := 0
+	xNorm := buf[off : off+inDim]
+	off += inDim
+	invXStd := buf[off : off+inDim]
+	off += inDim
+	dXNorm := buf[off : off+inDim]
+	off += inDim
+	headOut := buf[off : off+2*outDim]
+	off += 2 * outDim
+	muNormMean := buf[off : off+outDim]
+	off += outDim
+	muNormSqMean := buf[off : off+outDim]
+	off += outDim
+	aleaNormVar := buf[off : off+outDim]
+	off += outDim
+	yStd := buf[off : off+outDim]
+	off += outDim
+	dHeadMu := buf[off : off+outDim]
+	off += outDim
+	fwdSlab := buf[off : off+maxBlkFloats]
+	off += maxBlkFloats
+	bwdSlab := buf[off : off+5*hDim]
+
+	clear(xNorm)
+	clear(muNormMean)
+	clear(muNormSqMean)
+	clear(aleaNormVar)
+
 	for i := 0; i < inDim; i++ {
 		std := ck.XStd[i]
 		if std < 1e-8 {
@@ -204,18 +252,13 @@ func (e *ResNetEnsemble) ForwardWithGrad(x []float64, dLossDOut []float64) (pred
 		}
 	}
 
-	headOut := make([]float64, 2*outDim)
-	muNormMean := make([]float64, outDim)
-	muNormSqMean := make([]float64, outDim)
-	aleaNormVar := make([]float64, outDim)
-
+	jacSlab := make([]float64, outDim*inDim)
 	jacobian = make([][]float64, outDim)
 	for d := 0; d < outDim; d++ {
-		jacobian[d] = make([]float64, inDim)
+		jacobian[d] = jacSlab[d*inDim : (d+1)*inDim : (d+1)*inDim]
 	}
 
 	invM := 1.0 / float64(mCount)
-	yStd := make([]float64, outDim)
 	for d := 0; d < outDim; d++ {
 		ys := ck.YStd[d]
 		if ys < 1e-8 {
@@ -224,43 +267,35 @@ func (e *ResNetEnsemble) ForwardWithGrad(x []float64, dLossDOut []float64) (pred
 		yStd[d] = ys
 	}
 
-	dHeadMu := make([]float64, outDim)
-	dXNorm := make([]float64, inDim)
-
 	for mi := range ck.Members {
 		mem := &ck.Members[mi]
-		cache := mem.forwardFeaturesWithCache(xNorm, ck.LayerNormEps, ck.Activation)
+		cache := mem.forwardFeaturesWithCacheInto(xNorm, ck.LayerNormEps, ck.Activation, sc, fwdSlab)
 		linearInto(&mem.Head, cache.feat, headOut)
 
 		for d := 0; d < outDim; d++ {
 			mu := headOut[d]
-			lv := headOut[outDim+d]
-			if lv < -10.0 {
-				lv = -10.0
-			} else if lv > 4.0 {
-				lv = 4.0
-			}
+			lv := clampLogVar(headOut[outDim+d])
 			muNormMean[d] += mu
 			muNormSqMean[d] += mu * mu
 			aleaNormVar[d] += math.Exp(lv)
 		}
 
 		for d := 0; d < outDim; d++ {
-			for k := range dHeadMu {
-				dHeadMu[k] = 0
-			}
+			clear(dHeadMu)
 			dHeadMu[d] = yStd[d] * invM
-			mem.backwardToInputNorm(&cache, dHeadMu, ck.Activation, dXNorm)
+			mem.backwardToInputNormInto(&cache, dHeadMu, ck.Activation, dXNorm, bwdSlab)
+			jRow := jacobian[d]
 			for i := 0; i < inDim; i++ {
-				jacobian[d][i] += dXNorm[i] * invXStd[i]
+				jRow[i] += dXNorm[i] * invXStd[i]
 			}
 		}
 	}
 
-	mean := make([]float64, outDim)
-	epiStd := make([]float64, outDim)
-	aleaStd := make([]float64, outDim)
-	totStd := make([]float64, outDim)
+	outSlab := make([]float64, 4*outDim)
+	mean := outSlab[0:outDim:outDim]
+	epiStd := outSlab[outDim : 2*outDim : 2*outDim]
+	aleaStd := outSlab[2*outDim : 3*outDim : 3*outDim]
+	totStd := outSlab[3*outDim : 4*outDim : 4*outDim]
 	for d := 0; d < outDim; d++ {
 		muEns := muNormMean[d] * invM
 		eVarNorm := math.Max(0.0, muNormSqMean[d]*invM-muEns*muEns)
@@ -287,8 +322,9 @@ func (e *ResNetEnsemble) ForwardWithGrad(x []float64, dLossDOut []float64) (pred
 			if w == 0 {
 				continue
 			}
+			jRow := jacobian[d]
 			for i := 0; i < inDim; i++ {
-				gradX[i] += w * jacobian[d][i]
+				gradX[i] += w * jRow[i]
 			}
 		}
 	}
@@ -305,10 +341,59 @@ func (e *ResNetEnsemble) ScalarGrad(x []float64, dLossDOut []float64) (pred ResN
 	ck := &e.Checkpoint
 	inDim := len(ck.InputNames)
 	outDim := len(ck.OutputNames)
+	hDim := ck.HiddenDim
 	mCount := len(ck.Members)
 
-	xNorm := make([]float64, inDim)
-	invXStd := make([]float64, inDim)
+	maxBlkFloats := 0
+	for mi := range ck.Members {
+		needBlk := 6 * hDim
+		for bi := range ck.Members[mi].Blocks {
+			needBlk += hDim + ck.Members[mi].Blocks[bi].FC1.OutDim
+		}
+		if needBlk > maxBlkFloats {
+			maxBlkFloats = needBlk
+		}
+	}
+	need := 3*inDim + 7*outDim + maxBlkFloats + 5*hDim
+	sc, ok := gradScratchPool.Get().(*gradScratch)
+	if !ok {
+		sc = &gradScratch{}
+	}
+	if cap(sc.buf) < need {
+		sc.buf = make([]float64, need)
+	}
+	buf := sc.buf[:need]
+	defer gradScratchPool.Put(sc)
+
+	off := 0
+	xNorm := buf[off : off+inDim]
+	off += inDim
+	invXStd := buf[off : off+inDim]
+	off += inDim
+	dXNorm := buf[off : off+inDim]
+	off += inDim
+	headOut := buf[off : off+2*outDim]
+	off += 2 * outDim
+	muNormMean := buf[off : off+outDim]
+	off += outDim
+	muNormSqMean := buf[off : off+outDim]
+	off += outDim
+	aleaNormVar := buf[off : off+outDim]
+	off += outDim
+	yStd := buf[off : off+outDim]
+	off += outDim
+	dHeadMu := buf[off : off+outDim]
+	off += outDim
+	fwdSlab := buf[off : off+maxBlkFloats]
+	off += maxBlkFloats
+	bwdSlab := buf[off : off+5*hDim]
+
+	clear(xNorm)
+	clear(muNormMean)
+	clear(muNormSqMean)
+	clear(aleaNormVar)
+	clear(dHeadMu)
+
 	for i := 0; i < inDim; i++ {
 		std := ck.XStd[i]
 		if std < 1e-8 {
@@ -320,14 +405,7 @@ func (e *ResNetEnsemble) ScalarGrad(x []float64, dLossDOut []float64) (pred ResN
 		}
 	}
 
-	headOut := make([]float64, 2*outDim)
-	muNormMean := make([]float64, outDim)
-	muNormSqMean := make([]float64, outDim)
-	aleaNormVar := make([]float64, outDim)
-
 	invM := 1.0 / float64(mCount)
-	yStd := make([]float64, outDim)
-	dHeadMu := make([]float64, outDim)
 	for d := 0; d < outDim; d++ {
 		ys := ck.YStd[d]
 		if ys < 1e-8 {
@@ -340,36 +418,31 @@ func (e *ResNetEnsemble) ScalarGrad(x []float64, dLossDOut []float64) (pred ResN
 	}
 
 	gradX = make([]float64, inDim)
-	dXNorm := make([]float64, inDim)
 
 	for mi := range ck.Members {
 		mem := &ck.Members[mi]
-		cache := mem.forwardFeaturesWithCache(xNorm, ck.LayerNormEps, ck.Activation)
+		cache := mem.forwardFeaturesWithCacheInto(xNorm, ck.LayerNormEps, ck.Activation, sc, fwdSlab)
 		linearInto(&mem.Head, cache.feat, headOut)
 
 		for d := 0; d < outDim; d++ {
 			mu := headOut[d]
-			lv := headOut[outDim+d]
-			if lv < -10.0 {
-				lv = -10.0
-			} else if lv > 4.0 {
-				lv = 4.0
-			}
+			lv := clampLogVar(headOut[outDim+d])
 			muNormMean[d] += mu
 			muNormSqMean[d] += mu * mu
 			aleaNormVar[d] += math.Exp(lv)
 		}
 
-		mem.backwardToInputNorm(&cache, dHeadMu, ck.Activation, dXNorm)
+		mem.backwardToInputNormInto(&cache, dHeadMu, ck.Activation, dXNorm, bwdSlab)
 		for i := 0; i < inDim; i++ {
 			gradX[i] += dXNorm[i] * invXStd[i]
 		}
 	}
 
-	mean := make([]float64, outDim)
-	epiStd := make([]float64, outDim)
-	aleaStd := make([]float64, outDim)
-	totStd := make([]float64, outDim)
+	outSlab := make([]float64, 4*outDim)
+	mean := outSlab[0:outDim:outDim]
+	epiStd := outSlab[outDim : 2*outDim : 2*outDim]
+	aleaStd := outSlab[2*outDim : 3*outDim : 3*outDim]
+	totStd := outSlab[3*outDim : 4*outDim : 4*outDim]
 	for d := 0; d < outDim; d++ {
 		muEns := muNormMean[d] * invM
 		eVarNorm := math.Max(0.0, muNormSqMean[d]*invM-muEns*muEns)

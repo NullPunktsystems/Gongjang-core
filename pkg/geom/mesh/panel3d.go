@@ -459,16 +459,26 @@ func triangulateRingEarClip2D(pts2D []math3d.Vec2, area2 float64) [][3]int {
 // centroid pole fan; non-star-shaped/concave rings (e.g. cambered/reflex airfoils) use
 // exact 2D Newell-plane ear-clipping triangulation on the ring boundary vertices.
 func BuildClosedLoftMesh(rings [][]math3d.Vec3, compID, surfID uint32) *PanelMesh {
-	m := &PanelMesh{}
 	nRings := len(rings)
 	if nRings < 2 || len(rings[0]) < 3 {
-		return m
+		return &PanelMesh{}
 	}
 	nLoop := len(rings[0])
 	for _, r := range rings {
 		if len(r) != nLoop {
-			return m
+			return &PanelMesh{}
 		}
+	}
+	vCap := nRings*nLoop + 2
+	fCap := (nRings-1)*nLoop + 2*nLoop
+	m := &PanelMesh{
+		Vertices:    make([]math3d.Vec3, 0, vCap),
+		Faces:       make([][4]uint32, 0, fCap),
+		FaceIsTri:   make([]bool, 0, fCap),
+		Normals:     make([]math3d.Vec3, 0, fCap),
+		Areas:       make([]float64, 0, fCap),
+		ComponentID: make([]uint32, 0, fCap),
+		SurfaceID:   make([]uint32, 0, fCap),
 	}
 
 	ringBase := make([]uint32, nRings)
@@ -622,17 +632,37 @@ func BuildSphereMesh(radius float64, nLat, nLon int) *PanelMesh {
 	if nLon < 6 {
 		nLon = 32
 	}
-	rings := make([][]math3d.Vec3, 0, nLat-1)
+	// Precompute azimuth sin/cos once instead of nLat*nLon times and pack rings in one slab.
+	var trigStack [128]float64
+	var cosTh, sinTh []float64
+	if 2*nLon <= len(trigStack) {
+		cosTh = trigStack[:nLon]
+		sinTh = trigStack[nLon : 2*nLon]
+	} else {
+		trig := make([]float64, 2*nLon)
+		cosTh = trig[:nLon]
+		sinTh = trig[nLon:]
+	}
+	dTh := 2.0 * math.Pi / float64(nLon)
+	for j := 0; j < nLon; j++ {
+		st, ct := math.Sincos(dTh * float64(j))
+		cosTh[j] = ct
+		sinTh[j] = st
+	}
+
+	nRings := nLat - 1
+	slab := make([]math3d.Vec3, nRings*nLon)
+	rings := make([][]math3d.Vec3, nRings)
+	dPhi := math.Pi / float64(nLat)
 	for i := 1; i < nLat; i++ {
-		phi := math.Pi * float64(i) / float64(nLat)
-		sp, cp := math.Sincos(phi)
-		ring := make([]math3d.Vec3, nLon)
+		sp, cp := math.Sincos(dPhi * float64(i))
+		x := radius * cp
+		rRing := radius * sp
+		ring := slab[(i-1)*nLon : i*nLon : i*nLon]
 		for j := 0; j < nLon; j++ {
-			th := 2.0 * math.Pi * float64(j) / float64(nLon)
-			ct, st := math.Cos(th), math.Sin(th)
-			ring[j] = math3d.Vec3{X: radius * cp, Y: radius * sp * ct, Z: radius * sp * st}
+			ring[j] = math3d.Vec3{X: x, Y: rRing * cosTh[j], Z: rRing * sinTh[j]}
 		}
-		rings = append(rings, ring)
+		rings[i-1] = ring
 	}
 	m := BuildClosedLoftMesh(rings, 0, 0)
 	nv := len(m.Vertices)
@@ -650,17 +680,36 @@ func SearsHaackMesh(length, rMax float64, nAxial, nCirc int) *PanelMesh {
 	if nCirc < 12 {
 		nCirc = 36
 	}
-	rings := make([][]math3d.Vec3, 0, nAxial-1)
+	var trigStack [128]float64
+	var cosTh, sinTh []float64
+	if 2*nCirc <= len(trigStack) {
+		cosTh = trigStack[:nCirc]
+		sinTh = trigStack[nCirc : 2*nCirc]
+	} else {
+		trig := make([]float64, 2*nCirc)
+		cosTh = trig[:nCirc]
+		sinTh = trig[nCirc:]
+	}
+	dTh := 2.0 * math.Pi / float64(nCirc)
+	for j := 0; j < nCirc; j++ {
+		st, ct := math.Sincos(dTh * float64(j))
+		cosTh[j] = ct
+		sinTh[j] = st
+	}
+
+	nRings := nAxial - 1
+	slab := make([]math3d.Vec3, nRings*nCirc)
+	rings := make([][]math3d.Vec3, nRings)
+	dPhi := math.Pi / float64(nAxial)
 	for i := 1; i < nAxial; i++ {
-		xi := 0.5 * (1.0 - math.Cos(math.Pi*float64(i)/float64(nAxial)))
+		xi := 0.5 * (1.0 - math.Cos(dPhi*float64(i)))
 		x := xi * length
 		r := rMax * math.Pow(4.0*xi*(1.0-xi), 0.75)
-		ring := make([]math3d.Vec3, nCirc)
+		ring := slab[(i-1)*nCirc : i*nCirc : i*nCirc]
 		for j := 0; j < nCirc; j++ {
-			th := 2.0 * math.Pi * float64(j) / float64(nCirc)
-			ring[j] = math3d.Vec3{X: x, Y: r * math.Cos(th), Z: r * math.Sin(th)}
+			ring[j] = math3d.Vec3{X: x, Y: r * cosTh[j], Z: r * sinTh[j]}
 		}
-		rings = append(rings, ring)
+		rings[i-1] = ring
 	}
 	m := BuildClosedLoftMesh(rings, 0, 0)
 	nv := len(m.Vertices)

@@ -69,6 +69,10 @@ func NewPCHIP1D(x, y []float64) (*PCHIP1D, error) {
 	return &PCHIP1D{X: xc, Y: yc, D: d}, nil
 }
 
+//syubil:requires finite(h1) && finite(h2) && finite(del1) && finite(del2) && h1 >= 1e-12 && h1 <= 1e12 && h2 >= 1e-12 && h2 <= 1e12 && del1 >= -1e12 && del1 <= 1e12 && del2 >= -1e12 && del2 <= 1e12
+//syubil:ensures finite(result)
+//syubil:no_div_zero
+//syubil:no_nan
 func pchipEndpoint(h1, h2, del1, del2 float64) float64 {
 	d := ((2*h1+h2)*del1 - h1*del2) / (h1 + h2)
 	if d*del1 <= 0 {
