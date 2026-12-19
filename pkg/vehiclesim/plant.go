@@ -199,10 +199,54 @@ func (p *VehiclePlant) Step(
 	if math.IsNaN(dtSec) || math.IsInf(dtSec, 0) || dtSec <= 0 {
 		return nil, fmt.Errorf("%w: dtSec=%v", ErrInvalidTimeStep, dtSec)
 	}
+	env = sanitizeAmbientEnv(env)
+	if hil != nil {
+		cleanHIL := sanitizeHILOverride(*hil)
+		hil = &cleanHIL
+	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stepLocked(dtSec, env, hil)
+}
+
+func sanitizeAmbientEnv(env AmbientEnv) AmbientEnv {
+	def := StandardAmbientEnv()
+	if math.IsNaN(env.TempC) || math.IsInf(env.TempC, 0) {
+		env.TempC = def.TempC
+	}
+	if math.IsNaN(env.PressureBar) || math.IsInf(env.PressureBar, 0) {
+		env.PressureBar = def.PressureBar
+	}
+	if math.IsNaN(env.AirDensityKgM3) || math.IsInf(env.AirDensityKgM3, 0) {
+		env.AirDensityKgM3 = def.AirDensityKgM3
+	}
+	if math.IsNaN(env.WaterDensityKgM3) || math.IsInf(env.WaterDensityKgM3, 0) {
+		env.WaterDensityKgM3 = def.WaterDensityKgM3
+	}
+	if math.IsNaN(env.AltitudeM) || math.IsInf(env.AltitudeM, 0) {
+		env.AltitudeM = 0
+	}
+	if math.IsNaN(env.TrueSpeedMS) || math.IsInf(env.TrueSpeedMS, 0) {
+		env.TrueSpeedMS = 0
+	}
+	return env
+}
+
+func sanitizeHILOverride(h ExternalHILOverride) ExternalHILOverride {
+	clean := func(v float64) float64 {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0
+		}
+		return v
+	}
+	h.ThrottleOverride = clean(h.ThrottleOverride)
+	h.PitchOverride = clean(h.PitchOverride)
+	h.RollOverride = clean(h.RollOverride)
+	h.YawOverride = clean(h.YawOverride)
+	h.FlapOverride = clean(h.FlapOverride)
+	h.BusVoltageOverrideV = clean(h.BusVoltageOverrideV)
+	return h
 }
 
 func (p *VehiclePlant) stepLocked(

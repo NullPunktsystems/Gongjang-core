@@ -395,7 +395,7 @@ func moveToward(current, target, maxDelta float64) float64 {
 }
 
 func clamp(v, lo, hi float64) float64 {
-	if v < lo {
+	if math.IsNaN(v) || v < lo {
 		return lo
 	}
 	if v > hi {

@@ -216,6 +216,18 @@ func effectiveBounds(spec neural.AeroPolicyToolSpec, idx int, propSchema map[str
 
 func clampNumericArg(v float64, spec neural.AeroPolicyToolSpec, idx int, propSchema map[string]any) float64 {
 	lo, hasLo, hi, hasHi := effectiveBounds(spec, idx, propSchema)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		if hasLo && hasHi {
+			return 0.5 * (lo + hi)
+		}
+		if hasLo {
+			return lo
+		}
+		if hasHi {
+			return hi
+		}
+		return 0
+	}
 	if hasLo && v < lo {
 		v = lo
 	}
