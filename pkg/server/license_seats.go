@@ -17,7 +17,43 @@ const (
 	// ErrCodeSeatLimitExceeded is the JSON error code returned with HTTP 403
 	// when all licensed concurrent seats are occupied.
 	ErrCodeSeatLimitExceeded = "license_seat_limit_exceeded"
+
+	// ErrCodeLocalPeerLimitExceeded is the JSON error code returned with HTTP 403
+	// when all licensed concurrent local-peer slots (e.g. 3 on Pro) are occupied.
+	ErrCodeLocalPeerLimitExceeded = "license_local_peer_limit_exceeded"
+
+	// ErrCodeEnterpriseRequired is the JSON error code returned with HTTP 403
+	// when an Enterprise-only endpoint is called in local-peer mode.
+	ErrCodeEnterpriseRequired = "enterprise_license_required"
 )
+
+// validateLocalPeerListenAddr enforces that LocalPeerMode binds strictly to a
+// loopback, RFC1918/ULA private LAN, or link-local unicast address (never a
+// wildcard or public routable interface).
+func validateLocalPeerListenAddr(addr string) error {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return fmt.Errorf("server: local-peer mode invalid listen address %q: %w", addr, err)
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return fmt.Errorf("server: local-peer mode requires an explicit loopback or private LAN listen address, got %q", addr)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if idx := strings.IndexByte(host, '%'); idx >= 0 {
+		host = host[:idx]
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("server: local-peer mode requires a loopback or private LAN IP/localhost, got %q", addr)
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return nil
+	}
+	return fmt.Errorf("server: local-peer mode cannot bind to non-local address %q", addr)
+}
 
 // SeatLimitError is returned with HTTP 403 Forbidden when an authenticated
 // request attempts to claim a new seat beyond the license's seat limit.
@@ -42,10 +78,33 @@ func resolveAndVerifyLicense(cfg Config) (*license.Status, error) {
 	} else {
 		st = license.Discover(cfg.LicensePath, cfg.LicenseVerifyOpts)
 	}
+	if cfg.LocalPeerMode {
+		if err := verifyLocalPeerLicenseStatus(st); err != nil {
+			return nil, err
+		}
+		return &st, nil
+	}
 	if err := verifyServerLicenseStatus(st); err != nil {
 		return nil, err
 	}
 	return &st, nil
+}
+
+func verifyLocalPeerLicenseStatus(st license.Status) error {
+	if !st.Valid || !st.Unlocked || st.Code != license.CodeOK || st.Payload == nil {
+		code := st.Code
+		if code == "" {
+			code = license.CodeNoLicense
+		}
+		if st.Message != "" {
+			return fmt.Errorf("%w: local-peer license verification failed (%s: %s)", license.ErrLocked, code, st.Message)
+		}
+		return fmt.Errorf("%w: local-peer license verification failed (%s)", license.ErrLocked, code)
+	}
+	if !st.LocalPeerCollabAllowed() || st.MaxLocalPeers() < 1 {
+		return fmt.Errorf("%w: license tier %q does not permit local-peer collaboration", license.ErrLocked, st.Payload.Tier)
+	}
+	return nil
 }
 
 func verifyServerLicenseStatus(st license.Status) error {
@@ -195,6 +254,9 @@ func (s *Server) verifyStartupLicense() error {
 	if s.licenseStatus == nil {
 		return fmt.Errorf("%w: server license verification failed (%s)", license.ErrLocked, license.CodeNoLicense)
 	}
+	if s.cfg.LocalPeerMode {
+		return verifyLocalPeerLicenseStatus(*s.licenseStatus)
+	}
 	return verifyServerLicenseStatus(*s.licenseStatus)
 }
 
@@ -204,8 +266,12 @@ func (s *Server) checkSeat(w http.ResponseWriter, r *http.Request, sess *Session
 	}
 	allowed, active, maxSeats := s.seats.acquire(seatIDForRequest(r, sess))
 	if !allowed {
+		errCode := ErrCodeSeatLimitExceeded
+		if s.cfg.LocalPeerMode {
+			errCode = ErrCodeLocalPeerLimitExceeded
+		}
 		writeJSON(w, http.StatusForbidden, SeatLimitError{
-			Error:       ErrCodeSeatLimitExceeded,
+			Error:       errCode,
 			MaxSeats:    maxSeats,
 			ActiveSeats: active,
 		})

@@ -99,7 +99,7 @@ func (s *Server) initEnterpriseGovernance() error {
 		}
 	}
 
-	if s.cfg.DelegatedOrgCert != nil && len(s.cfg.DelegatedOrgPrivKey) == ed25519.PrivateKeySize && len(s.cfg.DelegatedRootPubKey) == ed25519.PublicKeySize {
+	if !s.cfg.LocalPeerMode && s.cfg.DelegatedOrgCert != nil && len(s.cfg.DelegatedOrgPrivKey) == ed25519.PrivateKeySize && len(s.cfg.DelegatedRootPubKey) == ed25519.PublicKeySize {
 		alloc, err := NewDelegatedSeatAllocator(*s.cfg.DelegatedOrgCert, s.cfg.DelegatedOrgPrivKey, s.cfg.DelegatedRootPubKey, s.nowUTC)
 		if err != nil {
 			return err
@@ -109,43 +109,54 @@ func (s *Server) initEnterpriseGovernance() error {
 	return nil
 }
 
+func (s *Server) enterpriseOnly(next http.HandlerFunc) http.HandlerFunc {
+	if !s.cfg.LocalPeerMode {
+		return next
+	}
+	return s.handleEnterpriseEndpointDisabled
+}
+
+func (s *Server) handleEnterpriseEndpointDisabled(w http.ResponseWriter, _ *http.Request) {
+	writeAPIError(w, http.StatusForbidden, ErrCodeEnterpriseRequired, "endpoint requires an Enterprise hosted collaboration server (disabled in local-peer mode)")
+}
+
 func (s *Server) registerEnterpriseRoutes() {
 	// #156 RBAC Governance, Review Requests, and Tamper-Evident Audit Export
-	s.mux.HandleFunc("GET /api/v1/projects/{id}/governance", s.withAuth(s.handleGetProjectGovernance))
-	s.mux.HandleFunc("PUT /api/v1/projects/{id}/governance", s.withAuth(s.handlePutProjectGovernance))
-	s.mux.HandleFunc("GET /api/v1/projects/{id}/reviews", s.withAuth(s.handleListReviews))
-	s.mux.HandleFunc("POST /api/v1/projects/{id}/reviews", s.withAuth(s.handleCreateReview))
-	s.mux.HandleFunc("GET /api/v1/projects/{id}/reviews/{review_id}", s.withAuth(s.handleGetReview))
-	s.mux.HandleFunc("POST /api/v1/projects/{id}/reviews/{review_id}/decision", s.withAuth(s.handleReviewDecision))
-	s.mux.HandleFunc("POST /api/v1/projects/{id}/reviews/{review_id}/merge", s.withAuth(s.handleMergeApprovedReview))
-	s.mux.HandleFunc("GET /api/v1/audit/export", s.handleAuditExport)
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/governance", s.enterpriseOnly(s.withAuth(s.handleGetProjectGovernance)))
+	s.mux.HandleFunc("PUT /api/v1/projects/{id}/governance", s.enterpriseOnly(s.withAuth(s.handlePutProjectGovernance)))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/reviews", s.enterpriseOnly(s.withAuth(s.handleListReviews)))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/reviews", s.enterpriseOnly(s.withAuth(s.handleCreateReview)))
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/reviews/{review_id}", s.enterpriseOnly(s.withAuth(s.handleGetReview)))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/reviews/{review_id}/decision", s.enterpriseOnly(s.withAuth(s.handleReviewDecision)))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/reviews/{review_id}/merge", s.enterpriseOnly(s.withAuth(s.handleMergeApprovedReview)))
+	s.mux.HandleFunc("GET /api/v1/audit/export", s.enterpriseOnly(s.handleAuditExport))
 
 	// #157 Cryptographic Design Sign-Off
-	s.mux.HandleFunc("GET /api/v1/projects/{id}/signoffs", s.withAuth(s.handleListProjectSignOffs))
-	s.mux.HandleFunc("POST /api/v1/projects/{id}/signoffs", s.withAuth(s.handleRecordProjectSignOff))
-	s.mux.HandleFunc("POST /api/v1/signoff/verify", s.handleVerifySignOffHTTP)
-	s.mux.HandleFunc("POST /api/v1/signoffs/verify", s.handleVerifySignOffHTTP)
+	s.mux.HandleFunc("GET /api/v1/projects/{id}/signoffs", s.enterpriseOnly(s.withAuth(s.handleListProjectSignOffs)))
+	s.mux.HandleFunc("POST /api/v1/projects/{id}/signoffs", s.enterpriseOnly(s.withAuth(s.handleRecordProjectSignOff)))
+	s.mux.HandleFunc("POST /api/v1/signoff/verify", s.enterpriseOnly(s.handleVerifySignOffHTTP))
+	s.mux.HandleFunc("POST /api/v1/signoffs/verify", s.enterpriseOnly(s.handleVerifySignOffHTTP))
 
 	// #158 Centrally Versioned Org Component, Airfoil & Template Libraries
-	s.mux.HandleFunc("POST /api/v1/library/items", s.withAuth(s.handlePublishLibraryItem))
-	s.mux.HandleFunc("GET /api/v1/library/items", s.handleListLibraryItems)
-	s.mux.HandleFunc("GET /api/v1/library/items/{category}/{slug}", s.handleListLibraryItemVersions)
-	s.mux.HandleFunc("GET /api/v1/library/items/{category}/{slug}/versions/{version}", s.handleGetLibraryItemVersion)
+	s.mux.HandleFunc("POST /api/v1/library/items", s.enterpriseOnly(s.withAuth(s.handlePublishLibraryItem)))
+	s.mux.HandleFunc("GET /api/v1/library/items", s.enterpriseOnly(s.handleListLibraryItems))
+	s.mux.HandleFunc("GET /api/v1/library/items/{category}/{slug}", s.enterpriseOnly(s.handleListLibraryItemVersions))
+	s.mux.HandleFunc("GET /api/v1/library/items/{category}/{slug}/versions/{version}", s.enterpriseOnly(s.handleGetLibraryItemVersion))
 
 	// #159 Headless CI Service Tokens, LTS Pinning & SSO/SCIM/OIDC Hooks
-	s.mux.HandleFunc("GET /api/v1/ci/lts", s.handleGetCILTS)
-	s.mux.HandleFunc("GET /api/v1/ci/verify", s.RequireCIScope("ci:sweep", s.handleVerifyCITokenHTTP))
-	s.mux.HandleFunc("POST /api/v1/ci/verify", s.RequireCIScope("ci:sweep", s.handleVerifyCITokenHTTP))
-	s.mux.HandleFunc("POST /api/v1/ci/tokens", s.withAuth(s.handleMintCIToken))
-	s.mux.HandleFunc("POST /api/v1/ci/tokens/{token_id}/revoke", s.withAuth(s.handleRevokeCIToken))
-	s.mux.HandleFunc("POST /api/v1/auth/sso", s.handleSSOLogin)
-	s.mux.HandleFunc("POST /api/v1/scim/v2/Users", s.handleSCIMUpsertUser)
-	s.mux.HandleFunc("PATCH /api/v1/scim/v2/Users/{username}", s.handleSCIMPatchUser)
+	s.mux.HandleFunc("GET /api/v1/ci/lts", s.enterpriseOnly(s.handleGetCILTS))
+	s.mux.HandleFunc("GET /api/v1/ci/verify", s.enterpriseOnly(s.RequireCIScope("ci:sweep", s.handleVerifyCITokenHTTP)))
+	s.mux.HandleFunc("POST /api/v1/ci/verify", s.enterpriseOnly(s.RequireCIScope("ci:sweep", s.handleVerifyCITokenHTTP)))
+	s.mux.HandleFunc("POST /api/v1/ci/tokens", s.enterpriseOnly(s.withAuth(s.handleMintCIToken)))
+	s.mux.HandleFunc("POST /api/v1/ci/tokens/{token_id}/revoke", s.enterpriseOnly(s.withAuth(s.handleRevokeCIToken)))
+	s.mux.HandleFunc("POST /api/v1/auth/sso", s.enterpriseOnly(s.handleSSOLogin))
+	s.mux.HandleFunc("POST /api/v1/scim/v2/Users", s.enterpriseOnly(s.handleSCIMUpsertUser))
+	s.mux.HandleFunc("PATCH /api/v1/scim/v2/Users/{username}", s.enterpriseOnly(s.handleSCIMPatchUser))
 
 	// Delegated-Ed25519 Air-Gapped 3-Tier Seat Lease Chain
-	s.mux.HandleFunc("POST /api/v1/seats/delegated/lease", s.withAuthNoSeat(s.handleAcquireDelegatedSeatLease))
-	s.mux.HandleFunc("DELETE /api/v1/seats/delegated/lease/{seat_id}", s.withAuthNoSeat(s.handleReleaseDelegatedSeatLease))
-	s.mux.HandleFunc("POST /api/v1/seats/delegated/verify", s.handleVerifyDelegatedSeatHTTP)
+	s.mux.HandleFunc("POST /api/v1/seats/delegated/lease", s.enterpriseOnly(s.withAuthNoSeat(s.handleAcquireDelegatedSeatLease)))
+	s.mux.HandleFunc("DELETE /api/v1/seats/delegated/lease/{seat_id}", s.enterpriseOnly(s.withAuthNoSeat(s.handleReleaseDelegatedSeatLease)))
+	s.mux.HandleFunc("POST /api/v1/seats/delegated/verify", s.enterpriseOnly(s.handleVerifyDelegatedSeatHTTP))
 }
 
 // AuditLog returns the server's hash-chained audit ledger.

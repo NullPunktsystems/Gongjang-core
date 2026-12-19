@@ -115,7 +115,9 @@ func extractBearerToken(r *http.Request, allowQuery bool) string {
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	mode := "enterprise"
-	if s.cfg.Integrated {
+	if s.cfg.LocalPeerMode {
+		mode = "local-peer"
+	} else if s.cfg.Integrated {
 		mode = "integrated"
 	}
 	s.roomsMu.RLock()

@@ -14,12 +14,17 @@ import (
 type Feature string
 
 const (
-	FeatureNeural       Feature = "neural_surrogates"
-	FeatureCodeToPCB    Feature = "code_to_pcb"
-	FeatureMCP          Feature = "mcp_automation"
-	FeatureOEMCatalog   Feature = "oem_catalog"
-	FeatureCollabServer Feature = "collab_server"
+	FeatureNeural          Feature = "neural_surrogates"
+	FeatureCodeToPCB       Feature = "code_to_pcb"
+	FeatureMCP             Feature = "mcp_automation"
+	FeatureOEMCatalog      Feature = "oem_catalog"
+	FeatureCollabServer    Feature = "collab_server"
+	FeatureLocalPeerCollab Feature = "local_peer_collab"
 )
+
+// ProMaxLocalPeers is the hard concurrent peer cap for Pro/TrialPro local
+// LAN/SSH-tunnel collaboration mode (zero hosted Enterprise server).
+const ProMaxLocalPeers = 3
 
 // EvalWatermarkText is the mandatory ASME Y14.5 / CAM evaluation banner stamped
 // onto UTF-8 fabrication outputs when Status.RequiresWatermark() is true.
@@ -43,10 +48,48 @@ func (st Status) Allows(f Feature) bool {
 	switch f {
 	case FeatureNeural, FeatureCodeToPCB, FeatureMCP, FeatureOEMCatalog:
 		return true
+	case FeatureLocalPeerCollab:
+		return st.LocalPeerCollabAllowed()
 	case FeatureCollabServer:
 		return st.Payload.ServerEnabled && st.Payload.Seats >= 1
 	default:
 		return false
+	}
+}
+
+// LocalPeerCollabAllowed reports whether st authorizes local LAN/SSH-tunnel
+// peer collaboration without a hosted Enterprise collaboration server.
+// Free/unlicensed/expired evaluation returns false; active Pro/TrialPro
+// (up to ProMaxLocalPeers=3 peers) and Enterprise/TrialEnt/EvalEnt return true.
+func (st Status) LocalPeerCollabAllowed() bool {
+	if !st.Valid || !st.Unlocked || st.Code != CodeOK || st.Payload == nil {
+		return false
+	}
+	switch st.Payload.Tier {
+	case TierPro, TierTrialPro, TierEnterprise, TierTrialEnt, TierEvalEnt:
+		return true
+	default:
+		return false
+	}
+}
+
+// MaxLocalPeers returns the maximum number of concurrent local LAN/SSH peers
+// permitted by st: 0 for Free/Eval/invalid licenses, ProMaxLocalPeers (3) for
+// Pro and TrialPro, and max(Seats, ProMaxLocalPeers) for Enterprise tiers.
+func (st Status) MaxLocalPeers() int {
+	if !st.LocalPeerCollabAllowed() {
+		return 0
+	}
+	switch st.Payload.Tier {
+	case TierPro, TierTrialPro:
+		return ProMaxLocalPeers
+	case TierEnterprise, TierTrialEnt, TierEvalEnt:
+		if st.Payload.Seats > ProMaxLocalPeers {
+			return st.Payload.Seats
+		}
+		return ProMaxLocalPeers
+	default:
+		return 0
 	}
 }
 
@@ -476,6 +519,18 @@ func (g *ProcessGate) CheckFeature(feat Feature) error {
 		return nil
 	}
 	return ErrFeatureLocked(feat, st)
+}
+
+// LocalPeerCollabAllowed reports whether the active license authorizes local
+// LAN/SSH-tunnel peer collaboration.
+func (g *ProcessGate) LocalPeerCollabAllowed() bool {
+	return g.Active().LocalPeerCollabAllowed()
+}
+
+// MaxLocalPeers returns the maximum number of concurrent local LAN/SSH peers
+// authorized by the active license.
+func (g *ProcessGate) MaxLocalPeers() int {
+	return g.Active().MaxLocalPeers()
 }
 
 // RequiresWatermark reports whether fabrication and drawing exports must carry

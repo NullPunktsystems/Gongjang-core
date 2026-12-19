@@ -131,7 +131,7 @@ type LoginResponse struct {
 // HealthResponse is returned by GET /api/v1/health.
 type HealthResponse struct {
 	Status       string    `json:"status"`
-	Mode         string    `json:"mode"` // "integrated" or "enterprise"
+	Mode         string    `json:"mode"` // "integrated", "local-peer", or "enterprise"
 	Version      string    `json:"version"`
 	StartedAt    time.Time `json:"started_at"`
 	UptimeSec    float64   `json:"uptime_sec"`
