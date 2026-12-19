@@ -97,8 +97,9 @@ func (sr *ScriptRuntime) Run(scriptSrc string, hctx HookContext) (out *HookResul
 		maxSteps = 10000
 	}
 
-	modelMap := make(map[string]any)
+	var modelMap map[string]any
 	if len(hctx.ModelJSON) > 0 {
+		modelMap = make(map[string]any)
 		_ = json.Unmarshal(hctx.ModelJSON, &modelMap)
 	}
 
@@ -107,55 +108,82 @@ func (sr *ScriptRuntime) Run(scriptSrc string, hctx HookContext) (out *HookResul
 		Props:   make(map[string]string),
 		Metrics: make(map[string]float64),
 	}
-	mergedArgs := make(map[string]any, len(hctx.Args)+len(hctx.Params))
-	for k, v := range hctx.Params {
-		mergedArgs[k] = v
-	}
-	for k, v := range hctx.Args {
-		mergedArgs[k] = v
+	var mergedArgs map[string]any
+	switch {
+	case len(hctx.Args) == 0:
+		mergedArgs = hctx.Params
+	case len(hctx.Params) == 0:
+		mergedArgs = hctx.Args
+	default:
+		mergedArgs = make(map[string]any, len(hctx.Args)+len(hctx.Params))
+		for k, v := range hctx.Params {
+			mergedArgs[k] = v
+		}
+		for k, v := range hctx.Args {
+			mergedArgs[k] = v
+		}
 	}
 
-	lines := strings.Split(scriptSrc, "\n")
 	inHook := ""
 	steps := 0
+	rem := scriptSrc
+	lineNo := 0
 
-	for lineNo, raw := range lines {
+	for len(rem) > 0 || lineNo == 0 {
+		var raw string
+		if nl := strings.IndexByte(rem, '\n'); nl >= 0 {
+			raw = rem[:nl]
+			rem = rem[nl+1:]
+		} else {
+			raw = rem
+			rem = ""
+		}
+		lineNo++
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
+			if len(rem) == 0 {
+				break
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "hook ") && strings.HasSuffix(line, ":") {
 			inHook = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "hook "), ":"))
+			if len(rem) == 0 {
+				break
+			}
 			continue
 		}
 		if inHook != "" && inHook != "*" && inHook != hctx.Hook {
+			if len(rem) == 0 {
+				break
+			}
 			continue
 		}
 
 		// Optional repeat <N> <stmt> for deterministic loop testing of step cap.
 		repeatCount := 1
 		if strings.HasPrefix(line, "repeat ") {
-			parts := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(line, "repeat ")), " ", 2)
-			if len(parts) == 2 {
-				n, convErr := strconv.Atoi(parts[0])
+			rest := strings.TrimSpace(line[7:])
+			if sp := strings.IndexByte(rest, ' '); sp >= 0 {
+				n, convErr := strconv.Atoi(rest[:sp])
 				if convErr != nil || n < 0 {
-					return nil, fmt.Errorf("script line %d: invalid repeat count %q", lineNo+1, parts[0])
+					return nil, fmt.Errorf("script line %d: invalid repeat count %q", lineNo, rest[:sp])
 				}
 				repeatCount = n
-				line = strings.TrimSpace(parts[1])
+				line = strings.TrimSpace(rest[sp+1:])
 			}
 		}
 
 		for range repeatCount {
 			steps++
 			if steps > maxSteps {
-				return nil, fmt.Errorf("%w: exceeded %d steps at line %d", ErrStepBudget, maxSteps, lineNo+1)
+				return nil, fmt.Errorf("%w: exceeded %d steps at line %d", ErrStepBudget, maxSteps, lineNo)
 			}
 			stmt := line
 			if strings.HasPrefix(stmt, "if ") {
 				idx := strings.Index(stmt, " then ")
 				if idx < 0 {
-					return nil, fmt.Errorf("script line %d: missing 'then' in conditional", lineNo+1)
+					return nil, fmt.Errorf("script line %d: missing 'then' in conditional", lineNo)
 				}
 				cond := strings.TrimSpace(stmt[3:idx])
 				if !evalCondition(cond, modelMap, mergedArgs, res.Metrics) {
@@ -164,8 +192,11 @@ func (sr *ScriptRuntime) Run(scriptSrc string, hctx HookContext) (out *HookResul
 				stmt = strings.TrimSpace(stmt[idx+6:])
 			}
 			if execErr := execScriptStmt(stmt, modelMap, mergedArgs, res); execErr != nil {
-				return nil, fmt.Errorf("script line %d: %w", lineNo+1, execErr)
+				return nil, fmt.Errorf("script line %d: %w", lineNo, execErr)
 			}
+		}
+		if len(rem) == 0 {
+			break
 		}
 	}
 
@@ -173,17 +204,20 @@ func (sr *ScriptRuntime) Run(scriptSrc string, hctx HookContext) (out *HookResul
 	return res, nil
 }
 
-func afterFields(s string, n int) string {
+func nextField(s string) (tok, rest string) {
 	i := 0
-	for range n {
-		for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
-			i++
-		}
-		for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' {
-			i++
-		}
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
+		i++
 	}
-	return strings.TrimSpace(s[i:])
+	start := i
+	for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\r' && s[i] != '\n' {
+		i++
+	}
+	tok = s[start:i]
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
+		i++
+	}
+	return tok, s[i:]
 }
 
 func isFiniteFloat(v float64) bool {
@@ -191,61 +225,73 @@ func isFiniteFloat(v float64) bool {
 }
 
 func execScriptStmt(stmt string, model, args map[string]any, res *HookResult) error {
-	fields := strings.Fields(stmt)
-	if len(fields) == 0 {
+	op, rest := nextField(stmt)
+	if op == "" {
 		return nil
 	}
-	switch fields[0] {
+	switch op {
 	case "set_prop":
-		if len(fields) < 3 {
+		key, val := nextField(rest)
+		val = strings.TrimSpace(val)
+		if key == "" || val == "" {
 			return fmt.Errorf("set_prop requires key and value")
 		}
-		res.Props[fields[1]] = afterFields(stmt, 2)
+		res.Props[key] = val
 	case "compute_metric":
-		if len(fields) < 3 {
+		key, expr := nextField(rest)
+		expr = strings.TrimSpace(expr)
+		if key == "" || expr == "" {
 			return fmt.Errorf("compute_metric requires key and expression")
 		}
-		expr := afterFields(stmt, 2)
 		val, err := evalExpr(expr, model, args, res.Metrics)
 		if err != nil {
 			return err
 		}
 		if !isFiniteFloat(val) {
-			return fmt.Errorf("non-finite metric value for %q", fields[1])
+			return fmt.Errorf("non-finite metric value for %q", key)
 		}
-		res.Metrics[fields[1]] = val
+		res.Metrics[key] = val
 	case "emit_warning":
-		if len(fields) < 3 {
+		code, msg := nextField(rest)
+		msg = strings.TrimSpace(msg)
+		if code == "" || msg == "" {
 			return fmt.Errorf("emit_warning requires code and message")
 		}
-		res.Findings = append(res.Findings, RuleFinding{Code: fields[1], Severity: "warning", Message: afterFields(stmt, 2)})
+		res.Findings = append(res.Findings, RuleFinding{Code: code, Severity: "warning", Message: msg})
 	case "emit_error":
-		if len(fields) < 3 {
+		code, msg := nextField(rest)
+		msg = strings.TrimSpace(msg)
+		if code == "" || msg == "" {
 			return fmt.Errorf("emit_error requires code and message")
 		}
-		res.Findings = append(res.Findings, RuleFinding{Code: fields[1], Severity: "error", Message: afterFields(stmt, 2)})
+		res.Findings = append(res.Findings, RuleFinding{Code: code, Severity: "error", Message: msg})
 	case "append_bom":
-		if len(fields) < 3 {
+		part, afterPart := nextField(rest)
+		qtyTok, matRest := nextField(afterPart)
+		if part == "" || qtyTok == "" {
 			return fmt.Errorf("append_bom requires part and qty")
 		}
-		qty, err := strconv.Atoi(fields[2])
+		qty, err := strconv.Atoi(qtyTok)
 		if err != nil {
-			return fmt.Errorf("append_bom invalid qty %q: %w", fields[2], err)
+			return fmt.Errorf("append_bom invalid qty %q: %w", qtyTok, err)
 		}
-		mat := ""
-		if len(fields) >= 4 {
-			mat = strings.Join(fields[3:], " ")
+		mat := strings.TrimSpace(matRest)
+		if strings.ContainsAny(mat, "\t\r\n") || strings.Contains(mat, "  ") {
+			mat = strings.Join(strings.Fields(mat), " ")
 		}
-		res.BOM = append(res.BOM, BOMEntry{Part: fields[1], Qty: qty, Material: mat})
+		res.BOM = append(res.BOM, BOMEntry{Part: part, Qty: qty, Material: mat})
 	case "log":
-		res.Logs = append(res.Logs, afterFields(stmt, 1))
+		res.Logs = append(res.Logs, strings.TrimSpace(rest))
 	case "export":
-		if len(fields) < 4 {
+		filename, afterFile := nextField(rest)
+		mime, content := nextField(afterFile)
+		content = strings.TrimSpace(content)
+		if filename == "" || mime == "" || content == "" {
 			return fmt.Errorf("export requires filename, mime, and content")
 		}
-		res.Export = &ExportArtifact{Filename: fields[1], MimeType: fields[2], Content: afterFields(stmt, 3)}
+		res.Export = &ExportArtifact{Filename: filename, MimeType: mime, Content: content}
 	default:
-		return fmt.Errorf("unknown directive %q", fields[0])
+		return fmt.Errorf("unknown directive %q", op)
 	}
 	return nil
 }
@@ -319,26 +365,26 @@ func evalExpr(expr string, model, args map[string]any, metrics map[string]float6
 }
 
 func resolveNumber(tok string, model, args map[string]any, metrics map[string]float64) (float64, error) {
+	if strings.HasPrefix(tok, "model.") {
+		return lookupNum(model, tok[6:])
+	}
+	if strings.HasPrefix(tok, "args.") {
+		return lookupNum(args, tok[5:])
+	}
+	if strings.HasPrefix(tok, "params.") {
+		return lookupNum(args, tok[7:])
+	}
+	if strings.HasPrefix(tok, "metric.") {
+		if v, ok := metrics[tok[7:]]; ok {
+			return v, nil
+		}
+		return 0, fmt.Errorf("unknown metric %q", tok)
+	}
 	if v, err := strconv.ParseFloat(tok, 64); err == nil {
 		if !isFiniteFloat(v) {
 			return 0, fmt.Errorf("non-finite number %q", tok)
 		}
 		return v, nil
-	}
-	if strings.HasPrefix(tok, "model.") {
-		return lookupNum(model, strings.TrimPrefix(tok, "model."))
-	}
-	if strings.HasPrefix(tok, "args.") {
-		return lookupNum(args, strings.TrimPrefix(tok, "args."))
-	}
-	if strings.HasPrefix(tok, "params.") {
-		return lookupNum(args, strings.TrimPrefix(tok, "params."))
-	}
-	if strings.HasPrefix(tok, "metric.") {
-		if v, ok := metrics[strings.TrimPrefix(tok, "metric.")]; ok {
-			return v, nil
-		}
-		return 0, fmt.Errorf("unknown metric %q", tok)
 	}
 	return 0, fmt.Errorf("invalid token %q", tok)
 }
@@ -348,7 +394,16 @@ func lookupNum(m map[string]any, path string) (float64, error) {
 		return 0, fmt.Errorf("missing key %q", path)
 	}
 	var cur any = m
-	for _, seg := range strings.Split(path, ".") {
+	rem := path
+	for {
+		var seg string
+		if dot := strings.IndexByte(rem, '.'); dot >= 0 {
+			seg = rem[:dot]
+			rem = rem[dot+1:]
+		} else {
+			seg = rem
+			rem = ""
+		}
 		obj, ok := cur.(map[string]any)
 		if !ok {
 			return 0, fmt.Errorf("key %q not found", path)
@@ -356,6 +411,9 @@ func lookupNum(m map[string]any, path string) (float64, error) {
 		cur, ok = obj[seg]
 		if !ok {
 			return 0, fmt.Errorf("key %q not found", path)
+		}
+		if rem == "" {
+			break
 		}
 	}
 	switch v := cur.(type) {

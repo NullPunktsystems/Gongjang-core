@@ -241,6 +241,7 @@ type geomBuildScratch struct {
 	translucentVerts []gpuVertex
 	overlayLines     []lineVertex
 	crease           selectedCreaseScratch
+	normals          smoothNormalsScratch
 }
 
 func estimateSceneVertCounts(s *scene.Scene) (opaqueVerts, translucentVerts int) {
@@ -277,12 +278,14 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 		return out, cachedEdges
 	}
 	var creaseScratch *selectedCreaseScratch
+	var normScratch *smoothNormalsScratch
 	if scratch != nil {
 		out.opaqueVerts = scratch.opaqueVerts[:0]
 		out.wireVerts = scratch.wireVerts[:0]
 		out.translucentVerts = scratch.translucentVerts[:0]
 		out.overlayLines = scratch.overlayLines[:0]
 		creaseScratch = &scratch.crease
+		normScratch = &scratch.normals
 	}
 	estOpaque, estTrans := estimateSceneVertCounts(s)
 	if cap(out.opaqueVerts) < estOpaque {
@@ -316,19 +319,19 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 				continue
 			}
 			if strings.EqualFold(hp.Role, "hw_exhaust_plume") {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, math3d.BBox3{}, opts, false, 0)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, math3d.BBox3{}, opts, false, 0, normScratch)
 				continue
 			}
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s, nil, math3d.BBox3{}, opts, true, 0)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s, nil, math3d.BBox3{}, opts, true, 0, normScratch)
 		}
 		if s.Primary != nil && s.Primary.TriangleCount() > 0 {
-			_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false, s, false, effMode)
+			_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, nil, nil, opts, false, s, false, effMode, normScratch)
 		}
 		for _, mp := range s.MovingParts {
 			if mp.Mesh == nil || mp.Mesh.TriangleCount() == 0 {
 				continue
 			}
-			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, math3d.BBox3{}, opts, false, 0)
+			out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, math3d.BBox3{}, opts, false, 0, normScratch)
 		}
 	} else {
 		cadMode := isCADViewportMode(effMode)
@@ -347,7 +350,7 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 		}
 		if !emptyPrimary {
 			start := len(out.opaqueVerts)
-			out.opaqueVerts, out.translucentVerts = appendPrimaryVerts(out.opaqueVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, cpuLiv, s.CompNames, opts, false, s, focusOn, effMode)
+			out.opaqueVerts, out.translucentVerts = appendPrimaryVerts(out.opaqueVerts, out.translucentVerts, s.Primary, s.Aero, s.SelectedComp, failingComps, cpuLiv, s.CompNames, opts, false, s, focusOn, effMode, normScratch)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -363,16 +366,16 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 				continue
 			}
 			if focusOn && !isFocusedHW {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, primaryBBox, opts, false, focusDim)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, primaryBBox, opts, false, focusDim, normScratch)
 				continue
 			}
 			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(hp.Role, hp.Color, hp.Deflected)
 			if !isFocusedHW && alpha < 0.999 {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, primaryBBox, opts, false, 0)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, hp, s, nil, primaryBBox, opts, false, 0, normScratch)
 				continue
 			}
 			start := len(out.opaqueVerts)
-			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s, nil, primaryBBox, opts, isFocusedHW, 0)
+			out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, hp, s, nil, primaryBBox, opts, isFocusedHW, 0, normScratch)
 			if opts.Shading == swrast.ShadingWireframeHLR {
 				out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 			}
@@ -384,15 +387,15 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 			}
 			mpComp := meshFirstCompID(mp.Mesh)
 			if focusOn && !isFocusedComp(s, mpComp) {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, primaryBBox, opts, false, focusDim)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, primaryBBox, opts, false, focusDim, normScratch)
 				continue
 			}
 			_, _, _, alpha, _, _, _, _, _ := movingPartStyle(mp.Role, mp.Color, mp.Deflected)
 			if alpha < 0.999 {
-				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, primaryBBox, opts, false, 0)
+				out.translucentVerts = appendMovingPartVerts(out.translucentVerts, mp, s, nil, primaryBBox, opts, false, 0, normScratch)
 			} else {
 				start := len(out.opaqueVerts)
-				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s, cpuLiv, primaryBBox, opts, false, 0)
+				out.opaqueVerts = appendMovingPartVerts(out.opaqueVerts, mp, s, cpuLiv, primaryBBox, opts, false, 0, normScratch)
 				if opts.Shading == swrast.ShadingWireframeHLR {
 					out.wireVerts = append(out.wireVerts, out.opaqueVerts[start:]...)
 				}
@@ -417,7 +420,7 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 	}
 
 	if s.Ghost != nil && s.Ghost.TriangleCount() > 0 {
-		_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Ghost, nil, 0, nil, nil, nil, opts, true, nil, false, effMode)
+		_, out.translucentVerts = appendPrimaryVerts(out.translucentVerts, out.translucentVerts, s.Ghost, nil, 0, nil, nil, nil, opts, true, nil, false, effMode, normScratch)
 	}
 
 	if s.Primary != nil && !s.Primary.BBox.IsEmpty() {

@@ -298,15 +298,34 @@ func computeLCSPrepared(
 	selfShadow bool,
 	topK int,
 ) (*LCSResult, error) {
+	var hotspots []FacetHotspot
+	if topK > 0 {
+		hotspots = make([]FacetHotspot, 0, min(topK, len(facets)))
+	}
+	res, err := computeLCSPreparedValue(facets, wi, wo, wl, selfShadow, topK, hotspots)
+	if err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func computeLCSPreparedValue(
+	facets []preparedFacet,
+	wi, wo Vec3,
+	wl float64,
+	selfShadow bool,
+	topK int,
+	hotspots []FacetHotspot,
+) (LCSResult, error) {
 	wi = wi.normalize()
 	wo = wo.normalize()
 	if wi.length() < 0.5 || wo.length() < 0.5 {
-		return nil, errors.New("lidar: zero incident or observation direction")
+		return LCSResult{}, errors.New("lidar: zero incident or observation direction")
 	}
 
-	res := &LCSResult{
+	res := LCSResult{
 		WavelengthNM: wl,
-		Hotspots:     make([]FacetHotspot, 0, min(topK, len(facets))),
+		Hotspots:     hotspots,
 	}
 
 	for i := range facets {
@@ -326,7 +345,7 @@ func computeLCSPrepared(
 		}
 
 		if !pf.matOK {
-			return nil, fmt.Errorf("lidar: unknown coating id %q on facet %d", pf.coatingID, pf.index)
+			return LCSResult{}, fmt.Errorf("lidar: unknown coating id %q on facet %d", pf.coatingID, pf.index)
 		}
 
 		fd, fs, fr := EvaluateBRDF(pf.normal, wi, wo, pf.mat, wl)
@@ -343,24 +362,28 @@ func computeLCSPrepared(
 		res.ProjectedAreaM2 += pf.areaM2 * nDotL
 		res.IlluminatedFacets++
 
-		res.Hotspots = insertTopHotspot(res.Hotspots, topK, FacetHotspot{
-			FacetIndex: pf.index,
-			FacetID:    pf.id,
-			CoatingID:  pf.coatingID,
-			Centroid:   pf.centroid,
-			AreaM2:     pf.areaM2,
-			LCS_M2:     fLCS,
-			DiffuseM2:  dLCS,
-			SpecularM2: sLCS,
-			RetroM2:    rLCS,
-		})
+		if topK > 0 {
+			res.Hotspots = insertTopHotspot(res.Hotspots, topK, FacetHotspot{
+				FacetIndex: pf.index,
+				FacetID:    pf.id,
+				CoatingID:  pf.coatingID,
+				Centroid:   pf.centroid,
+				AreaM2:     pf.areaM2,
+				LCS_M2:     fLCS,
+				DiffuseM2:  dLCS,
+				SpecularM2: sLCS,
+				RetroM2:    rLCS,
+			})
+		}
 	}
 
 	if res.TotalLCS_M2 > 1e-12 {
 		res.TotalLCS_dBsm = 10.0 * math.Log10(res.TotalLCS_M2)
-		invTotal := 100.0 / res.TotalLCS_M2
-		for i := range res.Hotspots {
-			res.Hotspots[i].SharePct = res.Hotspots[i].LCS_M2 * invTotal
+		if len(res.Hotspots) > 0 {
+			invTotal := 100.0 / res.TotalLCS_M2
+			for i := range res.Hotspots {
+				res.Hotspots[i].SharePct = res.Hotspots[i].LCS_M2 * invTotal
+			}
 		}
 	} else {
 		res.TotalLCS_dBsm = -120.0

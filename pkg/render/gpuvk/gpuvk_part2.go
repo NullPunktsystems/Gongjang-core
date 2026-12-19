@@ -27,7 +27,7 @@ func appendPrimaryVerts(
 	isGhost bool,
 	sc *scene.Scene,
 	focusOn bool,
-	viewMode ViewportShadingMode,
+	viewMode ViewportShadingMode, normScratch *smoothNormalsScratch,
 ) ([]gpuVertex, []gpuVertex) {
 	nTris := m.TriangleCount()
 	if nTris == 0 {
@@ -74,7 +74,7 @@ func appendPrimaryVerts(
 	usePrecomputedN := len(m.SmoothNormals) == nTris*3
 	var smoothN [][3][3]float32
 	if !usePrecomputedN {
-		smoothN = computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
+		smoothN = computeAutoSplitSmoothNormalsScratch(m, defaultCreaseAngleDeg, normScratch)
 	}
 	cadMode := isCADViewportMode(viewMode)
 	usePBR := !isGhost && opts.Shading == swrast.ShadingMatte
@@ -577,7 +577,7 @@ func appendMovingPartVerts(
 	aircraftBBox math3d.BBox3,
 	opts swrast.Options,
 	forceOpaque bool,
-	focusAlphaOverride float32,
+	focusAlphaOverride float32, normScratch *smoothNormalsScratch,
 ) []gpuVertex {
 	m := mp.Mesh
 	if m == nil || m.TriangleCount() == 0 {
@@ -633,7 +633,7 @@ func appendMovingPartVerts(
 	usePrecomputedN := len(m.SmoothNormals) == nTris*3
 	var smoothN [][3][3]float32
 	if !usePrecomputedN {
-		smoothN = computeAutoSplitSmoothNormals(m, defaultCreaseAngleDeg)
+		smoothN = computeAutoSplitSmoothNormalsScratch(m, defaultCreaseAngleDeg, normScratch)
 	}
 	roleSpec := float32(0)
 	if useLiveryMat {

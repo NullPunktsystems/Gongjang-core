@@ -8,12 +8,44 @@ import (
 
 const defaultCreaseAngleDeg = 28.0
 
+type weldKey struct {
+	comp uint32
+	qx   int32
+	qy   int32
+	qz   int32
+}
+
+type weldEntry struct {
+	key weldKey
+	gid int32
+	gen uint32
+}
+
+// smoothNormalsScratch holds reusable buffers for computeAutoSplitSmoothNormalsScratch
+// so multi-part scene rebuilds avoid repeated per-part heap allocations.
+type smoothNormalsScratch struct {
+	faceNorm [][3]float32
+	areaNorm [][3]float32
+	triGIDs  [][3]int32
+	slots    []weldEntry
+	gen      uint32
+	counts   []int32
+	offsets  []int32
+	incident []int32
+	cursor   []int32
+	out      [][3][3]float32
+}
+
 // computeAutoSplitSmoothNormals computes area-weighted per-triangle corner
 // normals for m using a dihedral crease split threshold (degrees). Vertices
 // within 0.5 mm belonging to the same component are welded so curved noses,
-// canopies, and fuselages shade seamlessly while sharp chines and trailing
+// canopies, and hulls shade seamlessly while sharp chines and trailing
 // edges stay crisp.
 func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) [][3][3]float32 {
+	return computeAutoSplitSmoothNormalsScratch(m, creaseAngleDeg, nil)
+}
+
+func computeAutoSplitSmoothNormalsScratch(m *scene.MeshBuffer, creaseAngleDeg float64, scratch *smoothNormalsScratch) [][3][3]float32 {
 	if m == nil {
 		return nil
 	}
@@ -23,28 +55,26 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 	}
 
 	if len(m.SmoothNormals) == nTris*3 {
-		out := make([][3][3]float32, nTris)
+		var out [][3][3]float32
+		if scratch != nil && cap(scratch.out) >= nTris {
+			out = scratch.out[:nTris]
+		} else {
+			out = make([][3][3]float32, nTris)
+		}
 		for t := 0; t < nTris; t++ {
 			base := t * 3
 			out[t][0] = m.SmoothNormals[base]
 			out[t][1] = m.SmoothNormals[base+1]
 			out[t][2] = m.SmoothNormals[base+2]
 		}
+		if scratch != nil {
+			scratch.out = out
+		}
 		return out
 	}
 
 	cosCrease := float32(math.Cos(creaseAngleDeg * math.Pi / 180.0))
 
-	type weldKey struct {
-		comp uint32
-		qx   int32
-		qy   int32
-		qz   int32
-	}
-	type weldEntry struct {
-		key      weldKey
-		gidPlus1 int32
-	}
 	quantCoord := func(v float32) int32 {
 		fv := float64(v) * 10000.0
 		if !(fv > -2e9 && fv < 2e9) {
@@ -66,22 +96,64 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 		return h ^ (h >> 32)
 	}
 
-	faceNorm := make([][3]float32, nTris)
-	areaNorm := make([][3]float32, nTris)
-	triGIDs := make([][3]int32, nTris)
-
+	var (
+		faceNorm [][3]float32
+		areaNorm [][3]float32
+		triGIDs  [][3]int32
+		slots    []weldEntry
+		counts   []int32
+		gen      uint32
+	)
 	tableSz := nextPow2(nTris * 2)
-	slots := make([]weldEntry, tableSz)
-	mask := uint64(tableSz - 1)
-	counts := make([]int32, 0, nTris/2+64)
+	if scratch != nil {
+		if cap(scratch.faceNorm) >= nTris {
+			faceNorm = scratch.faceNorm[:nTris]
+		} else {
+			faceNorm = make([][3]float32, nTris)
+		}
+		if cap(scratch.areaNorm) >= nTris {
+			areaNorm = scratch.areaNorm[:nTris]
+		} else {
+			areaNorm = make([][3]float32, nTris)
+		}
+		if cap(scratch.triGIDs) >= nTris {
+			triGIDs = scratch.triGIDs[:nTris]
+		} else {
+			triGIDs = make([][3]int32, nTris)
+		}
+		if len(scratch.slots) >= tableSz {
+			slots = scratch.slots
+			scratch.gen++
+			if scratch.gen == 0 {
+				clear(slots)
+				scratch.gen = 1
+			}
+			gen = scratch.gen
+		} else {
+			slots = make([]weldEntry, tableSz)
+			scratch.gen = 1
+			gen = 1
+		}
+		counts = scratch.counts[:0]
+	} else {
+		faceNorm = make([][3]float32, nTris)
+		areaNorm = make([][3]float32, nTris)
+		triGIDs = make([][3]int32, nTris)
+		slots = make([]weldEntry, tableSz)
+		counts = make([]int32, 0, nTris/2+64)
+		gen = 1
+	}
+
+	mask := uint64(len(slots) - 1)
 	internWeld := func(k weldKey) int32 {
 		p := hashWeld(k) & mask
 		for {
 			s := &slots[p]
-			if s.gidPlus1 == 0 {
+			if s.gen != gen {
 				gid := int32(len(counts))
 				s.key = k
-				s.gidPlus1 = gid + 1
+				s.gid = gid
+				s.gen = gen
 				counts = append(counts, 0)
 				if len(counts)*10 >= len(slots)*7 {
 					newSz := len(slots) * 2
@@ -89,11 +161,11 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 					newMask := uint64(newSz - 1)
 					for i := range slots {
 						e := slots[i]
-						if e.gidPlus1 == 0 {
+						if e.gen != gen {
 							continue
 						}
 						np := hashWeld(e.key) & newMask
-						for newSlots[np].gidPlus1 != 0 {
+						for newSlots[np].gen == gen {
 							np = (np + 1) & newMask
 						}
 						newSlots[np] = e
@@ -104,7 +176,7 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 				return gid
 			}
 			if s.key == k {
-				return s.gidPlus1 - 1
+				return s.gid
 			}
 			p = (p + 1) & mask
 		}
@@ -156,12 +228,43 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 
 	// Build flat CSR adjacency list: group -> incident triangle indices.
 	nGroups := len(counts)
-	offsets := make([]int32, nGroups+1)
-	for g := 0; g < nGroups; g++ {
-		offsets[g+1] = offsets[g] + counts[g]
+	var offsets, incident, cursor []int32
+	var out [][3][3]float32
+	if scratch != nil {
+		if cap(scratch.offsets) >= nGroups+1 {
+			offsets = scratch.offsets[:nGroups+1]
+			offsets[0] = 0
+		} else {
+			offsets = make([]int32, nGroups+1)
+		}
+		for g := 0; g < nGroups; g++ {
+			offsets[g+1] = offsets[g] + counts[g]
+		}
+		totalInc := int(offsets[nGroups])
+		if cap(scratch.incident) >= totalInc {
+			incident = scratch.incident[:totalInc]
+		} else {
+			incident = make([]int32, totalInc)
+		}
+		if cap(scratch.cursor) >= nGroups {
+			cursor = scratch.cursor[:nGroups]
+		} else {
+			cursor = make([]int32, nGroups)
+		}
+		if cap(scratch.out) >= nTris {
+			out = scratch.out[:nTris]
+		} else {
+			out = make([][3][3]float32, nTris)
+		}
+	} else {
+		offsets = make([]int32, nGroups+1)
+		for g := 0; g < nGroups; g++ {
+			offsets[g+1] = offsets[g] + counts[g]
+		}
+		incident = make([]int32, offsets[nGroups])
+		cursor = make([]int32, nGroups)
+		out = make([][3][3]float32, nTris)
 	}
-	incident := make([]int32, offsets[nGroups])
-	cursor := make([]int32, nGroups)
 	copy(cursor, offsets[:nGroups])
 
 	for t := 0; t < nTris; t++ {
@@ -172,7 +275,6 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 		}
 	}
 
-	out := make([][3][3]float32, nTris)
 	for t := 0; t < nTris; t++ {
 		fn := faceNorm[t]
 		for k := 0; k < 3; k++ {
@@ -198,6 +300,17 @@ func computeAutoSplitSmoothNormals(m *scene.MeshBuffer, creaseAngleDeg float64) 
 				out[t][k] = fn
 			}
 		}
+	}
+	if scratch != nil {
+		scratch.faceNorm = faceNorm
+		scratch.areaNorm = areaNorm
+		scratch.triGIDs = triGIDs
+		scratch.slots = slots
+		scratch.counts = counts
+		scratch.offsets = offsets
+		scratch.incident = incident
+		scratch.cursor = cursor
+		scratch.out = out
 	}
 	return out
 }
