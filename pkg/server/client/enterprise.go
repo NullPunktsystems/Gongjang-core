@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	coresrv "github.com/NullPunktsystems/Gongjang-core/pkg/server"
 )
 
@@ -141,13 +141,13 @@ func (c *EnterpriseClient) doJSON(ctx context.Context, method, path string, out 
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var apiErr coresrv.APIError
-		if json.Unmarshal(body, &apiErr) == nil && apiErr.Message != "" {
+		if fastjson.Unmarshal(body, &apiErr) == nil && apiErr.Message != "" {
 			return fmt.Errorf("enterprise (%d %s): %s", resp.StatusCode, apiErr.Code, apiErr.Message)
 		}
 		return fmt.Errorf("enterprise: server returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	if out != nil && len(body) > 0 {
-		if err := json.Unmarshal(body, out); err != nil {
+		if err := fastjson.Unmarshal(body, out); err != nil {
 			return fmt.Errorf("enterprise: decode response: %w", err)
 		}
 	}
@@ -231,7 +231,7 @@ func (c *EnterpriseClient) FetchAuditLog(ctx context.Context, format, projectID 
 		return raw, nil, true, nil
 	}
 	var env coresrv.AuditExportEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
+	if err := fastjson.Unmarshal(raw, &env); err != nil {
 		return raw, nil, false, fmt.Errorf("enterprise: decode audit envelope: %w", err)
 	}
 	chainValid := env.ChainValid && coresrv.VerifyAuditChain(env.Events) == nil

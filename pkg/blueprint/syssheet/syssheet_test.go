@@ -30,3 +30,21 @@ func TestBuildVehicleSystemsSheetAndSVG(t *testing.T) {
 		t.Fatalf("unexpected SVG output (len=%d)", len(svg))
 	}
 }
+
+func BenchmarkBuildVehicleSystemsSheet(b *testing.B) {
+	meta := VehicleMeta{
+		ID:           "bench-veh-1",
+		Name:         "Benchmark Multi-System Platform",
+		Revision:     "B",
+		Organization: "NULLPUNKT CORE",
+		MassKg:       4200,
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		doc := BuildVehicleSystemsSheet(meta, nil)
+		if doc == nil {
+			b.Fatal("nil doc")
+		}
+	}
+}

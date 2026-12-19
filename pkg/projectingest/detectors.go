@@ -2,12 +2,13 @@ package projectingest
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"path"
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 )
 
 //go:embed data/detectors.json
@@ -105,7 +106,7 @@ func DefaultRegistry() (*Registry, error) {
 // own JSON to extend or replace the embedded defaults.
 func LoadRegistry(data []byte) (*Registry, error) {
 	var r Registry
-	if err := json.Unmarshal(data, &r); err != nil {
+	if err := fastjson.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("projectingest: parse detectors: %w", err)
 	}
 	r.langByExt = map[string]string{}

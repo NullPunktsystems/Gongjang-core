@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 )
 
 func (s *Server) registerRoutes() {
@@ -596,7 +598,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, sess *Sess
 			}
 			flusher.Flush()
 		case ev := <-sub.ch:
-			raw, err := json.Marshal(ev)
+			raw, err := fastjson.Marshal(ev)
 			if err != nil {
 				continue
 			}
@@ -610,8 +612,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, sess *Sess
 
 func decodeJSON(r *http.Request, dst any) error {
 	defer r.Body.Close()
-	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<20))
-	if err := dec.Decode(dst); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if err != nil {
+		return fmt.Errorf("decode json: %w", err)
+	}
+	if err := fastjson.Unmarshal(raw, dst); err != nil {
 		return fmt.Errorf("decode json: %w", err)
 	}
 	return nil
@@ -626,12 +631,17 @@ func decodeJSONOptional(r *http.Request, dst any) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
-	return json.Unmarshal(raw, dst)
+	return fastjson.Unmarshal(raw, dst)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
+	if raw, err := fastjson.Marshal(v); err == nil {
+		_, _ = w.Write(raw)
+		_, _ = w.Write([]byte{'\n'})
+		return
+	}
 	_ = json.NewEncoder(w).Encode(v)
 }
 

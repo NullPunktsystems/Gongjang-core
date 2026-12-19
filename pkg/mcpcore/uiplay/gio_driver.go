@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/png"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 	"github.com/NullPunktsystems/santokki/f32"
 	"github.com/NullPunktsystems/santokki/io/event"
 	"github.com/NullPunktsystems/santokki/io/input"
@@ -440,7 +440,7 @@ func (d *HeadlessGioDriver) Screenshot(_ context.Context, req ScreenshotRequest)
 		pngBytes = n
 	} else {
 		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err == nil {
+		if err := fastpng.EncodeFast(&buf, img); err == nil {
 			pngBytes = buf.Len()
 		}
 	}
