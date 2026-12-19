@@ -195,6 +195,23 @@ typedef struct VkExportedImage {
 // presentation (returns 0 on success, -1 if no render targets are allocated).
 int vk_engine_export_resolve_image(const VkEngine *eng, VkExportedImage *out);
 
+// Exported Linux DMABUF descriptor for zero-copy Vulkan -> OpenGL EGL composition.
+// The FD is owned by VkEngine and remains valid until the next viewport resize or destroy.
+typedef struct VkExportedDMABUF {
+    int      fd;
+    int32_t  width;
+    int32_t  height;
+    int32_t  stride;
+    int32_t  offset;
+    uint32_t fourcc;
+    uint64_t modifier;
+    uint64_t resizeGen;
+} VkExportedDMABUF;
+
+// Export the current resolved offscreen image's Linux DMABUF FD (created once per resize).
+// Returns 0 on success, -1 if DMABUF export is unavailable or targets are unallocated.
+int vk_engine_export_dmabuf(const VkEngine *eng, VkExportedDMABUF *out);
+
 // Render main 4x MSAA frame into resolveImg with zero CPU readback (skips staging copy).
 int vk_engine_render_gpu(VkEngine *eng, const VkFrameParams *params, VkExportedImage *outExport);
 

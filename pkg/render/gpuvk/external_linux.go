@@ -41,6 +41,34 @@ func (r *Renderer) ExportResolveImage() (ExportedImage, bool) {
 	}, true
 }
 
+// ExportDMABUF returns the non-owning Linux DMABUF file descriptor for the
+// current resolved offscreen Vulkan image (created once per viewport resize).
+// Returns (zero, false) if DMABUF export is unsupported or no frame has rendered.
+func (r *Renderer) ExportDMABUF() (ExportedDMABUF, bool) {
+	if r == nil {
+		return ExportedDMABUF{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.eng == nil || !r.lastFrameValid {
+		return ExportedDMABUF{}, false
+	}
+	var raw C.VkExportedDMABUF
+	if C.vk_engine_export_dmabuf(r.eng, &raw) != 0 {
+		return ExportedDMABUF{}, false
+	}
+	return ExportedDMABUF{
+		FD:        int(raw.fd),
+		Width:     int(raw.width),
+		Height:    int(raw.height),
+		Stride:    int(raw.stride),
+		Offset:    int(raw.offset),
+		FourCC:    uint32(raw.fourcc),
+		Modifier:  uint64(raw.modifier),
+		ResizeGen: uint64(raw.resizeGen),
+	}, true
+}
+
 // RenderGPU renders s into the offscreen 4x MSAA Vulkan resolve target with
 // zero CPU readback (no staging buffer copy) and returns the exported non-owning
 // VkImage/VkImageView handle for zero-copy GPU presentation.

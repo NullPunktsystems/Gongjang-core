@@ -128,3 +128,40 @@ func TestSubTabStripAutoFitNarrowInspectorNoOverflow(t *testing.T) {
 		t.Fatalf("expected no overflow popup open for 5 compact inspector tabs at 280dp")
 	}
 }
+
+func TestFrameBackdropAndGlassDropdown(t *testing.T) {
+	defer ClearFrameBackdrop()
+	bg := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	for i := 0; i < len(bg.Pix); i += 4 {
+		bg.Pix[i+0] = 40
+		bg.Pix[i+1] = 110
+		bg.Pix[i+2] = 190
+		bg.Pix[i+3] = 255
+	}
+	SetFrameBackdropVersion(bg, image.Rect(0, 28, 320, 228), 7)
+	fb := FrameBackdrop()
+	if fb.Img != bg || fb.Version != 7 || fb.ViewportRect != image.Rect(0, 28, 320, 228) {
+		t.Fatalf("unexpected FrameBackdrop: %+v", fb)
+	}
+
+	th := theme.New()
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops:         &ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(220, 160)),
+	}
+	st := &MenuDropdownState{}
+	dims := MenuDropdownWithStateAt(gtx, th, 200, []MenuItem{
+		{Label: "New Aircraft", Shortcut: "Ctrl+N"},
+		{Label: "Open...", Shortcut: "Ctrl+O"},
+	}, st, image.Pt(12, 32))
+	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("MenuDropdownWithStateAt returned empty dims: %v", dims.Size)
+	}
+
+	ClearFrameBackdrop()
+	if got := FrameBackdrop(); got.Img != nil {
+		t.Fatalf("expected cleared FrameBackdrop, got %+v", got)
+	}
+}

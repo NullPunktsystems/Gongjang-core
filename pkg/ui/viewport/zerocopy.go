@@ -29,7 +29,35 @@ type VulkanImageExporter interface {
 	ExportResolveImage() (gpuvk.ExportedImage, bool)
 }
 
-var _ VulkanImageExporter = (*gpuvk.Renderer)(nil)
+// DMABUFExporter is satisfied by *gpuvk.Renderer on Linux when
+// VK_KHR_external_memory_fd + VK_EXT_external_memory_dma_buf are available.
+type DMABUFExporter interface {
+	ExportDMABUF() (gpuvk.ExportedDMABUF, bool)
+}
+
+var (
+	_ VulkanImageExporter = (*gpuvk.Renderer)(nil)
+	_ DMABUFExporter      = (*gpuvk.Renderer)(nil)
+)
+
+// ExternalHandleFromDMABUF converts a headless gpuvk.ExportedDMABUF into a
+// santokki paint.ExternalImageHandle for zero-copy Vulkan -> OpenGL EGL presentation.
+func ExternalHandleFromDMABUF(exp gpuvk.ExportedDMABUF) paint.ExternalImageHandle {
+	if !exp.Valid() {
+		return paint.ExternalImageHandle{}
+	}
+	return paint.ExternalImageHandle{
+		Backend:        paint.ExternalBackendDMABUF,
+		DMABUFFD:       exp.FD,
+		DMABUFOffset:   uint32(exp.Offset),
+		DMABUFFourCC:   exp.FourCC,
+		DMABUFModifier: exp.Modifier,
+		Size:           exp.Size(),
+		Stride:         exp.Stride,
+		Format:         paint.ExternalFormatRGBA8,
+		Generation:     exp.ResizeGen,
+	}
+}
 
 // ExternalHandleFromVulkan converts a headless gpuvk.ExportedImage into a
 // santokki paint.ExternalImageHandle for zero-copy Vulkan presentation.
@@ -107,9 +135,12 @@ type ZeroCopyBridge struct {
 	ownsRegistry bool
 	texID        gpu.ExternalTextureID
 
-	registered   bool
-	hasExternal  bool
-	externalSize image.Point
+	registered     bool
+	hasExternal    bool
+	externalSize   image.Point
+	lastDMABUFFD   int
+	lastDMABUFGen  uint64
+	lastRegistered uint64
 
 	hasFallback  bool
 	fallbackOp   paint.ImageOp
@@ -138,6 +169,7 @@ func NewZeroCopyBridge(
 		registry:     registry,
 		ownsRegistry: owns,
 		texID:        texID,
+		lastDMABUFFD: -1,
 	}
 }
 
@@ -239,6 +271,8 @@ func (b *ZeroCopyBridge) UpdateExternal(handle paint.ExternalImageHandle, fallba
 	}
 	b.hasExternal = true
 	b.externalSize = handle.Size
+	b.lastDMABUFFD = -1
+	b.lastDMABUFGen = 0
 	return gen, nil
 }
 
@@ -248,15 +282,79 @@ func (b *ZeroCopyBridge) UpdateFromVulkan(exp gpuvk.ExportedImage, fallback *ima
 	return b.UpdateExternal(ExternalHandleFromVulkan(exp), fallback)
 }
 
+// UpdateFromDMABUF converts exp to a Linux DMABUF ExternalImageHandle and
+// registers it via ExternalTextureRegistry.RegisterDMABUF. When the DMABUF FD
+// and ResizeGen are unchanged from the previous frame, it is a 0-alloc no-op
+// so OpenGL reuses the live EGLImage texture binding in VRAM with 0 re-imports.
+func (b *ZeroCopyBridge) UpdateFromDMABUF(exp gpuvk.ExportedDMABUF, fallback *image.RGBA) (uint64, error) {
+	if b == nil {
+		return 0, ErrBridgeClosed
+	}
+	if !exp.Valid() {
+		return b.UpdateExternal(paint.ExternalImageHandle{}, fallback)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.registry == nil {
+		return 0, ErrBridgeClosed
+	}
+	if b.registered && b.hasExternal && b.lastDMABUFFD == exp.FD && b.lastDMABUFGen == exp.ResizeGen && b.externalSize == exp.Size() {
+		return b.lastRegistered, nil
+	}
+	if fallback != nil {
+		b.fallbackOp = paint.NewImageOp(fallback)
+		b.fallbackSize = fallback.Bounds().Size()
+		b.hasFallback = true
+	}
+	desc := gpu.ExternalDMABUF{
+		FD:       exp.FD,
+		Width:    exp.Width,
+		Height:   exp.Height,
+		Stride:   exp.Stride,
+		Offset:   exp.Offset,
+		FourCC:   exp.FourCC,
+		Modifier: exp.Modifier,
+	}
+	handle, err := desc.Handle()
+	if err != nil {
+		return 0, err
+	}
+	handle.Generation = exp.ResizeGen
+	var gen uint64
+	if !b.registered {
+		gen, err = b.registry.Register(b.texID, handle, fallback)
+		if err == nil {
+			b.registered = true
+		}
+	} else {
+		gen, err = b.registry.Update(b.texID, handle, fallback)
+	}
+	if err != nil {
+		return 0, err
+	}
+	b.hasExternal = true
+	b.externalSize = exp.Size()
+	b.lastDMABUFFD = exp.FD
+	b.lastDMABUFGen = exp.ResizeGen
+	b.lastRegistered = gen
+	return gen, nil
+}
+
 // UpdateFromBackend queries backend for an exported GPU handle (via
-// ExternalImageExporter or VulkanImageExporter). When a valid handle is
-// available it is registered for zero-copy presentation; otherwise the bridge
-// cleanly falls back to paint.ImageOp using fallback.
+// DMABUFExporter, ExternalImageExporter, or VulkanImageExporter). When a valid
+// handle is available it is registered for zero-copy presentation; otherwise
+// the bridge cleanly falls back to paint.ImageOp using fallback.
 func (b *ZeroCopyBridge) UpdateFromBackend(backend ViewportBackend, fallback *image.RGBA) (usedZeroCopy bool, gen uint64, err error) {
 	if b == nil {
 		return false, 0, ErrBridgeClosed
 	}
 	if backend != nil {
+		if dmabufExp, ok := backend.(DMABUFExporter); ok {
+			if dm, valid := dmabufExp.ExportDMABUF(); valid && dm.Valid() {
+				g, uerr := b.UpdateFromDMABUF(dm, fallback)
+				return uerr == nil, g, uerr
+			}
+		}
 		if exp, ok := backend.(ExternalImageExporter); ok {
 			if h, valid := exp.ExportExternalHandle(); valid && h.Valid() {
 				g, uerr := b.UpdateExternal(h, fallback)
@@ -293,6 +391,8 @@ func (b *ZeroCopyBridge) UpdateFallback(img *image.RGBA) error {
 	}
 	b.hasExternal = false
 	b.externalSize = image.Point{}
+	b.lastDMABUFFD = -1
+	b.lastDMABUFGen = 0
 	if img != nil {
 		b.fallbackOp = paint.NewImageOp(img)
 		b.fallbackSize = img.Bounds().Size()
@@ -414,6 +514,8 @@ func (b *ZeroCopyBridge) Close() {
 	}
 	b.hasExternal = false
 	b.externalSize = image.Point{}
+	b.lastDMABUFFD = -1
+	b.lastDMABUFGen = 0
 	b.hasFallback = false
 	b.fallbackOp = paint.ImageOp{}
 	b.fallbackSize = image.Point{}

@@ -1,6 +1,7 @@
 //go:build linux && cgo
 
 #include "vk_engine_internal.h"
+#include <unistd.h>
 
 static void set_err(char *buf, size_t len, const char *msg) {
     if (buf && len > 0) {
@@ -381,6 +382,12 @@ void vk_eng_destroy_targets(VkEngine *eng) {
     if (eng->msaaDepthImg)  { vkDestroyImage(dev, eng->msaaDepthImg, NULL); eng->msaaDepthImg = VK_NULL_HANDLE; }
     vk_eng_free_mem(eng, &eng->msaaDepthMem, &eng->msaaDepthBytes, &eng->msaaDepthDevLocal);
 
+    if (eng->resolveDMABUFFd >= 0) {
+        close(eng->resolveDMABUFFd);
+        eng->resolveDMABUFFd = -1;
+    }
+    eng->resolveDMABUFStride = 0;
+    eng->resolveDMABUFOffset = 0;
     if (eng->resolveView) { vkDestroyImageView(dev, eng->resolveView, NULL); eng->resolveView = VK_NULL_HANDLE; }
     if (eng->resolveImg)  { vkDestroyImage(dev, eng->resolveImg, NULL); eng->resolveImg = VK_NULL_HANDLE; }
     vk_eng_free_mem(eng, &eng->resolveMem, &eng->resolveBytes, &eng->resolveDevLocal);
@@ -436,12 +443,17 @@ int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
         }
     }
 
-    if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
-            VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-            VK_IMAGE_ASPECT_COLOR_BIT, &eng->resolveImg, &eng->resolveMem, &eng->resolveView,
-            &eng->resolveBytes, &eng->resolveDevLocal) != 0) {
-        goto fail;
+    // Create resolveImg with linear DMABUF export when VK_KHR_external_memory_fd +
+    // VK_EXT_external_memory_dma_buf are supported so OpenGL EGL can import it zero-copy.
+    if (!vk_eng_create_resolve_dmabuf(eng, w, h)) {
+        if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
+                VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                VK_IMAGE_ASPECT_COLOR_BIT, &eng->resolveImg, &eng->resolveMem, &eng->resolveView,
+                &eng->resolveBytes, &eng->resolveDevLocal) != 0) {
+            goto fail;
+        }
     }
+    eng->resolveResizeGen++;
     eng->resolveLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     VkImageView mainAtts[3];
@@ -551,6 +563,7 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
         set_err(errBuf, errBufLen, "out of memory");
         return NULL;
     }
+    eng->resolveDMABUFFd = -1;
 
     VkApplicationInfo appInfo = {0};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -693,10 +706,13 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
         enabledFeats.wideLines = VK_TRUE;
     }
 
-    // Probe optional VK_EXT_external_memory_host for zero-copy GPU->host readback.
-    const char *devExts[2];
+    // Probe optional VK_EXT_external_memory_host (zero-copy host readback) and
+    // VK_KHR_external_memory_fd + VK_EXT_external_memory_dma_buf (zero-copy DMABUF export).
+    const char *devExts[4];
     uint32_t devExtCount = 0;
     {
+        int hasMemFd = 0;
+        int hasDmaBuf = 0;
         uint32_t extCount = 0;
         if (vkEnumerateDeviceExtensionProperties(eng->physDev, NULL, &extCount, NULL) == VK_SUCCESS && extCount > 0) {
             VkExtensionProperties *exts = (VkExtensionProperties *)calloc(extCount, sizeof(VkExtensionProperties));
@@ -704,9 +720,11 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
                 if (vkEnumerateDeviceExtensionProperties(eng->physDev, NULL, &extCount, exts) == VK_SUCCESS) {
                     for (uint32_t i = 0; i < extCount; i++) {
                         if (strcmp(exts[i].extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) == 0) {
-                            devExts[devExtCount++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
                             eng->hasExtHostMem = 1;
-                            break;
+                        } else if (strcmp(exts[i].extensionName, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) == 0) {
+                            hasMemFd = 1;
+                        } else if (strcmp(exts[i].extensionName, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME) == 0) {
+                            hasDmaBuf = 1;
                         }
                     }
                 }
@@ -723,8 +741,15 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
             eng->minHostAlign = hostProps.minImportedHostPointerAlignment;
             if (eng->minHostAlign == 0 || (eng->minHostAlign & (eng->minHostAlign - 1)) != 0) {
                 eng->hasExtHostMem = 0;
-                devExtCount = 0;
             }
+        }
+        if (eng->hasExtHostMem) {
+            devExts[devExtCount++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+        }
+        if (hasMemFd && hasDmaBuf) {
+            devExts[devExtCount++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+            devExts[devExtCount++] = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+            eng->hasExtDMABUF = 1;
         }
     }
 
@@ -746,6 +771,13 @@ VkEngine* vk_engine_create(const VkShaderBlobs *shaders, char *errBuf, size_t er
             vkGetDeviceProcAddr(eng->device, "vkGetMemoryHostPointerPropertiesEXT");
         if (!eng->pfnGetMemHostProps) {
             eng->hasExtHostMem = 0;
+        }
+    }
+    if (eng->hasExtDMABUF) {
+        eng->pfnGetMemoryFdKHR = (PFN_vkGetMemoryFdKHR)
+            vkGetDeviceProcAddr(eng->device, "vkGetMemoryFdKHR");
+        if (!eng->pfnGetMemoryFdKHR) {
+            eng->hasExtDMABUF = 0;
         }
     }
     vkGetDeviceQueue(eng->device, eng->queueFamily, 0, &eng->queue);
