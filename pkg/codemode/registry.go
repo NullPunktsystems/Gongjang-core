@@ -64,6 +64,19 @@ type Registry struct {
 	mu      sync.RWMutex
 	tools   map[string]ToolDef
 	aliases map[string]string
+	version uint64
+}
+
+// Version returns a monotonically increasing revision counter bumped whenever
+// tools are registered, enabling callers to cache compiled search specs safely.
+func (r *Registry) Version() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.RLock()
+	v := r.version
+	r.mu.RUnlock()
+	return v
 }
 
 // NewRegistry creates an empty tool registry.
@@ -137,6 +150,7 @@ func (r *Registry) Register(def ToolDef) error {
 	for _, a := range aliases {
 		r.aliases[a] = stored.Name
 	}
+	r.version++
 	return nil
 }
 
