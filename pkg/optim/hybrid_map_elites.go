@@ -7,6 +7,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"sort"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 )
 
 // SurrogateModel is a differentiable uncertainty-aware surrogate predicting
@@ -126,6 +128,7 @@ func RunHybridMAPElites[T any](
 	type sample struct {
 		cand   Candidate[T]
 		bx, by float64
+		err    error
 	}
 	initSamples := make([]sample, 0, cfg.InitialSamples)
 	var baseCand Candidate[T]
@@ -147,15 +150,30 @@ func RunHybridMAPElites[T any](
 	nLHS := cfg.InitialSamples - len(initSamples)
 	if nLHS > 0 {
 		lhs := LatinHypercube(nLHS, lo, hi, rng)
-		for i, g := range lhs {
+		lhsOut := make([]sample, nLHS)
+		evalLHS := func(i int) {
 			if ctx != nil && ctx.Err() != nil {
-				return nil, ctx.Err()
+				lhsOut[i].err = ctx.Err()
+				return
 			}
-			c, bx, by, err := eval(ctx, g, fmt.Sprintf("map-init-%d", i+1), 0)
-			if err != nil {
-				return nil, err
+			c, bx, by, err := eval(ctx, lhs[i], fmt.Sprintf("map-init-%d", i+1), 0)
+			lhsOut[i] = sample{cand: c, bx: bx, by: by, err: err}
+		}
+		if compute.ResolveWorkerCount(nLHS, cfg.Workers) > 1 {
+			compute.RunIndexedParallel(nLHS, cfg.Workers, evalLHS)
+		} else {
+			for i := 0; i < nLHS; i++ {
+				evalLHS(i)
+				if lhsOut[i].err != nil {
+					return nil, lhsOut[i].err
+				}
 			}
-			initSamples = append(initSamples, sample{cand: c, bx: bx, by: by})
+		}
+		for i := 0; i < nLHS; i++ {
+			if lhsOut[i].err != nil {
+				return nil, lhsOut[i].err
+			}
+			initSamples = append(initSamples, lhsOut[i])
 		}
 	}
 	if !hasBaseline && len(initSamples) > 0 {
@@ -350,17 +368,34 @@ func RunHybridMAPElites[T any](
 			}
 		}
 
-		for si, prop := range selected {
-			if ctx != nil && ctx.Err() != nil {
-				return nil, ctx.Err()
+		if len(selected) > 0 {
+			verOut := make([]sample, len(selected))
+			evalSel := func(si int) {
+				if ctx != nil && ctx.Err() != nil {
+					verOut[si].err = ctx.Err()
+					return
+				}
+				c, bx, by, err := eval(ctx, selected[si].genome, fmt.Sprintf("map-i%d-c%d", iter, si), iter)
+				verOut[si] = sample{cand: c, bx: bx, by: by, err: err}
 			}
-			cand, bx, by, err := eval(ctx, prop.genome, fmt.Sprintf("map-i%d-c%d", iter, si), iter)
-			if err != nil {
-				return nil, err
+			if compute.ResolveWorkerCount(len(selected), cfg.Workers) > 1 {
+				compute.RunIndexedParallel(len(selected), cfg.Workers, evalSel)
+			} else {
+				for si := range selected {
+					evalSel(si)
+					if verOut[si].err != nil {
+						return nil, verOut[si].err
+					}
+				}
 			}
-			exactEvals++
-			appendTrain(cand, bx, by)
-			arch.Insert(cand, bx, by, prop.sigma, prop.gradRefined)
+			for si, prop := range selected {
+				if verOut[si].err != nil {
+					return nil, verOut[si].err
+				}
+				exactEvals++
+				appendTrain(verOut[si].cand, verOut[si].bx, verOut[si].by)
+				arch.Insert(verOut[si].cand, verOut[si].bx, verOut[si].by, prop.sigma, prop.gradRefined)
+			}
 		}
 
 		if onIter != nil {
