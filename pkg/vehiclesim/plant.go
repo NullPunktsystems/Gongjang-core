@@ -258,7 +258,7 @@ func (p *VehiclePlant) stepLocked(
 		return nil, fmt.Errorf("%w: deck, power, fluid, and rig are required", ErrIncompletePlant)
 	}
 
-	events := []string{}
+	var events []string
 
 	// 1. Read Deck switches/knobs/levers -> set Power contactors, load enables, and Fluid valves.
 	p.applyDeckToPowerAndValves()
@@ -292,7 +292,9 @@ func (p *VehiclePlant) stepLocked(
 
 	// 4. Step Engines: starter power + fuel availability -> RPM, thrust, EGT, generators, flameout.
 	totalThrustN, shaftRPM, engineEvents := p.stepEngines(dtSec, env, fluidSnap, hil, hilActive)
-	events = append(events, engineEvents...)
+	if len(engineEvents) > 0 {
+		events = append(events, engineEvents...)
+	}
 
 	// 5. Compute actuator commands from Deck or ExternalHILOverride -> step KinematicRig.
 	electricReady, busVoltageV := p.resolveElectricDriveSupply(powerSnap)
@@ -336,7 +338,12 @@ func (p *VehiclePlant) stepLocked(
 		hil,
 		hilActive,
 	)
-	events = append(events, warnEvents...)
+	if len(warnEvents) > 0 {
+		events = append(events, warnEvents...)
+	}
+	if events == nil {
+		events = []string{}
+	}
 	p.Deck.UpdateFeedback(annunciators, gauges)
 
 	// 7. Assemble and store VehicleSnapshot.
@@ -614,7 +621,6 @@ func (p *VehiclePlant) stepEngines(
 	hilActive bool,
 ) (totalThrustN float64, shaftRPM map[string]float64, events []string) {
 	shaftRPM = make(map[string]float64, len(p.Engines))
-	events = []string{}
 
 	airDensityRatio := 1.0
 	if env.AirDensityKgM3 > 0 {

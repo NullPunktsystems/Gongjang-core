@@ -65,3 +65,20 @@ func TestHLROccGridMatchesBruteForceReference(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectMeshHLR_NaNOptionsFallback(t *testing.T) {
+	tris := []Tri3D{
+		{A: math3d.Vec3{X: 0, Y: 0, Z: 0}, B: math3d.Vec3{X: 1, Y: 0, Z: 0}, C: math3d.Vec3{X: 1, Y: 1, Z: 0}},
+		{A: math3d.Vec3{X: 0, Y: 0, Z: 0}, B: math3d.Vec3{X: 1, Y: 1, Z: 0}, C: math3d.Vec3{X: 0, Y: 1, Z: 0}},
+	}
+	segs := ProjectMeshHLR(tris, StandardCamera(ViewTop), MeshHLROptions{
+		CreaseDeg:       math.NaN(),
+		StrongCreaseDeg: math.Inf(1),
+		MinPaperMM:      math.NaN(),
+		PaperScale:      math.NaN(),
+		MinEdgeLenM:     math.NaN(),
+	})
+	if len(segs) == 0 {
+		t.Fatalf("expected NaN MeshHLROptions to fall back to defaults and preserve projected segments, got 0")
+	}
+}

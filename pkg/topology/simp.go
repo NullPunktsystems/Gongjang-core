@@ -190,41 +190,63 @@ func elemDOFs(ex, ey, ny int) [8]int {
 	}
 }
 
-type filterNeighbor struct {
-	idx    int
-	weight float64
+type sensitivityFilterCSR struct {
+	offsets   []int32
+	indices   []int32
+	weights   []float64
+	weightSum []float64
 }
 
-func buildSensitivityFilter(nx, ny int, rmin float64) ([][]filterNeighbor, []float64) {
+func buildSensitivityFilter(nx, ny int, rmin float64) sensitivityFilterCSR {
 	ne := nx * ny
-	neighbors := make([][]filterNeighbor, ne)
-	weightSum := make([]float64, ne)
 	rCeil := int(math.Ceil(rmin))
+	span := 2*rCeil - 1
+	if span < 1 {
+		span = 1
+	}
+	estEntries := ne * span * span
+	offsets := make([]int32, ne+1)
+	indices := make([]int32, 0, estEntries)
+	weights := make([]float64, 0, estEntries)
+	weightSum := make([]float64, ne)
+	rminSq := rmin * rmin
 
 	for ey := 0; ey < ny; ey++ {
+		yMin := maxInt(0, ey-rCeil+1)
+		yMax := minInt(ny-1, ey+rCeil-1)
 		for ex := 0; ex < nx; ex++ {
 			e := ey*nx + ex
-			var list []filterNeighbor
+			offsets[e] = int32(len(indices))
 			wsum := 0.0
-			yMin := maxInt(0, ey-rCeil+1)
-			yMax := minInt(ny-1, ey+rCeil-1)
 			xMin := maxInt(0, ex-rCeil+1)
 			xMax := minInt(nx-1, ex+rCeil-1)
 			for jy := yMin; jy <= yMax; jy++ {
+				dy := float64(ey - jy)
+				dySq := dy * dy
+				rowOff := jy * nx
 				for jx := xMin; jx <= xMax; jx++ {
-					dist := math.Hypot(float64(ex-jx), float64(ey-jy))
-					w := rmin - dist
-					if w > 0 {
-						list = append(list, filterNeighbor{idx: jy*nx + jx, weight: w})
-						wsum += w
+					dx := float64(ex - jx)
+					distSq := dx*dx + dySq
+					if distSq < rminSq {
+						w := rmin - math.Sqrt(distSq)
+						if w > 0 {
+							indices = append(indices, int32(rowOff+jx))
+							weights = append(weights, w)
+							wsum += w
+						}
 					}
 				}
 			}
-			neighbors[e] = list
 			weightSum[e] = wsum
 		}
 	}
-	return neighbors, weightSum
+	offsets[ne] = int32(len(indices))
+	return sensitivityFilterCSR{
+		offsets:   offsets,
+		indices:   indices,
+		weights:   weights,
+		weightSum: weightSum,
+	}
 }
 
 // RunSIMP executes deterministic 2D Q4 SIMP structural topology optimization
@@ -255,9 +277,15 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 	fixed := make([]bool, ndof)
 	f := make([]float64, ndof)
 	applyLoadCase(cfg, fixed, f)
+	fixedIdx := make([]int, 0, 2*(ny+2))
+	for i, fx := range fixed {
+		if fx {
+			fixedIdx = append(fixedIdx, i)
+		}
+	}
 
-	// Precompute sensitivity filter
-	neighbors, weightSum := buildSensitivityFilter(nx, ny, cfg.RMin)
+	// Precompute sensitivity filter (flat CSR)
+	filt := buildSensitivityFilter(nx, ny, cfg.RMin)
 
 	// Initialize uniform density field at target VolumeFrac
 	rho := make([]float64, ne)
@@ -269,6 +297,8 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 	dc := make([]float64, ne)
 	dcFilt := make([]float64, ne)
 	eEff := make([]float64, ne)
+	rhoNew := make([]float64, ne)
+	sqrtNegDC := make([]float64, ne)
 
 	// Scratch buffers for PCG
 	r := make([]float64, ndof)
@@ -277,7 +307,7 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 	ap := make([]float64, ndof)
 	diag := make([]float64, ndof)
 
-	var history []float64
+	history := make([]float64, 0, cfg.MaxIter)
 	initialComp := 0.0
 	finalComp := 0.0
 	iters := 0
@@ -308,23 +338,25 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 		}
 
 		// 2. Solve K(rho) * u = f via matrix-free Jacobi-PCG (warm-started from previous u)
-		solvePCG(ndof, ne, edofs, ke, eEff, fixed, f, u, r, z, p, ap, diag, 1e-6, 2000)
+		solvePCG(ndof, ne, edofs, &ke, eEff, fixed, fixedIdx, f, u, r, z, p, ap, diag, 1e-6, 2000)
 
 		// 3. Compute compliance C = u^T K u and element sensitivities dC/drho_e
 		comp := 0.0
 		negPenalDE := -cfg.Penal * dE
+		k0, k1, k2, k3 := ke[0][0], ke[0][1], ke[0][2], ke[0][3]
+		k4, k5, k6, k7 := ke[0][4], ke[0][5], ke[0][6], ke[0][7]
 		for e := 0; e < ne; e++ {
 			dofs := edofs[e]
 			u0, u1, u2, u3 := u[dofs[0]], u[dofs[1]], u[dofs[2]], u[dofs[3]]
 			u4, u5, u6, u7 := u[dofs[4]], u[dofs[5]], u[dofs[6]], u[dofs[7]]
-			ce := u0*(ke[0][0]*u0+ke[0][1]*u1+ke[0][2]*u2+ke[0][3]*u3+ke[0][4]*u4+ke[0][5]*u5+ke[0][6]*u6+ke[0][7]*u7) +
-				u1*(ke[1][0]*u0+ke[1][1]*u1+ke[1][2]*u2+ke[1][3]*u3+ke[1][4]*u4+ke[1][5]*u5+ke[1][6]*u6+ke[1][7]*u7) +
-				u2*(ke[2][0]*u0+ke[2][1]*u1+ke[2][2]*u2+ke[2][3]*u3+ke[2][4]*u4+ke[2][5]*u5+ke[2][6]*u6+ke[2][7]*u7) +
-				u3*(ke[3][0]*u0+ke[3][1]*u1+ke[3][2]*u2+ke[3][3]*u3+ke[3][4]*u4+ke[3][5]*u5+ke[3][6]*u6+ke[3][7]*u7) +
-				u4*(ke[4][0]*u0+ke[4][1]*u1+ke[4][2]*u2+ke[4][3]*u3+ke[4][4]*u4+ke[4][5]*u5+ke[4][6]*u6+ke[4][7]*u7) +
-				u5*(ke[5][0]*u0+ke[5][1]*u1+ke[5][2]*u2+ke[5][3]*u3+ke[5][4]*u4+ke[5][5]*u5+ke[5][6]*u6+ke[5][7]*u7) +
-				u6*(ke[6][0]*u0+ke[6][1]*u1+ke[6][2]*u2+ke[6][3]*u3+ke[6][4]*u4+ke[6][5]*u5+ke[6][6]*u6+ke[6][7]*u7) +
-				u7*(ke[7][0]*u0+ke[7][1]*u1+ke[7][2]*u2+ke[7][3]*u3+ke[7][4]*u4+ke[7][5]*u5+ke[7][6]*u6+ke[7][7]*u7)
+			ce := u0*(k0*u0+k1*u1+k2*u2+k3*u3+k4*u4+k5*u5+k6*u6+k7*u7) +
+				u1*(k1*u0+k0*u1+k7*u2+k6*u3+k5*u4+k4*u5+k3*u6+k2*u7) +
+				u2*(k2*u0+k7*u1+k0*u2+k5*u3+k6*u4+k3*u5+k4*u6+k1*u7) +
+				u3*(k3*u0+k6*u1+k5*u2+k0*u3+k7*u4+k2*u5+k1*u6+k4*u7) +
+				u4*(k4*u0+k5*u1+k6*u2+k7*u3+k0*u4+k1*u5+k2*u6+k3*u7) +
+				u5*(k5*u0+k4*u1+k3*u2+k2*u3+k1*u4+k0*u5+k7*u6+k6*u7) +
+				u6*(k6*u0+k3*u1+k4*u2+k1*u3+k2*u4+k7*u5+k0*u6+k5*u7) +
+				u7*(k7*u0+k2*u1+k1*u2+k4*u3+k3*u4+k6*u5+k5*u6+k0*u7)
 			comp += eEff[e] * ce
 			re := rho[e]
 			switch cfg.Penal {
@@ -342,21 +374,28 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 		finalComp = comp
 		history = append(history, comp)
 
-		// 4. Mesh-independent sensitivity filtering
+		// 4. Mesh-independent sensitivity filtering (flat CSR)
 		for e := 0; e < ne; e++ {
-			if weightSum[e] <= 0 {
+			ws := filt.weightSum[e]
+			if ws <= 0 {
 				dcFilt[e] = dc[e]
 				continue
 			}
 			num := 0.0
-			for _, nb := range neighbors[e] {
-				num += nb.weight * rho[nb.idx] * dc[nb.idx]
+			start, end := filt.offsets[e], filt.offsets[e+1]
+			for k := start; k < end; k++ {
+				nbIdx := filt.indices[k]
+				num += filt.weights[k] * rho[nbIdx] * dc[nbIdx]
 			}
-			dcFilt[e] = num / (math.Max(1e-3, rho[e]) * weightSum[e])
+			re := rho[e]
+			if re < 1e-3 {
+				re = 1e-3
+			}
+			dcFilt[e] = num / (re * ws)
 		}
 
 		// 5. Optimality Criteria (OC) update with bisection for volume constraint
-		maxChange := ocUpdate(rho, dcFilt, cfg.VolumeFrac)
+		maxChange := ocUpdate(rho, dcFilt, rhoNew, sqrtNegDC, cfg.VolumeFrac)
 		if cfg.OnProgress != nil {
 			cfg.OnProgress(iter, cfg.MaxIter, comp)
 		}
@@ -453,8 +492,10 @@ func applyLoadCase(cfg SIMPConfig, fixed []bool, f []float64) {
 	}
 }
 
-func matVec(ndof, ne int, edofs [][8]int, ke [8][8]float64, eEff []float64, fixed []bool, x, out []float64) {
+func matVec(ndof, ne int, edofs [][8]int, ke *[8][8]float64, eEff []float64, fixedIdx []int, x, out []float64) {
 	clear(out[:ndof])
+	k0, k1, k2, k3 := ke[0][0], ke[0][1], ke[0][2], ke[0][3]
+	k4, k5, k6, k7 := ke[0][4], ke[0][5], ke[0][6], ke[0][7]
 	// Caller (solvePCG) guarantees x[d] == 0 for all fixed DOFs; mask out once after
 	// element assembly so the inner 8x8 kernel is completely branch-free.
 	for e := 0; e < ne; e++ {
@@ -463,51 +504,54 @@ func matVec(ndof, ne int, edofs [][8]int, ke [8][8]float64, eEff []float64, fixe
 		d0, d1, d2, d3, d4, d5, d6, d7 := d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
 		x0, x1, x2, x3 := x[d0], x[d1], x[d2], x[d3]
 		x4, x5, x6, x7 := x[d4], x[d5], x[d6], x[d7]
-		out[d0] += ee * (ke[0][0]*x0 + ke[0][1]*x1 + ke[0][2]*x2 + ke[0][3]*x3 + ke[0][4]*x4 + ke[0][5]*x5 + ke[0][6]*x6 + ke[0][7]*x7)
-		out[d1] += ee * (ke[1][0]*x0 + ke[1][1]*x1 + ke[1][2]*x2 + ke[1][3]*x3 + ke[1][4]*x4 + ke[1][5]*x5 + ke[1][6]*x6 + ke[1][7]*x7)
-		out[d2] += ee * (ke[2][0]*x0 + ke[2][1]*x1 + ke[2][2]*x2 + ke[2][3]*x3 + ke[2][4]*x4 + ke[2][5]*x5 + ke[2][6]*x6 + ke[2][7]*x7)
-		out[d3] += ee * (ke[3][0]*x0 + ke[3][1]*x1 + ke[3][2]*x2 + ke[3][3]*x3 + ke[3][4]*x4 + ke[3][5]*x5 + ke[3][6]*x6 + ke[3][7]*x7)
-		out[d4] += ee * (ke[4][0]*x0 + ke[4][1]*x1 + ke[4][2]*x2 + ke[4][3]*x3 + ke[4][4]*x4 + ke[4][5]*x5 + ke[4][6]*x6 + ke[4][7]*x7)
-		out[d5] += ee * (ke[5][0]*x0 + ke[5][1]*x1 + ke[5][2]*x2 + ke[5][3]*x3 + ke[5][4]*x4 + ke[5][5]*x5 + ke[5][6]*x6 + ke[5][7]*x7)
-		out[d6] += ee * (ke[6][0]*x0 + ke[6][1]*x1 + ke[6][2]*x2 + ke[6][3]*x3 + ke[6][4]*x4 + ke[6][5]*x5 + ke[6][6]*x6 + ke[6][7]*x7)
-		out[d7] += ee * (ke[7][0]*x0 + ke[7][1]*x1 + ke[7][2]*x2 + ke[7][3]*x3 + ke[7][4]*x4 + ke[7][5]*x5 + ke[7][6]*x6 + ke[7][7]*x7)
+		out[d0] += ee * (k0*x0 + k1*x1 + k2*x2 + k3*x3 + k4*x4 + k5*x5 + k6*x6 + k7*x7)
+		out[d1] += ee * (k1*x0 + k0*x1 + k7*x2 + k6*x3 + k5*x4 + k4*x5 + k3*x6 + k2*x7)
+		out[d2] += ee * (k2*x0 + k7*x1 + k0*x2 + k5*x3 + k6*x4 + k3*x5 + k4*x6 + k1*x7)
+		out[d3] += ee * (k3*x0 + k6*x1 + k5*x2 + k0*x3 + k7*x4 + k2*x5 + k1*x6 + k4*x7)
+		out[d4] += ee * (k4*x0 + k5*x1 + k6*x2 + k7*x3 + k0*x4 + k1*x5 + k2*x6 + k3*x7)
+		out[d5] += ee * (k5*x0 + k4*x1 + k3*x2 + k2*x3 + k1*x4 + k0*x5 + k7*x6 + k6*x7)
+		out[d6] += ee * (k6*x0 + k3*x1 + k4*x2 + k1*x3 + k2*x4 + k7*x5 + k0*x6 + k5*x7)
+		out[d7] += ee * (k7*x0 + k2*x1 + k1*x2 + k4*x3 + k3*x4 + k6*x5 + k5*x6 + k0*x7)
 	}
-	for i := 0; i < ndof; i++ {
-		if fixed[i] {
-			out[i] = 0
-		}
+	for _, i := range fixedIdx {
+		out[i] = 0
 	}
 }
 
 func solvePCG(
 	ndof, ne int,
 	edofs [][8]int,
-	ke [8][8]float64,
+	ke *[8][8]float64,
 	eEff []float64,
 	fixed []bool,
+	fixedIdx []int,
 	f, u, r, z, p, ap, diag []float64,
 	tol float64,
 	maxIter int,
 ) {
 	// Zero fixed DOFs in u and assemble Jacobi diagonal preconditioner
-	for i := 0; i < ndof; i++ {
-		if fixed[i] {
-			u[i] = 0
-		}
+	clear(diag[:ndof])
+	for _, i := range fixedIdx {
+		u[i] = 0
+	}
+	kDiag := ke[0][0]
+	for e := 0; e < ne; e++ {
+		ek := eEff[e] * kDiag
+		dofs := edofs[e]
+		diag[dofs[0]] += ek
+		diag[dofs[1]] += ek
+		diag[dofs[2]] += ek
+		diag[dofs[3]] += ek
+		diag[dofs[4]] += ek
+		diag[dofs[5]] += ek
+		diag[dofs[6]] += ek
+		diag[dofs[7]] += ek
+	}
+	for _, i := range fixedIdx {
 		diag[i] = 0
 	}
-	for e := 0; e < ne; e++ {
-		ee := eEff[e]
-		dofs := edofs[e]
-		for i := 0; i < 8; i++ {
-			d := dofs[i]
-			if !fixed[d] {
-				diag[d] += ee * ke[i][i]
-			}
-		}
-	}
 	for i := 0; i < ndof; i++ {
-		if !fixed[i] && diag[i] > 1e-30 {
+		if diag[i] > 1e-30 {
 			diag[i] = 1.0 / diag[i]
 		} else {
 			diag[i] = 0
@@ -515,19 +559,24 @@ func solvePCG(
 	}
 
 	// r = f - K*u
-	matVec(ndof, ne, edofs, ke, eEff, fixed, u, ap)
+	matVec(ndof, ne, edofs, ke, eEff, fixedIdx, u, ap)
 	fNormSq := 0.0
+	rNormSq := 0.0
 	rzOld := 0.0
 	for i := 0; i < ndof; i++ {
 		if fixed[i] {
 			r[i], z[i], p[i] = 0, 0, 0
 			continue
 		}
-		fNormSq += f[i] * f[i]
-		r[i] = f[i] - ap[i]
-		z[i] = diag[i] * r[i]
-		p[i] = z[i]
-		rzOld += r[i] * z[i]
+		fi := f[i]
+		fNormSq += fi * fi
+		ri := fi - ap[i]
+		r[i] = ri
+		rNormSq += ri * ri
+		zi := diag[i] * ri
+		z[i] = zi
+		p[i] = zi
+		rzOld += ri * zi
 	}
 	if fNormSq < 1e-30 {
 		return
@@ -535,15 +584,11 @@ func solvePCG(
 	tolSq := tol * tol * fNormSq
 
 	for iter := 0; iter < maxIter; iter++ {
-		rNormSq := 0.0
-		for i := 0; i < ndof; i++ {
-			rNormSq += r[i] * r[i]
-		}
 		if rNormSq <= tolSq {
 			break
 		}
 
-		matVec(ndof, ne, edofs, ke, eEff, fixed, p, ap)
+		matVec(ndof, ne, edofs, ke, eEff, fixedIdx, p, ap)
 		pAp := 0.0
 		for i := 0; i < ndof; i++ {
 			pAp += p[i] * ap[i]
@@ -553,50 +598,68 @@ func solvePCG(
 		}
 		alpha := rzOld / pAp
 		rzNew := 0.0
+		rNormSq = 0.0
+		// Fixed DOFs maintain p[i]==ap[i]==r[i]==z[i]==diag[i]==0, so these loops
+		// are branch-free across all DOFs.
 		for i := 0; i < ndof; i++ {
-			if fixed[i] {
-				continue
-			}
 			u[i] += alpha * p[i]
-			r[i] -= alpha * ap[i]
-			z[i] = diag[i] * r[i]
-			rzNew += r[i] * z[i]
+			ri := r[i] - alpha*ap[i]
+			r[i] = ri
+			rNormSq += ri * ri
+			zi := diag[i] * ri
+			z[i] = zi
+			rzNew += ri * zi
 		}
 		if rzOld <= 1e-30 {
 			break
 		}
 		beta := rzNew / rzOld
 		for i := 0; i < ndof; i++ {
-			if !fixed[i] {
-				p[i] = z[i] + beta*p[i]
-			}
+			p[i] = z[i] + beta*p[i]
 		}
 		rzOld = rzNew
 	}
 }
 
-func ocUpdate(rho, dc []float64, volFrac float64) float64 {
+func ocUpdate(rho, dc, rhoNew, sqrtNegDC []float64, volFrac float64) float64 {
 	const (
 		move   = 0.2
 		rhoMin = 1e-3
 	)
 	ne := len(rho)
 	l1, l2 := 0.0, 1e9
-	for _, v := range dc {
-		if -v*1e4 > l2 {
+	for i, v := range dc {
+		if isFiniteF64(v) && -v*1e4 > l2 {
 			l2 = -v * 1e4
 		}
+		if isFiniteF64(v) && v < 0 {
+			sqrtNegDC[i] = math.Sqrt(-v)
+		} else {
+			sqrtNegDC[i] = 0
+		}
 	}
-	rhoNew := make([]float64, ne)
 
-	for (l2-l1)/(l1+l2+1e-30) > 1e-4 {
+	targetVol := volFrac * float64(ne)
+	const minBe = 1e-15 // sqrt(1e-30)
+	for iter := 0; iter < 100 && (l2-l1)/(l1+l2+1e-30) > 1e-4; iter++ {
 		lmid := 0.5 * (l1 + l2)
+		invSqrtLmid := 1.0 / math.Sqrt(lmid+1e-30)
 		sum := 0.0
 		for i := 0; i < ne; i++ {
-			be := math.Sqrt(math.Max(1e-30, -dc[i]/(lmid+1e-30)))
-			cand := rho[i] * be
-			lo := math.Max(rhoMin, rho[i]-move)
-			hi := math.Min(1.0, rho[i]+move)
+			be := sqrtNegDC[i] * invSqrtLmid
+			if be < minBe {
+				be = minBe
+			}
+			ri := rho[i]
+			cand := ri * be
+			lo := ri - move
+			if lo < rhoMin {
+				lo = rhoMin
+			}
+			hi := ri + move
+			if hi > 1.0 {
+				hi = 1.0
+			}
 			if cand < lo {
 				cand = lo
 			} else if cand > hi {
@@ -605,7 +668,7 @@ func ocUpdate(rho, dc []float64, volFrac float64) float64 {
 			rhoNew[i] = cand
 			sum += cand
 		}
-		if sum > volFrac*float64(ne) {
+		if sum > targetVol {
 			l1 = lmid
 		} else {
 			l2 = lmid
@@ -647,9 +710,6 @@ func applyGyroidInfill(rho []float64, nx, ny int, freq float64) []float64 {
 // extractVoidContours extracts closed 2D lightening-hole boundary polylines around
 // connected void regions (rho < threshold) in physical [0..widthM] x [0..heightM] coordinates.
 func extractVoidContours(rho []float64, nx, ny int, widthM, heightM, threshold float64) [][]math3d.Vec2 {
-	type gridPt struct{ x, y int }
-	type seg struct{ a, b gridPt }
-
 	isVoid := func(ex, ey int) bool {
 		if ex < 0 || ex >= nx || ey < 0 || ey >= ny {
 			return false
@@ -657,75 +717,88 @@ func extractVoidContours(rho []float64, nx, ny int, widthM, heightM, threshold f
 		return rho[ey*nx+ex] < threshold
 	}
 
-	// Collect directed boundary edges around void cells (CCW in grid space)
-	adj := make(map[gridPt][]gridPt)
+	// Each grid vertex on a 2D cell grid has at most 2 outgoing CCW void boundary edges.
+	stride := nx + 1
+	nVerts := stride * (ny + 1)
+	type outEdges struct {
+		dst   [2]int32
+		used  [2]bool
+		count uint8
+	}
+	adj := make([]outEdges, nVerts)
+	addEdge := func(ax, ay, bx, by int) {
+		u := ay*stride + ax
+		v := int32(by*stride + bx)
+		e := &adj[u]
+		if e.count < 2 {
+			e.dst[e.count] = v
+			e.count++
+		}
+	}
+
 	for ey := 0; ey < ny; ey++ {
 		for ex := 0; ex < nx; ex++ {
 			if !isVoid(ex, ey) {
 				continue
 			}
 			if !isVoid(ex, ey-1) {
-				a, b := gridPt{ex, ey}, gridPt{ex + 1, ey}
-				adj[a] = append(adj[a], b)
+				addEdge(ex, ey, ex+1, ey)
 			}
 			if !isVoid(ex+1, ey) {
-				a, b := gridPt{ex + 1, ey}, gridPt{ex + 1, ey + 1}
-				adj[a] = append(adj[a], b)
+				addEdge(ex+1, ey, ex+1, ey+1)
 			}
 			if !isVoid(ex, ey+1) {
-				a, b := gridPt{ex + 1, ey + 1}, gridPt{ex, ey + 1}
-				adj[a] = append(adj[a], b)
+				addEdge(ex+1, ey+1, ex, ey+1)
 			}
 			if !isVoid(ex-1, ey) {
-				a, b := gridPt{ex, ey + 1}, gridPt{ex, ey}
-				adj[a] = append(adj[a], b)
+				addEdge(ex, ey+1, ex, ey)
 			}
 		}
 	}
 
 	dx := widthM / float64(nx)
 	dy := heightM / float64(ny)
-	used := make(map[seg]bool)
+	maxSteps := 4 * nx * ny
 	var loops [][]math3d.Vec2
 
-	for gy := 0; gy <= ny; gy++ {
-		for gx := 0; gx <= nx; gx++ {
-			start := gridPt{gx, gy}
-			nexts := adj[start]
-			for _, nxt := range nexts {
-				e0 := seg{start, nxt}
-				if used[e0] {
-					continue
+	for start := int32(0); start < int32(nVerts); start++ {
+		se := &adj[start]
+		for slot := uint8(0); slot < se.count; slot++ {
+			if se.used[slot] {
+				continue
+			}
+			se.used[slot] = true
+			loop := make([]math3d.Vec2, 0, 16)
+			cur := start
+			next := se.dst[slot]
+			for steps := 0; steps <= maxSteps; steps++ {
+				cx := int(cur) % stride
+				cy := int(cur) / stride
+				loop = append(loop, math3d.Vec2{
+					X: float64(cx) * dx,
+					Y: float64(ny-cy) * dy,
+				})
+				cur = next
+				if cur == start {
+					break
 				}
-				var loop []math3d.Vec2
-				cur := start
-				next := nxt
-				for steps := 0; steps <= 4*nx*ny; steps++ {
-					used[seg{cur, next}] = true
-					loop = append(loop, math3d.Vec2{
-						X: float64(cur.x) * dx,
-						Y: float64(ny-cur.y) * dy,
-					})
-					cur = next
-					if cur == start {
-						break
-					}
-					found := false
-					for _, cand := range adj[cur] {
-						if !used[seg{cur, cand}] {
-							next = cand
-							found = true
-							break
-						}
-					}
-					if !found {
+				ce := &adj[cur]
+				found := false
+				for k := uint8(0); k < ce.count; k++ {
+					if !ce.used[k] {
+						ce.used[k] = true
+						next = ce.dst[k]
+						found = true
 						break
 					}
 				}
-				if len(loop) >= 4 {
-					loop = append(loop, loop[0])
-					loops = append(loops, loop)
+				if !found {
+					break
 				}
+			}
+			if len(loop) >= 4 {
+				loop = append(loop, loop[0])
+				loops = append(loops, loop)
 			}
 		}
 	}

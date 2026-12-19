@@ -183,7 +183,7 @@ func (p *VehiclePlant) buildFeedback(
 	hil *ExternalHILOverride,
 	hilActive bool,
 ) ([]controls.Annunciator, []controls.GaugeReadout, []string) {
-	events := []string{}
+	var events []string
 
 	busV := 0.0
 	if p.MainBusID != "" {
@@ -312,19 +312,18 @@ func (p *VehiclePlant) buildFeedback(
 		},
 	}
 
-	gauges := []controls.GaugeReadout{
-		{ID: "BUS_VOLT", Label: "Bus Voltage", Unit: "V", Value: busV, Min: 0, Max: 60, WarnLow: 24, WarnHigh: 56, CritHigh: 58.5},
-		{ID: "BATT_SOC", Label: "Battery SoC", Unit: "%", Value: avgSoC * 100.0, Min: 0, Max: 100, WarnLow: 25, WarnHigh: 100, CritHigh: 100},
-		{ID: "FUEL_KG", Label: "Fuel Mass", Unit: "kg", Value: fuelMassKg, Min: 0, Max: 10000, WarnLow: 200, WarnHigh: 10000, CritHigh: 10000},
-		{ID: "HYD_BAR", Label: "Hyd Pressure", Unit: "bar", Value: hydBar, Min: 0, Max: 280, WarnLow: 120, WarnHigh: 245, CritHigh: 265},
-		{ID: "RPM", Label: "Engine RPM", Unit: "RPM", Value: maxRPM, Min: 0, Max: 15000, WarnLow: 0, WarnHigh: 13500, CritHigh: 14500},
-		{ID: "EGT_C", Label: "Engine EGT", Unit: "C", Value: maxEGT, Min: 0, Max: 1100, WarnLow: 0, WarnHigh: 880, CritHigh: 980},
-		// Synchronize preset deck gauges.
-		{ID: "bus_v", Label: "Bus Voltage", Unit: "V", Value: busV, Min: 0, Max: 32, WarnLow: 24, WarnHigh: 30, CritHigh: 31.5},
-		{ID: "bus_48v", Label: "48V Bus", Unit: "V", Value: busV, Min: 0, Max: 60, WarnLow: 42, WarnHigh: 56, CritHigh: 58.5},
-		{ID: "hyd_bar", Label: "Hyd Pressure", Unit: "bar", Value: hydBar, Min: 0, Max: 280, WarnLow: 140, WarnHigh: 240, CritHigh: 265},
-		{ID: "eng_rpm", Label: "Engine RPM", Unit: "RPM", Value: maxRPM, Min: 0, Max: 3600, WarnLow: 0, WarnHigh: 3100, CritHigh: 3400},
-	}
+	gauges := make([]controls.GaugeReadout, 10, 13)
+	gauges[0] = controls.GaugeReadout{ID: "BUS_VOLT", Label: "Bus Voltage", Unit: "V", Value: busV, Min: 0, Max: 60, WarnLow: 24, WarnHigh: 56, CritHigh: 58.5}
+	gauges[1] = controls.GaugeReadout{ID: "BATT_SOC", Label: "Battery SoC", Unit: "%", Value: avgSoC * 100.0, Min: 0, Max: 100, WarnLow: 25, WarnHigh: 100, CritHigh: 100}
+	gauges[2] = controls.GaugeReadout{ID: "FUEL_KG", Label: "Fuel Mass", Unit: "kg", Value: fuelMassKg, Min: 0, Max: 10000, WarnLow: 200, WarnHigh: 10000, CritHigh: 10000}
+	gauges[3] = controls.GaugeReadout{ID: "HYD_BAR", Label: "Hyd Pressure", Unit: "bar", Value: hydBar, Min: 0, Max: 280, WarnLow: 120, WarnHigh: 245, CritHigh: 265}
+	gauges[4] = controls.GaugeReadout{ID: "RPM", Label: "Engine RPM", Unit: "RPM", Value: maxRPM, Min: 0, Max: 15000, WarnLow: 0, WarnHigh: 13500, CritHigh: 14500}
+	gauges[5] = controls.GaugeReadout{ID: "EGT_C", Label: "Engine EGT", Unit: "C", Value: maxEGT, Min: 0, Max: 1100, WarnLow: 0, WarnHigh: 880, CritHigh: 980}
+	// Synchronize preset deck gauges.
+	gauges[6] = controls.GaugeReadout{ID: "bus_v", Label: "Bus Voltage", Unit: "V", Value: busV, Min: 0, Max: 32, WarnLow: 24, WarnHigh: 30, CritHigh: 31.5}
+	gauges[7] = controls.GaugeReadout{ID: "bus_48v", Label: "48V Bus", Unit: "V", Value: busV, Min: 0, Max: 60, WarnLow: 42, WarnHigh: 56, CritHigh: 58.5}
+	gauges[8] = controls.GaugeReadout{ID: "hyd_bar", Label: "Hyd Pressure", Unit: "bar", Value: hydBar, Min: 0, Max: 280, WarnLow: 140, WarnHigh: 240, CritHigh: 265}
+	gauges[9] = controls.GaugeReadout{ID: "eng_rpm", Label: "Engine RPM", Unit: "RPM", Value: maxRPM, Min: 0, Max: 3600, WarnLow: 0, WarnHigh: 3100, CritHigh: 3400}
 
 	if len(p.Engines) >= 1 && p.Engines[0].MaxRPM > 0 {
 		gauges = append(gauges, controls.GaugeReadout{
@@ -341,11 +340,14 @@ func (p *VehiclePlant) buildFeedback(
 		})
 	}
 	if rigSnap != nil {
-		if j, ok := p.Rig.Joint("rudder_main"); ok {
-			gauges = append(gauges, controls.GaugeReadout{
-				ID: "rudder_deg", Label: "Rudder", Unit: "deg",
-				Value: j.AngleDeg, Min: -35, Max: 35, WarnLow: -35, WarnHigh: 35, CritHigh: 35,
-			})
+		for _, js := range rigSnap.Joints {
+			if js.ID == "rudder_main" {
+				gauges = append(gauges, controls.GaugeReadout{
+					ID: "rudder_deg", Label: "Rudder", Unit: "deg",
+					Value: js.Current, Min: -35, Max: 35, WarnLow: -35, WarnHigh: 35, CritHigh: 35,
+				})
+				break
+			}
 		}
 	}
 
