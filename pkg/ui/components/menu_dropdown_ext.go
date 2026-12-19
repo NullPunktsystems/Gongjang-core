@@ -215,7 +215,7 @@ func (s *MenuDropdownState) scrollFocusedIntoView(total int) {
 	}
 }
 
-// MenuDropdownWithState renders a flat 1px-bordered desktop dropdown menu that
+// MenuDropdownWithState renders a Liquid Glass desktop dropdown menu that
 // clamps to available viewport height (scrolling cleanly at 720p), supports
 // keyboard focus highlighting, and renders nested submenu flyouts.
 func MenuDropdownWithState(
@@ -224,6 +224,19 @@ func MenuDropdownWithState(
 	widthDp int,
 	items []MenuItem,
 	state *MenuDropdownState,
+) layout.Dimensions {
+	return MenuDropdownWithStateAt(gtx, th, widthDp, items, state, image.Point{})
+}
+
+// MenuDropdownWithStateAt renders MenuDropdownWithState anchored at screenPos
+// so its santokki/liquidglass backdrop refracts the exact pixels beneath it.
+func MenuDropdownWithStateAt(
+	gtx layout.Context,
+	th *theme.Theme,
+	widthDp int,
+	items []MenuItem,
+	state *MenuDropdownState,
+	screenPos image.Point,
 ) layout.Dimensions {
 	if widthDp <= 0 {
 		widthDp = 210
@@ -303,14 +316,17 @@ func MenuDropdownWithState(
 	box := image.Rect(0, 0, w, boxH)
 	glassGtx := gtx
 	glassGtx.Constraints = layout.Exact(image.Pt(w, boxH))
-	menuFill := color.NRGBA{R: 0x16, G: 0x18, B: 0x20, A: 0xF2}
+	menuStyle := GlassStyleDarkObsidian
 	if !th.Dark {
-		menuFill = color.NRGBA{R: 0xF8, G: 0xFA, B: 0xFF, A: 0xF5}
+		menuStyle = GlassStyleFrosted
 	}
 	GlassSurface(glassGtx, th, GlassOpts{
-		Radius:       unit.Dp(16),
-		Elevated:     true,
-		FillOverride: menuFill,
+		Radius:         unit.Dp(12),
+		Elevated:       true,
+		UseStyle:       true,
+		Style:          menuStyle,
+		BackdropOffset: screenPos,
+		NoBorder:       true,
 	}, func(gtx layout.Context) layout.Dimensions {
 		blocker := clip.Rect(box).Push(gtx.Ops)
 		event.Op(gtx.Ops, blockerTarget)
@@ -462,7 +478,7 @@ func MenuDropdownWithState(
 			if gtx.Constraints.Max.Y > 0 {
 				sgtx.Constraints.Max.Y = max(rowH*2, gtx.Constraints.Max.Y-subY)
 			}
-			MenuDropdownWithState(sgtx, th, widthDp, subItems, state.SubmenuState)
+			MenuDropdownWithStateAt(sgtx, th, widthDp, subItems, state.SubmenuState, screenPos.Add(image.Pt(subX, subY)))
 			subOff.Pop()
 		}
 	}

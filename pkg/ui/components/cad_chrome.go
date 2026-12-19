@@ -20,6 +20,8 @@ type CADSurfaceOpts struct {
 	Radius           unit.Dp                    // Defaults to th.RadiusCADPanel (3dp) when <= 0
 	Elevated         bool                       // Uses elevated panel fill instead of base panel fill
 	Translucent      bool                       // Uses smoked translucent fill + optional backdrop over 3D canvas
+	UseStyle         bool                       // Use explicit Santokki Liquid Glass optical StylePreset
+	Style            GlassStyle                 // Optical style preset (Clear, Frosted, DarkObsidian, ...)
 	FillOverride     color.NRGBA                // Optional explicit fill color when A > 0
 	BorderColor      color.NRGBA                // Optional hairline border override (defaults to BorderSubtle / BorderStrong on hover)
 	NoBorder         bool                       // Suppress 1px HairlinePx perimeter border
@@ -64,6 +66,8 @@ func CADSurface(gtx layout.Context, th *theme.Theme, opts CADSurfaceOpts, body l
 		Radius:           radDp,
 		Elevated:         opts.Elevated,
 		Clear:            opts.Translucent,
+		UseStyle:         opts.UseStyle,
+		Style:            opts.Style,
 		FillOverride:     opts.FillOverride,
 		BackdropOp:       opts.BackdropOp,
 		BackdropImg:      opts.BackdropImg,

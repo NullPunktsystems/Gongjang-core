@@ -40,6 +40,7 @@ func TestVulkanASanUBSanHarness(t *testing.T) {
 	args = append(args, strings.Fields(string(cflagsOut))...)
 	args = append(args,
 		"vk_engine.c",
+		"vk_dmabuf.c",
 		"vk_draw.c",
 		"vk_pipelines.c",
 		filepath.Join("testdata", "asan", "vk_asan_harness.c"),

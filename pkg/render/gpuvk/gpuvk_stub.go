@@ -62,6 +62,9 @@ func (r *Renderer) MemoryStats() MemoryStats { return MemoryStats{} }
 // ExportResolveImage always returns (zero, false) on stub builds.
 func (r *Renderer) ExportResolveImage() (ExportedImage, bool) { return ExportedImage{}, false }
 
+// ExportDMABUF always returns (zero, false) on stub builds.
+func (r *Renderer) ExportDMABUF() (ExportedDMABUF, bool) { return ExportedDMABUF{}, false }
+
 // RenderGPU returns ErrUnavailable on stub builds.
 func (r *Renderer) RenderGPU(s *scene.Scene, opts swrast.Options, sceneVersion uint64) (ExportedImage, error) {
 	return ExportedImage{}, ErrUnavailable

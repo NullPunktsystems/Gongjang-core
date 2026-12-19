@@ -35,6 +35,138 @@ func AllGlassStyles() []GlassStyle {
 	return liquidglass.AllStyles()
 }
 
+// GlassBackdrop holds the live per-frame viewport RGBA backdrop and its
+// screen-space rectangle so floating GlassSurface panels, toolbars, ViewCubes,
+// and dropdown menus refract live 3D pixels automatically via santokki/liquidglass.
+type GlassBackdrop struct {
+	Img          *image.RGBA
+	ViewportRect image.Rectangle
+	Version      uint64
+}
+
+var (
+	frameBackdropMu    sync.RWMutex
+	frameBackdropState GlassBackdrop
+	frameBackdropSeq   uint64
+
+	ambientBackdropOnce  sync.Once
+	ambientBackdropDark  *image.RGBA
+	ambientBackdropLight *image.RGBA
+)
+
+// SetFrameBackdrop publishes the live viewport RGBA frame and its screen-space
+// rectangle for all floating GlassSurface overlays painted later in the frame.
+// Zero heap allocations per call.
+func SetFrameBackdrop(img *image.RGBA, viewportRect image.Rectangle) {
+	frameBackdropMu.Lock()
+	if img == nil || img.Bounds().Empty() {
+		frameBackdropState = GlassBackdrop{}
+		frameBackdropMu.Unlock()
+		return
+	}
+	frameBackdropSeq++
+	if viewportRect.Empty() {
+		viewportRect = image.Rectangle{Max: img.Bounds().Size()}
+	}
+	frameBackdropState = GlassBackdrop{
+		Img:          img,
+		ViewportRect: viewportRect,
+		Version:      frameBackdropSeq,
+	}
+	frameBackdropMu.Unlock()
+}
+
+// SetFrameBackdropVersion publishes the live viewport RGBA frame with an
+// explicit monotonic version so idle frames hit the 48-slot lens cache with
+// zero re-renders and zero heap allocations.
+func SetFrameBackdropVersion(img *image.RGBA, viewportRect image.Rectangle, version uint64) {
+	frameBackdropMu.Lock()
+	if img == nil || img.Bounds().Empty() {
+		frameBackdropState = GlassBackdrop{}
+		frameBackdropMu.Unlock()
+		return
+	}
+	if version == 0 {
+		frameBackdropSeq++
+		version = frameBackdropSeq
+	}
+	if viewportRect.Empty() {
+		viewportRect = image.Rectangle{Max: img.Bounds().Size()}
+	}
+	frameBackdropState = GlassBackdrop{
+		Img:          img,
+		ViewportRect: viewportRect,
+		Version:      version,
+	}
+	frameBackdropMu.Unlock()
+}
+
+// ClearFrameBackdrop clears the active per-frame viewport backdrop.
+func ClearFrameBackdrop() {
+	frameBackdropMu.Lock()
+	frameBackdropState = GlassBackdrop{}
+	frameBackdropMu.Unlock()
+}
+
+// FrameBackdrop returns a snapshot of the active per-frame viewport backdrop.
+func FrameBackdrop() GlassBackdrop {
+	frameBackdropMu.RLock()
+	fb := frameBackdropState
+	frameBackdropMu.RUnlock()
+	return fb
+}
+
+func ambientGlassBackdrop(dark bool) *image.RGBA {
+	ambientBackdropOnce.Do(func() {
+		const sz = 512
+		ambientBackdropDark = buildAmbientGlassTile(sz, sz, true)
+		ambientBackdropLight = buildAmbientGlassTile(sz, sz, false)
+	})
+	if dark {
+		return ambientBackdropDark
+	}
+	return ambientBackdropLight
+}
+
+func buildAmbientGlassTile(w, h int, dark bool) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		t := float32(y) / float32(max(1, h-1))
+		rowOff := y * img.Stride
+		gridY := (y % 32) == 0
+		for x := 0; x < w; x++ {
+			u := float32(x) / float32(max(1, w-1))
+			gridX := (x % 32) == 0
+			var r, g, b float32
+			if dark {
+				r = 16 + 18*(1-t) + 8*u
+				g = 20 + 22*(1-t) + 10*(1-u)
+				b = 28 + 30*(1-t) + 14*u
+				if gridX || gridY {
+					r += 14
+					g += 17
+					b += 24
+				}
+			} else {
+				r = 226 + 18*(1-t) - 6*u
+				g = 229 + 17*(1-t) - 5*u
+				b = 235 + 15*(1-t) + 4*u
+				if gridX || gridY {
+					r -= 16
+					g -= 15
+					b -= 12
+				}
+			}
+			off := rowOff + x*4
+			img.Pix[off+0] = uint8(min(255, max(0, int(r))))
+			img.Pix[off+1] = uint8(min(255, max(0, int(g))))
+			img.Pix[off+2] = uint8(min(255, max(0, int(b))))
+			img.Pix[off+3] = 255
+		}
+	}
+	return img
+}
+
 // GlassOpts configures an Industrial CAD translucent or opaque surface.
 type GlassOpts struct {
 	Radius           unit.Dp                    // Defaults to th.RadiusCADPanel (3dp) when <= 0
@@ -46,6 +178,7 @@ type GlassOpts struct {
 	FillOverride     color.NRGBA                // Optional tint override when A > 0
 	BorderColor      color.NRGBA                // Optional 1px HairlinePx border override (defaults to BorderSubtle / BorderStrong on hover)
 	NoBorder         bool                       // Suppress 1px HairlinePx perimeter border
+	Backdrop         *GlassBackdrop             // Optional explicit live backdrop context (defaults to FrameBackdrop())
 	BackdropOp       paint.ImageOp              // Legacy pre-blurred viewport backdrop ImageOp (0ms idle upload)
 	BackdropImg      *image.RGBA                // Frosted viewport RGBA for Snell's Law Liquid Glass optics on Regular sheets
 	SharpBackdropImg *image.RGBA                // Crisp full-res viewport RGBA preferred for Clear HUDs
@@ -165,16 +298,38 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 
 	rr := clip.UniformRRect(rect, r)
 
-	// 2a. Snell's Law Liquid Glass optics path (cached 32-slot lens + ImageOp:
-	// 0 ms idle CPU & 0 ms idle GPU texture upload). Runs BOTH over live 3D
-	// backdrops (preferring SharpBackdropImg for Clear pills, BackdropImg for
-	// Regular sheets) AND with backdrop==nil (Start Screen, Popovers, Menus,
-	// Simulate/Release) so every glass surface gets sculpted directional Fresnel rims.
-	lensBackdrop := opts.BackdropImg
-	if opts.Clear && opts.SharpBackdropImg != nil {
-		lensBackdrop = opts.SharpBackdropImg
-	} else if lensBackdrop == nil && opts.SharpBackdropImg != nil {
-		lensBackdrop = opts.SharpBackdropImg
+	// 2a. Real AVX2 santokki/liquidglass optics path (cached 48-slot lens + ImageOp:
+	// 0 ms idle CPU & 0 ms idle GPU texture upload). Prefers full-resolution
+	// SharpBackdropImg (or live FrameBackdrop()) so convex bevel refraction,
+	// multi-pass Kawase blur, vibrancy, and dual-angle Fresnel rims always run.
+	lensBackdrop := opts.SharpBackdropImg
+	if lensBackdrop == nil {
+		lensBackdrop = opts.BackdropImg
+	} else if opts.BackdropImg != nil && opts.BackdropImg.Bounds().Dx() > lensBackdrop.Bounds().Dx() {
+		lensBackdrop = opts.BackdropImg
+	}
+	fullSz := opts.BackdropFullSize
+	origin := opts.BackdropOffset
+	ver := opts.BackdropVersion
+	if lensBackdrop == nil {
+		var fb GlassBackdrop
+		if opts.Backdrop != nil {
+			fb = *opts.Backdrop
+		} else {
+			fb = FrameBackdrop()
+		}
+		if fb.Img != nil && !fb.Img.Bounds().Empty() {
+			lensBackdrop = fb.Img
+			if ver == 0 {
+				ver = fb.Version
+			}
+			if fullSz.X <= 0 || fullSz.Y <= 0 {
+				fullSz = fb.ViewportRect.Size()
+			}
+			if !fb.ViewportRect.Empty() {
+				origin = origin.Sub(fb.ViewportRect.Min)
+			}
+		}
 	}
 	useLegacyBackdropOp := opts.ExternalBackdrop == nil && lensBackdrop == nil && opts.BackdropOp.Size().X > 0 && opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0
 	if !useLegacyBackdropOp {
@@ -187,40 +342,51 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 				luma = 0.85
 			}
 		}
+		effUseStyle := opts.UseStyle
+		effStyle := opts.Style
+		if !effUseStyle {
+			effUseStyle = true
+			switch {
+			case opts.Clear:
+				effStyle = GlassStyleClear
+			case th.Dark:
+				effStyle = GlassStyleDarkObsidian
+			default:
+				effStyle = GlassStyleFrosted
+			}
+		}
 		if opts.ExternalBackdrop != nil {
-			var lgParams liquidglass.Params
-			if opts.UseStyle {
-				lgParams = liquidglass.ParamsForStyle(opts.Style, th.Dark, luma, float32(r))
-				if opts.FillOverride.A > 0 {
-					lgParams.Tint = opts.FillOverride
-				}
-			} else {
-				lgParams = liquidglass.DefaultParams(th.Dark, opts.Clear, fill, float32(r))
+			lgParams := liquidglass.ParamsForStyle(effStyle, th.Dark, luma, float32(r))
+			if opts.FillOverride.A > 0 {
+				lgParams.Tint = opts.FillOverride
 			}
 			if opts.Hovered {
 				lgParams.SpecularStrength *= 1.22
 			}
-			lgOp := paint.NewLiquidGlassOp(opts.BackdropOffset, image.Pt(w, h), lgParams)
+			lgOp := paint.NewLiquidGlassOp(origin, image.Pt(w, h), lgParams)
 			lgOp.ExternalBackdrop = opts.ExternalBackdrop
 			lgOp.Backdrop = lensBackdrop
 			lgOp.Add(gtx.Ops)
 			rrClip := rr.Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			rrClip.Pop()
-			if !opts.NoBorder {
+			if !opts.NoBorder && opts.BorderColor.A > 0 {
 				DrawCADBorder(gtx.Ops, gtx, th, rect, r, cadBorderColor(th, opts.BorderColor, opts.Hovered))
 			}
 			return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
 		}
 		params := swrast.DefaultLiquidLensParams(th.Dark, opts.Clear, fill, float32(r))
+		if opts.FillOverride.A == 0 {
+			// Let santokki's calibrated StylePreset tint drive translucency instead
+			// of overriding with heavy opaque fills.
+			params.Tint = color.NRGBA{}
+		}
 		if opts.Hovered {
 			params.Specular *= 1.22
 		}
-		fullSz := opts.BackdropFullSize
-		origin := opts.BackdropOffset
-		ver := opts.BackdropVersion
 		if lensBackdrop == nil {
-			// Stable cache key for backdrop-free sculpted Fresnel glass surfaces.
+			// Stable cache key for backdrop-free surfaces (rendered over subtle
+			// architectural ambient tile via santokki/liquidglass).
 			fullSz = image.Pt(w, h)
 			origin = image.Point{}
 			if ver == 0 {
@@ -237,8 +403,8 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 			image.Pt(w, h),
 			params,
 			opts.Clear,
-			opts.UseStyle,
-			opts.Style,
+			effUseStyle,
+			effStyle,
 			luma,
 		)
 		if lensOp.Size().X > 0 {
@@ -247,7 +413,7 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 			rrClip := rr.Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			rrClip.Pop()
-			if !opts.NoBorder {
+			if !opts.NoBorder && opts.BorderColor.A > 0 {
 				DrawCADBorder(gtx.Ops, gtx, th, rect, r, cadBorderColor(th, opts.BorderColor, opts.Hovered))
 			}
 			return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
@@ -326,22 +492,47 @@ var (
 )
 
 func renderGlassLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Point, p swrast.LiquidLensParams, clear, useStyle bool, style GlassStyle, luma float32) *image.RGBA {
-	if backdrop != nil {
-		var lgParams liquidglass.Params
-		if useStyle {
-			lgParams = liquidglass.ParamsForStyle(style, p.Dark, luma, p.Radius)
-			if p.Tint.A > 0 {
-				lgParams.Tint = p.Tint
-			}
-		} else {
-			lgParams = liquidglass.DefaultParams(p.Dark, clear, p.Tint, p.Radius)
+	sample := backdrop
+	sampleOrigin := origin
+	if sample == nil || sample.Bounds().Empty() {
+		sample = ambientGlassBackdrop(p.Dark)
+		sampleOrigin = image.Point{}
+	} else {
+		bw := sample.Bounds().Dx()
+		bh := sample.Bounds().Dy()
+		if fullSize.X > 0 && fullSize.Y > 0 && (bw != fullSize.X || bh != fullSize.Y) {
+			// Map full-viewport coordinates proportionally into downsampled backdrop space.
+			sampleOrigin.X = (origin.X * bw) / fullSize.X
+			sampleOrigin.Y = (origin.Y * bh) / fullSize.Y
 		}
-		if p.Specular > 0 {
-			lgParams.SpecularStrength = p.Specular
+		if maxOx := max(0, bw-size.X); sampleOrigin.X > maxOx {
+			sampleOrigin.X = maxOx
 		}
-		if img := santokkiGlassEngine.Render(dst, backdrop, origin, size, lgParams); img != nil {
-			return img
+		if maxOy := max(0, bh-size.Y); sampleOrigin.Y > maxOy {
+			sampleOrigin.Y = maxOy
 		}
+		if sampleOrigin.X < 0 {
+			sampleOrigin.X = 0
+		}
+		if sampleOrigin.Y < 0 {
+			sampleOrigin.Y = 0
+		}
+	}
+
+	var lgParams liquidglass.Params
+	if useStyle {
+		lgParams = liquidglass.ParamsForStyle(style, p.Dark, luma, p.Radius)
+		if p.Tint.A > 0 {
+			lgParams.Tint = p.Tint
+		}
+	} else {
+		lgParams = liquidglass.DefaultParams(p.Dark, clear, p.Tint, p.Radius)
+	}
+	if p.Specular > 0 {
+		lgParams.SpecularStrength = p.Specular
+	}
+	if img := santokkiGlassEngine.Render(dst, sample, sampleOrigin, size, lgParams); img != nil {
+		return img
 	}
 	return swrast.RenderLiquidLens(dst, backdrop, fullSize, origin, size, p)
 }

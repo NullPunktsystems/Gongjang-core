@@ -611,16 +611,24 @@ func (s *Shell) layoutFloatingGlassSheet(
 	if size.X <= 0 || size.Y <= 0 {
 		return
 	}
-	sheetImg := lens.img
+	sheetImg := lens.sharp
 	if sheetImg == nil {
-		sheetImg = lens.sharp
+		sheetImg = lens.img
+	}
+	sheetStyle := components.GlassStyleDarkObsidian
+	if th != nil && !th.Dark {
+		sheetStyle = components.GlassStyleFrosted
 	}
 	off := op.Offset(pos).Push(gtx.Ops)
 	pgtx := gtx
 	pgtx.Constraints = layout.Exact(size)
 	components.CADSurface(pgtx, th, components.CADSurfaceOpts{
 		Radius:           th.RadiusCADPanel,
+		UseStyle:         true,
+		Style:            sheetStyle,
+		NoBorder:         true,
 		BackdropOp:       lens.op,
+		SharpBackdropImg: lens.sharp,
 		BackdropImg:      sheetImg,
 		BackdropVersion:  lens.version,
 		BackdropFullSize: lens.fullSize,
@@ -652,6 +660,9 @@ func (s *Shell) layoutFloatingPill(
 	components.CADSurface(pgtx, th, components.CADSurfaceOpts{
 		Radius:           th.RadiusCADControl,
 		Translucent:      true,
+		UseStyle:         true,
+		Style:            components.GlassStyleClear,
+		NoBorder:         true,
 		BackdropOp:       lens.op,
 		SharpBackdropImg: lens.sharp,
 		BackdropImg:      lens.img,
