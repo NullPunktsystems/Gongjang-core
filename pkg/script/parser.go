@@ -223,108 +223,121 @@ func isIdentPart(r rune) bool {
 
 // AST nodes
 
-type stmt interface {
-	stmtLine() int
+// Stmt is a parsed statement node in a batch macro Program.
+type Stmt interface {
+	StmtLine() int
 }
 
-type setStmt struct {
-	line  int
-	param string
-	val   expr
+// SetStmt assigns an expression value to a named parameter.
+type SetStmt struct {
+	Line  int
+	Param string
+	Val   Expr
 }
 
-func (s *setStmt) stmtLine() int { return s.line }
+func (s *SetStmt) StmtLine() int { return s.Line }
 
-type sweepStmt struct {
-	line  int
-	param string
-	start expr
-	end   expr
-	step  expr
-	body  []stmt
+// SweepStmt iterates Param from Start to End by Step, executing Body at each point.
+type SweepStmt struct {
+	Line  int
+	Param string
+	Start Expr
+	End   Expr
+	Step  Expr
+	Body  []Stmt
 }
 
-func (s *sweepStmt) stmtLine() int { return s.line }
+func (s *SweepStmt) StmtLine() int { return s.Line }
 
-type namedArg struct {
-	name string
-	val  expr
+// NamedArg is a key=value argument passed to a RunStmt solver call.
+type NamedArg struct {
+	Name string
+	Val  Expr
 }
 
-type runStmt struct {
-	line   int
-	solver string
-	args   []namedArg
+// RunStmt invokes a named solver with optional named arguments.
+type RunStmt struct {
+	Line   int
+	Solver string
+	Args   []NamedArg
 }
 
-func (s *runStmt) stmtLine() int { return s.line }
+func (s *RunStmt) StmtLine() int { return s.Line }
 
-type assertStmt struct {
-	line  int
-	left  expr
-	op    string
-	right expr
-	raw   string
+// AssertStmt checks a comparison between Left and Right expressions.
+type AssertStmt struct {
+	Line  int
+	Left  Expr
+	Op    string
+	Right Expr
+	Raw   string
 }
 
-func (s *assertStmt) stmtLine() int { return s.line }
+func (s *AssertStmt) StmtLine() int { return s.Line }
 
-type recordStmt struct {
-	line int
+// RecordStmt captures a row in the sweep output table.
+type RecordStmt struct {
+	Line int
 }
 
-func (s *recordStmt) stmtLine() int { return s.line }
+func (s *RecordStmt) StmtLine() int { return s.Line }
 
-type expr interface {
-	exprStr() string
+// Expr is a parsed scalar expression node.
+type Expr interface {
+	ExprStr() string
 }
 
-type numExpr struct {
-	val float64
-	raw string
+// NumExpr is a numeric literal expression.
+type NumExpr struct {
+	Val float64
+	Raw string
 }
 
-func (e *numExpr) exprStr() string { return e.raw }
+func (e *NumExpr) ExprStr() string { return e.Raw }
 
-type identExpr struct {
-	name string
+// IdentExpr references a parameter or metric identifier.
+type IdentExpr struct {
+	Name string
 }
 
-func (e *identExpr) exprStr() string { return e.name }
+func (e *IdentExpr) ExprStr() string { return e.Name }
 
-type unaryExpr struct {
-	op  string
-	sub expr
+// UnaryExpr applies unary + or - to Sub.
+type UnaryExpr struct {
+	Op  string
+	Sub Expr
 }
 
-func (e *unaryExpr) exprStr() string { return e.op + e.sub.exprStr() }
+func (e *UnaryExpr) ExprStr() string { return e.Op + e.Sub.ExprStr() }
 
-type binaryExpr struct {
-	op    string
-	left  expr
-	right expr
+// BinaryExpr applies +, -, *, or / to Left and Right.
+type BinaryExpr struct {
+	Op    string
+	Left  Expr
+	Right Expr
 }
 
-func (e *binaryExpr) exprStr() string {
-	return "(" + e.left.exprStr() + " " + e.op + " " + e.right.exprStr() + ")"
+func (e *BinaryExpr) ExprStr() string {
+	return "(" + e.Left.ExprStr() + " " + e.Op + " " + e.Right.ExprStr() + ")"
 }
 
-type callExpr struct {
-	fn   string
-	args []expr
+// CallExpr invokes a built-in scalar function Fn with Args.
+type CallExpr struct {
+	Fn   string
+	Args []Expr
 }
 
-func (e *callExpr) exprStr() string {
-	parts := make([]string, len(e.args))
-	for i, a := range e.args {
-		parts[i] = a.exprStr()
+func (e *CallExpr) ExprStr() string {
+	parts := make([]string, len(e.Args))
+	for i, a := range e.Args {
+		parts[i] = a.ExprStr()
 	}
-	return e.fn + "(" + strings.Join(parts, ", ") + ")"
+	return e.Fn + "(" + strings.Join(parts, ", ") + ")"
 }
 
 // Program holds a parsed batch macro AST ready for deterministic execution.
 type Program struct {
-	stmts []stmt
+	Stmts []Stmt
 }
 
 // Parse compiles a batch macro script into an immutable AST Program.
@@ -341,7 +354,7 @@ func Parse(src string) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Program{stmts: stmts}, nil
+	return &Program{Stmts: stmts}, nil
 }
 
 type parser struct {
@@ -390,11 +403,11 @@ func (p *parser) expect(k tokenKind, desc string) (token, error) {
 	return t, nil
 }
 
-func (p *parser) parseBlock(untilRBrace bool, depth int) ([]stmt, error) {
+func (p *parser) parseBlock(untilRBrace bool, depth int) ([]Stmt, error) {
 	if depth > MaxDefaultNestingDepth {
 		return nil, ErrNestingDepth
 	}
-	var stmts []stmt
+	var stmts []Stmt
 	for {
 		p.skipNewlines()
 		t := p.peek()
@@ -420,7 +433,7 @@ func (p *parser) parseBlock(untilRBrace bool, depth int) ([]stmt, error) {
 	return stmts, nil
 }
 
-func (p *parser) parseStmt(depth int) (stmt, error) {
+func (p *parser) parseStmt(depth int) (Stmt, error) {
 	kw := p.next()
 	if kw.kind != tokIdent {
 		return nil, fmt.Errorf("script line %d: expected statement keyword, got %q", kw.line, kw.text)
@@ -438,7 +451,7 @@ func (p *parser) parseStmt(depth int) (stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &setStmt{line: kw.line, param: paramTok.text, val: val}, nil
+		return &SetStmt{Line: kw.line, Param: paramTok.text, Val: val}, nil
 
 	case "sweep":
 		if depth+1 > MaxDefaultNestingDepth {
@@ -477,13 +490,13 @@ func (p *parser) parseStmt(depth int) (stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &sweepStmt{
-			line:  kw.line,
-			param: paramTok.text,
-			start: startE,
-			end:   endE,
-			step:  stepE,
-			body:  body,
+		return &SweepStmt{
+			Line:  kw.line,
+			Param: paramTok.text,
+			Start: startE,
+			End:   endE,
+			Step:  stepE,
+			Body:  body,
 		}, nil
 
 	case "run":
@@ -494,7 +507,7 @@ func (p *parser) parseStmt(depth int) (stmt, error) {
 		if _, err := p.expect(tokLParen, "'('"); err != nil {
 			return nil, err
 		}
-		var args []namedArg
+		var args []NamedArg
 		if p.peek().kind != tokRParen {
 			for {
 				argName, err := p.expectIdent("")
@@ -508,7 +521,7 @@ func (p *parser) parseStmt(depth int) (stmt, error) {
 				if err != nil {
 					return nil, err
 				}
-				args = append(args, namedArg{name: argName.text, val: val})
+				args = append(args, NamedArg{Name: argName.text, Val: val})
 				if p.peek().kind == tokComma {
 					p.next()
 					continue
@@ -519,7 +532,7 @@ func (p *parser) parseStmt(depth int) (stmt, error) {
 		if _, err := p.expect(tokRParen, "')'"); err != nil {
 			return nil, err
 		}
-		return &runStmt{line: kw.line, solver: solverTok.text, args: args}, nil
+		return &RunStmt{Line: kw.line, Solver: solverTok.text, Args: args}, nil
 
 	case "assert":
 		left, err := p.parseExpr()
@@ -536,27 +549,27 @@ func (p *parser) parseStmt(depth int) (stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &assertStmt{
-			line:  kw.line,
-			left:  left,
-			op:    opTok.text,
-			right: right,
-			raw:   fmt.Sprintf("%s %s %s", left.exprStr(), opTok.text, right.exprStr()),
+		return &AssertStmt{
+			Line:  kw.line,
+			Left:  left,
+			Op:    opTok.text,
+			Right: right,
+			Raw:   fmt.Sprintf("%s %s %s", left.ExprStr(), opTok.text, right.ExprStr()),
 		}, nil
 
 	case "record":
-		return &recordStmt{line: kw.line}, nil
+		return &RecordStmt{Line: kw.line}, nil
 
 	default:
 		return nil, fmt.Errorf("script line %d: unknown statement %q", kw.line, kw.text)
 	}
 }
 
-func (p *parser) parseExpr() (expr, error) {
+func (p *parser) parseExpr() (Expr, error) {
 	return p.parseAddSub()
 }
 
-func (p *parser) parseAddSub() (expr, error) {
+func (p *parser) parseAddSub() (Expr, error) {
 	left, err := p.parseMulDiv()
 	if err != nil {
 		return nil, err
@@ -571,12 +584,12 @@ func (p *parser) parseAddSub() (expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &binaryExpr{op: t.text, left: left, right: right}
+		left = &BinaryExpr{Op: t.text, Left: left, Right: right}
 	}
 	return left, nil
 }
 
-func (p *parser) parseMulDiv() (expr, error) {
+func (p *parser) parseMulDiv() (Expr, error) {
 	left, err := p.parseUnary()
 	if err != nil {
 		return nil, err
@@ -591,12 +604,12 @@ func (p *parser) parseMulDiv() (expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &binaryExpr{op: t.text, left: left, right: right}
+		left = &BinaryExpr{Op: t.text, Left: left, Right: right}
 	}
 	return left, nil
 }
 
-func (p *parser) parseUnary() (expr, error) {
+func (p *parser) parseUnary() (Expr, error) {
 	t := p.peek()
 	if t.kind == tokPlus || t.kind == tokMinus {
 		p.exprDepth++
@@ -610,16 +623,16 @@ func (p *parser) parseUnary() (expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &unaryExpr{op: t.text, sub: sub}, nil
+		return &UnaryExpr{Op: t.text, Sub: sub}, nil
 	}
 	return p.parsePrimary()
 }
 
-func (p *parser) parsePrimary() (expr, error) {
+func (p *parser) parsePrimary() (Expr, error) {
 	t := p.next()
 	switch t.kind {
 	case tokNumber:
-		return &numExpr{val: t.num, raw: t.text}, nil
+		return &NumExpr{Val: t.num, Raw: t.text}, nil
 	case tokIdent:
 		if p.peek().kind == tokLParen {
 			p.exprDepth++
@@ -629,7 +642,7 @@ func (p *parser) parsePrimary() (expr, error) {
 			}
 			defer func() { p.exprDepth-- }()
 			p.next()
-			var args []expr
+			var args []Expr
 			if p.peek().kind != tokRParen {
 				for {
 					a, err := p.parseExpr()
@@ -647,9 +660,9 @@ func (p *parser) parsePrimary() (expr, error) {
 			if _, err := p.expect(tokRParen, "')'"); err != nil {
 				return nil, err
 			}
-			return &callExpr{fn: t.text, args: args}, nil
+			return &CallExpr{Fn: t.text, Args: args}, nil
 		}
-		return &identExpr{name: t.text}, nil
+		return &IdentExpr{Name: t.text}, nil
 	case tokLParen:
 		p.exprDepth++
 		if p.exprDepth > MaxExprNestingDepth {

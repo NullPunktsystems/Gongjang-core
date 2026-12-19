@@ -25,7 +25,7 @@ func TestParseValidAndMalformedScripts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse valid script: %v", err)
 	}
-	if prog == nil || len(prog.stmts) != 3 {
+	if prog == nil || len(prog.Stmts) != 3 {
 		t.Fatalf("unexpected program statements: %+v", prog)
 	}
 

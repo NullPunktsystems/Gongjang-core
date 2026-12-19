@@ -104,6 +104,9 @@ func ParseSTEP(data []byte) (Mesh3D, error) {
 }
 
 func stripSTEPComments(data []byte) string {
+	if !bytes.Contains(data, []byte("/*")) {
+		return string(data)
+	}
 	var sb strings.Builder
 	sb.Grow(len(data))
 	inString := false
@@ -226,17 +229,15 @@ func detectLengthScaleMM(upperRHS string) float64 {
 }
 
 func splitSTEPStatements(section string) []string {
-	stmts := []string{}
-	var cur strings.Builder
+	stmts := make([]string, 0, strings.Count(section, ";")+1)
 	inString := false
+	start := 0
 	n := len(section)
 	for i := 0; i < n; i++ {
 		c := section[i]
 		if inString {
-			cur.WriteByte(c)
 			if c == '\'' {
 				if i+1 < n && section[i+1] == '\'' {
-					cur.WriteByte(section[i+1])
 					i++
 				} else {
 					inString = false
@@ -246,20 +247,17 @@ func splitSTEPStatements(section string) []string {
 		}
 		if c == '\'' {
 			inString = true
-			cur.WriteByte(c)
 			continue
 		}
 		if c == ';' {
-			if cur.Len() > 0 {
-				stmts = append(stmts, cur.String())
-				cur.Reset()
+			if i > start {
+				stmts = append(stmts, section[start:i])
 			}
-			continue
+			start = i + 1
 		}
-		cur.WriteByte(c)
 	}
-	if cur.Len() > 0 {
-		stmts = append(stmts, cur.String())
+	if start < n {
+		stmts = append(stmts, section[start:])
 	}
 	return stmts
 }
@@ -576,7 +574,7 @@ func parseCartesianPoint(args string, scaleMM float64) ([3]float64, bool) {
 }
 
 func splitTopLevelArgs(s string) []string {
-	out := []string{}
+	out := make([]string, 0, 4)
 	depth := 0
 	inString := false
 	start := 0
