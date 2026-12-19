@@ -53,6 +53,8 @@ struct VkEngine {
     int                      hasExtHostMem;
     VkDeviceSize             minHostAlign;
     PFN_vkGetMemoryHostPointerPropertiesEXT pfnGetMemHostProps;
+    int                      hasExtDMABUF;
+    PFN_vkGetMemoryFdKHR     pfnGetMemoryFdKHR;
 
     char deviceName[256];
     char driverInfo[256];
@@ -101,6 +103,10 @@ struct VkEngine {
     VkDeviceSize   resolveBytes;
     int            resolveDevLocal;
     VkImageLayout  resolveLayout;
+    int            resolveDMABUFFd;
+    int32_t        resolveDMABUFStride;
+    int32_t        resolveDMABUFOffset;
+    uint64_t       resolveResizeGen;
 
     VkFramebuffer  mainFB;
     GpuBuffer      readbackBuf;
@@ -186,6 +192,7 @@ void     vk_eng_destroy_targets(VkEngine *eng);
 void     vk_eng_destroy_host_import(VkEngine *eng);
 int      vk_eng_ensure_host_import(VkEngine *eng, void *hostPtr, VkDeviceSize bytes);
 int      vk_eng_ensure_targets(VkEngine *eng, int w, int h);
+int      vk_eng_create_resolve_dmabuf(VkEngine *eng, int w, int h);
 int      vk_eng_ensure_pick_targets(VkEngine *eng, int w, int h);
 
 // Internal helpers implemented in vk_pipelines.c

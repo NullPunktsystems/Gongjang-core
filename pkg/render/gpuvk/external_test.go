@@ -65,4 +65,13 @@ func TestRendererRenderGPUIfAvailable(t *testing.T) {
 	if !ok || exp3 != exp2 {
 		t.Fatalf("ExportResolveImage = (%+v, %v), want (%+v, true)", exp3, ok, exp2)
 	}
+
+	if dm, ok := r.ExportDMABUF(); ok {
+		if !dm.Valid() || dm.Width != 128 || dm.Height != 96 || dm.Stride < 128*4 {
+			t.Fatalf("invalid ExportDMABUF: %+v", dm)
+		}
+		if dm2, ok2 := r.ExportDMABUF(); !ok2 || dm2.FD != dm.FD || dm2.ResizeGen != dm.ResizeGen {
+			t.Fatalf("expected stable DMABUF FD/ResizeGen without resize: %+v vs %+v", dm, dm2)
+		}
+	}
 }

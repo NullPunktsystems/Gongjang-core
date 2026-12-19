@@ -520,11 +520,11 @@ static int render_main_to_buffer(VkEngine *eng, const VkFrameParams *p, VkBuffer
             dstBuf, 1, &region);
         eng->resolveLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     } else {
-        // Zero-copy GPU-only path: transition resolveImg for shader sampling without CPU readback.
+        // Zero-copy GPU-only path: transition resolveImg for external/shader sampling without CPU readback.
         VkImageMemoryBarrier barrier = {0};
         barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.newLayout = (eng->resolveDMABUFFd >= 0) ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.image = eng->resolveImg;
@@ -534,17 +534,17 @@ static int render_main_to_buffer(VkEngine *eng, const VkFrameParams *p, VkBuffer
         barrier.subresourceRange.baseArrayLayer = 0;
         barrier.subresourceRange.layerCount = 1;
         barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.dstAccessMask = (eng->resolveDMABUFFd >= 0) ? VK_ACCESS_MEMORY_READ_BIT : VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(
             cmd,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            (eng->resolveDMABUFFd >= 0) ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             0,
             0, NULL,
             0, NULL,
             1, &barrier
         );
-        eng->resolveLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        eng->resolveLayout = barrier.newLayout;
     }
 
     if (vkEndCommandBuffer(cmd) != VK_SUCCESS) return -1;
@@ -617,6 +617,21 @@ int vk_engine_export_resolve_image(const VkEngine *eng, VkExportedImage *out) {
     out->vkLayout = (int32_t)eng->resolveLayout;
     out->width    = (int32_t)eng->width;
     out->height   = (int32_t)eng->height;
+    return 0;
+}
+
+int vk_engine_export_dmabuf(const VkEngine *eng, VkExportedDMABUF *out) {
+    if (!eng || !out || eng->resolveDMABUFFd < 0 || eng->width <= 0 || eng->height <= 0 || eng->resolveDMABUFStride < eng->width * 4) {
+        return -1;
+    }
+    out->fd        = eng->resolveDMABUFFd;
+    out->width     = (int32_t)eng->width;
+    out->height    = (int32_t)eng->height;
+    out->stride    = eng->resolveDMABUFStride;
+    out->offset    = eng->resolveDMABUFOffset;
+    out->fourcc    = (uint32_t)'A' | ((uint32_t)'B' << 8) | ((uint32_t)'2' << 16) | ((uint32_t)'4' << 24);
+    out->modifier  = 0; // DRM_FORMAT_MOD_LINEAR
+    out->resizeGen = eng->resolveResizeGen;
     return 0;
 }
 

@@ -511,10 +511,10 @@ func (r *Renderer) prepareFrameLocked(s *scene.Scene, opts swrast.Options, scene
 	}
 	if opts.DarkTheme {
 		params.darkTheme = 1
-		// Pure OLED black (#000000) outer backdrop with ultra-subtle radial #090A0E center lift
-		params.bgTop = [4]C.float{9.0 / 255.0, 10.0 / 255.0, 14.0 / 255.0, C.float(horizonY)}
-		params.bgMid = [4]C.float{0.0, 0.0, 0.0, 1.0}
-		params.bgBot = [4]C.float{0.0, 0.0, 0.0, C.float(aspect)}
+		// Precision charcoal-slate CAD studio backdrop (#0E1219 zenith -> #19212D horizon lift)
+		params.bgTop = [4]C.float{25.0 / 255.0, 33.0 / 255.0, 45.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{25.0 / 255.0, 33.0 / 255.0, 45.0 / 255.0, 1.0}
+		params.bgBot = [4]C.float{14.0 / 255.0, 18.0 / 255.0, 25.0 / 255.0, C.float(aspect)}
 	} else {
 		params.darkTheme = 0
 		// Crisp warm drafting vellum viewport (#E8E6DF)
@@ -807,7 +807,7 @@ func (r *Renderer) renderPathTraceLocked(
 
 	fovDeg := opts.Camera.FOVDeg
 	if fovDeg <= 1.0 {
-		fovDeg = 28.0
+		fovDeg = 38.0
 	}
 	camParamW := float32(math.Tan(fovDeg * math.Pi / 360.0))
 	isOrtho := float32(0.0)

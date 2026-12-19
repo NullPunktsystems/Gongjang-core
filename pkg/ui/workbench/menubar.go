@@ -357,7 +357,7 @@ func (s *Shell) layoutMenuOverlay(gtx layout.Context, th *theme.Theme, menuBarH 
 	if menu.CustomDropdown != nil {
 		menu.CustomDropdown(dgtx, th, s.CloseMenu)
 	} else {
-		components.MenuDropdownWithState(dgtx, th, widthDp, items, &s.menuDropState)
+		components.MenuDropdownWithStateAt(dgtx, th, widthDp, items, &s.menuDropState, image.Pt(dropX, dropY))
 	}
 	st.Pop()
 }
@@ -397,6 +397,6 @@ func (s *Shell) layoutTabOverflowOverlay(gtx layout.Context, th *theme.Theme, to
 	dgtx := gtx
 	dgtx.Constraints.Min = image.Point{}
 	dgtx.Constraints.Max = image.Pt(max(0, full.X-dropX), max(0, full.Y-topOffsetPx))
-	components.MenuDropdownWithState(dgtx, th, widthDp, s.tabOverflowItems, &s.tabOverflow.DropState)
+	components.MenuDropdownWithStateAt(dgtx, th, widthDp, s.tabOverflowItems, &s.tabOverflow.DropState, image.Pt(dropX, topOffsetPx))
 	st.Pop()
 }
