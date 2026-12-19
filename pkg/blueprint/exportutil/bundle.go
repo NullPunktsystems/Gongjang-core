@@ -4,7 +4,7 @@
 package exportutil
 
 import (
-	"archive/zip"
+	"github.com/klauspost/compress/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"

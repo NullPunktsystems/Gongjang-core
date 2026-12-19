@@ -1,9 +1,9 @@
 package nesting
 
 import (
-	"archive/zip"
+	"github.com/klauspost/compress/zip"
 	"bytes"
-	"compress/flate"
+	"github.com/klauspost/compress/flate"
 	"encoding/binary"
 	"fmt"
 	"io"

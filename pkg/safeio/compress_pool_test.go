@@ -9,6 +9,8 @@ import (
 	"io"
 	"sync"
 	"testing"
+
+	kpzip "github.com/klauspost/compress/zip"
 )
 
 func TestGzipBytesRoundTripAndLimit(t *testing.T) {
@@ -132,5 +134,99 @@ func BenchmarkPooledZipDeflate(b *testing.B) {
 		if err := zw.Close(); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestKlauspostStdlibWireInterop(t *testing.T) {
+	payload := bytes.Repeat([]byte("Nullpunkt-Wire-Interop-Test-0123456789\n"), 200)
+
+	// 1. Write with klauspost (GzipBytes) -> read with stdlib compress/gzip
+	kpGZ, err := GzipBytes(payload, gzip.DefaultCompression)
+	if err != nil {
+		t.Fatalf("GzipBytes: %v", err)
+	}
+	stdGR, err := gzip.NewReader(bytes.NewReader(kpGZ))
+	if err != nil {
+		t.Fatalf("stdlib gzip.NewReader: %v", err)
+	}
+	gotStd, err := io.ReadAll(stdGR)
+	_ = stdGR.Close()
+	if err != nil || !bytes.Equal(gotStd, payload) {
+		t.Fatalf("klauspost->stdlib gzip mismatch: err=%v len=%d", err, len(gotStd))
+	}
+
+	// 2. Write with stdlib compress/gzip -> read with klauspost (GunzipBytes)
+	var stdBuf bytes.Buffer
+	stdGW := gzip.NewWriter(&stdBuf)
+	if _, err := stdGW.Write(payload); err != nil {
+		t.Fatalf("stdlib gzip write: %v", err)
+	}
+	if err := stdGW.Close(); err != nil {
+		t.Fatalf("stdlib gzip close: %v", err)
+	}
+	gotKP, err := GunzipBytes(stdBuf.Bytes(), int64(len(payload)+32))
+	if err != nil || !bytes.Equal(gotKP, payload) {
+		t.Fatalf("stdlib->klauspost gunzip mismatch: err=%v len=%d", err, len(gotKP))
+	}
+
+	// 3. Write with klauspost/compress/zip + RegisterPooledKPZipDeflate -> read with stdlib archive/zip
+	var kpArchive bytes.Buffer
+	kpZW := kpzip.NewWriter(&kpArchive)
+	RegisterPooledKPZipDeflate(kpZW, flate.DefaultCompression)
+	w, err := kpZW.Create("model.step")
+	if err != nil {
+		t.Fatalf("kpzip Create: %v", err)
+	}
+	if _, err := w.Write(payload); err != nil {
+		t.Fatalf("kpzip Write: %v", err)
+	}
+	if err := kpZW.Close(); err != nil {
+		t.Fatalf("kpzip Close: %v", err)
+	}
+	stdZR, err := zip.NewReader(bytes.NewReader(kpArchive.Bytes()), int64(kpArchive.Len()))
+	if err != nil {
+		t.Fatalf("stdlib zip.NewReader: %v", err)
+	}
+	rc, err := stdZR.File[0].Open()
+	if err != nil {
+		t.Fatalf("stdlib zip Open: %v", err)
+	}
+	gotZip, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil || !bytes.Equal(gotZip, payload) {
+		t.Fatalf("kpzip->stdlib zip mismatch: err=%v len=%d", err, len(gotZip))
+	}
+}
+
+func BenchmarkGunzipBytesKlauspost(b *testing.B) {
+	payload := bytes.Repeat([]byte("Nullpunkt-Blueprint-Vector-Payload-1234567890\n"), 256)
+	gz, err := GzipBytes(payload, gzip.DefaultCompression)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := GunzipBytes(gz, int64(len(payload)+64)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGunzipBytesStdlib(b *testing.B) {
+	payload := bytes.Repeat([]byte("Nullpunkt-Blueprint-Vector-Payload-1234567890\n"), 256)
+	gz, err := GzipBytes(payload, gzip.DefaultCompression)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		gr, err := gzip.NewReader(bytes.NewReader(gz))
+		if err != nil {
+			b.Fatal(err)
+		}
+		_, _ = io.ReadAll(gr)
+		_ = gr.Close()
 	}
 }
