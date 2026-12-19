@@ -454,10 +454,7 @@ func (h *Hub) layoutContextMenuOverlay(gtx layout.Context, th *theme.Theme) layo
 			box := image.Rect(0, 0, menuW, dims.Size.Y)
 			cgtx := gtx
 			cgtx.Constraints = layout.Exact(box.Max)
-			components.GlassSurface(cgtx, th, components.GlassOpts{
-				Radius:   th.RadiusDock,
-				Elevated: true,
-			}, func(gtx layout.Context) layout.Dimensions {
+			industrialPanel(cgtx, th, true, func(gtx layout.Context) layout.Dimensions {
 				cStack := clip.Rect(box).Push(gtx.Ops)
 				event.Op(gtx.Ops, &h.ctxCardTag)
 				cStack.Pop()
