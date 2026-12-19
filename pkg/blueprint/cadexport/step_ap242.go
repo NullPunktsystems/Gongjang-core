@@ -43,6 +43,9 @@ type AssemblyPart struct {
 	Name          string            `json:"name"`
 	Description   string            `json:"description,omitempty"`
 	MaterialSpec  string            `json:"material_spec,omitempty"`
+	Material      string            `json:"material,omitempty"`
+	ColorRGB      [3]float64        `json:"color_rgb,omitempty"`
+	HasColor      bool              `json:"has_color,omitempty"`
 	ControlNet    [2][4]math3d.Vec3 `json:"control_net"` // 2x4 NURBS surface control points [mm]
 	HasNURBS      bool              `json:"has_nurbs"`
 	NURBSSurfaces []NURBSSurface    `json:"nurbs_surfaces,omitempty"`
@@ -60,11 +63,35 @@ type Assembly struct {
 	Parts        []AssemblyPart `json:"parts"`
 }
 
-// STEPPMIOptions controls semantic PMI and structural assembly inclusion in STEP AP242.
+// STEPExportMode selects how ExportSTEPAP242 emits geometry for parts that carry
+// both watertight triangle meshes and NURBS surface patches.
+type STEPExportMode int
+
+const (
+	// SolidBRepDFM (zero-value default) emits closed MANIFOLD_SOLID_BREP solids
+	// from triangle meshes even when NURBS patches are also present on a part.
+	SolidBRepDFM STEPExportMode = iota
+	// NURBSPatches emits B_SPLINE_SURFACE_WITH_KNOTS surface models whenever a
+	// part provides NURBS patches, falling back to triangle B-Rep otherwise.
+	NURBSPatches
+)
+
+// String returns the canonical name of the STEP export mode.
+func (m STEPExportMode) String() string {
+	switch m {
+	case NURBSPatches:
+		return "NURBSPatches"
+	default:
+		return "SolidBRepDFM"
+	}
+}
+
+// STEPPMIOptions controls semantic PMI, export mode, and structural assembly inclusion in STEP AP242.
 type STEPPMIOptions struct {
 	IncludePMI               bool
 	IncludeInternalStructure bool
 	ProvenanceHash           string
+	Mode                     STEPExportMode
 }
 
 const (
@@ -677,10 +704,11 @@ func ExportSTEPAP242(a Assembly, opts STEPPMIOptions) ([]byte, error) {
 	w.buf = fmt.Appendf(w.buf, "#%d=AXIS2_PLACEMENT_3D('CAD_ORIGIN',#%d,#%d,#%d);\n", worldAxis, origPt, dirZ, dirX)
 
 	var repItems []int
+	var styledItems []int
 	var hasSolid, hasSurface bool
 
 	for idx, part := range a.Parts {
-		if len(part.Triangles) == 0 && !part.HasNURBS {
+		if len(part.Triangles) == 0 && !part.HasNURBS && len(part.NURBSSurfaces) == 0 {
 			continue
 		}
 		if part.ID == "" {
@@ -692,10 +720,22 @@ func ExportSTEPAP242(a Assembly, opts STEPPMIOptions) ([]byte, error) {
 
 		var itemID int
 		var solid bool
-		if len(part.Triangles) > 0 {
-			itemID, solid = w.emitTriangleBRep(part.ID, part.Triangles)
-		} else if part.HasNURBS {
-			itemID = w.emitNURBSOpenShell(part)
+		if opts.Mode == NURBSPatches {
+			if len(part.NURBSSurfaces) > 0 {
+				itemID = w.emitGeneralNURBSSurfaceModel(part)
+			} else if part.HasNURBS {
+				itemID = w.emitNURBSOpenShell(part)
+			} else if len(part.Triangles) > 0 {
+				itemID, solid = w.emitTriangleBRep(part.ID, part.Triangles)
+			}
+		} else {
+			if len(part.Triangles) > 0 {
+				itemID, solid = w.emitTriangleBRep(part.ID, part.Triangles)
+			} else if part.HasNURBS {
+				itemID = w.emitNURBSOpenShell(part)
+			} else if len(part.NURBSSurfaces) > 0 {
+				itemID = w.emitGeneralNURBSSurfaceModel(part)
+			}
 		}
 		if itemID == 0 {
 			continue
@@ -709,6 +749,13 @@ func ExportSTEPAP242(a Assembly, opts STEPPMIOptions) ([]byte, error) {
 		w.buf = fmt.Appendf(w.buf, "#%d=PRODUCT_DEFINITION('design','',#%d,#%d);\n", subDef, subForm, defCtx)
 		nauo := w.alloc()
 		w.buf = fmt.Appendf(w.buf, "#%d=NEXT_ASSEMBLY_USAGE_OCCURRENCE('%s_INST','%s','',#%d,#%d,$);\n", nauo, stepString(part.ID), stepString(part.Name), rootDef, subDef)
+
+		if part.HasColor {
+			styledItems = append(styledItems, w.emitPartColorStyle(itemID, part.ColorRGB))
+		}
+		if mat := partMaterialLabel(part); mat != "" {
+			w.emitPartMaterial(subDef, mat)
+		}
 
 		repItems = append(repItems, itemID)
 		if solid {
@@ -734,6 +781,9 @@ func ExportSTEPAP242(a Assembly, opts STEPPMIOptions) ([]byte, error) {
 		w.buf = fmt.Appendf(w.buf, "),#%d);\n", geomCtx)
 		sdr := w.alloc()
 		w.buf = fmt.Appendf(w.buf, "#%d=SHAPE_DEFINITION_REPRESENTATION(#%d,#%d);\n", sdr, rootShape, brepRep)
+		if len(styledItems) > 0 {
+			w.emitPresentationRepresentation(styledItems, geomCtx)
+		}
 	}
 
 	if opts.IncludePMI {
