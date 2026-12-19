@@ -282,7 +282,10 @@ func SignDesignBundle(priv ed25519.PrivateKey, in SignDesignBundleInput) (Design
 	if signedAt.IsZero() {
 		signedAt = time.Now().UTC()
 	}
-	pub := priv.Public().(ed25519.PublicKey)
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok {
+		return DesignSignOffEnvelope{}, errors.New("signoff: invalid Ed25519 private key")
+	}
 	env := DesignSignOffEnvelope{
 		Schema:       DesignSignOffSchema,
 		ProjectID:    projID,

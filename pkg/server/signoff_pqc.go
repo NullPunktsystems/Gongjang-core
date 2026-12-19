@@ -53,7 +53,10 @@ func SignDesignBundleHybrid(edPriv ed25519.PrivateKey, pqPriv *mldsa.PrivateKey,
 	if signedAt.IsZero() {
 		signedAt = time.Now().UTC()
 	}
-	edPub := edPriv.Public().(ed25519.PublicKey)
+	edPub, ok := edPriv.Public().(ed25519.PublicKey)
+	if !ok {
+		return DesignSignOffEnvelope{}, errors.New("signoff: invalid Ed25519 private key")
+	}
 	pqPub := pqPriv.PublicKey().Bytes()
 
 	env := DesignSignOffEnvelope{

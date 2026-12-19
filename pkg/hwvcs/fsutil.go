@@ -3,11 +3,12 @@ package hwvcs
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 )
 
 // validateSafePath rejects empty paths, NUL bytes, and ".." traversal segments.
@@ -114,31 +115,16 @@ func readFileSafe(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	pre, err := os.Lstat(abs)
+	data, err := safeio.ReadFileBounded(abs, MaxRepoFileBytes)
 	if err != nil {
-		return nil, fmt.Errorf("hwvcs: stat %q: %w", abs, err)
-	}
-	if !pre.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %q is not a regular file", ErrUnsafePath, abs)
-	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return nil, fmt.Errorf("hwvcs: open %q: %w", abs, err)
-	}
-	defer f.Close()
-	post, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("hwvcs: stat %q: %w", abs, err)
-	}
-	if !os.SameFile(pre, post) {
-		return nil, fmt.Errorf("%w: %q changed while opening", ErrUnsafePath, abs)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxRepoFileBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("hwvcs: read %q: %w", abs, err)
-	}
-	if len(data) > MaxRepoFileBytes {
-		return nil, fmt.Errorf("%w: file %q", ErrRepoTooLarge, path)
+		switch {
+		case errors.Is(err, safeio.ErrTooLarge):
+			return nil, fmt.Errorf("%w: file %q", ErrRepoTooLarge, path)
+		case errors.Is(err, safeio.ErrSymlink), errors.Is(err, safeio.ErrNotRegular), errors.Is(err, safeio.ErrUnsafePath):
+			return nil, fmt.Errorf("%w: %v", ErrUnsafePath, err)
+		default:
+			return nil, fmt.Errorf("hwvcs: read %q: %w", abs, err)
+		}
 	}
 	return data, nil
 }

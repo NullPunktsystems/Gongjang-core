@@ -116,7 +116,8 @@ func RevolutionRadiusAt(law string, x, lengthM, baseRadiusM float64) float64 {
 		return baseRadiusM
 	}
 	L, R := lengthM, baseRadiusM
-	switch strings.ToLower(strings.TrimSpace(law)) {
+	lNorm := normalizeRevolutionLaw(law)
+	switch lNorm {
 	case LawConical:
 		return R * (x / L)
 	case LawTangentOgive:
@@ -141,6 +142,20 @@ func RevolutionRadiusAt(law string, x, lengthM, baseRadiusM float64) float64 {
 	}
 }
 
+func normalizeRevolutionLaw(law string) string {
+	switch law {
+	case LawVonKarman, LawTangentOgive, LawSecantOgive, LawConical:
+		return law
+	case "":
+		return LawVonKarman
+	}
+	lNorm := strings.ToLower(strings.TrimSpace(law))
+	if lNorm == "" {
+		return LawVonKarman
+	}
+	return lNorm
+}
+
 // BuildRevolutionStations generates cosine-clustered axial stations along [0, lengthM]
 // for a parametric body of revolution with base diameter baseDiaM.
 func BuildRevolutionStations(law string, lengthM, baseDiaM float64, nStations int) []RevolutionSection {
@@ -154,23 +169,88 @@ func BuildRevolutionStations(law string, lengthM, baseDiaM float64, nStations in
 		nStations = 17
 	}
 	rBase := 0.5 * baseDiaM
-	lNorm := strings.ToLower(strings.TrimSpace(law))
-	if lNorm == "" {
-		lNorm = LawVonKarman
-	}
+	lNorm := normalizeRevolutionLaw(law)
 
 	secs := make([]RevolutionSection, nStations)
-	for i := 0; i < nStations; i++ {
-		u := float64(i) / float64(nStations-1)
-		x := 0.5 * (1.0 - math.Cos(math.Pi*u)) * lengthM
-		r := RevolutionRadiusAt(lNorm, x, lengthM, rBase)
-		if i == 0 {
-			r = 0
+	invNm1 := 1.0 / float64(nStations-1)
+	halfL := 0.5 * lengthM
+
+	switch lNorm {
+	case LawConical:
+		for i := 1; i < nStations; i++ {
+			cosT := math.Cos(math.Pi * float64(i) * invNm1)
+			t := 0.5 * (1.0 - cosT)
+			secs[i] = RevolutionSection{
+				StationX: t * lengthM,
+				Diameter: t * baseDiaM,
+			}
 		}
-		secs[i] = RevolutionSection{
-			StationX: x,
-			Diameter: 2.0 * r,
+	case LawTangentOgive:
+		rho := (rBase*rBase + lengthM*lengthM) / (2.0 * rBase)
+		rho2 := rho * rho
+		rMinusRho := rBase - rho
+		for i := 1; i < nStations; i++ {
+			x := halfL * (1.0 - math.Cos(math.Pi*float64(i)*invNm1))
+			dx := lengthM - x
+			rad := rho2 - dx*dx
+			if rad < 0 {
+				rad = 0
+			}
+			r := math.Sqrt(rad) + rMinusRho
+			if r < 0 {
+				r = 0
+			} else if r > rBase {
+				r = rBase
+			}
+			secs[i] = RevolutionSection{StationX: x, Diameter: 2.0 * r}
 		}
+	case LawSecantOgive:
+		rhoTan := (rBase*rBase + lengthM*lengthM) / (2.0 * rBase)
+		rhoS := 1.5 * rhoTan
+		rhoS2 := rhoS * rhoS
+		chord := math.Hypot(lengthM, rBase)
+		cosArg := chord / (2.0 * rhoS)
+		if cosArg < -1.0 {
+			cosArg = -1.0
+		} else if cosArg > 1.0 {
+			cosArg = 1.0
+		}
+		alpha := math.Atan2(rBase, lengthM) - math.Acos(cosArg)
+		sinA, cosA := math.Sincos(alpha)
+		xCenter := rhoS * cosA
+		yCenter := rhoS * sinA
+		for i := 1; i < nStations; i++ {
+			x := halfL * (1.0 - math.Cos(math.Pi*float64(i)*invNm1))
+			dx := xCenter - x
+			rad := rhoS2 - dx*dx
+			if rad < 0 {
+				rad = 0
+			}
+			r := math.Sqrt(rad) + yCenter
+			if r < 0 {
+				r = 0
+			} else if r > rBase {
+				r = rBase
+			}
+			secs[i] = RevolutionSection{StationX: x, Diameter: 2.0 * r}
+		}
+	default: // LawVonKarman (LD-Haack, C=0): theta = pi*u directly since cos(theta) = 1 - 2x/L
+		scaleDia := baseDiaM / math.Sqrt(math.Pi)
+		for i := 1; i < nStations-1; i++ {
+			theta := math.Pi * float64(i) * invNm1
+			sinT, cosT := math.Sincos(theta)
+			x := halfL * (1.0 - cosT)
+			inner := theta - sinT*cosT // theta - 0.5*sin(2*theta)
+			if inner < 0 {
+				inner = 0
+			}
+			dia := scaleDia * math.Sqrt(inner)
+			if dia > baseDiaM {
+				dia = baseDiaM
+			}
+			secs[i] = RevolutionSection{StationX: x, Diameter: dia}
+		}
+		secs[nStations-1] = RevolutionSection{StationX: lengthM, Diameter: baseDiaM}
 	}
 	return secs
 }

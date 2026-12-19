@@ -45,15 +45,64 @@ func releasePDFContentBuf(b []byte) {
 	pdfContentPoolMu.Unlock()
 }
 
+type pdfLayerEntry struct {
+	style    standards.LayerStyle
+	layerIdx int
+	header   string
+}
+
+var cachedPDFLayers = buildPDFLayers()
+
+func buildPDFLayers() []pdfLayerEntry {
+	entries := make([]pdfLayerEntry, len(cachedCanonicalLayers))
+	for i := range cachedCanonicalLayers {
+		st := cachedCanonicalLayers[i]
+		r, g, b := parseHexRGB(st.PrintHex)
+		hdr := make([]byte, 0, 96)
+		hdr = appendFixed4(hdr, r)
+		hdr = append(hdr, ' ')
+		hdr = appendFixed4(hdr, g)
+		hdr = append(hdr, ' ')
+		hdr = appendFixed4(hdr, b)
+		hdr = append(hdr, " RG "...)
+		hdr = appendFixed4(hdr, r)
+		hdr = append(hdr, ' ')
+		hdr = appendFixed4(hdr, g)
+		hdr = append(hdr, ' ')
+		hdr = appendFixed4(hdr, b)
+		hdr = append(hdr, " rg "...)
+		hdr = appendFixed4(hdr, st.WidthMM*mmToPt)
+		hdr = append(hdr, " w "...)
+		if len(st.DashMM) > 0 {
+			hdr = append(hdr, '[')
+			for di, d := range st.DashMM {
+				if di > 0 {
+					hdr = append(hdr, ' ')
+				}
+				hdr = appendFixed3(hdr, d*mmToPt)
+			}
+			hdr = append(hdr, "] 0 d\n"...)
+		} else {
+			hdr = append(hdr, "[] 0 d\n"...)
+		}
+		entries[i] = pdfLayerEntry{
+			style:    st,
+			layerIdx: canonicalLayerIndex(st.ID),
+			header:   string(hdr),
+		}
+	}
+	return entries
+}
+
 func estimatePDFContentBytes(doc *SheetDocument) int {
-	est := 2048 +
-		len(doc.Lines)*48 +
-		len(doc.Circles)*220 +
-		len(doc.Arcs)*480 +
-		len(doc.Beziers)*80 +
-		len(doc.Texts)*512
+	est := 4096 +
+		len(doc.Lines)*56 +
+		len(doc.Circles)*240 +
+		len(doc.Arcs)*520 +
+		len(doc.Beziers)*96 +
+		len(doc.Texts)*1024
 	for i := range doc.Polylines {
-		est += 16 + len(doc.Polylines[i].Points)*22
+		est += 24 + len(doc.Polylines[i].Points)*24
 	}
 	return est
 }
@@ -70,7 +119,7 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 	defer func() { releasePDFContentBuf(content) }()
 	content = append(content, "1 J 1 j\n"...) // round line caps & joins
 
-	// Single-pass presence flags per canonical layer avoid scanning empty entity slices 13x.
+	// Single-pass presence flags per canonical layer avoid scanning empty entity slices 19x.
 	const (
 		pdfHasLine uint8 = 1 << iota
 		pdfHasPoly
@@ -79,60 +128,49 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 		pdfHasBezier
 		pdfHasText
 	)
-	layerFlags := make(map[standards.LayerID]uint8, 16)
+	var layerFlags [24]uint8
 	for i := range doc.Lines {
-		layerFlags[doc.Lines[i].Layer] |= pdfHasLine
+		if idx := canonicalLayerIndex(doc.Lines[i].Layer); idx >= 0 {
+			layerFlags[idx] |= pdfHasLine
+		}
 	}
 	for i := range doc.Polylines {
-		layerFlags[doc.Polylines[i].Layer] |= pdfHasPoly
+		if idx := canonicalLayerIndex(doc.Polylines[i].Layer); idx >= 0 {
+			layerFlags[idx] |= pdfHasPoly
+		}
 	}
 	for i := range doc.Circles {
-		layerFlags[doc.Circles[i].Layer] |= pdfHasCircle
+		if idx := canonicalLayerIndex(doc.Circles[i].Layer); idx >= 0 {
+			layerFlags[idx] |= pdfHasCircle
+		}
 	}
 	for i := range doc.Arcs {
-		layerFlags[doc.Arcs[i].Layer] |= pdfHasArc
+		if idx := canonicalLayerIndex(doc.Arcs[i].Layer); idx >= 0 {
+			layerFlags[idx] |= pdfHasArc
+		}
 	}
 	for i := range doc.Beziers {
-		layerFlags[doc.Beziers[i].Layer] |= pdfHasBezier
+		if idx := canonicalLayerIndex(doc.Beziers[i].Layer); idx >= 0 {
+			layerFlags[idx] |= pdfHasBezier
+		}
 	}
 	for i := range doc.Texts {
-		layerFlags[doc.Texts[i].Layer] |= pdfHasText
+		if idx := canonicalLayerIndex(doc.Texts[i].Layer); idx >= 0 {
+			layerFlags[idx] |= pdfHasText
+		}
 	}
 
 	// Render grouped by canonical layer order for determinism.
-	layers := standards.CanonicalLayers()
-	for li := range layers {
-		st := &layers[li]
-		r, g, b := parseHexRGB(st.PrintHex)
-		content = appendFixed4(content, r)
-		content = append(content, ' ')
-		content = appendFixed4(content, g)
-		content = append(content, ' ')
-		content = appendFixed4(content, b)
-		content = append(content, " RG "...)
-		content = appendFixed4(content, r)
-		content = append(content, ' ')
-		content = appendFixed4(content, g)
-		content = append(content, ' ')
-		content = appendFixed4(content, b)
-		content = append(content, " rg "...)
-		content = appendFixed4(content, st.WidthMM*mmToPt)
-		content = append(content, " w "...)
-		if len(st.DashMM) > 0 {
-			content = append(content, '[')
-			for i, d := range st.DashMM {
-				if i > 0 {
-					content = append(content, ' ')
-				}
-				content = appendFixed3(content, d*mmToPt)
-			}
-			content = append(content, "] 0 d\n"...)
-		} else {
-			content = append(content, "[] 0 d\n"...)
-		}
+	for li := range cachedPDFLayers {
+		entry := &cachedPDFLayers[li]
+		st := &entry.style
+		content = append(content, entry.header...)
 
 		layerID := st.ID
-		flags := layerFlags[layerID]
+		var flags uint8
+		if entry.layerIdx >= 0 {
+			flags = layerFlags[entry.layerIdx]
+		}
 		if flags == 0 {
 			continue
 		}
@@ -245,7 +283,8 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 		}
 	}
 
-	xmp := buildXMPMetadata(doc)
+	var xmpBuf [1024]byte
+	xmp := appendXMPMetadata(xmpBuf[:0], doc)
 	icc := buildMinimalSRGBICC()
 	wPt := doc.Spec.WidthMM * mmToPt
 	hPt := doc.Spec.HeightMM * mmToPt
@@ -384,9 +423,8 @@ func appendPDFArc(dst []byte, cx, cy, r, start, end float64) []byte {
 	return append(dst, "S\n"...)
 }
 
-func buildXMPMetadata(doc *SheetDocument) []byte {
+func appendXMPMetadata(out []byte, doc *SheetDocument) []byte {
 	tb := doc.TitleBlock
-	out := make([]byte, 0, 560+len(tb.DrawingTitle)+len(tb.RevisionID)+len(tb.ProvenanceHash))
 	out = append(out, `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">

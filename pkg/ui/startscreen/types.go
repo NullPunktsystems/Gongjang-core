@@ -3,6 +3,7 @@
 package startscreen
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"strings"
@@ -204,7 +205,7 @@ func ValidateNewProject(name string, encrypt bool, password, confirm string) err
 	if utf8.RuneCountInString(password) < MinPasswordLen {
 		return ErrPasswordShort
 	}
-	if password != confirm {
+	if subtle.ConstantTimeCompare([]byte(password), []byte(confirm)) != 1 {
 		return ErrPasswordMismatch
 	}
 	return nil

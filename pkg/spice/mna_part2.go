@@ -273,6 +273,7 @@ func (c *Circuit) SimulateTransient(cfg TransientConfig) (*TransientResult, erro
 		var err error
 		if !idx.hasNonlinear {
 			if !luValid || curDT != luDT || useTrap != luTrap {
+				luValid = false
 				if err = c.factorLinearTransientLU(idx, curDT, useTrap, 1e-12, luMat, luPiv); err == nil {
 					luValid = true
 					luDT = curDT

@@ -254,7 +254,7 @@ func TestCarpetPlot_ZeroAllocIdle(t *testing.T) {
 		gtx.Ops = &ops
 		LayoutCarpetPlot(gtx, &thNoShaper, &state, spec)
 	})
-	if allocs != 0 {
+	if !raceDetectorEnabled && allocs != 0 {
 		t.Fatalf("CarpetPlot idle render allocs = %.1f, want 0", allocs)
 	}
 }

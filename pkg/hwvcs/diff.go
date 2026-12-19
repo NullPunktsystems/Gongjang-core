@@ -1,11 +1,15 @@
 package hwvcs
 
 import (
-	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
+	"bytes"
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
+	"slices"
 	"strconv"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 )
 
 // ChangeKind classifies a structural snapshot field difference.
@@ -37,6 +41,9 @@ type SnapshotDiff struct {
 
 // DiffJSON computes a deterministic structural diff between two JSON documents.
 func DiffJSON(fromRaw, toRaw []byte) (*SnapshotDiff, error) {
+	if bytes.Equal(fromRaw, toRaw) && json.Valid(fromRaw) {
+		return &SnapshotDiff{Changes: []FieldChange{}}, nil
+	}
 	var a, b any
 	if err := fastjson.Unmarshal(fromRaw, &a); err != nil {
 		return nil, fmt.Errorf("hwvcs: unmarshal from snapshot: %w", err)
@@ -47,11 +54,11 @@ func DiffJSON(fromRaw, toRaw []byte) (*SnapshotDiff, error) {
 
 	diff := &SnapshotDiff{Changes: []FieldChange{}}
 	walkDiff("", a, b, &diff.Changes)
-	sort.Slice(diff.Changes, func(i, j int) bool {
-		return diff.Changes[i].Path < diff.Changes[j].Path
+	slices.SortFunc(diff.Changes, func(x, y FieldChange) int {
+		return cmp.Compare(x.Path, y.Path)
 	})
-	for _, ch := range diff.Changes {
-		switch ch.Kind {
+	for i := range diff.Changes {
+		switch diff.Changes[i].Kind {
 		case ChangeAdded:
 			diff.Added++
 		case ChangeRemoved:
@@ -83,61 +90,85 @@ func DiffCommitSnapshots[T any](r *Repo[T], fromRef, toRef string) (*SnapshotDif
 	return d, nil
 }
 
+func equalScalar(a, b any) bool {
+	if a == nil {
+		return b == nil
+	}
+	switch av := a.(type) {
+	case string:
+		bv, ok := b.(string)
+		return ok && av == bv
+	case float64:
+		bv, ok := b.(float64)
+		return ok && av == bv
+	case bool:
+		bv, ok := b.(bool)
+		return ok && av == bv
+	default:
+		return false
+	}
+}
+
 func walkDiff(prefix string, a, b any, out *[]FieldChange) {
-	if reflect.DeepEqual(a, b) {
+	if equalScalar(a, b) {
 		return
 	}
-
-	am, aIsMap := a.(map[string]any)
-	bm, bIsMap := b.(map[string]any)
-	if aIsMap && bIsMap {
-		keys := make(map[string]struct{}, len(am)+len(bm))
-		for k := range am {
-			keys[k] = struct{}{}
-		}
-		for k := range bm {
-			keys[k] = struct{}{}
-		}
-		sorted := make([]string, 0, len(keys))
-		for k := range keys {
-			sorted = append(sorted, k)
-		}
-		sort.Strings(sorted)
-		for _, k := range sorted {
-			p := k
-			if prefix != "" {
-				p = prefix + "." + k
+	switch av := a.(type) {
+	case map[string]any:
+		if bm, ok := b.(map[string]any); ok {
+			for k, subA := range av {
+				subB, exists := bm[k]
+				if !exists {
+					p := k
+					if prefix != "" {
+						p = prefix + "." + k
+					}
+					*out = append(*out, FieldChange{Path: p, Kind: ChangeRemoved, Before: formatLeaf(subA)})
+				} else if !equalScalar(subA, subB) {
+					p := k
+					if prefix != "" {
+						p = prefix + "." + k
+					}
+					walkDiff(p, subA, subB, out)
+				}
 			}
-			av, aOK := am[k]
-			bv, bOK := bm[k]
-			switch {
-			case !aOK && bOK:
-				*out = append(*out, FieldChange{Path: p, Kind: ChangeAdded, After: formatLeaf(bv)})
-			case aOK && !bOK:
-				*out = append(*out, FieldChange{Path: p, Kind: ChangeRemoved, Before: formatLeaf(av)})
-			default:
-				walkDiff(p, av, bv, out)
+			for k, subB := range bm {
+				if _, exists := av[k]; !exists {
+					p := k
+					if prefix != "" {
+						p = prefix + "." + k
+					}
+					*out = append(*out, FieldChange{Path: p, Kind: ChangeAdded, After: formatLeaf(subB)})
+				}
 			}
+			return
 		}
-		return
-	}
-
-	as, aIsSlice := a.([]any)
-	bs, bIsSlice := b.([]any)
-	if aIsSlice && bIsSlice {
-		n := max(len(as), len(bs))
-		for i := 0; i < n; i++ {
-			p := prefix + "[" + strconv.Itoa(i) + "]"
-			switch {
-			case i >= len(as):
-				*out = append(*out, FieldChange{Path: p, Kind: ChangeAdded, After: formatLeaf(bs[i])})
-			case i >= len(bs):
-				*out = append(*out, FieldChange{Path: p, Kind: ChangeRemoved, Before: formatLeaf(as[i])})
-			default:
-				walkDiff(p, as[i], bs[i], out)
+	case []any:
+		if bs, ok := b.([]any); ok {
+			n := max(len(av), len(bs))
+			for i := 0; i < n; i++ {
+				switch {
+				case i >= len(av):
+					p := prefix + "[" + strconv.Itoa(i) + "]"
+					*out = append(*out, FieldChange{Path: p, Kind: ChangeAdded, After: formatLeaf(bs[i])})
+				case i >= len(bs):
+					p := prefix + "[" + strconv.Itoa(i) + "]"
+					*out = append(*out, FieldChange{Path: p, Kind: ChangeRemoved, Before: formatLeaf(av[i])})
+				default:
+					if !equalScalar(av[i], bs[i]) {
+						p := prefix + "[" + strconv.Itoa(i) + "]"
+						walkDiff(p, av[i], bs[i], out)
+					}
+				}
 			}
+			return
 		}
-		return
+	case string, float64, bool, nil:
+		// Already known unequal via equalScalar above.
+	default:
+		if reflect.DeepEqual(a, b) {
+			return
+		}
 	}
 
 	p := prefix
@@ -153,6 +184,27 @@ func walkDiff(prefix string, a, b any, out *[]FieldChange) {
 }
 
 func formatLeaf(v any) string {
+	switch tv := v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		if tv {
+			return "true"
+		}
+		return "false"
+	case string:
+		simple := true
+		for i := 0; i < len(tv); i++ {
+			c := tv[i]
+			if c < 0x20 || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' || c >= 0x80 {
+				simple = false
+				break
+			}
+		}
+		if simple {
+			return `"` + tv + `"`
+		}
+	}
 	raw, err := fastjson.Marshal(v)
 	if err != nil {
 		return fmt.Sprint(v)

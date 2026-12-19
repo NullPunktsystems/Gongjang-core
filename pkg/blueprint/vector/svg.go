@@ -7,9 +7,117 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 )
 
+type svgLayerEntry struct {
+	style      standards.LayerStyle
+	layerIdx   int
+	openTag    string
+	emptyGroup string
+}
+
 type svgSemanticGroup struct {
 	id     string
-	layers []standards.LayerStyle
+	layers []svgLayerEntry
+}
+
+var (
+	cachedCanonicalLayers = standards.CanonicalLayers()
+	cachedSVGGroups       = buildSVGSemanticGroups()
+)
+
+func canonicalLayerIndex(id standards.LayerID) int {
+	switch id {
+	case standards.LayerOMLVisible:
+		return 0
+	case standards.LayerIMLVisible:
+		return 1
+	case standards.LayerHidden:
+		return 2
+	case standards.LayerCenterline:
+		return 3
+	case standards.LayerDatumGrid:
+		return 4
+	case standards.LayerSectionCut:
+		return 5
+	case standards.LayerDimGDT:
+		return 6
+	case standards.LayerHatch:
+		return 7
+	case standards.LayerCutProfile1To1:
+		return 8
+	case standards.LayerBendLine:
+		return 9
+	case standards.LayerBendRelief:
+		return 10
+	case standards.LayerToolingHole:
+		return 11
+	case standards.LayerPlyBoundary:
+		return 12
+	case standards.LayerCoreChamfer:
+		return 13
+	case standards.LayerFastenerCallout:
+		return 14
+	case standards.LayerTitleBlock:
+		return 15
+	case standards.LayerDFMFlag:
+		return 16
+	case standards.LayerSignatureInk:
+		return 17
+	case standards.LayerApprovalStamp:
+		return 18
+	default:
+		return -1
+	}
+}
+
+func buildSVGSemanticGroups() [4]svgSemanticGroup {
+	groups := [4]svgSemanticGroup{
+		{id: "outline"},
+		{id: "stations"},
+		{id: "dimensions"},
+		{id: "titleblock"},
+	}
+	const s = svgUnitsPerMM
+	for _, st := range cachedCanonicalLayers {
+		var idx int
+		switch semanticGroupID(st.ID) {
+		case "outline":
+			idx = 0
+		case "stations":
+			idx = 1
+		case "dimensions":
+			idx = 2
+		default:
+			idx = 3
+		}
+		widthMM, dashMM := svgLayerStroke(st)
+		hdr := make([]byte, 0, 160)
+		hdr = append(hdr, "  <g id=\"layer_"...)
+		hdr = append(hdr, string(st.ID)...)
+		hdr = append(hdr, "\" fill=\"none\" stroke=\""...)
+		hdr = append(hdr, st.PrintHex...)
+		hdr = append(hdr, "\" stroke-width=\""...)
+		hdr = appendFixed3(hdr, widthMM*s)
+		hdr = append(hdr, "\" stroke-linecap=\"round\" stroke-linejoin=\"round\""...)
+		if len(dashMM) > 0 {
+			hdr = append(hdr, " stroke-dasharray=\""...)
+			for i, v := range dashMM {
+				if i > 0 {
+					hdr = append(hdr, ',')
+				}
+				hdr = appendFixed2(hdr, v*s)
+			}
+			hdr = append(hdr, '"')
+		}
+		openTag := string(hdr) + ">\n"
+		emptyGroup := string(hdr) + ">\n  </g>\n"
+		groups[idx].layers = append(groups[idx].layers, svgLayerEntry{
+			style:      st,
+			layerIdx:   canonicalLayerIndex(st.ID),
+			openTag:    openTag,
+			emptyGroup: emptyGroup,
+		})
+	}
+	return groups
 }
 
 func semanticGroupID(id standards.LayerID) string {
@@ -68,15 +176,15 @@ func isFinite2(x, y float64) bool {
 }
 
 func estimateSVGBytes(doc *SheetDocument) int {
-	est := 4096 +
-		len(doc.Lines)*68 +
-		len(doc.Circles)*56 +
-		len(doc.Arcs)*96 +
-		len(doc.Beziers)*112 +
-		len(doc.Texts)*300 +
-		len(doc.PartHitRegions)*240
+	est := 6144 +
+		len(doc.Lines)*84 +
+		len(doc.Circles)*72 +
+		len(doc.Arcs)*112 +
+		len(doc.Beziers)*128 +
+		len(doc.Texts)*360 +
+		len(doc.PartHitRegions)*260
 	for i := range doc.Polylines {
-		est += 48 + len(doc.Polylines[i].Points)*20
+		est += 64 + len(doc.Polylines[i].Points)*24
 	}
 	return est
 }
@@ -114,28 +222,7 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 	out = appendFixed3(out, uh)
 	out = append(out, "\" fill=\"#FFFFFF\"/>\n"...)
 
-	groups := [4]svgSemanticGroup{
-		{id: "outline"},
-		{id: "stations"},
-		{id: "dimensions"},
-		{id: "titleblock"},
-	}
-	for _, st := range standards.CanonicalLayers() {
-		var idx int
-		switch semanticGroupID(st.ID) {
-		case "outline":
-			idx = 0
-		case "stations":
-			idx = 1
-		case "dimensions":
-			idx = 2
-		default:
-			idx = 3
-		}
-		groups[idx].layers = append(groups[idx].layers, st)
-	}
-
-	// Single-pass presence flags per canonical layer avoid scanning empty entity slices 13x.
+	// Single-pass presence flags per canonical layer avoid scanning empty entity slices 19x.
 	const (
 		hasLine uint8 = 1 << iota
 		hasPoly
@@ -144,34 +231,51 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 		hasBezier
 		hasText
 	)
-	layerFlags := make(map[standards.LayerID]uint8, 16)
+	var layerFlags [24]uint8
 	for i := range doc.Lines {
-		layerFlags[doc.Lines[i].Layer] |= hasLine
+		if idx := canonicalLayerIndex(doc.Lines[i].Layer); idx >= 0 {
+			layerFlags[idx] |= hasLine
+		}
 	}
 	for i := range doc.Polylines {
-		layerFlags[doc.Polylines[i].Layer] |= hasPoly
+		if idx := canonicalLayerIndex(doc.Polylines[i].Layer); idx >= 0 {
+			layerFlags[idx] |= hasPoly
+		}
 	}
 	for i := range doc.Circles {
-		layerFlags[doc.Circles[i].Layer] |= hasCircle
+		if idx := canonicalLayerIndex(doc.Circles[i].Layer); idx >= 0 {
+			layerFlags[idx] |= hasCircle
+		}
 	}
 	for i := range doc.Arcs {
-		layerFlags[doc.Arcs[i].Layer] |= hasArc
+		if idx := canonicalLayerIndex(doc.Arcs[i].Layer); idx >= 0 {
+			layerFlags[idx] |= hasArc
+		}
 	}
 	for i := range doc.Beziers {
-		layerFlags[doc.Beziers[i].Layer] |= hasBezier
+		if idx := canonicalLayerIndex(doc.Beziers[i].Layer); idx >= 0 {
+			layerFlags[idx] |= hasBezier
+		}
 	}
 	for i := range doc.Texts {
-		layerFlags[doc.Texts[i].Layer] |= hasText
+		if idx := canonicalLayerIndex(doc.Texts[i].Layer); idx >= 0 {
+			layerFlags[idx] |= hasText
+		}
 	}
 
 	// Flip Y axis so drafting bottom-left origin maps to SVG top-left origin.
-	for i := range groups {
-		grp := &groups[i]
+	for i := range cachedSVGGroups {
+		grp := &cachedSVGGroups[i]
 		out = append(out, "<g id=\""...)
 		out = append(out, grp.id...)
 		out = append(out, "\">\n"...)
-		for _, st := range grp.layers {
-			out = appendSVGLayer(out, doc, st, h, layerFlags[st.ID])
+		for li := range grp.layers {
+			entry := &grp.layers[li]
+			var flags uint8
+			if entry.layerIdx >= 0 {
+				flags = layerFlags[entry.layerIdx]
+			}
+			out = appendSVGLayer(out, doc, entry, h, flags)
 		}
 		out = append(out, "</g>\n"...)
 	}
@@ -245,32 +349,13 @@ func svgLayerStroke(st standards.LayerStyle) (float64, []float64) {
 	}
 }
 
-func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h float64, flags uint8) []byte {
+func appendSVGLayer(out []byte, doc *SheetDocument, entry *svgLayerEntry, h float64, flags uint8) []byte {
 	const s = svgUnitsPerMM
-	widthMM, dashMM := svgLayerStroke(st)
-
-	out = append(out, "  <g id=\"layer_"...)
-	out = append(out, string(st.ID)...)
-	out = append(out, "\" fill=\"none\" stroke=\""...)
-	out = append(out, st.PrintHex...)
-	out = append(out, "\" stroke-width=\""...)
-	out = appendFixed3(out, widthMM*s)
-	out = append(out, "\" stroke-linecap=\"round\" stroke-linejoin=\"round\""...)
-	if len(dashMM) > 0 {
-		out = append(out, " stroke-dasharray=\""...)
-		for i, v := range dashMM {
-			if i > 0 {
-				out = append(out, ',')
-			}
-			out = appendFixed2(out, v*s)
-		}
-		out = append(out, '"')
-	}
 	if flags == 0 {
-		out = append(out, ">\n  </g>\n"...)
-		return out
+		return append(out, entry.emptyGroup...)
 	}
-	out = append(out, ">\n"...)
+	st := entry.style
+	out = append(out, entry.openTag...)
 
 	layerID := st.ID
 	if flags&(1<<0) != 0 {
@@ -354,10 +439,12 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 				math.IsNaN(a.Center.Y) || math.IsInf(a.Center.Y, 0) {
 				continue
 			}
-			x1 := (a.Center.X + a.Radius*math.Cos(a.StartRad)) * s
-			y1 := (h - (a.Center.Y + a.Radius*math.Sin(a.StartRad))) * s
-			x2 := (a.Center.X + a.Radius*math.Cos(a.EndRad)) * s
-			y2 := (h - (a.Center.Y + a.Radius*math.Sin(a.EndRad))) * s
+			sinS, cosS := math.Sincos(a.StartRad)
+			sinE, cosE := math.Sincos(a.EndRad)
+			x1 := (a.Center.X + a.Radius*cosS) * s
+			y1 := (h - (a.Center.Y + a.Radius*sinS)) * s
+			x2 := (a.Center.X + a.Radius*cosE) * s
+			y2 := (h - (a.Center.Y + a.Radius*sinE)) * s
 			delta := math.Mod(a.EndRad-a.StartRad, 2*math.Pi)
 			if delta < 0 {
 				delta += 2 * math.Pi
