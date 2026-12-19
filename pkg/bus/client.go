@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"io"
@@ -66,7 +67,7 @@ func Connect(ctx context.Context, sockPath string, info AppInfo) (*Client, error
 	}
 	go c.readLoop()
 
-	rawInfo, err := json.Marshal(info)
+	rawInfo, err := fastjson.MarshalFast(info)
 	if err != nil {
 		_ = c.Close()
 		return nil, err
@@ -117,7 +118,7 @@ func (c *Client) ListApps(ctx context.Context) ([]AppInfo, error) {
 	}
 	apps := []AppInfo{}
 	if len(resp.Payload) > 0 {
-		if err := json.Unmarshal(resp.Payload, &apps); err != nil {
+		if err := fastjson.UnmarshalFast(resp.Payload, &apps); err != nil {
 			return nil, fmt.Errorf("bus client: decode apps: %w", err)
 		}
 	}
@@ -192,7 +193,7 @@ func (c *Client) Call(ctx context.Context, targetApp, method string, reqPayload 
 		return errors.New(resp.Error)
 	}
 	if out != nil && len(resp.Payload) > 0 {
-		if err := json.Unmarshal(resp.Payload, out); err != nil {
+		if err := fastjson.UnmarshalFast(resp.Payload, out); err != nil {
 			return fmt.Errorf("bus client: decode rpc result for %s.%s: %w", targetApp, method, err)
 		}
 	}
@@ -206,7 +207,7 @@ func (c *Client) ShareArtifact(ctx context.Context, id, kind string, payload any
 	if err != nil {
 		return Artifact{}, err
 	}
-	artReq, err := json.Marshal(Artifact{
+	artReq, err := fastjson.MarshalFast(Artifact{
 		ID:          id,
 		Kind:        kind,
 		OwnerAppID:  c.info.AppID,
@@ -223,7 +224,7 @@ func (c *Client) ShareArtifact(ctx context.Context, id, kind string, payload any
 		return Artifact{}, errors.New(resp.Error)
 	}
 	var out Artifact
-	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+	if err := fastjson.UnmarshalFast(resp.Payload, &out); err != nil {
 		return Artifact{}, fmt.Errorf("bus client: decode artifact ack: %w", err)
 	}
 	return out, nil
@@ -231,7 +232,7 @@ func (c *Client) ShareArtifact(ctx context.Context, id, kind string, payload any
 
 // GetArtifact retrieves the latest revision of a shared artifact by ID.
 func (c *Client) GetArtifact(ctx context.Context, id string) (Artifact, error) {
-	req, _ := json.Marshal(struct {
+	req, _ := fastjson.MarshalFast(struct {
 		ID string `json:"id"`
 	}{ID: id})
 	resp, err := c.roundTrip(ctx, Envelope{Kind: "get_artifact", Payload: req})
@@ -245,7 +246,7 @@ func (c *Client) GetArtifact(ctx context.Context, id string) (Artifact, error) {
 		return Artifact{}, errors.New(resp.Error)
 	}
 	var out Artifact
-	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+	if err := fastjson.UnmarshalFast(resp.Payload, &out); err != nil {
 		return Artifact{}, fmt.Errorf("bus client: decode artifact: %w", err)
 	}
 	return out, nil
@@ -288,7 +289,7 @@ func (c *Client) roundTrip(ctx context.Context, env Envelope) (Envelope, error) 
 }
 
 func (c *Client) sendRaw(env Envelope) error {
-	raw, err := json.Marshal(env)
+	raw, err := fastjson.MarshalFast(env)
 	if err != nil {
 		return err
 	}
@@ -323,7 +324,7 @@ func (c *Client) readLoop() {
 			continue
 		}
 		var env Envelope
-		if err := json.Unmarshal(line, &env); err != nil {
+		if err := fastjson.UnmarshalFast(line, &env); err != nil {
 			continue
 		}
 
@@ -408,7 +409,7 @@ func marshalPayload(v any) (json.RawMessage, error) {
 	if raw, ok := v.(json.RawMessage); ok {
 		return raw, nil
 	}
-	b, err := json.Marshal(v)
+	b, err := fastjson.MarshalFast(v)
 	if err != nil {
 		return nil, err
 	}

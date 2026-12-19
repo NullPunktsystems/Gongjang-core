@@ -3,6 +3,7 @@ package hwvcs
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"fmt"
 	"math"
 	"sort"
@@ -55,7 +56,7 @@ func (r *Repo[T]) snapshotLocked(id string) (T, error) {
 	if !ok {
 		return out, fmt.Errorf("%w: %q", ErrRefNotFound, id)
 	}
-	if err := json.Unmarshal(c.Snapshot, &out); err != nil {
+	if err := fastjson.Unmarshal(c.Snapshot, &out); err != nil {
 		return out, fmt.Errorf("hwvcs: decode snapshot %s: %w", shortID(id), err)
 	}
 	return out, nil
@@ -131,7 +132,7 @@ func MergeByKey[K comparable, V any](base, ours, theirs map[K]V, spec KeyMerge[V
 	describe := spec.Describe
 	if describe == nil {
 		describe = func(v V) string {
-			raw, err := json.Marshal(v)
+			raw, err := fastjson.Marshal(v)
 			if err != nil {
 				return fmt.Sprint(v)
 			}
@@ -167,21 +168,21 @@ func MergeByKey[K comparable, V any](base, ours, theirs map[K]V, spec KeyMerge[V
 		var bOK, oOK, tOK bool
 		marshalBase := func() ([]byte, bool) {
 			if !bOK {
-				r, err := json.Marshal(bVal)
+				r, err := fastjson.Marshal(bVal)
 				bRaw, bOK = r, err == nil
 			}
 			return bRaw, bOK
 		}
 		marshalOurs := func() ([]byte, bool) {
 			if !oOK {
-				r, err := json.Marshal(oVal)
+				r, err := fastjson.Marshal(oVal)
 				oRaw, oOK = r, err == nil
 			}
 			return oRaw, oOK
 		}
 		marshalTheirs := func() ([]byte, bool) {
 			if !tOK {
-				r, err := json.Marshal(tVal)
+				r, err := fastjson.Marshal(tVal)
 				tRaw, tOK = r, err == nil
 			}
 			return tRaw, tOK
@@ -288,8 +289,8 @@ func sortConflicts(c []Conflict) []Conflict {
 }
 
 func equalJSON(a, b any) bool {
-	ab, errA := json.Marshal(a)
-	bb, errB := json.Marshal(b)
+	ab, errA := fastjson.Marshal(a)
+	bb, errB := fastjson.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
 }
 

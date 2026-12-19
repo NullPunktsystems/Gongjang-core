@@ -5,6 +5,7 @@ package plan
 import (
 	"context"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"math"
@@ -173,7 +174,7 @@ func Execute(ctx context.Context, reg *codemode.Registry, opts codemode.CallOpti
 			continue
 		}
 
-		rawArgs, err := json.Marshal(mergedArgs)
+		rawArgs, err := fastjson.Marshal(mergedArgs)
 		if err != nil {
 			err = fmt.Errorf("%w: marshal args for step %q: %v", ErrInvalidPlan, stepID, err)
 			sr := StepResult{
@@ -378,12 +379,12 @@ func normalizeForLookup(v any) any {
 	case map[string]any, []any, string, bool, float64, int, int64:
 		return v
 	}
-	raw, err := json.Marshal(v)
+	raw, err := fastjson.Marshal(v)
 	if err != nil {
 		return v
 	}
 	var out any
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := fastjson.Unmarshal(raw, &out); err != nil {
 		return v
 	}
 	return out

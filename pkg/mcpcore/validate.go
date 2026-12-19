@@ -3,6 +3,7 @@ package mcpcore
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"fmt"
 	"math"
 )
@@ -14,7 +15,7 @@ func ValidateToolArgsJSON(inputSchema, rawArgs json.RawMessage) error {
 	trimmedArgs := bytes.TrimSpace(rawArgs)
 	var args map[string]any
 	if len(trimmedArgs) > 0 && !bytes.Equal(trimmedArgs, []byte("null")) {
-		if err := json.Unmarshal(trimmedArgs, &args); err != nil {
+		if err := fastjson.Unmarshal(trimmedArgs, &args); err != nil {
 			return fmt.Errorf("invalid arguments JSON: %w", err)
 		}
 	}
@@ -32,7 +33,7 @@ func ValidateToolArgsJSON(inputSchema, rawArgs json.RawMessage) error {
 		Required   []string                  `json:"required"`
 		Properties map[string]map[string]any `json:"properties"`
 	}
-	if err := json.Unmarshal(trimmedSchema, &sch); err != nil {
+	if err := fastjson.Unmarshal(trimmedSchema, &sch); err != nil {
 		return nil
 	}
 	for _, field := range sch.Required {
