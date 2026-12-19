@@ -234,6 +234,17 @@ func UnitSliderRow(
 	fl *widget.Float,
 	curSI, minSI, maxSI float64,
 ) (layout.Dimensions, SliderEvent) {
-	formatted := FormatUnitValue(unitSystemOf(th), q, curSI, decimals)
+	sys := unitSystemOf(th)
+	formatted := FormatUnitValue(sys, q, curSI, decimals)
+	if q == QuantityAngle && sys != units.SystemSI {
+		dims, ev := SliderRow(
+			gtx, th, label, formatted, fl,
+			FromSI(sys, q, curSI),
+			FromSI(sys, q, minSI),
+			FromSI(sys, q, maxSI),
+		)
+		ev.Value = ToSI(sys, q, ev.Value)
+		return dims, ev
+	}
 	return SliderRow(gtx, th, label, formatted, fl, curSI, minSI, maxSI)
 }

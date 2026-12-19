@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -165,5 +168,76 @@ func TestUnitSliderRowLayout(t *testing.T) {
 		if ev.Changed {
 			t.Fatalf("UnitSliderRow(%v) unexpectedly changed on idle frame", sys)
 		}
+	}
+}
+
+func TestUnitSliderRowAngleInlineEntry(t *testing.T) {
+	cases := []struct {
+		name  string
+		sys   units.UnitSystem
+		input string
+		want  float64 // SI radians
+	}{
+		{"Aviation_bare_deg", units.SystemAviation, "45", math.Pi / 4},
+		{"Aviation_explicit_rad", units.SystemAviation, "1 rad", 1.0},
+		{"Imperial_explicit_deg", units.SystemImperial, "90 deg", math.Pi / 2},
+		{"SI_bare_rad", units.SystemSI, "0.5", 0.5},
+		{"SI_explicit_deg", units.SystemSI, "45 deg", math.Pi / 4},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := theme.New()
+			th.Units = tc.sys
+			var (
+				router input.Router
+				ops    op.Ops
+				fl     widget.Float
+			)
+			curSI := 0.25
+			frame := func() components.SliderEvent {
+				ops.Reset()
+				gtx := layout.Context{
+					Ops:         &ops,
+					Source:      router.Source(),
+					Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+					Constraints: layout.Exact(image.Pt(300, 52)),
+				}
+				_, ev := components.UnitSliderRow(gtx, th, "Sweep", components.QuantityAngle, 2, &fl, curSI, 0, math.Pi)
+				router.Frame(&ops)
+				if ev.Changed {
+					curSI = ev.Value
+				}
+				return ev
+			}
+
+			// Mount slider and confirm idle ev.Value is in SI radians.
+			idleEv := frame()
+			if math.Abs(idleEv.Value-0.25) > 1e-6 {
+				t.Fatalf("idle ev.Value = %g, want 0.25 rad", idleEv.Value)
+			}
+
+			// Click right-aligned readout to enter inline edit mode.
+			readoutPos := f32.Pt(268, 14)
+			router.Queue(
+				pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: readoutPos},
+				pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: readoutPos},
+			)
+			frame()
+			frame()
+
+			// Type input and commit with Return.
+			router.Queue(
+				key.EditEvent{Range: key.Range{Start: 0, End: 100}, Text: tc.input},
+				key.Event{Name: key.NameReturn, State: key.Press},
+			)
+			ev := frame()
+			if !ev.Changed || !ev.DragEnd {
+				t.Fatalf("inline commit %q event = %+v, want Changed=true DragEnd=true", tc.input, ev)
+			}
+			if math.Abs(curSI-tc.want) > 1e-4 {
+				t.Fatalf("inline %q (%v) = %g rad, want %g rad", tc.input, tc.sys, curSI, tc.want)
+			}
+		})
 	}
 }
