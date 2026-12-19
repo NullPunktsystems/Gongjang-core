@@ -318,7 +318,11 @@ func LatinHypercube(n int, lo, hi []float64, rng *rand.Rand) [][]float64 {
 	return out
 }
 
+//syubil:no_nan
 func clampRange(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

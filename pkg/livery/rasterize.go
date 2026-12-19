@@ -502,7 +502,11 @@ func rasterizeTailSerial(d DecalSpec, res int) *image.RGBA {
 	})
 }
 
+//syubil:no_nan
 func clampF(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}
@@ -512,8 +516,9 @@ func clampF(v, lo, hi float64) float64 {
 	return v
 }
 
+//syubil:no_nan
 func clampU8(v float64) uint8 {
-	if v <= 0 {
+	if math.IsNaN(v) || v <= 0 {
 		return 0
 	}
 	if v >= 255 {
