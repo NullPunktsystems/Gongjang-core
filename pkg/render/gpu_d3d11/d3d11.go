@@ -85,6 +85,22 @@ type ptAccumKey struct {
 	sceneVersion uint64
 }
 
+type d3d11HardwareInfo struct {
+	available  bool
+	deviceName string
+	driverInfo string
+	maxMSAA    int
+	reason     string
+}
+
+type nativeD3D11Context interface {
+	DeviceName() string
+	DriverInfo() string
+	MSAASamples() int
+	RenderFrame(dst []byte, w, h int, clearRGBA [4]float32, srcRGBA []byte) error
+	Close() error
+}
+
 // Renderer manages a Direct3D 11 viewport renderer or its deterministic pure-Go
 // swrast fallback. All methods are safe for concurrent use.
 type Renderer struct {
@@ -96,6 +112,7 @@ type Renderer struct {
 	driverInfo      string
 	viewportShading ViewportShadingMode
 
+	native         nativeD3D11Context
 	fb             *swrast.Framebuffer
 	lastFrameValid bool
 	lastHalfRes    bool
@@ -147,12 +164,49 @@ func baseFallbackReport(goos, goarch, reason string) CapabilityReport {
 }
 
 func probeWindowsCapabilities(goarch, renderBackendEnv, disableD3D11Env string) CapabilityReport {
+	return probeWindowsCapabilitiesWithNative(goarch, renderBackendEnv, disableD3D11Env, d3d11HardwareInfo{
+		available: false,
+		reason:    "d3d11 native driver bridge not linked; using swrast fallback",
+	})
+}
+
+func probeWindowsCapabilitiesWithNative(goarch, renderBackendEnv, disableD3D11Env string, hw d3d11HardwareInfo) CapabilityReport {
 	if disabled, reason := evalEnvOverrides(renderBackendEnv, disableD3D11Env); disabled {
 		return baseFallbackReport("windows", goarch, reason)
 	}
 	switch goarch {
 	case "amd64", "arm64", "386":
-		return baseFallbackReport("windows", goarch, "d3d11 native driver bridge not linked; using swrast fallback")
+		if hw.available {
+			dev := strings.TrimSpace(hw.deviceName)
+			if dev == "" {
+				dev = "Direct3D 11 Hardware Adapter"
+			}
+			prefMSAA := defaultMSAA
+			if hw.maxMSAA > 0 && hw.maxMSAA < prefMSAA {
+				prefMSAA = normalizeMSAA(hw.maxMSAA)
+			}
+			drv := strings.TrimSpace(hw.driverInfo)
+			if drv == "" {
+				drv = fmt.Sprintf("Direct3D 11 (%dx MSAA)", prefMSAA)
+			}
+			return CapabilityReport{
+				Backend:           BackendID,
+				ActiveBackend:     BackendID,
+				FallbackBackend:   FallbackBackendID,
+				GOOS:              "windows",
+				GOARCH:            goarch,
+				HardwareAvailable: true,
+				FallbackAvailable: true,
+				PreferredMSAA:     prefMSAA,
+				DeviceName:        dev,
+				DriverInfo:        drv,
+			}
+		}
+		reason := strings.TrimSpace(hw.reason)
+		if reason == "" {
+			reason = "d3d11 native driver bridge unavailable; using swrast fallback"
+		}
+		return baseFallbackReport("windows", goarch, reason)
 	default:
 		return baseFallbackReport("windows", goarch, "unsupported windows architecture for d3d11: "+goarch)
 	}
@@ -189,7 +243,39 @@ func NewWithOptions(opts BackendOptions) (*Renderer, error) {
 	rep := ProbeCapabilities()
 	envDisabled, envReason := evalEnvOverrides(getEnvRenderBackend(), getEnvDisableD3D11())
 
-	if rep.HardwareAvailable || (opts.SimulatedHardwareForTest && !envDisabled) {
+	if rep.HardwareAvailable && !envDisabled {
+		ctx, err := newNativeD3D11Context(msaa)
+		if err == nil && ctx != nil {
+			dev := strings.TrimSpace(ctx.DeviceName())
+			if dev == "" {
+				dev = rep.DeviceName
+			}
+			if dev == "" {
+				dev = "Direct3D 11 Hardware Adapter"
+			}
+			resolvedMSAA := normalizeMSAA(ctx.MSAASamples())
+			drv := strings.TrimSpace(ctx.DriverInfo())
+			if drv == "" {
+				drv = fmt.Sprintf("Direct3D 11 (%dx MSAA)", resolvedMSAA)
+			}
+			return &Renderer{
+				fallback:        false,
+				msaa:            resolvedMSAA,
+				deviceName:      dev,
+				driverInfo:      drv,
+				viewportShading: ShadingCADWithEdges,
+				native:          ctx,
+			}, nil
+		}
+		if !opts.AllowSoftwareFallback {
+			if err != nil {
+				return nil, err
+			}
+			return nil, ErrUnavailable
+		}
+	}
+
+	if opts.SimulatedHardwareForTest && !envDisabled {
 		dev := rep.DeviceName
 		if !rep.HardwareAvailable || dev == "" || strings.Contains(dev, "swrast") {
 			dev = "Direct3D 11 Hardware Adapter"
@@ -382,6 +468,15 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 	r.lastHalfRes = effOpts.HalfRes && w >= 2 && h >= 2
 
 	out := ensureRGBA(dst, w, h)
+	if r.native != nil && out.Stride == w*4 && r.fb.Image.Stride == w*4 {
+		clearRGBA := [4]float32{0.035, 0.039, 0.055, 1.0}
+		if !effOpts.DarkTheme {
+			clearRGBA = [4]float32{0.949, 0.945, 0.925, 1.0}
+		}
+		if err := r.native.RenderFrame(out.Pix, w, h, clearRGBA, r.fb.Image.Pix); err == nil {
+			return out, nil
+		}
+	}
 	copyRGBA(out, r.fb.Image, w, h)
 	return out, nil
 }
@@ -469,6 +564,11 @@ func (r *Renderer) Close() error {
 	r.closed = true
 	r.lastFrameValid = false
 	r.fb = nil
+	if r.native != nil {
+		err := r.native.Close()
+		r.native = nil
+		return err
+	}
 	return nil
 }
 

@@ -25,3 +25,7 @@ func ProbeCapabilities() CapabilityReport {
 func Available() bool {
 	return false
 }
+
+func newNativeMetalContext(int) (nativeMetalContext, error) {
+	return nil, ErrUnavailable
+}
