@@ -162,12 +162,15 @@ type Theme struct {
 	Dark  bool
 	Units units.UnitSystem
 
-	RadiusPill   unit.Dp
-	RadiusDock   unit.Dp
-	RadiusCard   unit.Dp
-	RadiusButton unit.Dp
-	RadiusInput  unit.Dp
-	RadiusRow    unit.Dp
+	RadiusPill       unit.Dp
+	RadiusDock       unit.Dp
+	RadiusCard       unit.Dp
+	RadiusButton     unit.Dp
+	RadiusInput      unit.Dp
+	RadiusRow        unit.Dp
+	RadiusCADPanel   unit.Dp
+	RadiusCADControl unit.Dp
+	IndicatorBarDp   unit.Dp
 }
 
 // New constructs the default Precision Dark SI engineering theme.
@@ -177,16 +180,19 @@ func New() *Theme {
 	mt.TextSize = unit.Sp(12)
 	mt.FingerSize = unit.Dp(24)
 	t := &Theme{
-		Mat:          mt,
-		Pal:          PrecisionDark(),
-		Dark:         true,
-		Units:        units.SystemSI,
-		RadiusPill:   unit.Dp(999),
-		RadiusDock:   unit.Dp(20),
-		RadiusCard:   unit.Dp(12),
-		RadiusButton: unit.Dp(10),
-		RadiusInput:  unit.Dp(8),
-		RadiusRow:    unit.Dp(8),
+		Mat:              mt,
+		Pal:              PrecisionDark(),
+		Dark:             true,
+		Units:            units.SystemSI,
+		RadiusPill:       unit.Dp(2),
+		RadiusDock:       unit.Dp(3),
+		RadiusCard:       unit.Dp(3),
+		RadiusButton:     unit.Dp(2),
+		RadiusInput:      unit.Dp(2),
+		RadiusRow:        unit.Dp(2),
+		RadiusCADPanel:   unit.Dp(3),
+		RadiusCADControl: unit.Dp(2),
+		IndicatorBarDp:   unit.Dp(2),
 	}
 	t.syncMaterial()
 	return t
@@ -337,4 +343,14 @@ func (t *Theme) HairlinePx(m unit.Metric) int {
 // exact physical pixels (at least 1px).
 func (t *Theme) BorderPx(m unit.Metric) int {
 	return m.HairlinePx()
+}
+
+// IndicatorBarPx returns the snapped physical pixel thickness (at least 2px)
+// for crisp Industrial CAD active top/bottom tab and segment indicator bars.
+func (t *Theme) IndicatorBarPx(m unit.Metric) int {
+	dp := t.IndicatorBarDp
+	if dp <= 0 {
+		dp = unit.Dp(2)
+	}
+	return max(2, m.SnapPx(dp))
 }

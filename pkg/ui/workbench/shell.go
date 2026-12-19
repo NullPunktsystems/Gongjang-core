@@ -462,15 +462,15 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		capOff := op.Offset(image.Pt(capX, capY)).Push(gtx.Ops)
 		cgtx := gtx
 		cgtx.Constraints = layout.Exact(image.Pt(capW, capH))
-		components.GlassSurface(cgtx, th, components.GlassOpts{
-			Radius:   th.RadiusPill,
-			Clear:    true,
-			NoShadow: true,
+		components.CADSurface(cgtx, th, components.CADSurfaceOpts{
+			Radius:      th.RadiusCADControl,
+			Translucent: true,
+			NoShadow:    true,
 		}, func(gtx layout.Context) layout.Dimensions {
 			innerW := max(0, capW-capPadX*2)
-			pillPadY := gtx.Dp(unit.Dp(4))
+			pillPadY := gtx.Dp(unit.Dp(3))
 			pillH := max(1, capH-pillPadY*2)
-			pillRad := min(gtx.Dp(th.RadiusPill), pillH/2)
+			pillRad := min(gtx.Dp(th.RadiusCADControl), pillH/2)
 
 			visCount := endIdx - startIdx
 			visOffsets := make([]int, visCount)
@@ -493,12 +493,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 					aRect := image.Rect(ax, pillPadY, ax+aw, pillPadY+pillH)
 					aRR := clip.UniformRRect(aRect, pillRad)
 					paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
-					topEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Min.Y), Max: image.Pt(aRect.Max.X, aRect.Min.Y+max(2, aRect.Dy()/3))}.Push(gtx.Ops)
-					paint.FillShape(gtx.Ops, th.Pal.GlassRimTop, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
-					topEdge.Pop()
-					botEdge := clip.Rect{Min: image.Pt(aRect.Min.X, aRect.Max.Y-max(2, aRect.Dy()/4)), Max: aRect.Max}.Push(gtx.Ops)
-					paint.FillShape(gtx.Ops, th.Pal.GlassInnerHighlight, clip.Stroke{Path: aRR.Path(gtx.Ops), Width: 1}.Op())
-					botEdge.Pop()
+					components.DrawCADIndicatorBar(gtx.Ops, gtx, th, aRect, false, th.Pal.AccentPrimary)
 				}
 			}
 

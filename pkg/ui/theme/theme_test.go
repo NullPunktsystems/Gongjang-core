@@ -137,9 +137,13 @@ func TestTechnicalDaylightFrostedGlassTokens(t *testing.T) {
 
 func TestThemeSemanticRadii(t *testing.T) {
 	th := theme.New()
-	if th.RadiusPill != 999 || th.RadiusDock != 20 || th.RadiusCard != 12 || th.RadiusButton != 10 || th.RadiusInput != 8 || th.RadiusRow != 8 {
+	if th.RadiusPill != 2 || th.RadiusDock != 3 || th.RadiusCard != 3 || th.RadiusButton != 2 || th.RadiusInput != 2 || th.RadiusRow != 2 {
 		t.Fatalf("unexpected theme radii: pill=%v dock=%v card=%v btn=%v input=%v row=%v",
 			th.RadiusPill, th.RadiusDock, th.RadiusCard, th.RadiusButton, th.RadiusInput, th.RadiusRow)
+	}
+	if th.RadiusCADPanel != 3 || th.RadiusCADControl != 2 || th.IndicatorBarDp != 2 {
+		t.Fatalf("unexpected CAD chrome tokens: panel=%v control=%v indicator=%v",
+			th.RadiusCADPanel, th.RadiusCADControl, th.IndicatorBarDp)
 	}
 }
 
@@ -152,6 +156,9 @@ func TestThemeHiDPISnapAndHairline(t *testing.T) {
 		}
 		if got := th.BorderPx(m); got < 1 {
 			t.Fatalf("scale=%v BorderPx = %d, want >= 1", scale, got)
+		}
+		if got := th.IndicatorBarPx(m); got < 2 {
+			t.Fatalf("scale=%v IndicatorBarPx = %d, want >= 2", scale, got)
 		}
 		if got := th.SnapPx(m, unit.Dp(float32(math.NaN()))); got != 0 {
 			t.Fatalf("scale=%v SnapPx(NaN) = %d, want 0", scale, got)
