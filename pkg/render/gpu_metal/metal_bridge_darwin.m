@@ -8,7 +8,8 @@
 
 #include "metal_bridge_darwin.h"
 
-struct NPMetalContext {
+@interface NPMetalContextObj : NSObject {
+@public
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     id<MTLRenderPipelineState> blitPipeline;
@@ -25,7 +26,11 @@ struct NPMetalContext {
     int msaa;
     char deviceName[256];
     char driverInfo[256];
-};
+}
+@end
+
+@implementation NPMetalContextObj
+@end
 
 static NSString *const kNPBlitMSLSource = @""
 "#include <metal_stdlib>\n"
@@ -157,9 +162,9 @@ NPMetalContext *np_metal_create(int preferred_msaa, char *err_buf, size_t err_ca
         sdesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
         id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sdesc];
 
-        NPMetalContext *ctx = (NPMetalContext *)calloc(1, sizeof(NPMetalContext));
+        NPMetalContextObj *ctx = [[NPMetalContextObj alloc] init];
         if (!ctx) {
-            copy_cstr(err_buf, err_cap, "out of memory allocating NPMetalContext");
+            copy_cstr(err_buf, err_cap, "out of memory allocating NPMetalContextObj");
             return NULL;
         }
         ctx->device = dev;
@@ -174,15 +179,16 @@ NPMetalContext *np_metal_create(int preferred_msaa, char *err_buf, size_t err_ca
         snprintf(ctx->driverInfo, sizeof(ctx->driverInfo),
                  "Apple Metal (%dx MSAA, unified=%s)",
                  msaa, dev.hasUnifiedMemory ? "yes" : "no");
-        return ctx;
+        return (__bridge_retained NPMetalContext *)ctx;
     }
 }
 
-void np_metal_info(NPMetalContext *ctx, char *device_buf, size_t device_cap,
+void np_metal_info(NPMetalContext *handle, char *device_buf, size_t device_cap,
                    char *driver_buf, size_t driver_cap, int *out_msaa) {
-    if (!ctx) {
+    if (!handle) {
         return;
     }
+    NPMetalContextObj *ctx = (__bridge NPMetalContextObj *)handle;
     copy_cstr(device_buf, device_cap, ctx->deviceName);
     copy_cstr(driver_buf, driver_cap, ctx->driverInfo);
     if (out_msaa) {
@@ -190,7 +196,7 @@ void np_metal_info(NPMetalContext *ctx, char *device_buf, size_t device_cap,
     }
 }
 
-static int ensure_targets(NPMetalContext *ctx, int width, int height, char *err_buf, size_t err_cap) {
+static int ensure_targets(NPMetalContextObj *ctx, int width, int height, char *err_buf, size_t err_cap) {
     if (ctx->width == width && ctx->height == height &&
         ctx->msaaColorTex && ctx->msaaDepthTex && ctx->resolveTex && ctx->uploadTex) {
         return 0;
@@ -260,14 +266,15 @@ static int ensure_targets(NPMetalContext *ctx, int width, int height, char *err_
     return 0;
 }
 
-int np_metal_render_frame(NPMetalContext *ctx, int width, int height,
+int np_metal_render_frame(NPMetalContext *handle, int width, int height,
                           const float clear_rgba[4], const uint8_t *src_rgba,
                           uint8_t *dst_rgba, char *err_buf, size_t err_cap) {
-    if (!ctx || width < 1 || height < 1 || !dst_rgba) {
+    if (!handle || width < 1 || height < 1 || !dst_rgba) {
         copy_cstr(err_buf, err_cap, "invalid arguments to np_metal_render_frame");
         return -1;
     }
     @autoreleasepool {
+        NPMetalContextObj *ctx = (__bridge NPMetalContextObj *)handle;
         if (ensure_targets(ctx, width, height, err_buf, err_cap) != 0) {
             return -1;
         }
@@ -349,11 +356,12 @@ int np_metal_render_frame(NPMetalContext *ctx, int width, int height,
     }
 }
 
-void np_metal_destroy(NPMetalContext *ctx) {
-    if (!ctx) {
+void np_metal_destroy(NPMetalContext *handle) {
+    if (!handle) {
         return;
     }
     @autoreleasepool {
+        NPMetalContextObj *ctx = (__bridge_transfer NPMetalContextObj *)handle;
         ctx->uploadTex = nil;
         ctx->resolveTex = nil;
         ctx->msaaDepthTex = nil;
@@ -363,6 +371,6 @@ void np_metal_destroy(NPMetalContext *ctx) {
         ctx->blitPipeline = nil;
         ctx->queue = nil;
         ctx->device = nil;
-        free(ctx);
+        ctx = nil;
     }
 }

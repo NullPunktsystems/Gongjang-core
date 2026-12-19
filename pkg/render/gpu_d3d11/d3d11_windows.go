@@ -182,7 +182,7 @@ func resolveD3D11MSAA(dev *comObject, preferred int) int {
 		}
 		var qualityLevels uint32
 		hr, _, _ := syscall.SyscallN(
-			dev.vtbl[29], // ID3D11Device::CheckMultisampleQualityLevels
+			dev.vtbl[30], // ID3D11Device::CheckMultisampleQualityLevels
 			uintptr(unsafe.Pointer(dev)),
 			dxgiFormatR8G8B8A8Unorm,
 			uintptr(uint32(s)),
