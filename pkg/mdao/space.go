@@ -34,9 +34,13 @@ type Variable struct {
 type DesignVar = Variable
 
 // Clamp enforces bounds and integer rounding if VarInteger.
+//syubil:no_nan
 func (v Variable) Clamp(val float64) float64 {
 	if math.IsNaN(val) {
-		val = v.Min
+		if v.Type == VarInteger {
+			return math.Round(v.Min)
+		}
+		return v.Min
 	}
 	if val < v.Min {
 		val = v.Min

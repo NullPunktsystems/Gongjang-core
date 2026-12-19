@@ -99,6 +99,8 @@ func GeopotToGeom(altGeopot float64) float64 {
 }
 
 // SutherlandViscosity returns dynamic viscosity mu [Pa*s] via Sutherland's law.
+//syubil:no_nan
+//syubil:no_div_zero
 func SutherlandViscosity(tempK float64) float64 {
 	if math.IsNaN(tempK) || math.IsInf(tempK, 0) || tempK <= 1.0 {
 		tempK = 1.0
@@ -107,11 +109,16 @@ func SutherlandViscosity(tempK float64) float64 {
 }
 
 // SpeedOfSound returns dry-air acoustic speed a [m/s].
+//syubil:no_nan
 func SpeedOfSound(tempK float64) float64 {
 	if math.IsNaN(tempK) || math.IsInf(tempK, 0) || tempK <= 1.0 {
 		tempK = 1.0
 	}
-	return math.Sqrt(Gamma * RDry * tempK)
+	rad := Gamma * RDry * tempK
+	if rad < 0 {
+		return 0
+	}
+	return math.Sqrt(rad)
 }
 
 // ReynoldsNumber returns Re = rho * V * L / mu.
@@ -351,8 +358,10 @@ func (ta *TabulatedAtmosphere) SampleMoist(altGeom, relHumidity float64) AtmoSta
 
 // ImpactPressure returns compressible pitot impact pressure qc = pt - p [Pa]
 // using isentropic flow for M <= 1 and the Rayleigh-Pitot formula for M > 1.
+//syubil:no_nan
 func ImpactPressure(mach, pStatic float64) float64 {
-	if mach <= 0 {
+	if math.IsNaN(mach) || math.IsInf(mach, 0) || mach <= 0 ||
+		math.IsNaN(pStatic) || math.IsInf(pStatic, 0) || pStatic <= 0 {
 		return 0
 	}
 	g := Gamma
@@ -361,7 +370,11 @@ func ImpactPressure(mach, pStatic float64) float64 {
 	}
 	m2 := mach * mach
 	term1 := math.Pow(0.5*(g+1.0)*m2, g/(g-1.0))
-	term2 := math.Pow((g+1.0)/(2.0*g*m2-(g-1.0)), 1.0/(g-1.0))
+	denom := 2.0*g*m2 - (g - 1.0)
+	if denom <= 0 {
+		return 0
+	}
+	term2 := math.Pow((g+1.0)/denom, 1.0/(g-1.0))
 	return pStatic * (term1*term2 - 1.0)
 }
 
@@ -369,22 +382,53 @@ func ImpactPressure(mach, pStatic float64) float64 {
 func TASFromMach(mach float64, s AtmoState) float64 { return mach * s.SpeedOfSound }
 
 // EASFromTAS returns equivalent airspeed [m/s].
-func EASFromTAS(tas float64, s AtmoState) float64 { return tas * math.Sqrt(s.Rho/Rho0) }
+//syubil:no_nan
+func EASFromTAS(tas float64, s AtmoState) float64 {
+	if math.IsNaN(tas) || math.IsInf(tas, 0) || math.IsNaN(s.Rho) || math.IsInf(s.Rho, 0) || s.Rho <= 0 {
+		return 0
+	}
+	ratio := s.Rho / Rho0
+	if ratio < 0 {
+		return 0
+	}
+	return tas * math.Sqrt(ratio)
+}
 
 // TASFromEAS returns true airspeed [m/s] from equivalent airspeed.
-func TASFromEAS(eas float64, s AtmoState) float64 { return eas * math.Sqrt(Rho0/s.Rho) }
+//syubil:no_nan
+//syubil:no_div_zero
+func TASFromEAS(eas float64, s AtmoState) float64 {
+	if math.IsNaN(eas) || math.IsInf(eas, 0) || math.IsNaN(s.Rho) || math.IsInf(s.Rho, 0) || s.Rho <= 0 {
+		return 0
+	}
+	ratio := Rho0 / s.Rho
+	if ratio < 0 {
+		return 0
+	}
+	return eas * math.Sqrt(ratio)
+}
 
 // CASFromTAS returns calibrated airspeed [m/s] from TAS and AtmoState (subsonic & supersonic).
+//syubil:no_nan
+//syubil:no_div_zero
 func CASFromTAS(tas float64, s AtmoState) float64 {
-	if tas <= 0 || s.SpeedOfSound <= 0 {
+	if math.IsNaN(tas) || math.IsInf(tas, 0) || tas <= 0 ||
+		math.IsNaN(s.SpeedOfSound) || math.IsInf(s.SpeedOfSound, 0) || s.SpeedOfSound <= 0 {
 		return 0
 	}
 	mach := tas / s.SpeedOfSound
 	qc := ImpactPressure(mach, s.P)
+	if math.IsNaN(qc) || math.IsInf(qc, 0) || qc <= 0 {
+		return 0
+	}
 	g := Gamma
 	ratio := qc/P0 + 1.0
 	if ratio <= 1.892929158737854 {
-		return A0 * math.Sqrt((2.0/(g-1.0))*(math.Pow(ratio, (g-1.0)/g)-1.0))
+		rad := (2.0 / (g - 1.0)) * (math.Pow(ratio, (g-1.0)/g) - 1.0)
+		if math.IsNaN(rad) || rad <= 0 {
+			return 0
+		}
+		return A0 * math.Sqrt(rad)
 	}
 	mCAS := math.Max(1.05, mach)
 	for i := 0; i < 25; i++ {
