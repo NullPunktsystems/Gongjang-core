@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/MoeForge/moego v0.1.0-alpha.6
-	github.com/NullPunktsystems/santokki v0.0.0-20261219162718-59ac5dfdb5cc
+	github.com/NullPunktsystems/santokki v0.0.0-20261219163226-50db5dc604d7
 	github.com/bytedance/sonic v1.16.0
 	github.com/dop251/goja v0.0.0-20261216192833-0377b74bf6f1
 	github.com/godbus/dbus/v5 v5.2.2
