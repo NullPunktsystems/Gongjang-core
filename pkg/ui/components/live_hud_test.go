@@ -169,6 +169,40 @@ func TestCachedOpPanelHitMissAndInvalidation(t *testing.T) {
 	}
 }
 
+func TestGlassSurfaceAllSevenStyles(t *testing.T) {
+	styles := AllGlassStyles()
+	if len(styles) != 7 {
+		t.Fatalf("AllGlassStyles() = %d, want 7", len(styles))
+	}
+	th := theme.New()
+	backdrop := image.NewRGBA(image.Rect(0, 0, 128, 64))
+	var ops op.Ops
+	var router input.Router
+	for i, st := range styles {
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(120, 40)),
+		}
+		dims := GlassSurface(gtx, th, GlassOpts{
+			UseStyle:         true,
+			Style:            st,
+			BackdropLuma:     0.25,
+			BackdropImg:      backdrop,
+			BackdropVersion:  uint64(i + 1),
+			BackdropFullSize: image.Pt(128, 64),
+			NoShadow:         true,
+		}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(120, 40)}
+		})
+		if dims.Size != image.Pt(120, 40) {
+			t.Fatalf("style %v dims = %v, want 120x40", st, dims.Size)
+		}
+	}
+}
+
 func BenchmarkLiveHUDTick(b *testing.B) {
 	var ft FrameTimer
 	tk := NewLiveHUDTicker(10)

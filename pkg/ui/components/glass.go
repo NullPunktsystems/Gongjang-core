@@ -17,12 +17,33 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
+// GlassStyle aliases Santokki's 7 calibrated optical Liquid Glass style presets.
+type GlassStyle = liquidglass.StylePreset
+
+const (
+	GlassStyleClear        = liquidglass.StyleClear
+	GlassStyleFrosted      = liquidglass.StyleFrosted
+	GlassStyleDarkObsidian = liquidglass.StyleDarkObsidian
+	GlassStyleTinted       = liquidglass.StyleTinted
+	GlassStylePrism        = liquidglass.StylePrism
+	GlassStyleUltraThin    = liquidglass.StyleUltraThin
+	GlassStyleIndustrial   = liquidglass.StyleIndustrial
+)
+
+// AllGlassStyles returns all 7 calibrated optical Liquid Glass presets.
+func AllGlassStyles() []GlassStyle {
+	return liquidglass.AllStyles()
+}
+
 // GlassOpts configures a canonical iOS-26 Liquid Glass surface.
 type GlassOpts struct {
-	Radius           unit.Dp       // Defaults to th.RadiusCard (12dp) when <= 0
-	Elevated         bool          // Uses th.Pal.GlassFillElevated instead of GlassFill
-	Clear            bool          // Apple HIG Clear Liquid Glass for floating HUD pills over 3D canvas
-	FillOverride     color.NRGBA   // Optional tint override when A > 0
+	Radius           unit.Dp                    // Defaults to th.RadiusCard (12dp) when <= 0
+	Elevated         bool                       // Uses th.Pal.GlassFillElevated instead of GlassFill
+	Clear            bool                       // Apple HIG Clear Liquid Glass for floating HUD pills over 3D canvas
+	UseStyle         bool                       // Use explicit Santokki Style preset via liquidglass.ParamsForStyle
+	Style            GlassStyle                 // Optical style preset (Clear, Frosted, DarkObsidian, Tinted, Prism, UltraThin, Industrial)
+	BackdropLuma     float32                    // Optional measured backdrop luminance in [0..1] (defaults by theme when <= 0)
+	FillOverride     color.NRGBA                // Optional tint override when A > 0
 	BackdropOp       paint.ImageOp // Legacy pre-blurred viewport backdrop ImageOp (0ms idle upload)
 	BackdropImg      *image.RGBA              // Frosted viewport RGBA for Snell's Law Liquid Glass optics on Regular sheets
 	SharpBackdropImg *image.RGBA              // Crisp full-res viewport RGBA preferred for Clear pills so Snell's Law bends sharp geometry
@@ -152,8 +173,24 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	useLegacyBackdropOp := opts.ExternalBackdrop == nil && lensBackdrop == nil && opts.BackdropOp.Size().X > 0 && opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0
 	if !useLegacyBackdropOp {
 		fill := glassFillColor(th, opts)
+		luma := opts.BackdropLuma
+		if luma <= 0 {
+			if th.Dark {
+				luma = 0.15
+			} else {
+				luma = 0.85
+			}
+		}
 		if opts.ExternalBackdrop != nil {
-			lgParams := liquidglass.DefaultParams(th.Dark, opts.Clear, fill, float32(r))
+			var lgParams liquidglass.Params
+			if opts.UseStyle {
+				lgParams = liquidglass.ParamsForStyle(opts.Style, th.Dark, luma, float32(r))
+				if opts.FillOverride.A > 0 {
+					lgParams.Tint = opts.FillOverride
+				}
+			} else {
+				lgParams = liquidglass.DefaultParams(th.Dark, opts.Clear, fill, float32(r))
+			}
 			if opts.Hovered {
 				lgParams.SpecularStrength *= 1.22
 			}
@@ -183,7 +220,7 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 		} else if fullSz.X <= 0 || fullSz.Y <= 0 {
 			fullSz = lensBackdrop.Bounds().Size()
 		}
-		lensOp := getCachedLiquidLensOp(
+		lensOp := getCachedLiquidLensOpStyled(
 			lensBackdrop,
 			ver,
 			fullSz,
@@ -191,6 +228,9 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 			image.Pt(w, h),
 			params,
 			opts.Clear,
+			opts.UseStyle,
+			opts.Style,
+			luma,
 		)
 		if lensOp.Size().X > 0 {
 			lensOp.Add(gtx.Ops)
@@ -248,6 +288,9 @@ type glassLensOpKey struct {
 	tint            color.NRGBA
 	dark            bool
 	clear           bool
+	useStyle        bool
+	style           GlassStyle
+	lumaQ           int
 	specQ           int
 }
 
@@ -266,9 +309,17 @@ var (
 	santokkiGlassEngine = liquidglass.NewEngine()
 )
 
-func renderGlassLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Point, p swrast.LiquidLensParams, clear bool) *image.RGBA {
+func renderGlassLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Point, p swrast.LiquidLensParams, clear, useStyle bool, style GlassStyle, luma float32) *image.RGBA {
 	if backdrop != nil {
-		lgParams := liquidglass.DefaultParams(p.Dark, clear, p.Tint, p.Radius)
+		var lgParams liquidglass.Params
+		if useStyle {
+			lgParams = liquidglass.ParamsForStyle(style, p.Dark, luma, p.Radius)
+			if p.Tint.A > 0 {
+				lgParams.Tint = p.Tint
+			}
+		} else {
+			lgParams = liquidglass.DefaultParams(p.Dark, clear, p.Tint, p.Radius)
+		}
 		if p.Specular > 0 {
 			lgParams.SpecularStrength = p.Specular
 		}
@@ -286,11 +337,23 @@ func getCachedLiquidLensOp(
 	p swrast.LiquidLensParams,
 	clear bool,
 ) paint.ImageOp {
+	return getCachedLiquidLensOpStyled(backdrop, backdropVersion, fullSize, origin, size, p, clear, false, 0, 0)
+}
+
+func getCachedLiquidLensOpStyled(
+	backdrop *image.RGBA,
+	backdropVersion uint64,
+	fullSize, origin, size image.Point,
+	p swrast.LiquidLensParams,
+	clear, useStyle bool,
+	style GlassStyle,
+	luma float32,
+) paint.ImageOp {
 	if size.X < 1 || size.Y < 1 {
 		return paint.ImageOp{}
 	}
 	if backdropVersion == 0 {
-		img := renderGlassLens(nil, backdrop, fullSize, origin, size, p, clear)
+		img := renderGlassLens(nil, backdrop, fullSize, origin, size, p, clear, useStyle, style, luma)
 		if img == nil {
 			return paint.ImageOp{}
 		}
@@ -305,6 +368,9 @@ func getCachedLiquidLensOp(
 		tint:            p.Tint,
 		dark:            p.Dark,
 		clear:           clear,
+		useStyle:        useStyle,
+		style:           style,
+		lumaQ:           int(luma*100 + 0.5),
 		specQ:           int(p.Specular*100 + 0.5),
 	}
 
@@ -365,7 +431,7 @@ func getCachedLiquidLensOp(
 	}
 
 	slot := &glassLensOpSlots[evictIdx]
-	slot.img = renderGlassLens(slot.img, backdrop, fullSize, origin, size, p, clear)
+	slot.img = renderGlassLens(slot.img, backdrop, fullSize, origin, size, p, clear, useStyle, style, luma)
 	if slot.img == nil {
 		slot.valid = false
 		return paint.ImageOp{}
