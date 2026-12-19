@@ -52,6 +52,26 @@ DATA alphaMask<>+0x18(SB)/4, $0xFF000000
 DATA alphaMask<>+0x1C(SB)/4, $0xFF000000
 GLOBL alphaMask<>(SB), RODATA|NOPTR, $32
 
+DATA constEight16<>+0x00(SB)/4, $0x00080008
+DATA constEight16<>+0x04(SB)/4, $0x00080008
+DATA constEight16<>+0x08(SB)/4, $0x00080008
+DATA constEight16<>+0x0C(SB)/4, $0x00080008
+DATA constEight16<>+0x10(SB)/4, $0x00080008
+DATA constEight16<>+0x14(SB)/4, $0x00080008
+DATA constEight16<>+0x18(SB)/4, $0x00080008
+DATA constEight16<>+0x1C(SB)/4, $0x00080008
+GLOBL constEight16<>(SB), RODATA|NOPTR, $32
+
+DATA permQuarterDwords<>+0x00(SB)/4, $0
+DATA permQuarterDwords<>+0x04(SB)/4, $4
+DATA permQuarterDwords<>+0x08(SB)/4, $0
+DATA permQuarterDwords<>+0x0C(SB)/4, $4
+DATA permQuarterDwords<>+0x10(SB)/4, $0
+DATA permQuarterDwords<>+0x14(SB)/4, $4
+DATA permQuarterDwords<>+0x18(SB)/4, $0
+DATA permQuarterDwords<>+0x1C(SB)/4, $4
+GLOBL permQuarterDwords<>(SB), RODATA|NOPTR, $32
+
 DATA permEvenDwords<>+0x00(SB)/4, $0
 DATA permEvenDwords<>+0x04(SB)/4, $2
 DATA permEvenDwords<>+0x08(SB)/4, $4
@@ -248,6 +268,155 @@ kw_loop:
 	VZEROUPPER
 
 kw_done:
+	RET
+
+// func downsampleQuarterRowAVX2(r0, r1, r2, r3, out unsafe.Pointer, n2 int)
+// Processes n2*2 output pixels (n2*8 source pixels per row across 4 rows). Bit-exact (sum+8)>>4.
+TEXT ·downsampleQuarterRowAVX2(SB), NOSPLIT, $0-48
+	MOVQ r0+0(FP), SI
+	MOVQ r1+8(FP), DX
+	MOVQ r2+16(FP), R8
+	MOVQ r3+24(FP), R9
+	MOVQ out+32(FP), DI
+	MOVQ n2+40(FP), CX
+	TESTQ CX, CX
+	JLE  dq_done
+
+	VMOVDQU maskRB<>(SB), Y10
+	VMOVDQU constEight16<>(SB), Y11
+	VMOVDQU permQuarterDwords<>(SB), Y12
+	VMOVDQU alphaMask<>(SB), X13
+
+dq_loop:
+	VMOVDQU 0(SI), Y0
+	VMOVDQU 0(DX), Y1
+	VMOVDQU 0(R8), Y2
+	VMOVDQU 0(R9), Y3
+
+	// RB 16-bit vertical sum across 4 rows
+	VPAND  Y10, Y0, Y4
+	VPAND  Y10, Y1, Y5
+	VPADDW Y5, Y4, Y4
+	VPAND  Y10, Y2, Y5
+	VPADDW Y5, Y4, Y4
+	VPAND  Y10, Y3, Y5
+	VPADDW Y5, Y4, Y4
+
+	// GA 16-bit vertical sum across 4 rows
+	VPSRLW $8, Y0, Y6
+	VPSRLW $8, Y1, Y7
+	VPADDW Y7, Y6, Y6
+	VPSRLW $8, Y2, Y7
+	VPADDW Y7, Y6, Y6
+	VPSRLW $8, Y3, Y7
+	VPADDW Y7, Y6, Y6
+
+	// Horizontal 4-pixel sum within each 128-bit lane
+	VPSRLQ  $32, Y4, Y5
+	VPADDW  Y5, Y4, Y4
+	VPSRLDQ $8, Y4, Y5
+	VPADDW  Y5, Y4, Y4
+	VPADDW  Y11, Y4, Y4
+	VPSRLW  $4, Y4, Y4
+
+	VPSRLQ  $32, Y6, Y7
+	VPADDW  Y7, Y6, Y6
+	VPSRLDQ $8, Y6, Y7
+	VPADDW  Y7, Y6, Y6
+	VPADDW  Y11, Y6, Y6
+	VPSRLW  $4, Y6, Y6
+	VPSLLW  $8, Y6, Y6
+
+	VPOR    Y6, Y4, Y4
+	VPERMD  Y4, Y12, Y4
+	VPOR    X13, X4, X4
+	VMOVQ   X4, 0(DI)
+
+	ADDQ $32, SI
+	ADDQ $32, DX
+	ADDQ $32, R8
+	ADDQ $32, R9
+	ADDQ $8, DI
+	DECQ CX
+	JNZ  dq_loop
+
+	VZEROUPPER
+
+dq_done:
+	RET
+
+// func kawaseRowOffsetAVX2(rC, rMMinus, rMPlus, rPMinus, rPPlus, dst unsafe.Pointer, n8 int)
+// Processes n8*8 pixels per call for arbitrary Kawase offset. Bit-exact ((2*c + mm + mp + pm + pp + 3) * 43691) >> 18.
+TEXT ·kawaseRowOffsetAVX2(SB), NOSPLIT, $0-56
+	MOVQ rC+0(FP), SI
+	MOVQ rMMinus+8(FP), DX
+	MOVQ rMPlus+16(FP), R8
+	MOVQ rPMinus+24(FP), R9
+	MOVQ rPPlus+32(FP), R10
+	MOVQ dst+40(FP), DI
+	MOVQ n8+48(FP), CX
+	TESTQ CX, CX
+	JLE  kwo_done
+
+	VMOVDQU maskRB<>(SB), Y11
+	VMOVDQU constThree16<>(SB), Y12
+	VMOVDQU constMulDiv6<>(SB), Y13
+	VMOVDQU alphaMask<>(SB), Y14
+
+kwo_loop:
+	VMOVDQU 0(SI), Y0    // c
+	VMOVDQU 0(DX), Y1    // mm
+	VMOVDQU 0(R8), Y2    // mp
+	VMOVDQU 0(R9), Y3    // pm
+	VMOVDQU 0(R10), Y4   // pp
+
+	// RB channel sum: 2*c + mm + mp + pm + pp + 3
+	VPAND    Y11, Y0, Y5
+	VPADDW   Y5, Y5, Y5
+	VPAND    Y11, Y1, Y6
+	VPADDW   Y6, Y5, Y5
+	VPAND    Y11, Y2, Y6
+	VPADDW   Y6, Y5, Y5
+	VPAND    Y11, Y3, Y6
+	VPADDW   Y6, Y5, Y5
+	VPAND    Y11, Y4, Y6
+	VPADDW   Y6, Y5, Y5
+	VPADDW   Y12, Y5, Y5
+	VPMULHUW Y13, Y5, Y5
+	VPSRLW   $2, Y5, Y5
+
+	// GA channel sum
+	VPSRLW   $8, Y0, Y7
+	VPADDW   Y7, Y7, Y7
+	VPSRLW   $8, Y1, Y6
+	VPADDW   Y6, Y7, Y7
+	VPSRLW   $8, Y2, Y6
+	VPADDW   Y6, Y7, Y7
+	VPSRLW   $8, Y3, Y6
+	VPADDW   Y6, Y7, Y7
+	VPSRLW   $8, Y4, Y6
+	VPADDW   Y6, Y7, Y7
+	VPADDW   Y12, Y7, Y7
+	VPMULHUW Y13, Y7, Y7
+	VPSRLW   $2, Y7, Y7
+	VPSLLW   $8, Y7, Y7
+
+	VPOR    Y7, Y5, Y5
+	VPOR    Y14, Y5, Y5
+	VMOVDQU Y5, 0(DI)
+
+	ADDQ $32, SI
+	ADDQ $32, DX
+	ADDQ $32, R8
+	ADDQ $32, R9
+	ADDQ $32, R10
+	ADDQ $32, DI
+	DECQ CX
+	JNZ  kwo_loop
+
+	VZEROUPPER
+
+kwo_done:
 	RET
 
 // func flatUnitRowAVX2(src, dst unsafe.Pointer, n8 int, params unsafe.Pointer)

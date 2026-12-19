@@ -6,11 +6,44 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 )
 
 const mmToPt = 72.0 / 25.4
+
+var (
+	pdfContentPoolMu   sync.Mutex
+	pdfContentPoolFree [][]byte
+)
+
+func acquirePDFContentBuf(capHint int) []byte {
+	pdfContentPoolMu.Lock()
+	if n := len(pdfContentPoolFree); n > 0 {
+		b := pdfContentPoolFree[n-1]
+		pdfContentPoolFree[n-1] = nil
+		pdfContentPoolFree = pdfContentPoolFree[:n-1]
+		pdfContentPoolMu.Unlock()
+		if cap(b) < capHint {
+			return make([]byte, 0, capHint)
+		}
+		return b[:0]
+	}
+	pdfContentPoolMu.Unlock()
+	return make([]byte, 0, capHint)
+}
+
+func releasePDFContentBuf(b []byte) {
+	if cap(b) > 4<<20 {
+		return
+	}
+	pdfContentPoolMu.Lock()
+	if len(pdfContentPoolFree) < 8 {
+		pdfContentPoolFree = append(pdfContentPoolFree, b[:0])
+	}
+	pdfContentPoolMu.Unlock()
+}
 
 func estimatePDFContentBytes(doc *SheetDocument) int {
 	est := 2048 +
@@ -33,27 +66,57 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 		return nil, fmt.Errorf("vector: nil SheetDocument")
 	}
 
-	content := make([]byte, 0, estimatePDFContentBytes(doc))
+	content := acquirePDFContentBuf(estimatePDFContentBytes(doc))
+	defer func() { releasePDFContentBuf(content) }()
 	content = append(content, "1 J 1 j\n"...) // round line caps & joins
+
+	// Single-pass presence flags per canonical layer avoid scanning empty entity slices 13x.
+	const (
+		pdfHasLine uint8 = 1 << iota
+		pdfHasPoly
+		pdfHasCircle
+		pdfHasArc
+		pdfHasBezier
+		pdfHasText
+	)
+	layerFlags := make(map[standards.LayerID]uint8, 16)
+	for i := range doc.Lines {
+		layerFlags[doc.Lines[i].Layer] |= pdfHasLine
+	}
+	for i := range doc.Polylines {
+		layerFlags[doc.Polylines[i].Layer] |= pdfHasPoly
+	}
+	for i := range doc.Circles {
+		layerFlags[doc.Circles[i].Layer] |= pdfHasCircle
+	}
+	for i := range doc.Arcs {
+		layerFlags[doc.Arcs[i].Layer] |= pdfHasArc
+	}
+	for i := range doc.Beziers {
+		layerFlags[doc.Beziers[i].Layer] |= pdfHasBezier
+	}
+	for i := range doc.Texts {
+		layerFlags[doc.Texts[i].Layer] |= pdfHasText
+	}
 
 	// Render grouped by canonical layer order for determinism.
 	layers := standards.CanonicalLayers()
 	for li := range layers {
 		st := &layers[li]
 		r, g, b := parseHexRGB(st.PrintHex)
-		content = strconv.AppendFloat(content, r, 'f', 4, 64)
+		content = appendFixed4(content, r)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, g, 'f', 4, 64)
+		content = appendFixed4(content, g)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, b, 'f', 4, 64)
+		content = appendFixed4(content, b)
 		content = append(content, " RG "...)
-		content = strconv.AppendFloat(content, r, 'f', 4, 64)
+		content = appendFixed4(content, r)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, g, 'f', 4, 64)
+		content = appendFixed4(content, g)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, b, 'f', 4, 64)
+		content = appendFixed4(content, b)
 		content = append(content, " rg "...)
-		content = strconv.AppendFloat(content, st.WidthMM*mmToPt, 'f', 4, 64)
+		content = appendFixed4(content, st.WidthMM*mmToPt)
 		content = append(content, " w "...)
 		if len(st.DashMM) > 0 {
 			content = append(content, '[')
@@ -61,7 +124,7 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 				if i > 0 {
 					content = append(content, ' ')
 				}
-				content = strconv.AppendFloat(content, d*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, d*mmToPt)
 			}
 			content = append(content, "] 0 d\n"...)
 		} else {
@@ -69,112 +132,34 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 		}
 
 		layerID := st.ID
-		for i := range doc.Lines {
-			ln := &doc.Lines[i]
-			if ln.Layer != layerID || !isFinite2(ln.A.X, ln.A.Y) || !isFinite2(ln.B.X, ln.B.Y) {
-				continue
-			}
-			content = strconv.AppendFloat(content, ln.A.X*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, ln.A.Y*mmToPt, 'f', 3, 64)
-			content = append(content, " m "...)
-			content = strconv.AppendFloat(content, ln.B.X*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, ln.B.Y*mmToPt, 'f', 3, 64)
-			content = append(content, " l S\n"...)
+		flags := layerFlags[layerID]
+		if flags == 0 {
+			continue
 		}
-		for i := range doc.Polylines {
-			pl := &doc.Polylines[i]
-			if pl.Layer != layerID || len(pl.Points) < 2 {
-				continue
-			}
-			valid := true
-			for _, p := range pl.Points {
-				if !isFinite2(p.X, p.Y) {
-					valid = false
-					break
+		if flags&pdfHasLine != 0 {
+			for i := range doc.Lines {
+				ln := &doc.Lines[i]
+				if ln.Layer != layerID || !isFinite2(ln.A.X, ln.A.Y) || !isFinite2(ln.B.X, ln.B.Y) {
+					continue
 				}
-			}
-			if !valid {
-				continue
-			}
-			content = strconv.AppendFloat(content, pl.Points[0].X*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, pl.Points[0].Y*mmToPt, 'f', 3, 64)
-			content = append(content, " m\n"...)
-			for _, p := range pl.Points[1:] {
-				content = strconv.AppendFloat(content, p.X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, ln.A.X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, p.Y*mmToPt, 'f', 3, 64)
-				content = append(content, " l\n"...)
-			}
-			if pl.Filled {
-				content = append(content, "f\n"...)
-			} else if pl.Closed {
-				content = append(content, "s\n"...)
-			} else {
-				content = append(content, "S\n"...)
+				content = appendFixed3(content, ln.A.Y*mmToPt)
+				content = append(content, " m "...)
+				content = appendFixed3(content, ln.B.X*mmToPt)
+				content = append(content, ' ')
+				content = appendFixed3(content, ln.B.Y*mmToPt)
+				content = append(content, " l S\n"...)
 			}
 		}
-		for i := range doc.Circles {
-			c := &doc.Circles[i]
-			if c.Layer != layerID || !isFinite2(c.Center.X, c.Center.Y) || !(c.Radius > 0) || !isFinite(c.Radius) {
-				continue
-			}
-			content = appendPDFCircle(content, c.Center.X*mmToPt, c.Center.Y*mmToPt, c.Radius*mmToPt)
-		}
-		for i := range doc.Arcs {
-			a := &doc.Arcs[i]
-			if a.Layer != layerID || !isFinite2(a.Center.X, a.Center.Y) || !(a.Radius > 0) || !isFinite(a.Radius) ||
-				!isFinite(a.StartRad) || !isFinite(a.EndRad) {
-				continue
-			}
-			content = appendPDFArc(content, a.Center.X*mmToPt, a.Center.Y*mmToPt, a.Radius*mmToPt, a.StartRad, a.EndRad)
-		}
-		for i := range doc.Beziers {
-			bz := &doc.Beziers[i]
-			if bz.Layer != layerID ||
-				!isFinite2(bz.P0.X, bz.P0.Y) || !isFinite2(bz.P1.X, bz.P1.Y) ||
-				!isFinite2(bz.P2.X, bz.P2.Y) || !isFinite2(bz.P3.X, bz.P3.Y) {
-				continue
-			}
-			content = strconv.AppendFloat(content, bz.P0.X*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, bz.P0.Y*mmToPt, 'f', 3, 64)
-			content = append(content, " m "...)
-			content = strconv.AppendFloat(content, bz.P1.X*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, bz.P1.Y*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, bz.P2.X*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, bz.P2.Y*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, bz.P3.X*mmToPt, 'f', 3, 64)
-			content = append(content, ' ')
-			content = strconv.AppendFloat(content, bz.P3.Y*mmToPt, 'f', 3, 64)
-			content = append(content, " c S\n"...)
-		}
-
-		// Stroke ISO-3098 text as pure vector paths (100% self-contained PDF/A-1b).
-		for i := range doc.Texts {
-			t := &doc.Texts[i]
-			if t.Layer != layerID || !isFinite2(t.Pos.X, t.Pos.Y) || !(t.HeightMM > 0) || !isFinite(t.HeightMM) || !isFinite(t.AngleRad) {
-				continue
-			}
-			strokes := StrokeText(*t)
-			if len(strokes) == 0 {
-				continue
-			}
-			strokeW := math.Max(0.16, t.HeightMM*0.09) * mmToPt
-			content = strconv.AppendFloat(content, strokeW, 'f', 4, 64)
-			content = append(content, " w [] 0 d\n"...)
-			for _, poly := range strokes {
-				if len(poly) < 2 {
+		if flags&pdfHasPoly != 0 {
+			for i := range doc.Polylines {
+				pl := &doc.Polylines[i]
+				if pl.Layer != layerID || len(pl.Points) < 2 {
 					continue
 				}
 				valid := true
-				for _, p := range poly {
+				for _, p := range pl.Points {
 					if !isFinite2(p.X, p.Y) {
 						valid = false
 						break
@@ -183,20 +168,80 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 				if !valid {
 					continue
 				}
-				content = strconv.AppendFloat(content, poly[0].X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, pl.Points[0].X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, poly[0].Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, pl.Points[0].Y*mmToPt)
 				content = append(content, " m\n"...)
-				for _, p := range poly[1:] {
-					content = strconv.AppendFloat(content, p.X*mmToPt, 'f', 3, 64)
+				for _, p := range pl.Points[1:] {
+					content = appendFixed3(content, p.X*mmToPt)
 					content = append(content, ' ')
-					content = strconv.AppendFloat(content, p.Y*mmToPt, 'f', 3, 64)
+					content = appendFixed3(content, p.Y*mmToPt)
 					content = append(content, " l\n"...)
 				}
-				content = append(content, "S\n"...)
+				if pl.Filled {
+					content = append(content, "f\n"...)
+				} else if pl.Closed {
+					content = append(content, "s\n"...)
+				} else {
+					content = append(content, "S\n"...)
+				}
 			}
-			content = strconv.AppendFloat(content, st.WidthMM*mmToPt, 'f', 4, 64)
-			content = append(content, " w\n"...)
+		}
+		if flags&pdfHasCircle != 0 {
+			for i := range doc.Circles {
+				c := &doc.Circles[i]
+				if c.Layer != layerID || !isFinite2(c.Center.X, c.Center.Y) || !(c.Radius > 0) || !isFinite(c.Radius) {
+					continue
+				}
+				content = appendPDFCircle(content, c.Center.X*mmToPt, c.Center.Y*mmToPt, c.Radius*mmToPt)
+			}
+		}
+		if flags&pdfHasArc != 0 {
+			for i := range doc.Arcs {
+				a := &doc.Arcs[i]
+				if a.Layer != layerID || !isFinite2(a.Center.X, a.Center.Y) || !(a.Radius > 0) || !isFinite(a.Radius) ||
+					!isFinite(a.StartRad) || !isFinite(a.EndRad) {
+					continue
+				}
+				content = appendPDFArc(content, a.Center.X*mmToPt, a.Center.Y*mmToPt, a.Radius*mmToPt, a.StartRad, a.EndRad)
+			}
+		}
+		if flags&pdfHasBezier != 0 {
+			for i := range doc.Beziers {
+				bz := &doc.Beziers[i]
+				if bz.Layer != layerID ||
+					!isFinite2(bz.P0.X, bz.P0.Y) || !isFinite2(bz.P1.X, bz.P1.Y) ||
+					!isFinite2(bz.P2.X, bz.P2.Y) || !isFinite2(bz.P3.X, bz.P3.Y) {
+					continue
+				}
+				content = appendFixed3(content, bz.P0.X*mmToPt)
+				content = append(content, ' ')
+				content = appendFixed3(content, bz.P0.Y*mmToPt)
+				content = append(content, " m "...)
+				content = appendFixed3(content, bz.P1.X*mmToPt)
+				content = append(content, ' ')
+				content = appendFixed3(content, bz.P1.Y*mmToPt)
+				content = append(content, ' ')
+				content = appendFixed3(content, bz.P2.X*mmToPt)
+				content = append(content, ' ')
+				content = appendFixed3(content, bz.P2.Y*mmToPt)
+				content = append(content, ' ')
+				content = appendFixed3(content, bz.P3.X*mmToPt)
+				content = append(content, ' ')
+				content = appendFixed3(content, bz.P3.Y*mmToPt)
+				content = append(content, " c S\n"...)
+			}
+		}
+
+		// Stroke ISO-3098 text as pure vector paths (100% self-contained PDF/A-1b).
+		if flags&pdfHasText != 0 {
+			for i := range doc.Texts {
+				t := &doc.Texts[i]
+				if t.Layer != layerID || !isFinite2(t.Pos.X, t.Pos.Y) || !(t.HeightMM > 0) || !isFinite(t.HeightMM) || !isFinite(t.AngleRad) {
+					continue
+				}
+				content = appendPDFStrokedText(content, *t, st.WidthMM)
+			}
 		}
 	}
 
@@ -228,9 +273,9 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 	// Obj 3: Page.
 	offsets[3] = len(out)
 	out = append(out, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "...)
-	out = strconv.AppendFloat(out, wPt, 'f', 3, 64)
+	out = appendFixed3(out, wPt)
 	out = append(out, ' ')
-	out = strconv.AppendFloat(out, hPt, 'f', 3, 64)
+	out = appendFixed3(out, hPt)
 	out = append(out, "] /Resources << /ProcSet [/PDF] >> /Contents 4 0 R >>\nendobj\n"...)
 
 	// Obj 4: Content Stream.
@@ -267,11 +312,10 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 		out = appendZeroPadded10(out, offsets[i])
 		out = append(out, " 00000 n \n"...)
 	}
-	idHex := deterministicPDFID(doc)
 	out = append(out, "trailer\n<< /Size 8 /Root 1 0 R /ID [<"...)
-	out = append(out, idHex...)
+	out = appendDeterministicPDFID(out, doc)
 	out = append(out, "> <"...)
-	out = append(out, idHex...)
+	out = appendDeterministicPDFID(out, doc)
 	out = append(out, ">] >>\nstartxref\n"...)
 	out = strconv.AppendInt(out, int64(xrefPos), 10)
 	out = append(out, "\n%%EOF\n"...)
@@ -290,9 +334,9 @@ func appendZeroPadded10(dst []byte, v int) []byte {
 func appendPDFCircle(dst []byte, cx, cy, r float64) []byte {
 	const k = 0.5522847498307936
 	kr := k * r
-	dst = strconv.AppendFloat(dst, cx+r, 'f', 3, 64)
+	dst = appendFixed3(dst, cx+r)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, cy, 'f', 3, 64)
+	dst = appendFixed3(dst, cy)
 	dst = append(dst, " m\n"...)
 
 	dst = appendPDFCubic(dst, cx+r, cy+kr, cx+kr, cy+r, cx, cy+r, " c\n")
@@ -303,17 +347,17 @@ func appendPDFCircle(dst []byte, cx, cy, r float64) []byte {
 }
 
 func appendPDFCubic(dst []byte, x1, y1, x2, y2, x3, y3 float64, suffix string) []byte {
-	dst = strconv.AppendFloat(dst, x1, 'f', 3, 64)
+	dst = appendFixed3(dst, x1)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, y1, 'f', 3, 64)
+	dst = appendFixed3(dst, y1)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, x2, 'f', 3, 64)
+	dst = appendFixed3(dst, x2)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, y2, 'f', 3, 64)
+	dst = appendFixed3(dst, y2)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, x3, 'f', 3, 64)
+	dst = appendFixed3(dst, x3)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, y3, 'f', 3, 64)
+	dst = appendFixed3(dst, y3)
 	return append(dst, suffix...)
 }
 
@@ -328,9 +372,9 @@ func appendPDFArc(dst []byte, cx, cy, r, start, end float64) []byte {
 		sinT, cosT := math.Sincos(t)
 		x := cx + r*cosT
 		y := cy + r*sinT
-		dst = strconv.AppendFloat(dst, x, 'f', 3, 64)
+		dst = appendFixed3(dst, x)
 		dst = append(dst, ' ')
-		dst = strconv.AppendFloat(dst, y, 'f', 3, 64)
+		dst = appendFixed3(dst, y)
 		if i == 0 {
 			dst = append(dst, " m\n"...)
 		} else {
@@ -370,9 +414,9 @@ func buildXMPMetadata(doc *SheetDocument) []byte {
 	return out
 }
 
-func buildMinimalSRGBICC() []byte {
+var minimalSRGBICC = func() [132]byte {
 	// Valid 128-byte ICC v2.1 header + 0 tag count minimal sRGB RGB profile marker.
-	buf := make([]byte, 132)
+	var buf [132]byte
 	binary.BigEndian.PutUint32(buf[0:4], uint32(len(buf)))
 	copy(buf[4:8], "ADBE")
 	buf[8] = 2
@@ -386,16 +430,37 @@ func buildMinimalSRGBICC() []byte {
 	binary.BigEndian.PutUint32(buf[72:76], 0x00010000)
 	binary.BigEndian.PutUint32(buf[76:80], 0x0000D32D)
 	return buf
+}()
+
+func buildMinimalSRGBICC() []byte {
+	return minimalSRGBICC[:]
 }
 
-func deterministicPDFID(doc *SheetDocument) string {
-	s := doc.SheetID + "|" + doc.TitleBlock.RevisionID + "|" + doc.TitleBlock.ProvenanceHash
+func appendDeterministicPDFID(dst []byte, doc *SheetDocument) []byte {
+	const hexDigits = "0123456789abcdef"
 	var h uint64 = 14695981039346656037
-	for i := 0; i < len(s); i++ {
-		h ^= uint64(s[i])
-		h *= 1099511628211
+	hashStr := func(s string) {
+		for i := 0; i < len(s); i++ {
+			h ^= uint64(s[i])
+			h *= 1099511628211
+		}
 	}
-	return fmt.Sprintf("%016x%016x", h, h^0x9e3779b97f4a7c15)
+	hashStr(doc.SheetID)
+	h ^= '|'
+	h *= 1099511628211
+	hashStr(doc.TitleBlock.RevisionID)
+	h ^= '|'
+	h *= 1099511628211
+	hashStr(doc.TitleBlock.ProvenanceHash)
+
+	h2 := h ^ 0x9e3779b97f4a7c15
+	for shift := 60; shift >= 0; shift -= 4 {
+		dst = append(dst, hexDigits[(h>>uint(shift))&0xf])
+	}
+	for shift := 60; shift >= 0; shift -= 4 {
+		dst = append(dst, hexDigits[(h2>>uint(shift))&0xf])
+	}
+	return dst
 }
 
 func parseHexRGB(hexStr string) (float64, float64, float64) {

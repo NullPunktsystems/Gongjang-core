@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"strings"
@@ -322,10 +323,10 @@ func (s *Server) LoadToolsJSON(data []byte) error {
 		var wrap struct {
 			Tools []toolFileEntry `json:"tools"`
 		}
-		err = json.Unmarshal(trimmed, &wrap)
+		err = fastjson.Unmarshal(trimmed, &wrap)
 		entries = wrap.Tools
 	} else {
-		err = json.Unmarshal(trimmed, &entries)
+		err = fastjson.Unmarshal(trimmed, &entries)
 	}
 	if err != nil {
 		return fmt.Errorf("mcpcore: parse tools JSON: %w", err)
@@ -344,7 +345,7 @@ func (s *Server) LoadToolsJSON(data []byte) error {
 		seen[e.Name] = true
 		if len(e.InputSchema) > 0 {
 			var obj map[string]any
-			if err := json.Unmarshal(e.InputSchema, &obj); err != nil || obj == nil {
+			if err := fastjson.Unmarshal(e.InputSchema, &obj); err != nil || obj == nil {
 				return fmt.Errorf("mcpcore: tool %q inputSchema must be a JSON object", e.Name)
 			}
 		}
@@ -459,7 +460,7 @@ func (s *Server) RegisterJobTools() error {
 		var p struct {
 			JobID string `json:"job_id"`
 		}
-		if err := json.Unmarshal(args, &p); err != nil || p.JobID == "" {
+		if err := fastjson.Unmarshal(args, &p); err != nil || p.JobID == "" {
 			return "", &DomainError{Code: ErrInvalidParameter, Message: "job_id is required"}
 		}
 		return p.JobID, nil
@@ -635,7 +636,7 @@ func (s *Server) handleNotification(ctx context.Context, req *Request) {
 		var p struct {
 			RequestID json.RawMessage `json:"requestId"`
 		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		if err := fastjson.Unmarshal(req.Params, &p); err != nil {
 			return
 		}
 		reqID := strings.TrimSpace(string(p.RequestID))
@@ -692,7 +693,7 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError) {
 		var p struct {
 			URI string `json:"uri"`
 		}
-		if err := json.Unmarshal(req.Params, &p); err != nil || p.URI == "" {
+		if err := fastjson.Unmarshal(req.Params, &p); err != nil || p.URI == "" {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: req.Method + " requires uri"}
 		}
 		s.mu.Lock()
@@ -728,7 +729,7 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
-	_ = json.Unmarshal(params, &p)
+	_ = fastjson.Unmarshal(params, &p)
 	ver := ProtocolVersionLatest
 	if p.ProtocolVersion == ProtocolVersionCompat {
 		ver = ProtocolVersionCompat

@@ -9,20 +9,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
-	gioapp "gioui.org/app"
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	gioapp "github.com/NullPunktsystems/santokki/app"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/io/pointer"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
+	"github.com/NullPunktsystems/santokki/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ext"
@@ -53,6 +54,10 @@ type Host struct {
 	lastFrameMS float64
 	gpuLabel    string
 	exportNote  string
+
+	winMu     sync.Mutex
+	win       *gioapp.Window
+	liveHUDHz float64
 
 	// Declarative GongjangPanel widget state owned by Core (plugins never import Gio)
 	panelSliders map[string]*widget.Float
@@ -228,7 +233,43 @@ func RenderHeadlessFrame(plugin IndustryPlugin, w, h int, dark bool) (*image.RGB
 	return dst, nil
 }
 
+// SetLiveHUDRate configures Santokki's coalesced window-level live HUD
+// invalidation rate in Hz (<= 0 stops periodic ticks for zero idle CPU).
+func (h *Host) SetLiveHUDRate(hz float64) {
+	if h == nil {
+		return
+	}
+	if math.IsNaN(hz) || math.IsInf(hz, 0) || hz < 0 {
+		hz = 0
+	}
+	h.winMu.Lock()
+	h.liveHUDHz = hz
+	w := h.win
+	h.winMu.Unlock()
+	if w != nil {
+		w.SetLiveHUDRate(hz)
+	}
+}
+
 func (h *Host) runWindow(win *gioapp.Window) error {
+	h.winMu.Lock()
+	h.win = win
+	hz := h.liveHUDHz
+	h.winMu.Unlock()
+	if win != nil && hz > 0 {
+		win.SetLiveHUDRate(hz)
+	}
+	defer func() {
+		if win != nil {
+			win.SetLiveHUDRate(0)
+		}
+		h.winMu.Lock()
+		if h.win == win {
+			h.win = nil
+		}
+		h.winMu.Unlock()
+	}()
+
 	var ops op.Ops
 	lastTick := time.Now()
 

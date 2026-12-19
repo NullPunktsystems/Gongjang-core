@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"

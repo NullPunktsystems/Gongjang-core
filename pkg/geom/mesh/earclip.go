@@ -91,6 +91,24 @@ func EarClip2D(pts [][2]float64) [][3]int {
 
 	tris := make([][3]int, 0, len(idx)-2)
 
+	// Track reflex vertices (cross2D <= areaEps). A convex vertex of a simple
+	// polygon cannot lie strictly inside another ear triangle, so testing only
+	// reflex vertices avoids O(N^3) scans on convex and mostly-convex loops.
+	reflex := make([]int, 0, len(idx))
+	refreshReflex := func() {
+		reflex = reflex[:0]
+		m := len(idx)
+		for k := 0; k < m; k++ {
+			a := pts[idx[(k-1+m)%m]]
+			b := pts[idx[k]]
+			c := pts[idx[(k+1)%m]]
+			if cross2D(a, b, c) <= areaEps {
+				reflex = append(reflex, idx[k])
+			}
+		}
+	}
+	refreshReflex()
+
 	isEar := func(pos int, allowCollinear bool) (bool, float64) {
 		m := len(idx)
 		prevIdx := idx[(pos-1+m)%m]
@@ -107,8 +125,7 @@ func EarClip2D(pts [][2]float64) [][3]int {
 				return false, 0
 			}
 		}
-		for k := 0; k < m; k++ {
-			vIdx := idx[k]
+		for _, vIdx := range reflex {
 			if vIdx == prevIdx || vIdx == currIdx || vIdx == nextIdx {
 				continue
 			}
@@ -171,6 +188,9 @@ func EarClip2D(pts [][2]float64) [][3]int {
 			tris = append(tris, [3]int{prevIdx, currIdx, nextIdx})
 		}
 		idx = append(idx[:bestPos], idx[bestPos+1:]...)
+		if len(reflex) > 0 {
+			refreshReflex()
+		}
 	}
 
 	if len(idx) == 3 {

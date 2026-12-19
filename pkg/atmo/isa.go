@@ -78,17 +78,29 @@ func integrateLayerPressure(pBase, tBase, lapse, dh float64) float64 {
 
 // GeomToGeopot converts geometric altitude Z [m] to geopotential altitude h [m].
 func GeomToGeopot(altGeom float64) float64 {
+	if math.IsNaN(altGeom) || math.IsInf(altGeom, 0) {
+		return 0
+	}
+	if altGeom <= -REarth+1.0 {
+		altGeom = -REarth + 1.0
+	}
 	return (REarth * altGeom) / (REarth + altGeom)
 }
 
 // GeopotToGeom converts geopotential altitude h [m] to geometric altitude Z [m].
 func GeopotToGeom(altGeopot float64) float64 {
+	if math.IsNaN(altGeopot) || math.IsInf(altGeopot, 0) {
+		return 0
+	}
+	if altGeopot >= REarth-1.0 {
+		altGeopot = REarth - 1.0
+	}
 	return (REarth * altGeopot) / (REarth - altGeopot)
 }
 
 // SutherlandViscosity returns dynamic viscosity mu [Pa*s] via Sutherland's law.
 func SutherlandViscosity(tempK float64) float64 {
-	if tempK <= 1.0 {
+	if math.IsNaN(tempK) || math.IsInf(tempK, 0) || tempK <= 1.0 {
 		tempK = 1.0
 	}
 	return (SutherlandBeta * tempK * math.Sqrt(tempK)) / (tempK + SutherlandS)
@@ -96,7 +108,7 @@ func SutherlandViscosity(tempK float64) float64 {
 
 // SpeedOfSound returns dry-air acoustic speed a [m/s].
 func SpeedOfSound(tempK float64) float64 {
-	if tempK <= 1.0 {
+	if math.IsNaN(tempK) || math.IsInf(tempK, 0) || tempK <= 1.0 {
 		tempK = 1.0
 	}
 	return math.Sqrt(Gamma * RDry * tempK)

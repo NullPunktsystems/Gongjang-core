@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"os"
@@ -251,7 +252,7 @@ func (n *Node) PublishState(ctx context.Context, entityType, entityID string, pa
 	if eid == "" {
 		return StateUpdate{}, errors.New("appmesh: entityID required")
 	}
-	raw, err := json.Marshal(payload)
+	raw, err := fastjson.Marshal(payload)
 	if err != nil {
 		return StateUpdate{}, err
 	}
@@ -500,7 +501,7 @@ func (n *Node) attachClient(ctx context.Context, c *bus.Client, b *bus.Broker) e
 	})
 	c.HandleRPC(RPCInvokeAction, func(rctx context.Context, fromApp string, payload json.RawMessage) (any, error) {
 		var inv ActionInvocation
-		if err := json.Unmarshal(payload, &inv); err != nil {
+		if err := fastjson.Unmarshal(payload, &inv); err != nil {
 			return ActionResult{OK: false, Message: err.Error()}, err
 		}
 		if inv.FromApp == "" {
@@ -566,7 +567,7 @@ func (n *Node) subscribeEntityTopic(ctx context.Context, c *bus.Client, key stri
 			return
 		}
 		var upd StateUpdate
-		if err := json.Unmarshal(payload, &upd); err != nil {
+		if err := fastjson.Unmarshal(payload, &upd); err != nil {
 			return
 		}
 		if upd.SenderApp == n.opts.Manifest.AppID {

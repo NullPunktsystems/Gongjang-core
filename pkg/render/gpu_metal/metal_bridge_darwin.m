@@ -206,6 +206,8 @@ static int ensure_targets(NPMetalContextObj *ctx, int width, int height, char *e
     ctx->msaaDepthTex = nil;
     ctx->resolveTex = nil;
     ctx->uploadTex = nil;
+    ctx->width = 0;
+    ctx->height = 0;
 
     MTLTextureDescriptor *colorDesc =
         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
@@ -258,6 +260,10 @@ static int ensure_targets(NPMetalContextObj *ctx, int width, int height, char *e
     ctx->resolveTex = [ctx->device newTextureWithDescriptor:resolveDesc];
     ctx->uploadTex = [ctx->device newTextureWithDescriptor:uploadDesc];
     if (!ctx->msaaColorTex || !ctx->msaaDepthTex || !ctx->resolveTex || !ctx->uploadTex) {
+        ctx->msaaColorTex = nil;
+        ctx->msaaDepthTex = nil;
+        ctx->resolveTex = nil;
+        ctx->uploadTex = nil;
         copy_cstr(err_buf, err_cap, "failed to allocate Metal offscreen render targets");
         return -1;
     }

@@ -85,3 +85,24 @@ func BenchmarkCodeMode_SearchAll104(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkCodeMode_SearchAll104_PreparedSpec(b *testing.B) {
+	spec, err := NewPreparedSpec(buildBenchSpec104())
+	if err != nil {
+		b.Fatalf("NewPreparedSpec: %v", err)
+	}
+	ctx := context.Background()
+	code := `() => tools.filter(t => t.category === "aero" && t.read_only).map(t => ({ name: t.name, cli: t.cli }))`
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		res, err := EvalSearch(ctx, spec, code)
+		if err != nil {
+			b.Fatalf("EvalSearch: %v", err)
+		}
+		if res == nil || len(res.RawJSON) == 0 {
+			b.Fatal("empty result")
+		}
+	}
+}

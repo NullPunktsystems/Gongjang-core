@@ -2,7 +2,7 @@ package hwvcs
 
 import (
 	"bytes"
-	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"math"
@@ -337,7 +337,7 @@ func (s *CommentStore) MarshalJSON() ([]byte, error) {
 	for _, c := range s.comments {
 		out.Comments = append(out.Comments, cloneComment(c))
 	}
-	return json.Marshal(out)
+	return fastjson.Marshal(out)
 }
 
 // UnmarshalJSON accepts the object form written by MarshalJSON or a bare
@@ -345,10 +345,10 @@ func (s *CommentStore) MarshalJSON() ([]byte, error) {
 func (s *CommentStore) UnmarshalJSON(data []byte) error {
 	var in storeJSON
 	if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
-		if err := json.Unmarshal(trimmed, &in.Comments); err != nil {
+		if err := fastjson.Unmarshal(trimmed, &in.Comments); err != nil {
 			return fmt.Errorf("hwvcs: unmarshal comments: %w", err)
 		}
-	} else if err := json.Unmarshal(data, &in); err != nil {
+	} else if err := fastjson.Unmarshal(data, &in); err != nil {
 		return fmt.Errorf("hwvcs: unmarshal comments: %w", err)
 	}
 	comments := make([]Comment, 0, len(in.Comments))
@@ -379,7 +379,7 @@ func (s *CommentStore) UnmarshalJSON(data []byte) error {
 // SaveToFile atomically writes the store as JSON (0600) with traversal and
 // symlink protection.
 func (s *CommentStore) SaveToFile(path string) error {
-	data, err := json.MarshalIndent(s, "", "  ")
+	data, err := fastjson.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf("hwvcs: marshal comments: %w", err)
 	}
@@ -393,7 +393,7 @@ func LoadCommentsFromFile(path string) (*CommentStore, error) {
 		return nil, err
 	}
 	s := NewCommentStore()
-	if err := json.Unmarshal(data, s); err != nil {
+	if err := fastjson.Unmarshal(data, s); err != nil {
 		return nil, err
 	}
 	return s, nil

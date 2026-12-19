@@ -31,6 +31,28 @@ type vmIntrinsics struct {
 	objectFreeze  goja.Callable
 }
 
+// PreparedSpec is an immutable, pre-marshaled search specification bound directly
+// to its pooled VM entry so repeated EvalSearch calls skip JSON marshaling,
+// SHA-256 hashing, and pool map lookups.
+type PreparedSpec struct {
+	entry *specPoolEntry
+}
+
+// NewPreparedSpec marshals spec once and binds it to an isolated search VM pool.
+func NewPreparedSpec(spec any) (*PreparedSpec, error) {
+	var rawSpec []byte
+	var err error
+	if rm, ok := spec.(json.RawMessage); ok && len(rm) > 0 && json.Valid(rm) {
+		rawSpec = rm
+	} else {
+		rawSpec, err = json.Marshal(spec)
+		if err != nil {
+			return nil, fmt.Errorf("%w: marshal spec: %v", ErrScriptError, err)
+		}
+	}
+	return &PreparedSpec{entry: getOrCreateSpecPool(rawSpec)}, nil
+}
+
 // EvalSearch runs JS code in an isolated VM with deep-cloned, recursively
 // frozen `spec` and `tools` globals and no `app` global. VMs with frozen
 // intrinsics and spec are pooled per spec digest and strictly scrubbed/verified
@@ -57,18 +79,23 @@ func EvalSearch(ctx context.Context, spec any, code string, limits ...Limits) (r
 		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)
 	}
 
-	var rawSpec []byte
-	if rm, ok := spec.(json.RawMessage); ok && len(rm) > 0 && json.Valid(rm) {
-		rawSpec = rm
+	var entry *specPoolEntry
+	if ps, ok := spec.(*PreparedSpec); ok && ps != nil && ps.entry != nil {
+		entry = ps.entry
 	} else {
-		rawSpec, err = json.Marshal(spec)
-		if err != nil {
-			return nil, fmt.Errorf("%w: marshal spec: %v", ErrScriptError, err)
+		var rawSpec []byte
+		if rm, ok := spec.(json.RawMessage); ok && len(rm) > 0 && json.Valid(rm) {
+			rawSpec = rm
+		} else {
+			rawSpec, err = json.Marshal(spec)
+			if err != nil {
+				return nil, fmt.Errorf("%w: marshal spec: %v", ErrScriptError, err)
+			}
 		}
+		entry = getOrCreateSpecPool(rawSpec)
 	}
 
 	start := time.Now()
-	entry := getOrCreateSpecPool(rawSpec)
 	pvm, err := entry.acquire()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrScriptError, err)

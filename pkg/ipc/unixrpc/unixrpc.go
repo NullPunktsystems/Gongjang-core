@@ -335,7 +335,9 @@ func (s *Server) serve(conn net.Conn) {
 		_ = conn.Close()
 	}()
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 0, 64*1024), MaxFrameBytes)
+	bp := getScannerBuf()
+	defer putScannerBuf(bp)
+	sc.Buffer(*bp, MaxFrameBytes)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
@@ -418,6 +420,28 @@ func invoke(ctx context.Context, fn Handler, params json.RawMessage) (result any
 
 var reqSeq atomic.Int64
 
+const scannerInitBufSize = 64 * 1024
+
+var scannerBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, scannerInitBufSize)
+		return &b
+	},
+}
+
+func getScannerBuf() *[]byte {
+	bp := scannerBufPool.Get().(*[]byte)
+	*bp = (*bp)[:0]
+	return bp
+}
+
+func putScannerBuf(bp *[]byte) {
+	if cap(*bp) <= scannerInitBufSize {
+		*bp = (*bp)[:0]
+		scannerBufPool.Put(bp)
+	}
+}
+
 // Call sends one request to the server at socketPath and returns the raw
 // result. Remote errors are returned as *RPCError; connection failures wrap
 // ErrUnavailable. Without a ctx deadline, DefaultCallTimeout applies.
@@ -459,7 +483,9 @@ func Call(ctx context.Context, socketPath, method string, params any) (json.RawM
 		return nil, callErr(ctx, method, "write", err)
 	}
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 0, 64*1024), MaxFrameBytes)
+	bp := getScannerBuf()
+	defer putScannerBuf(bp)
+	sc.Buffer(*bp, MaxFrameBytes)
 	if !sc.Scan() {
 		err := sc.Err()
 		if err == nil {

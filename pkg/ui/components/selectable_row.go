@@ -3,13 +3,13 @@ package components
 import (
 	"image"
 
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
+	"github.com/NullPunktsystems/santokki/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )

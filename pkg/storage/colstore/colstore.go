@@ -5,7 +5,6 @@
 package colstore
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -86,14 +85,16 @@ func Write(w io.Writer, cs *ColumnStore) error {
 		}
 	}
 
-	var dataBuf bytes.Buffer
+	colBytes := rowCount * 8
+	dataBytes := make([]byte, len(cs.Columns)*colBytes)
 	metas := make([]colMeta, len(cs.Columns))
 	for i, c := range cs.Columns {
-		offset := uint64(colStoreHeaderSize + dataBuf.Len())
+		base := i * colBytes
+		offset := uint64(colStoreHeaderSize + base)
 		minV, maxV := math.Inf(1), math.Inf(-1)
 		hasFinite := false
-		var raw8 [8]byte
-		for _, v := range c.Values {
+		dst := dataBytes[base : base+colBytes]
+		for j, v := range c.Values {
 			if !math.IsNaN(v) && !math.IsInf(v, 0) {
 				hasFinite = true
 				if v < minV {
@@ -103,8 +104,7 @@ func Write(w io.Writer, cs *ColumnStore) error {
 					maxV = v
 				}
 			}
-			binary.LittleEndian.PutUint64(raw8[:], math.Float64bits(v))
-			dataBuf.Write(raw8[:])
+			binary.LittleEndian.PutUint64(dst[j*8:], math.Float64bits(v))
 		}
 		if !hasFinite {
 			minV, maxV = 0, 0
@@ -113,13 +113,12 @@ func Write(w io.Writer, cs *ColumnStore) error {
 			Name:   c.Name,
 			Unit:   c.Unit,
 			Offset: offset,
-			Length: uint64(rowCount * 8),
+			Length: uint64(colBytes),
 			Min:    minV,
 			Max:    maxV,
 		}
 	}
 
-	dataBytes := dataBuf.Bytes()
 	dataHash := sha256.Sum256(dataBytes)
 	footer := colStoreFooter{
 		Schema:     cs.Schema,

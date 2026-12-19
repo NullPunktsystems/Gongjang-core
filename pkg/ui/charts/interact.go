@@ -2,10 +2,10 @@ package charts
 
 import (
 	"fmt"
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/pointer"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/io/pointer"
+	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	"image"
 	"image/color"

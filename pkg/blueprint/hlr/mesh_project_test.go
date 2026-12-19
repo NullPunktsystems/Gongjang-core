@@ -238,3 +238,35 @@ func TestHLR_NaNAndInfGeometryFilteredSafely(t *testing.T) {
 		t.Fatalf("expected NaN edge to be skipped in ProjectWithHLR, got %d segments", len(out))
 	}
 }
+
+func TestProjectViewsParity(t *testing.T) {
+	t.Parallel()
+
+	tris := makeBoxTris(0, 0, 0, 2.0, 1.2, 0.8)
+	tris = append(tris, makeBoxTris(1.2, 0.2, 0.1, 0.9, 0.5, 0.4)...)
+	cams := []hlr.Camera{
+		hlr.StandardCamera(hlr.ViewSide),
+		hlr.StandardCamera(hlr.ViewTop),
+		hlr.StandardCamera(hlr.ViewFront),
+		hlr.StandardCamera(hlr.ViewIso),
+	}
+	opts := hlr.MeshHLROptions{IncludeHidden: true, SubSamples: 4}
+	mp := hlr.NewMeshProjector(tris)
+
+	gotViews := mp.ProjectViews(cams, opts)
+	if len(gotViews) != len(cams) {
+		t.Fatalf("ProjectViews returned %d views, want %d", len(gotViews), len(cams))
+	}
+	for i, cam := range cams {
+		want := mp.Project(cam, opts)
+		got := gotViews[i]
+		if len(got) != len(want) {
+			t.Fatalf("view %s: len=%d, want %d", cam.Type, len(got), len(want))
+		}
+		for j := range want {
+			if got[j] != want[j] {
+				t.Fatalf("view %s seg[%d]: got=%+v want=%+v", cam.Type, j, got[j], want[j])
+			}
+		}
+	}
+}

@@ -3,7 +3,7 @@ package viewport
 import (
 	"math"
 
-	"gioui.org/f32"
+	"github.com/NullPunktsystems/santokki/f32"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"

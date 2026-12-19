@@ -548,13 +548,17 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, sess *Sess
 		return
 	}
 
+	releaseSSESeat, ok := s.connectSSESeat(w, r, sess)
+	if !ok {
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	releaseSSESeat := s.connectSSESeat(r, sess)
 	sub := rm.addSubscriber(sess.User)
 	defer func() {
 		rm.removeSubscriber(sub.id)

@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,6 +86,8 @@ type BatchReport struct {
 type lazySlot struct {
 	filename string
 	loader   Loader
+	fsys     fs.FS
+	prefix   string
 	once     sync.Once
 	ens      *neural.ResNetEnsemble
 	err      error
@@ -91,7 +95,29 @@ type lazySlot struct {
 
 func (ls *lazySlot) load() (*neural.ResNetEnsemble, error) {
 	ls.once.Do(func() {
-		if ls.loader == nil || ls.filename == "" {
+		if ls.filename == "" {
+			ls.err = ErrNotTrained
+			return
+		}
+		if ls.fsys != nil && strings.HasSuffix(ls.filename, ".gz") {
+			p := ls.filename
+			if ls.prefix != "" {
+				p = path.Join(ls.prefix, ls.filename)
+			}
+			f, err := ls.fsys.Open(p)
+			if err != nil {
+				ls.err = err
+				return
+			}
+			defer f.Close()
+			sizeHint := 0
+			if st, serr := f.Stat(); serr == nil && st.Size() > 0 {
+				sizeHint = int(st.Size())
+			}
+			ls.ens, ls.err = neural.LoadResNetCheckpointGZReader(f, sizeHint)
+			return
+		}
+		if ls.loader == nil {
 			ls.err = ErrNotTrained
 			return
 		}
@@ -113,6 +139,8 @@ func (ls *lazySlot) load() (*neural.ResNetEnsemble, error) {
 type Fleet struct {
 	mu     sync.RWMutex
 	loader Loader
+	fsys   fs.FS
+	prefix string
 	order  []ModelID
 	specs  map[ModelID]ModelSpec
 	models map[ModelID]*neural.ResNetEnsemble
@@ -134,6 +162,7 @@ func New(loader Loader, specs ...ModelSpec) *Fleet {
 }
 
 // NewFromFS constructs a Fleet backed by an fs.FS (such as embed.FS) under prefix.
+// Gzipped checkpoints stream directly from fsys.Open without copying compressed bytes to heap.
 func NewFromFS(fsys fs.FS, prefix string, specs ...ModelSpec) *Fleet {
 	var loader Loader
 	if fsys != nil {
@@ -145,7 +174,18 @@ func NewFromFS(fsys fs.FS, prefix string, specs ...ModelSpec) *Fleet {
 			return fs.ReadFile(fsys, p)
 		}
 	}
-	return New(loader, specs...)
+	f := &Fleet{
+		loader: loader,
+		fsys:   fsys,
+		prefix: prefix,
+		specs:  make(map[ModelID]ModelSpec, len(specs)),
+		models: make(map[ModelID]*neural.ResNetEnsemble, len(specs)),
+		slots:  make(map[ModelID]*lazySlot, len(specs)),
+	}
+	for _, sp := range specs {
+		_ = f.AddSpec(sp)
+	}
+	return f
 }
 
 // AddSpec registers a ModelSpec into the fleet. If the ID already exists, its
@@ -163,6 +203,8 @@ func (f *Fleet) AddSpec(spec ModelSpec) error {
 	f.slots[spec.ID] = &lazySlot{
 		filename: spec.Filename,
 		loader:   f.loader,
+		fsys:     f.fsys,
+		prefix:   f.prefix,
 	}
 	return nil
 }
@@ -223,11 +265,15 @@ func (f *Fleet) Warm() {
 	}
 	f.mu.RUnlock()
 
+	workers := min(len(toLoad), max(1, runtime.GOMAXPROCS(0)))
+	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for _, slot := range toLoad {
 		wg.Add(1)
 		go func(ls *lazySlot) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			_, _ = ls.load()
 		}(slot)
 	}

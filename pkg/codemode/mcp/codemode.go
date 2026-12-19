@@ -124,13 +124,41 @@ func decodeCodeArg(raw json.RawMessage) (string, error) {
 	return arg.Code, nil
 }
 
+func (s *Server) preparedSearchSpec() (*sandbox.PreparedSpec, error) {
+	ver := s.reg.Version()
+	s.specMu.RLock()
+	if s.cachedSpec != nil && s.cachedSpecVer == ver {
+		ps := s.cachedSpec
+		s.specMu.RUnlock()
+		return ps, nil
+	}
+	s.specMu.RUnlock()
+
+	ps, err := sandbox.NewPreparedSpec(s.reg.Spec(s.cfg.AppName).ToMap())
+	if err != nil {
+		return nil, err
+	}
+	s.specMu.Lock()
+	if s.cachedSpec == nil || s.cachedSpecVer < ver {
+		s.cachedSpec = ps
+		s.cachedSpecVer = ver
+	} else {
+		ps = s.cachedSpec
+	}
+	s.specMu.Unlock()
+	return ps, nil
+}
+
 func (s *Server) callSearch(ctx context.Context, rawArgs json.RawMessage) *callToolResult {
 	code, err := decodeCodeArg(rawArgs)
 	if err != nil {
 		return errorToolResult("invalid_input", err.Error())
 	}
-	specMap := s.reg.Spec(s.cfg.AppName).ToMap()
-	res, err := sandbox.EvalSearch(ctx, specMap, code, s.cfg.Limits)
+	spec, err := s.preparedSearchSpec()
+	if err != nil {
+		return errorToolResult(classifyCallError(err), err.Error())
+	}
+	res, err := sandbox.EvalSearch(ctx, spec, code, s.cfg.Limits)
 	if err != nil {
 		return errorToolResult(classifyCallError(err), err.Error())
 	}

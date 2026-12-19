@@ -23,10 +23,22 @@ const (
 	// FallbackBackendID identifies the deterministic pure-Go software rasterizer.
 	FallbackBackendID = "swrast"
 
-	envRenderBackend = "NULLPUNKT_RENDER_BACKEND"
-	envDisableMetal  = "NULLPUNKT_DISABLE_METAL"
-	defaultMSAA      = 4
+	envRenderBackend   = "NULLPUNKT_RENDER_BACKEND"
+	envDisableMetal    = "NULLPUNKT_DISABLE_METAL"
+	defaultMSAA        = 4
+	maxRenderTargetDim = 16384
 )
+
+func validateRenderTargetBounds(w, h, dstLen int) (int, error) {
+	if w < 1 || h < 1 || w > maxRenderTargetDim || h > maxRenderTargetDim {
+		return 0, fmt.Errorf("gpu_metal: invalid render target bounds %dx%d (dst=%d)", w, h, dstLen)
+	}
+	need64 := int64(w) * int64(h) * 4
+	if need64 <= 0 || need64 > int64(^uint(0)>>1) || int64(dstLen) < need64 {
+		return 0, fmt.Errorf("gpu_metal: invalid render target bounds %dx%d (dst=%d)", w, h, dstLen)
+	}
+	return int(need64), nil
+}
 
 // ErrUnavailable is returned when hardware Metal rendering is unavailable on
 // the current platform, build configuration, or environment.

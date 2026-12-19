@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/layout"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 )
 

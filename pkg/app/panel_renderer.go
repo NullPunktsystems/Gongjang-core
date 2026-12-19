@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"image/color"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
+	"github.com/NullPunktsystems/santokki/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ext"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"

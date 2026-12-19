@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/png"
+	png "github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 	"math"
 )
 

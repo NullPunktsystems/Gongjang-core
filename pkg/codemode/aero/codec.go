@@ -4,6 +4,7 @@ package aero
 
 import (
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"math"
@@ -96,7 +97,7 @@ func EncodeArgs(toolSpec neural.AeroPolicyToolSpec, schema map[string]any, argMe
 		obj[name] = clamped
 	}
 
-	raw, err := json.Marshal(obj)
+	raw, err := fastjson.Marshal(obj)
 	if err != nil {
 		return nil, fmt.Errorf("%w: marshal args: %v", ErrInvalidArgs, err)
 	}
@@ -216,6 +217,18 @@ func effectiveBounds(spec neural.AeroPolicyToolSpec, idx int, propSchema map[str
 
 func clampNumericArg(v float64, spec neural.AeroPolicyToolSpec, idx int, propSchema map[string]any) float64 {
 	lo, hasLo, hi, hasHi := effectiveBounds(spec, idx, propSchema)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		if hasLo && hasHi {
+			return 0.5 * (lo + hi)
+		}
+		if hasLo {
+			return lo
+		}
+		if hasHi {
+			return hi
+		}
+		return 0
+	}
 	if hasLo && v < lo {
 		v = lo
 	}

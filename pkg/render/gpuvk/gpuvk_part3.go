@@ -3,11 +3,14 @@ package gpuvk
 import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"image"
 	"image/color"
 	"math"
+	"runtime"
 	"strings"
+	"sync"
 )
 
 type selCreaseVKey [3]int32
@@ -402,4 +405,196 @@ func ensureRGBA(img *image.RGBA, w, h int) *image.RGBA {
 		return img
 	}
 	return image.NewRGBA(image.Rect(0, 0, w, h))
+}
+
+func appendPrimaryVertsFastCAD(
+	dstOpaque []gpuVertex,
+	m *scene.MeshBuffer,
+	selectedComp uint32,
+	failingComps map[uint32]bool,
+	compNames map[uint32]string,
+	sc *scene.Scene,
+	usePrecomputedN bool,
+	smoothN [][3][3]float32,
+) []gpuVertex {
+	nTris := m.TriangleCount()
+	nVerts := len(m.Positions) / 3
+	base := len(dstOpaque)
+	need := base + nTris*3
+	if cap(dstOpaque) < need {
+		grown := make([]gpuVertex, need)
+		copy(grown, dstOpaque)
+		dstOpaque = grown
+	} else {
+		dstOpaque = dstOpaque[:need]
+	}
+	outSlice := dstOpaque[base:need]
+	positions := m.Positions
+	indices := m.Indices
+	compIDs := m.ComponentID
+	panelIDs := m.PanelID
+	smoothNormals := m.SmoothNormals
+
+	uVerts := uint32(nVerts)
+	hasPanels := len(panelIDs) > 0
+	hasComps := len(compIDs) > 0
+
+	fillRange := func(t0, t1 int) {
+		var lastCID uint32
+		var lastCR, lastCG, lastCB, lastRC float32
+		var lastSel, lastFail bool
+		var baseVert gpuVertex
+		hasLast := false
+		for t := t0; t < t1; t++ {
+			t3 := t * 3
+			vi0 := indices[t3]
+			vi1 := indices[t3+1]
+			vi2 := indices[t3+2]
+			if vi0 >= uVerts || vi1 >= uVerts || vi2 >= uVerts {
+				continue
+			}
+			var compID, panelID uint32
+			if hasComps && t < len(compIDs) {
+				compID = compIDs[t]
+			}
+			if hasPanels && t < len(panelIDs) {
+				panelID = panelIDs[t]
+			}
+			if !hasLast || compID != lastCID {
+				var name string
+				if compNames != nil {
+					name = compNames[compID]
+				}
+				lastSel = sc.IsComponentSelected(compID) || (selectedComp != 0 && compID == selectedComp)
+				lastFail = len(failingComps) > 0 && failingComps[compID]
+				lastRC = decalRoleClass(name)
+				lastCR, lastCG, lastCB = cadSolidPartColor(compID, name)
+				lastCID = compID
+				hasLast = true
+
+				cr, cg, cb := lastCR, lastCG, lastCB
+				rimR, rimG, rimB, rimStr := float32(42.0/255.0), float32(46.0/255.0), float32(54.0/255.0), float32(0.0)
+				if lastSel {
+					rimR, rimG, rimB, rimStr = 249.0/255.0, 115.0/255.0, 22.0/255.0, 1.05
+					cr = min32(1.0, cr*1.03)
+					cg = min32(1.0, cg*1.02)
+				}
+				if lastFail {
+					rimR, rimG, rimB, rimStr = 220.0/255.0, 38.0/255.0, 38.0/255.0, 0.92
+					const failR, failG, failB = float32(220.0 / 255.0), float32(38.0 / 255.0), float32(38.0 / 255.0)
+					cr = cr*0.28 + failR*0.72
+					cg = cg*0.28 + failG*0.72
+					cb = cb*0.28 + failB*0.72
+				}
+				baseVert = gpuVertex{
+					r: cr, g: cg, b: cb, a: 1.0,
+					met: 0.0, rough: 0.50, sp: lastRC, scl: 0.0,
+					rr: rimR, rg: rimG, rb: rimB, rStr: rimStr,
+					pickID: pick.EncodePickID(compID, 0),
+				}
+			}
+
+			v := baseVert
+			if panelID != 0 {
+				cr, cg, cb := lastCR, lastCG, lastCB
+				vMet, vRough, vSp, vScl := float32(0.0), float32(0.50), lastRC, float32(0.0)
+				rimR, rimG, rimB, rimStr := float32(42.0/255.0), float32(46.0/255.0), float32(54.0/255.0), float32(0.0)
+				if lastSel {
+					rimR, rimG, rimB, rimStr = 249.0/255.0, 115.0/255.0, 22.0/255.0, 1.05
+				}
+				if lastFail {
+					rimR, rimG, rimB, rimStr = 220.0/255.0, 38.0/255.0, 38.0/255.0, 0.92
+				}
+				if (panelID & scene.PanelFlagCockpitInterior) != 0 {
+					cr, cg, cb = 52.0/255.0, 58.0/255.0, 68.0/255.0
+					vMet, vRough, vSp = 0.08, 0.80, 4.0
+				} else if (panelID & scene.PanelFlagHingeGroove) != 0 {
+					cr, cg, cb = 38.0/255.0, 43.0/255.0, 51.0/255.0
+					vMet, vRough = 0.0, 0.78
+				} else if (panelID & scene.PanelFlagControlSurface) != 0 {
+					vScl = 1.0
+					subCode := (panelID & scene.PanelSubSurfaceMask) >> scene.PanelSubSurfaceShift
+					if tr, tg, tb, ok := subSurfaceCADTone(subCode); ok {
+						cr = cr*0.40 + tr*0.60
+						cg = cg*0.40 + tg*0.60
+						cb = cb*0.40 + tb*0.60
+					} else {
+						cr *= 0.78
+						cg *= 0.80
+						cb *= 0.84
+					}
+					if (panelID & scene.PanelFlagSubSelected) != 0 {
+						if !lastFail {
+							rimR, rimG, rimB, rimStr = 232.0/255.0, 111.0/255.0, 58.0/255.0, 0.85
+						}
+						const selR, selG, selB = float32(232.0 / 255.0), float32(111.0 / 255.0), float32(58.0 / 255.0)
+						cr = cr*0.38 + selR*0.62
+						cg = cg*0.38 + selG*0.62
+						cb = cb*0.38 + selB*0.62
+					}
+				}
+				if lastSel {
+					cr = min32(1.0, cr*1.03)
+					cg = min32(1.0, cg*1.02)
+				}
+				if lastFail {
+					const failR, failG, failB = float32(220.0 / 255.0), float32(38.0 / 255.0), float32(38.0 / 255.0)
+					cr = cr*0.28 + failR*0.72
+					cg = cg*0.28 + failG*0.72
+					cb = cb*0.28 + failB*0.72
+				}
+				v = gpuVertex{
+					r: cr, g: cg, b: cb, a: 1.0,
+					met: vMet, rough: vRough, sp: vSp, scl: vScl,
+					rr: rimR, rg: rimG, rb: rimB, rStr: rimStr,
+					pickID: pick.EncodePickID(compID, panelID),
+				}
+			}
+
+			p0b, p1b, p2b := vi0*3, vi1*3, vi2*3
+			var n0, n1, n2 [3]float32
+			if usePrecomputedN {
+				n0, n1, n2 = smoothNormals[t3], smoothNormals[t3+1], smoothNormals[t3+2]
+			} else {
+				n0, n1, n2 = smoothN[t][0], smoothN[t][1], smoothN[t][2]
+			}
+			v0 := v
+			v0.px, v0.py, v0.pz = positions[p0b], positions[p0b+1], positions[p0b+2]
+			v0.nx, v0.ny, v0.nz = n0[0], n0[1], n0[2]
+			outSlice[t3] = v0
+
+			v1 := v
+			v1.px, v1.py, v1.pz = positions[p1b], positions[p1b+1], positions[p1b+2]
+			v1.nx, v1.ny, v1.nz = n1[0], n1[1], n1[2]
+			outSlice[t3+1] = v1
+
+			v2 := v
+			v2.px, v2.py, v2.pz = positions[p2b], positions[p2b+1], positions[p2b+2]
+			v2.nx, v2.ny, v2.nz = n2[0], n2[1], n2[2]
+			outSlice[t3+2] = v2
+		}
+	}
+
+	workers := min(max(runtime.GOMAXPROCS(0), 1), 6)
+	if nTris >= 2048 && workers > 1 {
+		chunk := (nTris + workers - 1) / workers
+		var wg sync.WaitGroup
+		for w := 1; w < workers; w++ {
+			s0 := w * chunk
+			if s0 >= nTris {
+				break
+			}
+			s1 := min(s0+chunk, nTris)
+			wg.Add(1)
+			go func(a, b int) {
+				defer wg.Done()
+				fillRange(a, b)
+			}(s0, s1)
+		}
+		fillRange(0, min(chunk, nTris))
+		wg.Wait()
+	} else {
+		fillRange(0, nTris)
+	}
+	return dstOpaque
 }

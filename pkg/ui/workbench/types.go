@@ -7,9 +7,9 @@ package workbench
 import (
 	"image"
 
-	"gioui.org/layout"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"

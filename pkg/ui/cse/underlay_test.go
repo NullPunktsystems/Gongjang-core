@@ -7,9 +7,9 @@ import (
 	"math"
 	"testing"
 
-	"gioui.org/f32"
-	"gioui.org/layout"
-	"gioui.org/op"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )

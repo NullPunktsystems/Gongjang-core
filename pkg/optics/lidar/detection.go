@@ -183,45 +183,38 @@ func EvaluateStealth(mesh *Mesh, cfg DetectionConfig) (*StealthSummary, error) {
 		return nil, err
 	}
 
-	type stepOut struct {
-		pt       PolarEnvelopePoint
-		hotspots []FacetHotspot
-		err      error
-	}
-	results := make([]stepOut, nSteps)
+	envelope := make([]PolarEnvelopePoint, nSteps)
+	stepErrs := make([]error, nSteps)
 	stepSpan := 360.0 / float64(nSteps)
 
 	evalStep := func(i int) {
 		az := float64(i) * stepSpan
 		dir := DirectionFromAzEl(az, cfg.ElevationDeg)
 
-		res, err := computeLCSPrepared(prepped, dir, dir, wl, cfg.EnableSelfShadowing, topK)
+		res, err := computeLCSPreparedValue(prepped, dir, dir, wl, cfg.EnableSelfShadowing, 0, nil)
 		if err != nil {
-			results[i].err = fmt.Errorf("compute lcs at az=%.1f: %w", az, err)
+			stepErrs[i] = fmt.Errorf("compute lcs at az=%.1f: %w", az, err)
 			return
 		}
 
 		r50, err := MaxDetectionRangeM(cfg.Sensor, cfg.Atmosphere, res.TotalLCS_M2, pfa, 0.50, maxSearch)
 		if err != nil {
-			results[i].err = err
+			stepErrs[i] = err
 			return
 		}
 		r90, err := MaxDetectionRangeM(cfg.Sensor, cfg.Atmosphere, res.TotalLCS_M2, pfa, 0.90, maxSearch)
 		if err != nil {
-			results[i].err = err
+			stepErrs[i] = err
 			return
 		}
 
-		results[i] = stepOut{
-			pt: PolarEnvelopePoint{
-				AzimuthDeg:   az,
-				ElevationDeg: cfg.ElevationDeg,
-				LCS_M2:       res.TotalLCS_M2,
-				LCS_dBsm:     res.TotalLCS_dBsm,
-				MaxRange50M:  r50,
-				MaxRange90M:  r90,
-			},
-			hotspots: res.Hotspots,
+		envelope[i] = PolarEnvelopePoint{
+			AzimuthDeg:   az,
+			ElevationDeg: cfg.ElevationDeg,
+			LCS_M2:       res.TotalLCS_M2,
+			LCS_dBsm:     res.TotalLCS_dBsm,
+			MaxRange50M:  r50,
+			MaxRange90M:  r90,
 		}
 	}
 
@@ -244,28 +237,26 @@ func EvaluateStealth(mesh *Mesh, cfg DetectionConfig) (*StealthSummary, error) {
 		wg.Wait()
 	}
 
-	envelope := make([]PolarEnvelopePoint, nSteps)
 	sumLCS := 0.0
 	sumR90 := 0.0
 	peakLCS := -1.0
 	peakAz := 0.0
+	peakIdx := -1
 	minLCS := math.Inf(1)
 	maxR50 := 0.0
 	maxR90 := 0.0
-	var peakHotspots []FacetHotspot
 
 	for i := range nSteps {
-		if results[i].err != nil {
-			return nil, results[i].err
+		if stepErrs[i] != nil {
+			return nil, stepErrs[i]
 		}
-		pt := results[i].pt
-		envelope[i] = pt
+		pt := envelope[i]
 		sumLCS += pt.LCS_M2
 		sumR90 += pt.MaxRange90M
 		if pt.LCS_M2 > peakLCS {
 			peakLCS = pt.LCS_M2
 			peakAz = pt.AzimuthDeg
-			peakHotspots = results[i].hotspots
+			peakIdx = i
 		}
 		if pt.LCS_M2 < minLCS {
 			minLCS = pt.LCS_M2
@@ -276,6 +267,16 @@ func EvaluateStealth(mesh *Mesh, cfg DetectionConfig) (*StealthSummary, error) {
 		if pt.MaxRange90M > maxR90 {
 			maxR90 = pt.MaxRange90M
 		}
+	}
+
+	var peakHotspots []FacetHotspot
+	if peakIdx >= 0 {
+		peakDir := DirectionFromAzEl(peakAz, cfg.ElevationDeg)
+		peakRes, err := computeLCSPrepared(prepped, peakDir, peakDir, wl, cfg.EnableSelfShadowing, topK)
+		if err != nil {
+			return nil, fmt.Errorf("compute lcs at az=%.1f: %w", peakAz, err)
+		}
+		peakHotspots = peakRes.Hotspots
 	}
 
 	meanLCS := sumLCS / float64(len(envelope))

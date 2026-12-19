@@ -62,8 +62,8 @@ func TestGongjangCoreArchitectureInvariants(t *testing.T) {
 			if strings.Contains(imp, "Ingeniumware/aperture") {
 				t.Errorf("domain leak: %q imports aperture package %q", pkg, imp)
 			}
-			if !allowUI && strings.HasPrefix(imp, "gioui.org/") {
-				t.Errorf("headless violation: %q imports Gio %q", pkg, imp)
+			if !allowUI && (strings.HasPrefix(imp, "github.com/NullPunktsystems/santokki/") || strings.HasPrefix(imp, "github.com/NullPunktsystems/santokki/")) {
+				t.Errorf("headless violation: %q imports UI toolkit %q", pkg, imp)
 			}
 		}
 	}

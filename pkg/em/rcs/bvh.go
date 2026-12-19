@@ -321,27 +321,111 @@ func (b *BVH) buildNode(start, end int) int32 {
 }
 
 func rayIntersectsBBox(orig, invDir math3d.Vec3, bb *math3d.BBox3, tMin, tMax float64) bool {
-	tx1 := (bb.Min.X - orig.X) * invDir.X
-	tx2 := (bb.Max.X - orig.X) * invDir.X
-	tMin = max(tMin, min(tx1, tx2))
-	tMax = min(tMax, max(tx1, tx2))
-	if tMax < tMin {
+	var tx1, tx2 float64
+	if invDir.X >= 0 {
+		tx1 = (bb.Min.X - orig.X) * invDir.X
+		tx2 = (bb.Max.X - orig.X) * invDir.X
+	} else {
+		tx1 = (bb.Max.X - orig.X) * invDir.X
+		tx2 = (bb.Min.X - orig.X) * invDir.X
+	}
+	if tx1 > tMin {
+		tMin = tx1
+	}
+	if tx2 < tMax {
+		tMax = tx2
+	}
+	if !(tMax >= tMin) {
 		return false
 	}
 
-	ty1 := (bb.Min.Y - orig.Y) * invDir.Y
-	ty2 := (bb.Max.Y - orig.Y) * invDir.Y
-	tMin = max(tMin, min(ty1, ty2))
-	tMax = min(tMax, max(ty1, ty2))
-	if tMax < tMin {
+	var ty1, ty2 float64
+	if invDir.Y >= 0 {
+		ty1 = (bb.Min.Y - orig.Y) * invDir.Y
+		ty2 = (bb.Max.Y - orig.Y) * invDir.Y
+	} else {
+		ty1 = (bb.Max.Y - orig.Y) * invDir.Y
+		ty2 = (bb.Min.Y - orig.Y) * invDir.Y
+	}
+	if ty1 > tMin {
+		tMin = ty1
+	}
+	if ty2 < tMax {
+		tMax = ty2
+	}
+	if !(tMax >= tMin) {
 		return false
 	}
 
-	tz1 := (bb.Min.Z - orig.Z) * invDir.Z
-	tz2 := (bb.Max.Z - orig.Z) * invDir.Z
-	tMin = max(tMin, min(tz1, tz2))
-	tMax = min(tMax, max(tz1, tz2))
+	var tz1, tz2 float64
+	if invDir.Z >= 0 {
+		tz1 = (bb.Min.Z - orig.Z) * invDir.Z
+		tz2 = (bb.Max.Z - orig.Z) * invDir.Z
+	} else {
+		tz1 = (bb.Max.Z - orig.Z) * invDir.Z
+		tz2 = (bb.Min.Z - orig.Z) * invDir.Z
+	}
+	if tz1 > tMin {
+		tMin = tz1
+	}
+	if tz2 < tMax {
+		tMax = tz2
+	}
 	return tMax >= tMin
+}
+
+func rayIntersectsBBoxNear(orig, invDir math3d.Vec3, bb *math3d.BBox3, tMin, tMax float64) (float64, bool) {
+	var tx1, tx2 float64
+	if invDir.X >= 0 {
+		tx1 = (bb.Min.X - orig.X) * invDir.X
+		tx2 = (bb.Max.X - orig.X) * invDir.X
+	} else {
+		tx1 = (bb.Max.X - orig.X) * invDir.X
+		tx2 = (bb.Min.X - orig.X) * invDir.X
+	}
+	if tx1 > tMin {
+		tMin = tx1
+	}
+	if tx2 < tMax {
+		tMax = tx2
+	}
+	if !(tMax >= tMin) {
+		return 0, false
+	}
+
+	var ty1, ty2 float64
+	if invDir.Y >= 0 {
+		ty1 = (bb.Min.Y - orig.Y) * invDir.Y
+		ty2 = (bb.Max.Y - orig.Y) * invDir.Y
+	} else {
+		ty1 = (bb.Max.Y - orig.Y) * invDir.Y
+		ty2 = (bb.Min.Y - orig.Y) * invDir.Y
+	}
+	if ty1 > tMin {
+		tMin = ty1
+	}
+	if ty2 < tMax {
+		tMax = ty2
+	}
+	if !(tMax >= tMin) {
+		return 0, false
+	}
+
+	var tz1, tz2 float64
+	if invDir.Z >= 0 {
+		tz1 = (bb.Min.Z - orig.Z) * invDir.Z
+		tz2 = (bb.Max.Z - orig.Z) * invDir.Z
+	} else {
+		tz1 = (bb.Max.Z - orig.Z) * invDir.Z
+		tz2 = (bb.Min.Z - orig.Z) * invDir.Z
+	}
+	if tz1 > tMin {
+		tMin = tz1
+	}
+	if tz2 < tMax {
+		tMax = tz2
+	}
+	return tMin, tMax >= tMin
 }
 
 func safeInv(v float64) float64 {
@@ -374,6 +458,10 @@ func (b *BVH) intersectPrecomp(orig, dir, invDir math3d.Vec3, tMin, tMax float64
 	bestT := tMax
 	bestTri := int32(-1)
 
+	if !rayIntersectsBBox(orig, invDir, &nodes[0].BBox, tMin, bestT) {
+		return Hit{}, false
+	}
+
 	var stack [64]int32
 	sp := 1
 	stack[0] = 0
@@ -381,9 +469,6 @@ func (b *BVH) intersectPrecomp(orig, dir, invDir math3d.Vec3, tMin, tMax float64
 	for sp > 0 {
 		sp--
 		node := &nodes[stack[sp]]
-		if !rayIntersectsBBox(orig, invDir, &node.BBox, tMin, bestT) {
-			continue
-		}
 		if node.Count > 0 {
 			end := node.Start + node.Count
 			for i := node.Start; i < end; i++ {
@@ -394,11 +479,27 @@ func (b *BVH) intersectPrecomp(orig, dir, invDir math3d.Vec3, tMin, tMax float64
 				}
 			}
 		} else {
+			var tL, tR float64
+			var hitL, hitR bool
 			if node.Left >= 0 {
-				stack[sp] = node.Left
-				sp++
+				tL, hitL = rayIntersectsBBoxNear(orig, invDir, &nodes[node.Left].BBox, tMin, bestT)
 			}
 			if node.Right >= 0 {
+				tR, hitR = rayIntersectsBBoxNear(orig, invDir, &nodes[node.Right].BBox, tMin, bestT)
+			}
+			if hitL && hitR {
+				if tL <= tR {
+					stack[sp] = node.Right
+					stack[sp+1] = node.Left
+				} else {
+					stack[sp] = node.Left
+					stack[sp+1] = node.Right
+				}
+				sp += 2
+			} else if hitL {
+				stack[sp] = node.Left
+				sp++
+			} else if hitR {
 				stack[sp] = node.Right
 				sp++
 			}

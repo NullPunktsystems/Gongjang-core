@@ -36,17 +36,24 @@ func projectMeshRange(
 	}
 	useLivBase := liv != nil && (opts.Shading == ShadingMatte || opts.Shading == ShadingPathTrace)
 	const lx0, ly0, lz0 float32 = -0.3482, 0.4477, 0.8238
+	normals := m.Normals
+	hasNormals := len(normals) > 0
+	positions := m.Positions
+	indices := m.Indices
+	uVerts := uint32(nVerts)
 
 	for t := tStart; t < tEnd; t++ {
-		vi0 := m.Indices[t*3]
-		vi1 := m.Indices[t*3+1]
-		vi2 := m.Indices[t*3+2]
-		if int(vi0) >= nVerts || int(vi1) >= nVerts || int(vi2) >= nVerts {
+		t3 := t * 3
+		vi0 := indices[t3]
+		vi1 := indices[t3+1]
+		vi2 := indices[t3+2]
+		if vi0 >= uVerts || vi1 >= uVerts || vi2 >= uVerts {
 			continue
 		}
-		p0x, p0y, p0z := m.Positions[vi0*3], m.Positions[vi0*3+1], m.Positions[vi0*3+2]
-		p1x, p1y, p1z := m.Positions[vi1*3], m.Positions[vi1*3+1], m.Positions[vi1*3+2]
-		p2x, p2y, p2z := m.Positions[vi2*3], m.Positions[vi2*3+1], m.Positions[vi2*3+2]
+		p0b, p1b, p2b := vi0*3, vi1*3, vi2*3
+		p0x, p0y, p0z := positions[p0b], positions[p0b+1], positions[p0b+2]
+		p1x, p1y, p1z := positions[p1b], positions[p1b+1], positions[p1b+2]
+		p2x, p2y, p2z := positions[p2b], positions[p2b+1], positions[p2b+2]
 
 		var hasClip bool
 		var clip0, clip1, clip2 float32
@@ -108,30 +115,35 @@ func projectMeshRange(
 			fnx, fny, fnz = -fnx, -fny, -fnz
 		}
 
-		resolveVertNormal := func(vi uint32) (float32, float32, float32) {
-			if int(vi*3+2) >= len(m.Normals) {
-				return fnx, fny, fnz
+		n0x, n0y, n0z := fnx, fny, fnz
+		n1x, n1y, n1z := fnx, fny, fnz
+		n2x, n2y, n2z := fnx, fny, fnz
+		if hasNormals {
+			resolveVertNormal := func(vi uint32) (float32, float32, float32) {
+				if int(vi*3+2) >= len(normals) {
+					return fnx, fny, fnz
+				}
+				vnx, vny, vnz := normals[vi*3], normals[vi*3+1], normals[vi*3+2]
+				vlSq := vnx*vnx + vny*vny + vnz*vnz
+				if vlSq <= 1e-12 {
+					return fnx, fny, fnz
+				}
+				inv := fastInvSqrt32(vlSq)
+				vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
+				dot := vnx*fnx + vny*fny + vnz*fnz
+				if dot < 0 {
+					vnx, vny, vnz = -vnx, -vny, -vnz
+					dot = -dot
+				}
+				if dot < 0.74314 {
+					return fnx, fny, fnz
+				}
+				return vnx, vny, vnz
 			}
-			vnx, vny, vnz := m.Normals[vi*3], m.Normals[vi*3+1], m.Normals[vi*3+2]
-			vlSq := vnx*vnx + vny*vny + vnz*vnz
-			if vlSq <= 1e-12 {
-				return fnx, fny, fnz
-			}
-			inv := fastInvSqrt32(vlSq)
-			vnx, vny, vnz = vnx*inv, vny*inv, vnz*inv
-			dot := vnx*fnx + vny*fny + vnz*fnz
-			if dot < 0 {
-				vnx, vny, vnz = -vnx, -vny, -vnz
-				dot = -dot
-			}
-			if dot < 0.74314 {
-				return fnx, fny, fnz
-			}
-			return vnx, vny, vnz
+			n0x, n0y, n0z = resolveVertNormal(vi0)
+			n1x, n1y, n1z = resolveVertNormal(vi1)
+			n2x, n2y, n2z = resolveVertNormal(vi2)
 		}
-		n0x, n0y, n0z := resolveVertNormal(vi0)
-		n1x, n1y, n1z := resolveVertNormal(vi1)
-		n2x, n2y, n2z := resolveVertNormal(vi2)
 
 		var compID, panelID uint32
 		if t < len(m.ComponentID) {

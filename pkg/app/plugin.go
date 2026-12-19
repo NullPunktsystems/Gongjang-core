@@ -4,8 +4,8 @@ import (
 	"image"
 	"image/color"
 
-	"gioui.org/io/key"
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ext"

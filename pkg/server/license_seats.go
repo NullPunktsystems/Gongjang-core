@@ -185,17 +185,22 @@ func (t *seatTracker) acquire(seatID string) (allowed bool, activeCount int, max
 	return true, len(t.active), t.maxSeats
 }
 
-func (t *seatTracker) connectSSE(seatID string) {
+func (t *seatTracker) connectSSE(seatID string) (allowed bool, activeCount int, maxSeats int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	now := t.now()
+	t.pruneLocked(now)
 	if entry, ok := t.active[seatID]; ok {
 		entry.lastSeen = now
 		entry.sseConns++
-		return
+		return true, len(t.active), t.maxSeats
+	}
+	if len(t.active) >= t.maxSeats {
+		return false, len(t.active), t.maxSeats
 	}
 	t.active[seatID] = &seatEntry{lastSeen: now, sseConns: 1}
+	return true, len(t.active), t.maxSeats
 }
 
 func (t *seatTracker) disconnectSSE(seatID string) {
@@ -280,15 +285,27 @@ func (s *Server) checkSeat(w http.ResponseWriter, r *http.Request, sess *Session
 	return true
 }
 
-func (s *Server) connectSSESeat(r *http.Request, sess *Session) func() {
+func (s *Server) connectSSESeat(w http.ResponseWriter, r *http.Request, sess *Session) (func(), bool) {
 	if s.seats == nil {
-		return func() {}
+		return func() {}, true
 	}
 	seatID := seatIDForRequest(r, sess)
-	s.seats.connectSSE(seatID)
+	allowed, active, maxSeats := s.seats.connectSSE(seatID)
+	if !allowed {
+		errCode := ErrCodeSeatLimitExceeded
+		if s.cfg.LocalPeerMode {
+			errCode = ErrCodeLocalPeerLimitExceeded
+		}
+		writeJSON(w, http.StatusForbidden, SeatLimitError{
+			Error:       errCode,
+			MaxSeats:    maxSeats,
+			ActiveSeats: active,
+		})
+		return nil, false
+	}
 	return func() {
 		s.seats.disconnectSSE(seatID)
-	}
+	}, true
 }
 
 func (s *Server) releaseSeat(r *http.Request, sess *Session) {

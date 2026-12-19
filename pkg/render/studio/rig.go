@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"image/png"
+	png "github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 	"math"
 	"os"
 	"os/exec"

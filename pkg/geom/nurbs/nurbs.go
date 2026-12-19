@@ -50,7 +50,7 @@ func FindSpan(n, p int, u float64, knots []float64) int {
 // BasisFuns computes the p+1 non-vanishing B-spline basis functions N_{i-p,p}(u) .. N_{i,p}(u)
 // (Piegl & Tiller Algorithm A2.2).
 func BasisFuns(span int, u float64, p int, knots []float64) []float64 {
-	if p < 0 {
+	if p < 0 || len(knots) == 0 || span < p || span+p >= len(knots) || math.IsNaN(u) || math.IsInf(u, 0) {
 		return nil
 	}
 	N := make([]float64, p+1)
@@ -59,6 +59,9 @@ func BasisFuns(span int, u float64, p int, knots []float64) []float64 {
 }
 
 func basisFunsInto(N []float64, span int, u float64, p int, knots []float64) {
+	if p < 0 || len(N) <= p || len(knots) == 0 || span < p || span+p >= len(knots) || math.IsNaN(u) || math.IsInf(u, 0) {
+		return
+	}
 	var leftStack, rightStack [16]float64
 	var left, right []float64
 	if p < len(leftStack) {
@@ -96,42 +99,78 @@ func safeDiv(num, den float64) float64 {
 // DersBasisFuns computes non-vanishing basis functions and their derivatives up to order nDers
 // (Piegl & Tiller Algorithm A2.3). Returns ders[k][j] = k-th derivative of N_{span-p+j,p}(u).
 func DersBasisFuns(span int, u float64, p, nDers int, knots []float64) [][]float64 {
+	if p < 0 || nDers < 0 || len(knots) == 0 || span < p || span+p >= len(knots) || math.IsNaN(u) || math.IsInf(u, 0) {
+		return nil
+	}
 	if nDers > p {
 		nDers = p
 	}
-	ndu := make([][]float64, p+1)
-	for i := range ndu {
-		ndu[i] = make([]float64, p+1)
+	stride := p + 1
+	flat := make([]float64, (nDers+1)*stride)
+	ders := make([][]float64, nDers+1)
+	for i := range ders {
+		ders[i] = flat[i*stride : (i+1)*stride]
 	}
-	left := make([]float64, p+1)
-	right := make([]float64, p+1)
-	ndu[0][0] = 1.0
+	dersBasisFunsFlat(flat, span, u, p, nDers, knots)
+	return ders
+}
 
+// dersBasisFunsFlat writes (nDers+1)x(p+1) basis derivatives into flat in row-major order
+// with zero heap allocations for degrees p <= 8.
+func dersBasisFunsFlat(flat []float64, span int, u float64, p, nDers int, knots []float64) {
+	if p < 0 || nDers < 0 || len(knots) == 0 || span < p || span+p >= len(knots) || math.IsNaN(u) || math.IsInf(u, 0) {
+		return
+	}
+	if nDers > p {
+		nDers = p
+	}
+	stride := p + 1
+	if len(flat) < (nDers+1)*stride {
+		return
+	}
+
+	var nduStack [9 * 9]float64
+	var leftStack, rightStack [9]float64
+	var aStack [2 * 9]float64
+
+	var ndu, left, right, a0, a1 []float64
+	if stride <= 9 {
+		ndu = nduStack[:stride*stride]
+		left = leftStack[:stride]
+		right = rightStack[:stride]
+		a0 = aStack[:stride]
+		a1 = aStack[stride : 2*stride]
+	} else {
+		ndu = make([]float64, stride*stride)
+		left = make([]float64, stride)
+		right = make([]float64, stride)
+		a0 = make([]float64, stride)
+		a1 = make([]float64, stride)
+	}
+
+	ndu[0] = 1.0
 	for j := 1; j <= p; j++ {
 		left[j] = u - knots[span+1-j]
 		right[j] = knots[span+j] - u
 		saved := 0.0
+		jOff := j * stride
 		for r := 0; r < j; r++ {
-			ndu[j][r] = right[r+1] + left[j-r]
+			ndu[jOff+r] = right[r+1] + left[j-r]
 			var temp float64
-			if ndu[j][r] != 0 {
-				temp = ndu[r][j-1] / ndu[j][r]
+			if ndu[jOff+r] != 0 {
+				temp = ndu[r*stride+j-1] / ndu[jOff+r]
 			}
-			ndu[r][j] = saved + right[r+1]*temp
+			ndu[r*stride+j] = saved + right[r+1]*temp
 			saved = left[j-r] * temp
 		}
-		ndu[j][j] = saved
+		ndu[jOff+j] = saved
 	}
 
-	ders := make([][]float64, nDers+1)
-	for i := range ders {
-		ders[i] = make([]float64, p+1)
-	}
 	for j := 0; j <= p; j++ {
-		ders[0][j] = ndu[j][p]
+		flat[j] = ndu[j*stride+p]
 	}
 
-	a := [2][]float64{make([]float64, p+1), make([]float64, p+1)}
+	a := [2][]float64{a0, a1}
 	for r := 0; r <= p; r++ {
 		s1, s2 := 0, 1
 		a[0][0] = 1.0
@@ -139,9 +178,10 @@ func DersBasisFuns(span int, u float64, p, nDers int, knots []float64) [][]float
 			d := 0.0
 			rk := r - k
 			pk := p - k
+			pk1Off := (pk + 1) * stride
 			if r >= k {
-				a[s2][0] = safeDiv(a[s1][0], ndu[pk+1][rk])
-				d = a[s2][0] * ndu[rk][pk]
+				a[s2][0] = safeDiv(a[s1][0], ndu[pk1Off+rk])
+				d = a[s2][0] * ndu[rk*stride+pk]
 			}
 			j1 := 1
 			if rk < -1 {
@@ -152,25 +192,25 @@ func DersBasisFuns(span int, u float64, p, nDers int, knots []float64) [][]float
 				j2 = p - r
 			}
 			for j := j1; j <= j2; j++ {
-				a[s2][j] = safeDiv(a[s1][j]-a[s1][j-1], ndu[pk+1][rk+j])
-				d += a[s2][j] * ndu[rk+j][pk]
+				a[s2][j] = safeDiv(a[s1][j]-a[s1][j-1], ndu[pk1Off+rk+j])
+				d += a[s2][j] * ndu[(rk+j)*stride+pk]
 			}
 			if r <= pk {
-				a[s2][k] = safeDiv(-a[s1][k-1], ndu[pk+1][r])
-				d += a[s2][k] * ndu[r][pk]
+				a[s2][k] = safeDiv(-a[s1][k-1], ndu[pk1Off+r])
+				d += a[s2][k] * ndu[r*stride+pk]
 			}
-			ders[k][r] = d
+			flat[k*stride+r] = d
 			s1, s2 = s2, s1
 		}
 	}
 	r := float64(p)
 	for k := 1; k <= nDers; k++ {
+		kOff := k * stride
 		for j := 0; j <= p; j++ {
-			ders[k][j] *= r
+			flat[kOff+j] *= r
 		}
 		r *= float64(p - k)
 	}
-	return ders
 }
 
 // ClampedUniformKnots builds a clamped uniform knot vector in [0, 1] for nCtrl control points and degree p.
@@ -341,31 +381,71 @@ func (s *NURBSSurface) EvalDeriv(u, v float64) (pt, su, sv, normal math3d.Vec3) 
 	}
 	spanU := FindSpan(s.NumU-1, s.DegreeU, u, s.KnotsU)
 	spanV := FindSpan(s.NumV-1, s.DegreeV, v, s.KnotsV)
-	du := DersBasisFuns(spanU, u, s.DegreeU, 1, s.KnotsU)
-	dv := DersBasisFuns(spanV, v, s.DegreeV, 1, s.KnotsV)
+	nDersU := 1
+	if s.DegreeU == 0 {
+		nDersU = 0
+	}
+	nDersV := 1
+	if s.DegreeV == 0 {
+		nDersV = 0
+	}
+	strideU := s.DegreeU + 1
+	strideV := s.DegreeV + 1
+	var duStack, dvStack [18]float64
+	var duFlat, dvFlat []float64
+	if (nDersU+1)*strideU <= len(duStack) {
+		duFlat = duStack[:(nDersU+1)*strideU]
+	} else {
+		duFlat = make([]float64, (nDersU+1)*strideU)
+	}
+	if (nDersV+1)*strideV <= len(dvStack) {
+		dvFlat = dvStack[:(nDersV+1)*strideV]
+	} else {
+		dvFlat = make([]float64, (nDersV+1)*strideV)
+	}
+	dersBasisFunsFlat(duFlat, spanU, u, s.DegreeU, nDersU, s.KnotsU)
+	dersBasisFunsFlat(dvFlat, spanV, v, s.DegreeV, nDersV, s.KnotsV)
+
+	du0 := duFlat[:strideU]
+	var du1 []float64
+	if nDersU >= 1 {
+		du1 = duFlat[strideU : 2*strideU]
+	}
+	dv0 := dvFlat[:strideV]
+	var dv1 []float64
+	if nDersV >= 1 {
+		dv1 = dvFlat[strideV : 2*strideV]
+	}
 
 	var a0, au, av math3d.Vec3
 	var w0, wu, wv float64
 	for i := 0; i <= s.DegreeU; i++ {
 		iu := spanU - s.DegreeU + i
+		rowOff := iu * s.NumV
+		u0 := du0[i]
+		u1 := 0.0
+		if len(du1) > 0 {
+			u1 = du1[i]
+		}
 		for j := 0; j <= s.DegreeV; j++ {
 			jv := spanV - s.DegreeV + j
-			idx := iu*s.NumV + jv
+			idx := rowOff + jv
 			w := 1.0
 			if len(s.Weights) > idx {
 				w = s.Weights[idx]
 			}
 			p := s.CtrlPts[idx]
-			b00 := du[0][i] * dv[0][j] * w
+			v0w := dv0[j] * w
+			b00 := u0 * v0w
 			a0 = a0.Add(p.Scale(b00))
 			w0 += b00
-			if len(du) > 1 {
-				b10 := du[1][i] * dv[0][j] * w
+			if len(du1) > 0 {
+				b10 := u1 * v0w
 				au = au.Add(p.Scale(b10))
 				wu += b10
 			}
-			if len(dv) > 1 {
-				b01 := du[0][i] * dv[1][j] * w
+			if len(dv1) > 0 {
+				b01 := u0 * dv1[j] * w
 				av = av.Add(p.Scale(b01))
 				wv += b01
 			}
@@ -374,9 +454,10 @@ func (s *NURBSSurface) EvalDeriv(u, v float64) (pt, su, sv, normal math3d.Vec3) 
 	if w0 == 0 {
 		return math3d.Vec3{}, math3d.Vec3{}, math3d.Vec3{}, math3d.Vec3{}
 	}
-	pt = a0.Scale(1.0 / w0)
-	su = au.Sub(pt.Scale(wu)).Scale(1.0 / w0)
-	sv = av.Sub(pt.Scale(wv)).Scale(1.0 / w0)
+	invW := 1.0 / w0
+	pt = a0.Scale(invW)
+	su = au.Sub(pt.Scale(wu)).Scale(invW)
+	sv = av.Sub(pt.Scale(wv)).Scale(invW)
 	normal = su.Cross(sv).Normalized()
 	return pt, su, sv, normal
 }

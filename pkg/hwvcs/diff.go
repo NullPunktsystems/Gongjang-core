@@ -1,7 +1,7 @@
 package hwvcs
 
 import (
-	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"fmt"
 	"reflect"
 	"sort"
@@ -38,10 +38,10 @@ type SnapshotDiff struct {
 // DiffJSON computes a deterministic structural diff between two JSON documents.
 func DiffJSON(fromRaw, toRaw []byte) (*SnapshotDiff, error) {
 	var a, b any
-	if err := json.Unmarshal(fromRaw, &a); err != nil {
+	if err := fastjson.Unmarshal(fromRaw, &a); err != nil {
 		return nil, fmt.Errorf("hwvcs: unmarshal from snapshot: %w", err)
 	}
-	if err := json.Unmarshal(toRaw, &b); err != nil {
+	if err := fastjson.Unmarshal(toRaw, &b); err != nil {
 		return nil, fmt.Errorf("hwvcs: unmarshal to snapshot: %w", err)
 	}
 
@@ -153,7 +153,7 @@ func walkDiff(prefix string, a, b any, out *[]FieldChange) {
 }
 
 func formatLeaf(v any) string {
-	raw, err := json.Marshal(v)
+	raw, err := fastjson.Marshal(v)
 	if err != nil {
 		return fmt.Sprint(v)
 	}

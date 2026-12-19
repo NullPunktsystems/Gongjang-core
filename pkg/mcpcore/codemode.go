@@ -3,6 +3,7 @@ package mcpcore
 import (
 	"context"
 	"encoding/json"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"errors"
 	"fmt"
 	"strings"
@@ -85,7 +86,7 @@ func (s *Server) ToCodeModeRegistry(opts ...CodeModeOption) (*codemode.Registry,
 		}
 		if len(spec.InputSchema) > 0 {
 			var parsed map[string]any
-			if err := json.Unmarshal(spec.InputSchema, &parsed); err != nil {
+			if err := fastjson.Unmarshal(spec.InputSchema, &parsed); err != nil {
 				return nil, fmt.Errorf("mcpcore: decode inputSchema for %q: %w", spec.Name, err)
 			}
 			if parsed != nil {
@@ -192,7 +193,7 @@ func unwrapCallToolResult(res *CallToolResult) (any, error) {
 		txt := strings.TrimSpace(res.Content[0].Text)
 		if txt != "" {
 			var decoded any
-			if err := json.Unmarshal([]byte(txt), &decoded); err == nil {
+			if err := fastjson.Unmarshal([]byte(txt), &decoded); err == nil {
 				return decoded, nil
 			}
 		}

@@ -140,109 +140,99 @@ func BuildBOM(entries []PartEntry) (*BOMReport, error) {
 		return a.Description < b.Description
 	})
 
-	type groupAcc struct {
-		line       BOMLine
-		compSet    map[string]struct{}
-		attrs      map[string]string
-	}
-	groups := make(map[groupKey]*groupAcc, len(norm))
-	keys := make([]groupKey, 0, len(norm))
-
 	rep := &BOMReport{
-		MassByCategory: make(map[string]float64),
+		MassByCategory: make(map[string]float64, 8),
 	}
 	var moment [3]float64
 
-	for _, e := range norm {
-		k := groupKey{
-			partNumber:   e.PartNumber,
-			manufacturer: e.Manufacturer,
-			category:     e.Category,
-		}
-		acc, ok := groups[k]
-		if !ok {
-			acc = &groupAcc{
-				line: BOMLine{
-					PartNumber:   e.PartNumber,
-					Manufacturer: e.Manufacturer,
-					Category:     e.Category,
-				},
-				compSet: make(map[string]struct{}),
-			}
-			groups[k] = acc
-			keys = append(keys, k)
+	// norm is already sorted by (Category, PartNumber, Manufacturer, RefDes, ...),
+	// so grouping is a single linear run-length scan with zero intermediate group map.
+	n := len(norm)
+	rep.Lines = make([]BOMLine, 0, min(n, 64))
+	for i := 0; i < n; {
+		first := &norm[i]
+		cat, pn, mfg := first.Category, first.PartNumber, first.Manufacturer
+		j := i + 1
+		for j < n && norm[j].Category == cat && norm[j].PartNumber == pn && norm[j].Manufacturer == mfg {
+			j++
 		}
 
-		if e.Description != "" && (acc.line.Description == "" || e.Description < acc.line.Description) {
-			acc.line.Description = e.Description
+		line := BOMLine{
+			PartNumber:   pn,
+			Manufacturer: mfg,
+			Category:     cat,
 		}
-		if e.RefDes != "" {
-			acc.line.RefDes = append(acc.line.RefDes, e.RefDes)
-		}
-		for _, c := range e.Compliance {
-			if tc := strings.TrimSpace(c); tc != "" {
-				acc.compSet[tc] = struct{}{}
+		var compSet map[string]struct{}
+		var attrs map[string]string
+		var refDes []string
+
+		for k := i; k < j; k++ {
+			e := &norm[k]
+			if e.Description != "" && (line.Description == "" || e.Description < line.Description) {
+				line.Description = e.Description
 			}
-		}
-		if len(e.Attributes) > 0 {
-			if acc.attrs == nil {
-				acc.attrs = make(map[string]string, len(e.Attributes))
+			if e.RefDes != "" {
+				if refDes == nil {
+					refDes = make([]string, 0, j-i)
+				}
+				refDes = append(refDes, e.RefDes)
 			}
-			for ak, av := range e.Attributes {
-				if prev, exists := acc.attrs[ak]; !exists || av < prev {
-					acc.attrs[ak] = av
+			for _, c := range e.Compliance {
+				if tc := strings.TrimSpace(c); tc != "" {
+					if compSet == nil {
+						compSet = make(map[string]struct{}, len(e.Compliance))
+					}
+					compSet[tc] = struct{}{}
 				}
 			}
+			if len(e.Attributes) > 0 {
+				if attrs == nil {
+					attrs = make(map[string]string, len(e.Attributes))
+				}
+				for ak, av := range e.Attributes {
+					if prev, exists := attrs[ak]; !exists || av < prev {
+						attrs[ak] = av
+					}
+				}
+			}
+
+			qtyF := float64(e.Quantity)
+			entryMass := qtyF * e.UnitMassKG
+			entryCost := qtyF * e.UnitCostEUR
+
+			line.TotalQty += e.Quantity
+			line.TotalMassKG += entryMass
+			line.TotalCostEUR += entryCost
+
+			rep.TotalQuantity += e.Quantity
+			rep.TotalMassKG += entryMass
+			rep.TotalCostEUR += entryCost
+			rep.MassByCategory[cat] += entryMass
+
+			moment[0] += entryMass * e.CenterOfMassM[0]
+			moment[1] += entryMass * e.CenterOfMassM[1]
+			moment[2] += entryMass * e.CenterOfMassM[2]
 		}
 
-		qtyF := float64(e.Quantity)
-		entryMass := qtyF * e.UnitMassKG
-		entryCost := qtyF * e.UnitCostEUR
-
-		acc.line.TotalQty += e.Quantity
-		acc.line.TotalMassKG += entryMass
-		acc.line.TotalCostEUR += entryCost
-
-		rep.TotalQuantity += e.Quantity
-		rep.TotalMassKG += entryMass
-		rep.TotalCostEUR += entryCost
-		rep.MassByCategory[e.Category] += entryMass
-
-		moment[0] += entryMass * e.CenterOfMassM[0]
-		moment[1] += entryMass * e.CenterOfMassM[1]
-		moment[2] += entryMass * e.CenterOfMassM[2]
-	}
-
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].category != keys[j].category {
-			return keys[i].category < keys[j].category
-		}
-		if keys[i].partNumber != keys[j].partNumber {
-			return keys[i].partNumber < keys[j].partNumber
-		}
-		return keys[i].manufacturer < keys[j].manufacturer
-	})
-
-	rep.Lines = make([]BOMLine, 0, len(keys))
-	for _, k := range keys {
-		acc := groups[k]
-		sort.Strings(acc.line.RefDes)
-		if len(acc.compSet) > 0 {
-			comp := make([]string, 0, len(acc.compSet))
-			for tag := range acc.compSet {
+		// RefDes is already in ascending order from the norm sort.
+		line.RefDes = refDes
+		if len(compSet) > 0 {
+			comp := make([]string, 0, len(compSet))
+			for tag := range compSet {
 				comp = append(comp, tag)
 			}
 			sort.Strings(comp)
-			acc.line.Compliance = comp
+			line.Compliance = comp
 		}
-		if len(acc.attrs) > 0 {
-			acc.line.Attributes = acc.attrs
+		if len(attrs) > 0 {
+			line.Attributes = attrs
 		}
-		if acc.line.TotalQty > 0 {
-			acc.line.UnitMassKG = acc.line.TotalMassKG / float64(acc.line.TotalQty)
-			acc.line.UnitCostEUR = acc.line.TotalCostEUR / float64(acc.line.TotalQty)
+		if line.TotalQty > 0 {
+			line.UnitMassKG = line.TotalMassKG / float64(line.TotalQty)
+			line.UnitCostEUR = line.TotalCostEUR / float64(line.TotalQty)
 		}
-		rep.Lines = append(rep.Lines, acc.line)
+		rep.Lines = append(rep.Lines, line)
+		i = j
 	}
 	rep.TotalUniqueParts = len(rep.Lines)
 	if rep.TotalMassKG > 0 {

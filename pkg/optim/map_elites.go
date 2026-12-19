@@ -26,7 +26,8 @@ type MAPElitesConfig struct {
 	EtaC           float64                            `json:"eta_c"`
 	EtaM           float64                            `json:"eta_m"`
 	MutationSigma  float64                            `json:"mutation_sigma"`
-	Seed           uint64                             `json:"seed"`
+	Seed           uint64                               `json:"seed"`
+	Workers        int                                  `json:"workers,omitempty"` // 0 = auto (all cores), 1 = serial, >1 = bounded parallel workers
 	ClassifyNiche  func(row, col, rows, cols int) string `json:"-"`
 }
 

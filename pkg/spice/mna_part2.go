@@ -144,10 +144,13 @@ func buildFreqGrid(startHz, stopHz float64, ptsPerDec, linPts int, logScale bool
 		total = 2
 	}
 	out := make([]float64, total)
-	for i := range total {
-		frac := float64(i) / float64(total-1)
-		out[i] = startHz * math.Pow(10.0, frac*decades)
+	ratio := math.Pow(stopHz/startHz, 1.0/float64(total-1))
+	f := startHz
+	for i := range total - 1 {
+		out[i] = f
+		f *= ratio
 	}
+	out[total-1] = stopHz
 	return out
 }
 

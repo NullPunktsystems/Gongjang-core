@@ -69,8 +69,13 @@ func RecomputeFaceNormalsAndAreas(pm *PanelMesh) {
 		if pm.FaceIsTri[i] {
 			p0, p1, p2 := pm.Vertices[f[0]], pm.Vertices[f[1]], pm.Vertices[f[2]]
 			c := p1.Sub(p0).Cross(p2.Sub(p0))
-			pm.Areas[i] = 0.5 * c.Norm()
-			pm.Normals[i] = c.Normalized()
+			norm := c.Norm()
+			pm.Areas[i] = 0.5 * norm
+			if norm > 1e-12 {
+				pm.Normals[i] = c.Scale(1.0 / norm)
+			} else {
+				pm.Normals[i] = math3d.Vec3{}
+			}
 		} else {
 			if f[3] >= nv {
 				pm.Areas[i] = 0
@@ -79,8 +84,13 @@ func RecomputeFaceNormalsAndAreas(pm *PanelMesh) {
 			}
 			p0, p1, p2, p3 := pm.Vertices[f[0]], pm.Vertices[f[1]], pm.Vertices[f[2]], pm.Vertices[f[3]]
 			c := p2.Sub(p0).Cross(p3.Sub(p1))
-			pm.Areas[i] = 0.5 * c.Norm()
-			pm.Normals[i] = c.Normalized()
+			norm := c.Norm()
+			pm.Areas[i] = 0.5 * norm
+			if norm > 1e-12 {
+				pm.Normals[i] = c.Scale(1.0 / norm)
+			} else {
+				pm.Normals[i] = math3d.Vec3{}
+			}
 		}
 	}
 }
@@ -92,8 +102,24 @@ func RotateMeshRodrigues(pm *PanelMesh, origin, axis math3d.Vec3, angleRad float
 	if pm == nil || !isFiniteF64(angleRad) || !isFiniteVec3(origin) || !isFiniteVec3(axis) || axis.NormSq() == 0 || math.Abs(angleRad) == 0 {
 		return out
 	}
+	k := axis.Normalized()
+	if k.NormSq() == 0 {
+		return out
+	}
+	sinA, cosA := math.Sincos(angleRad)
+	oneMinusCos := 1.0 - cosA
 	for i, p := range out.Vertices {
-		out.Vertices[i] = rotatePointRodrigues(p, origin, axis, angleRad)
+		vx, vy, vz := p.X-origin.X, p.Y-origin.Y, p.Z-origin.Z
+		// k x v
+		cx := k.Y*vz - k.Z*vy
+		cy := k.Z*vx - k.X*vz
+		cz := k.X*vy - k.Y*vx
+		dot := (k.X*vx + k.Y*vy + k.Z*vz) * oneMinusCos
+		out.Vertices[i] = math3d.Vec3{
+			X: origin.X + vx*cosA + cx*sinA + k.X*dot,
+			Y: origin.Y + vy*cosA + cy*sinA + k.Y*dot,
+			Z: origin.Z + vz*cosA + cz*sinA + k.Z*dot,
+		}
 	}
 	RecomputeFaceNormalsAndAreas(out)
 	return out

@@ -289,8 +289,22 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 		iters = iter
 
 		// 1. Compute penalized element stiffnesses E_e(rho_e)
-		for e := 0; e < ne; e++ {
-			eEff[e] = eMin + math.Pow(rho[e], cfg.Penal)*(e0-eMin)
+		dE := e0 - eMin
+		switch cfg.Penal {
+		case 3.0:
+			for e := 0; e < ne; e++ {
+				re := rho[e]
+				eEff[e] = eMin + (re*re*re)*dE
+			}
+		case 2.0:
+			for e := 0; e < ne; e++ {
+				re := rho[e]
+				eEff[e] = eMin + (re*re)*dE
+			}
+		default:
+			for e := 0; e < ne; e++ {
+				eEff[e] = eMin + math.Pow(rho[e], cfg.Penal)*dE
+			}
 		}
 
 		// 2. Solve K(rho) * u = f via matrix-free Jacobi-PCG (warm-started from previous u)
@@ -298,22 +312,29 @@ func RunSIMP(ctx context.Context, cfg SIMPConfig) (*SIMPResult, error) {
 
 		// 3. Compute compliance C = u^T K u and element sensitivities dC/drho_e
 		comp := 0.0
+		negPenalDE := -cfg.Penal * dE
 		for e := 0; e < ne; e++ {
 			dofs := edofs[e]
-			var ue [8]float64
-			for i := 0; i < 8; i++ {
-				ue[i] = u[dofs[i]]
-			}
-			ce := 0.0
-			for i := 0; i < 8; i++ {
-				rowDot := 0.0
-				for j := 0; j < 8; j++ {
-					rowDot += ke[i][j] * ue[j]
-				}
-				ce += ue[i] * rowDot
-			}
+			u0, u1, u2, u3 := u[dofs[0]], u[dofs[1]], u[dofs[2]], u[dofs[3]]
+			u4, u5, u6, u7 := u[dofs[4]], u[dofs[5]], u[dofs[6]], u[dofs[7]]
+			ce := u0*(ke[0][0]*u0+ke[0][1]*u1+ke[0][2]*u2+ke[0][3]*u3+ke[0][4]*u4+ke[0][5]*u5+ke[0][6]*u6+ke[0][7]*u7) +
+				u1*(ke[1][0]*u0+ke[1][1]*u1+ke[1][2]*u2+ke[1][3]*u3+ke[1][4]*u4+ke[1][5]*u5+ke[1][6]*u6+ke[1][7]*u7) +
+				u2*(ke[2][0]*u0+ke[2][1]*u1+ke[2][2]*u2+ke[2][3]*u3+ke[2][4]*u4+ke[2][5]*u5+ke[2][6]*u6+ke[2][7]*u7) +
+				u3*(ke[3][0]*u0+ke[3][1]*u1+ke[3][2]*u2+ke[3][3]*u3+ke[3][4]*u4+ke[3][5]*u5+ke[3][6]*u6+ke[3][7]*u7) +
+				u4*(ke[4][0]*u0+ke[4][1]*u1+ke[4][2]*u2+ke[4][3]*u3+ke[4][4]*u4+ke[4][5]*u5+ke[4][6]*u6+ke[4][7]*u7) +
+				u5*(ke[5][0]*u0+ke[5][1]*u1+ke[5][2]*u2+ke[5][3]*u3+ke[5][4]*u4+ke[5][5]*u5+ke[5][6]*u6+ke[5][7]*u7) +
+				u6*(ke[6][0]*u0+ke[6][1]*u1+ke[6][2]*u2+ke[6][3]*u3+ke[6][4]*u4+ke[6][5]*u5+ke[6][6]*u6+ke[6][7]*u7) +
+				u7*(ke[7][0]*u0+ke[7][1]*u1+ke[7][2]*u2+ke[7][3]*u3+ke[7][4]*u4+ke[7][5]*u5+ke[7][6]*u6+ke[7][7]*u7)
 			comp += eEff[e] * ce
-			dc[e] = -cfg.Penal * math.Pow(rho[e], cfg.Penal-1.0) * (e0 - eMin) * ce
+			re := rho[e]
+			switch cfg.Penal {
+			case 3.0:
+				dc[e] = negPenalDE * (re * re) * ce
+			case 2.0:
+				dc[e] = negPenalDE * re * ce
+			default:
+				dc[e] = negPenalDE * math.Pow(re, cfg.Penal-1.0) * ce
+			}
 		}
 		if iter == 1 {
 			initialComp = comp
@@ -433,29 +454,27 @@ func applyLoadCase(cfg SIMPConfig, fixed []bool, f []float64) {
 }
 
 func matVec(ndof, ne int, edofs [][8]int, ke [8][8]float64, eEff []float64, fixed []bool, x, out []float64) {
-	for i := 0; i < ndof; i++ {
-		out[i] = 0
-	}
+	clear(out[:ndof])
+	// Caller (solvePCG) guarantees x[d] == 0 for all fixed DOFs; mask out once after
+	// element assembly so the inner 8x8 kernel is completely branch-free.
 	for e := 0; e < ne; e++ {
 		ee := eEff[e]
-		dofs := edofs[e]
-		var xe [8]float64
-		for i := 0; i < 8; i++ {
-			d := dofs[i]
-			if !fixed[d] {
-				xe[i] = x[d]
-			}
-		}
-		for i := 0; i < 8; i++ {
-			d := dofs[i]
-			if fixed[d] {
-				continue
-			}
-			sum := 0.0
-			for j := 0; j < 8; j++ {
-				sum += ke[i][j] * xe[j]
-			}
-			out[d] += ee * sum
+		d := edofs[e]
+		d0, d1, d2, d3, d4, d5, d6, d7 := d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
+		x0, x1, x2, x3 := x[d0], x[d1], x[d2], x[d3]
+		x4, x5, x6, x7 := x[d4], x[d5], x[d6], x[d7]
+		out[d0] += ee * (ke[0][0]*x0 + ke[0][1]*x1 + ke[0][2]*x2 + ke[0][3]*x3 + ke[0][4]*x4 + ke[0][5]*x5 + ke[0][6]*x6 + ke[0][7]*x7)
+		out[d1] += ee * (ke[1][0]*x0 + ke[1][1]*x1 + ke[1][2]*x2 + ke[1][3]*x3 + ke[1][4]*x4 + ke[1][5]*x5 + ke[1][6]*x6 + ke[1][7]*x7)
+		out[d2] += ee * (ke[2][0]*x0 + ke[2][1]*x1 + ke[2][2]*x2 + ke[2][3]*x3 + ke[2][4]*x4 + ke[2][5]*x5 + ke[2][6]*x6 + ke[2][7]*x7)
+		out[d3] += ee * (ke[3][0]*x0 + ke[3][1]*x1 + ke[3][2]*x2 + ke[3][3]*x3 + ke[3][4]*x4 + ke[3][5]*x5 + ke[3][6]*x6 + ke[3][7]*x7)
+		out[d4] += ee * (ke[4][0]*x0 + ke[4][1]*x1 + ke[4][2]*x2 + ke[4][3]*x3 + ke[4][4]*x4 + ke[4][5]*x5 + ke[4][6]*x6 + ke[4][7]*x7)
+		out[d5] += ee * (ke[5][0]*x0 + ke[5][1]*x1 + ke[5][2]*x2 + ke[5][3]*x3 + ke[5][4]*x4 + ke[5][5]*x5 + ke[5][6]*x6 + ke[5][7]*x7)
+		out[d6] += ee * (ke[6][0]*x0 + ke[6][1]*x1 + ke[6][2]*x2 + ke[6][3]*x3 + ke[6][4]*x4 + ke[6][5]*x5 + ke[6][6]*x6 + ke[6][7]*x7)
+		out[d7] += ee * (ke[7][0]*x0 + ke[7][1]*x1 + ke[7][2]*x2 + ke[7][3]*x3 + ke[7][4]*x4 + ke[7][5]*x5 + ke[7][6]*x6 + ke[7][7]*x7)
+	}
+	for i := 0; i < ndof; i++ {
+		if fixed[i] {
+			out[i] = 0
 		}
 	}
 }

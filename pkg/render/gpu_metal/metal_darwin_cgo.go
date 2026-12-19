@@ -129,9 +129,9 @@ func (m *darwinMetalContext) RenderFrame(dst []byte, w, h int, clearRGBA [4]floa
 	if m.closed || m.ctx == nil {
 		return ErrUnavailable
 	}
-	need := w * h * 4
-	if w < 1 || h < 1 || len(dst) < need {
-		return fmt.Errorf("gpu_metal: invalid render target bounds %dx%d (dst=%d)", w, h, len(dst))
+	need, err := validateRenderTargetBounds(w, h, len(dst))
+	if err != nil {
+		return err
 	}
 	var srcPtr *C.uint8_t
 	if len(srcRGBA) >= need {

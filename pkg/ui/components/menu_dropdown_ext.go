@@ -4,16 +4,16 @@ import (
 	"image"
 	"image/color"
 
-	"gioui.org/font"
-	"gioui.org/io/event"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/io/pointer"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
+	"github.com/NullPunktsystems/santokki/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
@@ -228,10 +228,9 @@ func MenuDropdownWithState(
 	if widthDp <= 0 {
 		widthDp = 210
 	}
-	var localState MenuDropdownState
 	blockerTarget := &menuDropdownBlockerTag
 	if state == nil {
-		state = &localState
+		state = &MenuDropdownState{}
 	} else {
 		blockerTarget = &state.blockerTag
 	}

@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"gioui.org/font/gofont"
-	"gioui.org/text"
-	"gioui.org/unit"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/font/gofont"
+	"github.com/NullPunktsystems/santokki/text"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )

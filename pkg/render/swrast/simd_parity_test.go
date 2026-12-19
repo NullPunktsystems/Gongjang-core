@@ -89,6 +89,24 @@ func TestSIMDParityAVX2VsScalar(t *testing.T) {
 		}
 	})
 
+	t.Run("BlurredBackdropQuarterAndKawase", func(t *testing.T) {
+		dims := [][2]int{
+			{1, 1}, {4, 4}, {7, 7}, {8, 8}, {15, 13}, {33, 29}, {129, 79}, {320, 180}, {641, 363},
+		}
+		for _, d := range dims {
+			src := makeParityBackdrop(d[0], d[1])
+
+			hasAVX2 = false
+			ref := BlurredBackdropImage(src)
+			hasAVX2 = true
+			got := BlurredBackdropImage(src)
+
+			if !bytes.Equal(got.Pix, ref.Pix) {
+				t.Fatalf("BlurredBackdropImage AVX2 vs scalar mismatch for %dx%d", d[0], d[1])
+			}
+		}
+	})
+
 	t.Run("RenderLiquidLensAllModes", func(t *testing.T) {
 		sharp := makeParityBackdrop(320, 180)
 		hasAVX2 = false

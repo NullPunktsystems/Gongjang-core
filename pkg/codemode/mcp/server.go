@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/codemode/sandbox"
@@ -56,6 +57,10 @@ type ServerConfig struct {
 type Server struct {
 	reg *codemode.Registry
 	cfg ServerConfig
+
+	specMu        sync.RWMutex
+	cachedSpecVer uint64
+	cachedSpec    *sandbox.PreparedSpec
 }
 
 type rpcRequest struct {

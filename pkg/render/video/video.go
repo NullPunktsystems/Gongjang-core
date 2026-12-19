@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/png"
+	png "github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 	"math"
 	"os"
 	"os/exec"
