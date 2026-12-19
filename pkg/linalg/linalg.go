@@ -220,7 +220,7 @@ func FactorLUInPlace(n int, lu []float64) (*DenseLU, error) {
 			}
 		}
 
-		if workers > 1 && remRows >= 48 && remRows*remCols >= 8192 {
+		if workers > 1 && remRows >= 64 && remRows*remCols >= 16384 {
 			ParallelFor(context.Background(), kEnd, n, workers, updateRows)
 		} else {
 			updateRows(kEnd, n)

@@ -71,15 +71,37 @@ func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg Nelde
 	}
 	evals := len(simplex)
 	feasibleCount := countFeasible(simplex)
-	var history []float64
+	history := make([]float64, 0, min(cfg.MaxEvals, 128))
 
 	sortSimplex := func() {
-		sort.Slice(simplex, func(i, j int) bool {
-			return simplex[i].ScalarFitness() < simplex[j].ScalarFitness()
-		})
+		for i := 1; i < len(simplex); i++ {
+			cur := simplex[i]
+			curF := cur.ScalarFitness()
+			j := i - 1
+			for j >= 0 && simplex[j].ScalarFitness() > curF {
+				simplex[j+1] = simplex[j]
+				j--
+			}
+			simplex[j+1] = cur
+		}
 	}
 	sortSimplex()
 	history = append(history, simplex[0].ScalarFitness())
+
+	clampInPlace := func(v []float64) {
+		for k, x := range v {
+			if math.IsNaN(x) || x < 0 {
+				v[k] = 0
+			} else if x > 1 {
+				v[k] = 1
+			}
+		}
+	}
+
+	centroid := make([]float64, dim)
+	uRefl := make([]float64, dim)
+	uTrial := make([]float64, dim)
+	uClamped := make([]float64, dim)
 
 	converged := false
 	for evals < cfg.MaxEvals {
@@ -98,10 +120,11 @@ func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg Nelde
 		}
 
 		// Centroid of best dim vertices.
-		centroid := make([]float64, dim)
+		clear(centroid)
 		for i := 0; i < dim; i++ {
+			u := simplex[i].U
 			for k := 0; k < dim; k++ {
-				centroid[k] += simplex[i].U[k]
+				centroid[k] += u[k]
 			}
 		}
 		for k := 0; k < dim; k++ {
@@ -109,11 +132,13 @@ func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg Nelde
 		}
 
 		// Reflection.
-		uRefl := make([]float64, dim)
+		worstU := simplex[dim].U
 		for k := 0; k < dim; k++ {
-			uRefl[k] = centroid[k] + alpha*(centroid[k]-simplex[dim].U[k])
+			uRefl[k] = centroid[k] + alpha*(centroid[k]-worstU[k])
 		}
-		refl, err := p.Evaluate(ctx, clampUnit(uRefl))
+		copy(uClamped, uRefl)
+		clampInPlace(uClamped)
+		refl, err := p.Evaluate(ctx, uClamped)
 		if err != nil {
 			return OptResult{}, err
 		}
@@ -125,11 +150,11 @@ func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg Nelde
 		fRefl := refl.ScalarFitness()
 		if fRefl < simplex[0].ScalarFitness() {
 			// Expansion.
-			uExp := make([]float64, dim)
 			for k := 0; k < dim; k++ {
-				uExp[k] = centroid[k] + gamma*(uRefl[k]-centroid[k])
+				uTrial[k] = centroid[k] + gamma*(uRefl[k]-centroid[k])
 			}
-			expRes, err := p.Evaluate(ctx, clampUnit(uExp))
+			clampInPlace(uTrial)
+			expRes, err := p.Evaluate(ctx, uTrial)
 			if err != nil {
 				return OptResult{}, err
 			}
@@ -146,17 +171,17 @@ func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg Nelde
 			simplex[dim] = refl
 		} else {
 			// Contraction (outside or inside).
-			uCont := make([]float64, dim)
 			if fRefl < fWorst {
 				for k := 0; k < dim; k++ {
-					uCont[k] = centroid[k] + rho*(uRefl[k]-centroid[k])
+					uTrial[k] = centroid[k] + rho*(uRefl[k]-centroid[k])
 				}
 			} else {
 				for k := 0; k < dim; k++ {
-					uCont[k] = centroid[k] - rho*(centroid[k]-simplex[dim].U[k])
+					uTrial[k] = centroid[k] - rho*(centroid[k]-worstU[k])
 				}
 			}
-			contRes, err := p.Evaluate(ctx, clampUnit(uCont))
+			clampInPlace(uTrial)
+			contRes, err := p.Evaluate(ctx, uTrial)
 			if err != nil {
 				return OptResult{}, err
 			}
@@ -174,7 +199,8 @@ func OptimizeNelderMead(ctx context.Context, p *Problem, u0 []float64, cfg Nelde
 					for k := 0; k < dim; k++ {
 						pt[k] = simplex[0].U[k] + sigma*(simplex[i].U[k]-simplex[0].U[k])
 					}
-					shrinkPts[i-1] = clampUnit(pt)
+					clampInPlace(pt)
+					shrinkPts[i-1] = pt
 				}
 				shrunk, err := p.EvaluateBatch(ctx, shrinkPts)
 				if err != nil {

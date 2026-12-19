@@ -111,7 +111,7 @@ func Parse(data []byte) (*Node, error) {
 			Msg:  fmt.Sprintf("input size %d exceeds limit %d", len(data), MaxInputBytes),
 		}
 	}
-	p := parser{data: data, line: 1, col: 1}
+	p := parser{data: data, src: string(data), line: 1, col: 1}
 	p.skipWS()
 	if p.eof() {
 		return nil, p.err("unexpected EOF")
@@ -136,7 +136,7 @@ func ParseAll(data []byte) ([]*Node, error) {
 			Msg:  fmt.Sprintf("input size %d exceeds limit %d", len(data), MaxInputBytes),
 		}
 	}
-	p := parser{data: data, line: 1, col: 1}
+	p := parser{data: data, src: string(data), line: 1, col: 1}
 	var roots []*Node
 	for {
 		p.skipWS()
@@ -152,13 +152,56 @@ func ParseAll(data []byte) ([]*Node, error) {
 	return roots, nil
 }
 
+var emptyNodeList = []*Node{}
+
 type parser struct {
 	data  []byte
+	src   string
 	pos   int
 	line  int
 	col   int
 	nodes int
 	depth int
+	slab  []Node
+	slabI int
+	ptrs  []*Node
+	ptrI  int
+}
+
+func (p *parser) allocNode() *Node {
+	if p.slabI >= len(p.slab) {
+		sz := 256
+		if len(p.slab) > 0 {
+			sz = len(p.slab) * 2
+			if sz > 4096 {
+				sz = 4096
+			}
+		}
+		p.slab = make([]Node, sz)
+		p.slabI = 0
+	}
+	n := &p.slab[p.slabI]
+	p.slabI++
+	return n
+}
+
+func (p *parser) allocPtrs(items []*Node) []*Node {
+	n := len(items)
+	if n == 0 {
+		return emptyNodeList
+	}
+	if p.ptrI+n > len(p.ptrs) {
+		sz := 512
+		if n > sz {
+			sz = n
+		}
+		p.ptrs = make([]*Node, sz)
+		p.ptrI = 0
+	}
+	out := p.ptrs[p.ptrI : p.ptrI+n : p.ptrI+n]
+	copy(out, items)
+	p.ptrI += n
+	return out
 }
 
 func (p *parser) eof() bool {
@@ -234,7 +277,8 @@ func (p *parser) parseList() (*Node, error) {
 	openLine, openCol := p.line, p.col
 	p.advance() // consume '('
 
-	list := []*Node{}
+	var stack [16]*Node
+	list := stack[:0]
 	for {
 		p.skipWS()
 		if p.eof() {
@@ -243,7 +287,9 @@ func (p *parser) parseList() (*Node, error) {
 		if p.data[p.pos] == ')' {
 			p.advance() // consume ')'
 			p.depth--
-			return &Node{List: list}, nil
+			n := p.allocNode()
+			n.List = p.allocPtrs(list)
+			return n, nil
 		}
 		child, err := p.parseNode()
 		if err != nil {
@@ -268,10 +314,14 @@ func (p *parser) parseQuoted() (*Node, error) {
 		}
 		b := p.advance()
 		if b == '"' {
+			n := p.allocNode()
+			n.Quoted = true
 			if buf == nil {
-				return &Node{Atom: string(p.data[contentStart : p.pos-1]), Quoted: true}, nil
+				n.Atom = p.src[contentStart : p.pos-1]
+			} else {
+				n.Atom = string(buf)
 			}
-			return &Node{Atom: string(buf), Quoted: true}, nil
+			return n, nil
 		}
 		if b == '\\' {
 			if buf == nil {
@@ -310,7 +360,9 @@ func (p *parser) parseAtom() (*Node, error) {
 	for p.pos < len(p.data) && !isDelim(p.data[p.pos]) {
 		p.advance()
 	}
-	return &Node{Atom: string(p.data[start:p.pos])}, nil
+	n := p.allocNode()
+	n.Atom = p.src[start:p.pos]
+	return n, nil
 }
 
 // Format returns a deterministic, indented pretty-printed S-expression.

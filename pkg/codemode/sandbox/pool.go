@@ -241,8 +241,9 @@ type pooledSearchVM struct {
 }
 
 type specPoolEntry struct {
-	rawSpec string
-	vms     chan *pooledSearchVM
+	rawSpec  string
+	rawBytes []byte
+	vms      chan *pooledSearchVM
 }
 
 var (
@@ -255,11 +256,12 @@ func getOrCreateSpecPool(rawSpec []byte) *specPoolEntry {
 	searchPoolsMu.RLock()
 	entry, ok := searchPools[sum]
 	searchPoolsMu.RUnlock()
-	if ok && entry.rawSpec == string(rawSpec) {
+	if ok && len(entry.rawBytes) == len(rawSpec) && string(entry.rawBytes) == string(rawSpec) {
 		return entry
 	}
 
 	rawStr := string(rawSpec)
+	rawCopy := append([]byte(nil), rawSpec...)
 	searchPoolsMu.Lock()
 	defer searchPoolsMu.Unlock()
 	if existing, exists := searchPools[sum]; exists && existing.rawSpec == rawStr {
@@ -272,8 +274,9 @@ func getOrCreateSpecPool(rawSpec []byte) *specPoolEntry {
 		}
 	}
 	entry = &specPoolEntry{
-		rawSpec: rawStr,
-		vms:     make(chan *pooledSearchVM, maxPooledVMsPerSpec),
+		rawSpec:  rawStr,
+		rawBytes: rawCopy,
+		vms:      make(chan *pooledSearchVM, maxPooledVMsPerSpec),
 	}
 	searchPools[sum] = entry
 	return entry
