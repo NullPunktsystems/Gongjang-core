@@ -100,6 +100,45 @@
             exec "$REAL_GO" "$@"
             LINEGUARD_EOF
             chmod +x "$PWD/.nix-bin/go"
+            cat > "$PWD/.nix-bin/syubil" <<'SYUBIL_EOF'
+            #!/usr/bin/env bash
+            set -euo pipefail
+            if [ -n "''${NP_SYUBIL_BIN:-}" ] && [ -x "$NP_SYUBIL_BIN" ]; then
+              exec "$NP_SYUBIL_BIN" "$@"
+            fi
+            for cand in /nix/store/*-syubil-*/bin/syubil; do
+              if [ -x "$cand" ]; then
+                exec "$cand" "$@"
+              fi
+            done
+            root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+            syubil_dir=""
+            for anc in "$(dirname "$root")" "$(dirname "$(dirname "$root")")" "$(dirname "$(dirname "$(dirname "$root")")")"; do
+              if [ -d "$anc/syubil/cmd/syubil" ]; then
+                syubil_dir="$anc/syubil"
+                break
+              fi
+            done
+            if [ -z "$syubil_dir" ]; then
+              echo "FAIL: syubil not found (set NP_SYUBIL_BIN or clone sibling ../syubil)" >&2
+              exit 1
+            fi
+            sha="$(git -C "$syubil_dir" rev-parse --short=12 HEAD 2>/dev/null || echo local)"
+            cache_dir="''${HOME}/.cache/nullpunkt"
+            cache_bin="$cache_dir/syubil-$sha"
+            if [ ! -x "$cache_bin" ]; then
+              mkdir -p "$cache_dir"
+              tmp_bin="$cache_bin.tmp.$$"
+              if ! (cd "$syubil_dir" && CGO_ENABLED=0 "${pkgs.go}/bin/go" build -trimpath -o "$tmp_bin" ./cmd/syubil); then
+                rm -f "$tmp_bin"
+                exit 1
+              fi
+              chmod +x "$tmp_bin"
+              mv -f "$tmp_bin" "$cache_bin"
+            fi
+            exec "$cache_bin" "$@"
+            SYUBIL_EOF
+            chmod +x "$PWD/.nix-bin/syubil"
             export PATH="$PWD/.nix-bin:$PATH"
             export NULLPUNKT_BUILD_TIMESTAMP="''${NULLPUNKT_BUILD_TIMESTAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
             export NULLPUNKT_BUILD_LDFLAGS="-X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp=$NULLPUNKT_BUILD_TIMESTAMP"
