@@ -3,6 +3,8 @@ package studio
 import (
 	"image"
 	"math"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -159,6 +161,48 @@ func TestStudioPanelControlsAndHeadlessLayout(t *testing.T) {
 	p.SetLiveRT(true)
 	if p.LiveRT() || h.licenseNotes == 0 {
 		t.Fatal("SetLiveRT should be blocked when StudioRenderAllowed() is false")
+	}
+}
+
+func TestStudioPanelSaveSnapshotPNGConcurrentNoRace(t *testing.T) {
+	h := &mockHost{allowed: true, activeFinish: "matte"}
+	p := NewPanel(h)
+	dev := &mockStudioDevice{}
+	p.AttachSharedDevicePool(viewport.NewExternalSharedVulkanPool(dev, nil))
+	defer func() { _ = p.Close() }()
+
+	dir := t.TempDir()
+	outFile := filepath.Join(dir, "snapshot.png")
+	p.SaveFileFunc = func(_, _, _, _ string) (string, error) {
+		return outFile, nil
+	}
+	p.renderMu.Lock()
+	p.lastImg = image.NewRGBA(image.Rect(0, 0, 64, 64))
+	p.renderMu.Unlock()
+
+	p.saveSnapshotPNG()
+	// Concurrently overwrite lastImg.Pix while the background PNG encoder runs;
+	// without deep-copying under renderMu, -race catches this immediately.
+	for i := range 20 {
+		p.renderMu.Lock()
+		for j := range p.lastImg.Pix {
+			p.lastImg.Pix[j] = byte((i + j) & 0xff)
+		}
+		p.renderMu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		p.renderMu.Lock()
+		done := p.lastSaveMsg == outFile
+		p.renderMu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if fi, err := os.Stat(outFile); err != nil || fi.Size() == 0 {
+		t.Fatalf("expected non-empty snapshot PNG at %q, err=%v", outFile, err)
 	}
 }
 

@@ -76,6 +76,46 @@ func TestDebouncedAutosaveCoalesceAndStop(t *testing.T) {
 	}
 }
 
+func TestDebouncedAutosaveSerializesConcurrentFlushes(t *testing.T) {
+	t.Parallel()
+
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	as := NewDebouncedAutosave(5*time.Millisecond, func() error {
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+		active.Add(-1)
+		return nil
+	})
+	as.Start()
+	defer func() { _ = as.Stop(true) }()
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				as.MarkDirty()
+				if err := as.FlushNow(); err != nil {
+					t.Errorf("FlushNow failed: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := maxActive.Load(); got != 1 {
+		t.Fatalf("concurrent saveFn invocations overlapped: maxActive=%d, want 1", got)
+	}
+}
+
 func BenchmarkUndoRing_PushUndoRedo(b *testing.B) {
 	ring := NewUndoRing[int](64)
 	ring.Push("init", 0)

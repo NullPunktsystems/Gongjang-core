@@ -207,3 +207,23 @@ func TestScriptWhitespaceAlignmentNonFiniteRejectionAndOversizeRPC(t *testing.T)
 		t.Fatalf("oversized stdout subprocess stalled for %v before termination", elapsed)
 	}
 }
+
+func TestLookupNumTrailingDotRejected(t *testing.T) {
+	m := map[string]any{
+		"a": 42.0,
+		"nested": map[string]any{
+			"x": 7.5,
+		},
+	}
+	if got, err := lookupNum(m, "a"); err != nil || got != 42.0 {
+		t.Fatalf("lookupNum(a) = (%v, %v), want (42, nil)", got, err)
+	}
+	if got, err := lookupNum(m, "nested.x"); err != nil || got != 7.5 {
+		t.Fatalf("lookupNum(nested.x) = (%v, %v), want (7.5, nil)", got, err)
+	}
+	for _, bad := range []string{"a.", "nested.", "nested.x.", ".", ""} {
+		if got, err := lookupNum(m, bad); err == nil {
+			t.Fatalf("lookupNum(%q) = %v, want error", bad, got)
+		}
+	}
+}

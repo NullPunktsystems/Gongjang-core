@@ -244,6 +244,9 @@ func GenerateTurntableFrames(
 			if rErr != nil {
 				return framePaths, frameDir, fmt.Errorf("turntable frame %d/%d: %w", i+1, total, rErr)
 			}
+			if img == nil {
+				return framePaths, frameDir, fmt.Errorf("turntable frame %d/%d: FrameRenderer returned nil image", i+1, total)
+			}
 		} else {
 			if fb == nil || fb.Width != norm.Width || fb.Height != norm.Height {
 				fb = swrast.NewFramebuffer(norm.Width, norm.Height)

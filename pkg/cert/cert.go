@@ -126,11 +126,16 @@ type CbAVerdict struct {
 }
 
 // EvaluateCbACredit enforces calibration-domain boundaries and blocks
-// certification credit whenever a query extrapolates out of domain or has non-finite inputs.
+// certification credit whenever a query extrapolates out of domain or has non-finite/invalid bounds.
 func EvaluateCbACredit(dom CalibrationDomain, q CbAQuery) CbAVerdict {
 	var reasons []string
 	extrap := false
 	for _, b := range dom.Bounds {
+		if math.IsNaN(b.Min) || math.IsInf(b.Min, 0) || math.IsNaN(b.Max) || math.IsInf(b.Max, 0) || b.Min > b.Max {
+			extrap = true
+			reasons = append(reasons, fmt.Sprintf("invalid calibrated domain for %q: [%.3g, %.3g]", b.Name, b.Min, b.Max))
+			continue
+		}
 		v, ok := q.Values[b.Name]
 		if !ok {
 			extrap = true
@@ -142,8 +147,10 @@ func EvaluateCbACredit(dom CalibrationDomain, q CbAQuery) CbAVerdict {
 			reasons = append(reasons, fmt.Sprintf("%s %.3g outside calibrated domain [%.3g, %.3g]", b.Name, v, b.Min, b.Max))
 		}
 	}
-	if math.IsNaN(q.CorrelationErrPct) || math.IsInf(q.CorrelationErrPct, 0) || q.CorrelationErrPct > dom.MaxCorrelationErrPct {
-		reasons = append(reasons, fmt.Sprintf("VVUQ correlation error %.2f%% exceeds limit %.2f%%", q.CorrelationErrPct, dom.MaxCorrelationErrPct))
+	if math.IsNaN(dom.MaxCorrelationErrPct) || math.IsInf(dom.MaxCorrelationErrPct, 0) || dom.MaxCorrelationErrPct < 0 {
+		reasons = append(reasons, fmt.Sprintf("invalid VVUQ correlation error limit %.2f%%", dom.MaxCorrelationErrPct))
+	} else if math.IsNaN(q.CorrelationErrPct) || math.IsInf(q.CorrelationErrPct, 0) || q.CorrelationErrPct < 0 || q.CorrelationErrPct > dom.MaxCorrelationErrPct {
+		reasons = append(reasons, fmt.Sprintf("VVUQ correlation error %.2f%% outside [0, %.2f%%]", q.CorrelationErrPct, dom.MaxCorrelationErrPct))
 	}
 	return CbAVerdict{
 		CreditAuthorized: !extrap && len(reasons) == 0,

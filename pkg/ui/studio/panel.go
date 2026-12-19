@@ -894,7 +894,12 @@ func (p *Panel) exportTurntableMP4Dialog() {
 
 func (p *Panel) saveSnapshotPNG() {
 	p.renderMu.Lock()
-	img := p.lastImg
+	var img *image.RGBA
+	if p.lastImg != nil {
+		clone := image.NewRGBA(p.lastImg.Rect)
+		copy(clone.Pix, p.lastImg.Pix)
+		img = clone
+	}
 	p.renderMu.Unlock()
 	if img == nil {
 		p.host.LogConsole("STUDIO", "No rendered Studio frame available to save")

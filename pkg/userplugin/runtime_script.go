@@ -396,13 +396,14 @@ func lookupNum(m map[string]any, path string) (float64, error) {
 	var cur any = m
 	rem := path
 	for {
+		dot := strings.IndexByte(rem, '.')
+		done := dot < 0
 		var seg string
-		if dot := strings.IndexByte(rem, '.'); dot >= 0 {
+		if !done {
 			seg = rem[:dot]
 			rem = rem[dot+1:]
 		} else {
 			seg = rem
-			rem = ""
 		}
 		obj, ok := cur.(map[string]any)
 		if !ok {
@@ -412,7 +413,7 @@ func lookupNum(m map[string]any, path string) (float64, error) {
 		if !ok {
 			return 0, fmt.Errorf("key %q not found", path)
 		}
-		if rem == "" {
+		if done {
 			break
 		}
 	}

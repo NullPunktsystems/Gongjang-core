@@ -57,41 +57,41 @@ func TestSensorFOVUnobstructedAndExactOcclusionAccuracy(t *testing.T) {
 		t.Fatal("expected populated 3D FrustumMesh")
 	}
 
-	// 2. Concentric spinning propeller disk centered on boresight at distance d = 2.0 m, radius R = 0.60 m:
+	// 2. Concentric spinning disk occluder centered on boresight at distance d = 2.0 m, radius R = 0.60 m:
 	// Disk subtends half-angle atan(0.6 / 2.0) = 16.6992 deg (< 30 deg cone half-angle).
 	// Exact occluded solid angle = 2 * pi * (1 - cos(atan(0.3))) = 0.265103 sr (31.493% of 0.841787 sr).
-	propOpaque := fov.PropDiskOccluder{
-		ID:              "tractor_prop",
+	diskOpaque := fov.DiskOccluder{
+		ID:              "front_disk",
 		CenterCAD:       math3d.Vec3{X: -2.0, Y: 0, Z: 0},
 		AxisCAD:         math3d.Vec3{X: -1, Y: 0, Z: 0},
 		RadiusM:         0.60,
 		HubRadiusM:      0.12,
 		OpaqueSweptDisk: true,
 	}
-	propRes, err := fov.ComputeFOVOcclusion(circCfg, nil, []fov.PropDiskOccluder{propOpaque})
+	diskRes, err := fov.ComputeFOVOcclusion(circCfg, nil, []fov.DiskOccluder{diskOpaque})
 	if err != nil {
-		t.Fatalf("ComputeFOVOcclusion prop disk: %v", err)
+		t.Fatalf("ComputeFOVOcclusion disk: %v", err)
 	}
 	wantDiskOmega := 2.0 * math.Pi * (1.0 - math.Cos(math.Atan(0.60/2.0)))
 	wantClearPct := 100.0 * (1.0 - wantDiskOmega/wantOmega)
-	t.Logf("Prop-occluded cone: Unobstructed=%.2f%% (analytical=%.2f%%), prop_disk share=%.2f%%",
-		propRes.UnobstructedPct, wantClearPct, 100.0*propRes.OcclusionByCategory["prop_disk"])
-	if math.Abs(propRes.UnobstructedPct-wantClearPct) > 0.6 {
-		t.Fatalf("prop disk occlusion accuracy drift: got %.3f%% clear, want %.3f%%", propRes.UnobstructedPct, wantClearPct)
+	t.Logf("Disk-occluded cone: Unobstructed=%.2f%% (analytical=%.2f%%), disk_occluder share=%.2f%%",
+		diskRes.UnobstructedPct, wantClearPct, 100.0*diskRes.OcclusionByCategory["disk_occluder"])
+	if math.Abs(diskRes.UnobstructedPct-wantClearPct) > 0.6 {
+		t.Fatalf("disk occlusion accuracy drift: got %.3f%% clear, want %.3f%%", diskRes.UnobstructedPct, wantClearPct)
 	}
 
 	// Optical solidity mode (OpaqueSweptDisk = false) transmits light between spinning blades,
 	// so unobstructed fraction must be strictly higher than full opaque disk mode.
-	propOptical := propOpaque
-	propOptical.OpaqueSweptDisk = false
-	propOptical.NumBlades = 3
-	propOptical.MeanBladeChordM = 0.08
-	optRes, err := fov.ComputeFOVOcclusion(circCfg, nil, []fov.PropDiskOccluder{propOptical})
+	diskOptical := diskOpaque
+	diskOptical.OpaqueSweptDisk = false
+	diskOptical.NumBlades = 3
+	diskOptical.MeanBladeChordM = 0.08
+	optRes, err := fov.ComputeFOVOcclusion(circCfg, nil, []fov.DiskOccluder{diskOptical})
 	if err != nil {
-		t.Fatalf("ComputeFOVOcclusion optical prop: %v", err)
+		t.Fatalf("ComputeFOVOcclusion optical disk: %v", err)
 	}
-	if optRes.UnobstructedPct <= propRes.UnobstructedPct || optRes.UnobstructedPct >= 100.0 {
-		t.Fatalf("expected optical prop unobstructed %.2f%% in (%.2f%%, 100%%)", optRes.UnobstructedPct, propRes.UnobstructedPct)
+	if optRes.UnobstructedPct <= diskRes.UnobstructedPct || optRes.UnobstructedPct >= 100.0 {
+		t.Fatalf("expected optical disk unobstructed %.2f%% in (%.2f%%, 100%%)", optRes.UnobstructedPct, diskRes.UnobstructedPct)
 	}
 
 	// 3. Rectangular gimbal camera occluded by forward housing + lower strut.
@@ -140,40 +140,40 @@ func TestSensorFOVUnobstructedAndExactOcclusionAccuracy(t *testing.T) {
 	}
 }
 
-func TestCockpitOverNoseVisibilityAndHorizonMask(t *testing.T) {
+func TestObserverForwardVisibilityAndHorizonMask(t *testing.T) {
 	// Operator eye point at (0, 0, 1.0) in CAD (+X aft, -X fwd, +Z up).
 	// Forward sill lip sits 2.0 m forward (X = -2.0) at Z = 0.30 m:
 	// Exact downward depression angle = atan((1.0 - 0.30) / 2.0) = atan(0.35) = 19.290 deg.
 	fwdSill := buildQuadWall("fwd_sill", "housing", -2.0, -0.9, 0.9, -1.0, 0.30)
-	// Aft cabin bulkhead behind operator (X = +1.5) blocks rearward horizon.
-	aftBulkhead := buildQuadWall("cabin_bulkhead", "housing", +1.5, -1.0, 1.0, -0.5, 1.6)
+	// Aft enclosure bulkhead behind operator (X = +1.5) blocks rearward horizon.
+	aftBulkhead := buildQuadWall("aft_bulkhead", "housing", +1.5, -1.0, 1.0, -0.5, 1.6)
 
-	res, err := fov.EvaluateCockpitVisibility(fov.CockpitConfig{
-		DesignEyePointCAD:   math3d.Vec3{X: 0, Y: 0, Z: 1.0},
-		ApproachAlphaDeg:    7.0,
-		GlidepathDeg:        3.0,
-		ThresholdEyeHeightM: 15.0,
+	res, err := fov.EvaluateObserverVisibility(fov.ObserverConfig{
+		EyePointCAD:         math3d.Vec3{X: 0, Y: 0, Z: 1.0},
+		ReferencePitchDeg:   7.0,
+		SightlineSlopeDeg:   3.0,
+		ReferenceEyeHeightM: 15.0,
 		AzimuthStepDeg:      10.0,
 	}, []fov.Occluder{fwdSill, aftBulkhead}, nil)
 	if err != nil {
-		t.Fatalf("EvaluateCockpitVisibility: %v", err)
+		t.Fatalf("EvaluateObserverVisibility: %v", err)
 	}
 
 	wantThetaDown := math.Atan(0.70/2.0) * 180.0 / math.Pi // 19.29 deg
-	t.Logf("Operator visibility: theta_down=%.2f deg (want %.2f), approach horizon margin=%.2f deg, intercept=%.1f m, clear horizon=%.1f%%",
-		res.OverNoseDownAngleDeg, wantThetaDown, res.ApproachHorizonMarginDeg,
+	t.Logf("Observer visibility: theta_down=%.2f deg (want %.2f), horizon margin=%.2f deg, intercept=%.1f m, clear horizon=%.1f%%",
+		res.ForwardDownAngleDeg, wantThetaDown, res.HorizonMarginDeg,
 		res.VisibleGroundInterceptM, res.PanoramicHorizonClearPct,
 	)
 
-	if math.Abs(res.OverNoseDownAngleDeg-wantThetaDown) > 0.15 {
-		t.Fatalf("downward vision=%.3f deg, want %.3f +/- 0.15 deg", res.OverNoseDownAngleDeg, wantThetaDown)
+	if math.Abs(res.ForwardDownAngleDeg-wantThetaDown) > 0.15 {
+		t.Fatalf("downward vision=%.3f deg, want %.3f +/- 0.15 deg", res.ForwardDownAngleDeg, wantThetaDown)
 	}
-	if !res.RunwayThresholdVisible || !res.MeetsSAEAS580 {
-		t.Fatalf("expected compliant SAE AS580B visibility (MeetsSAEAS580=%v, ThresholdVisible=%v)",
-			res.MeetsSAEAS580, res.RunwayThresholdVisible)
+	if !res.GroundTargetVisible || !res.MeetsVisibilityTarget {
+		t.Fatalf("expected compliant visibility (MeetsVisibilityTarget=%v, GroundTargetVisible=%v)",
+			res.MeetsVisibilityTarget, res.GroundTargetVisible)
 	}
-	if res.NoseBlockingOccluderID != "fwd_sill" {
-		t.Fatalf("expected fwd_sill blocker ID, got %q", res.NoseBlockingOccluderID)
+	if res.ForwardBlockingOccluderID != "fwd_sill" {
+		t.Fatalf("expected fwd_sill blocker ID, got %q", res.ForwardBlockingOccluderID)
 	}
 	if res.PanoramicHorizonClearPct <= 50.0 || res.PanoramicHorizonClearPct >= 95.0 {
 		t.Fatalf("expected partial horizon mask clear pct from aft bulkhead, got %.2f%%", res.PanoramicHorizonClearPct)
@@ -181,16 +181,16 @@ func TestCockpitOverNoseVisibilityAndHorizonMask(t *testing.T) {
 
 	// Raising the forward sill to Z = 0.85 m reduces theta_down to atan(0.15/2.0) = 4.29 deg.
 	highSill := buildQuadWall("high_sill", "housing", -2.0, -0.9, 0.9, -1.0, 0.85)
-	blockedRes, err := fov.EvaluateCockpitVisibility(fov.CockpitConfig{
-		DesignEyePointCAD: math3d.Vec3{X: 0, Y: 0, Z: 1.0},
-		ApproachAlphaDeg:  10.0,
-		GlidepathDeg:      3.0,
+	blockedRes, err := fov.EvaluateObserverVisibility(fov.ObserverConfig{
+		EyePointCAD:       math3d.Vec3{X: 0, Y: 0, Z: 1.0},
+		ReferencePitchDeg: 10.0,
+		SightlineSlopeDeg: 3.0,
 	}, []fov.Occluder{highSill}, nil)
 	if err != nil {
-		t.Fatalf("EvaluateCockpitVisibility high sill: %v", err)
+		t.Fatalf("EvaluateObserverVisibility high sill: %v", err)
 	}
-	if blockedRes.RunwayThresholdVisible || blockedRes.MeetsSAEAS580 {
-		t.Fatalf("expected high sill to block approach threshold (margin=%.2f deg)", blockedRes.ApproachHorizonMarginDeg)
+	if blockedRes.GroundTargetVisible || blockedRes.MeetsVisibilityTarget {
+		t.Fatalf("expected high sill to block ground target (margin=%.2f deg)", blockedRes.HorizonMarginDeg)
 	}
 }
 

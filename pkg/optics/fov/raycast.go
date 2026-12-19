@@ -16,7 +16,7 @@ var (
 	ErrNonFiniteInput = errors.New("fov: non-finite input parameter")
 	ErrInvalidFOV     = errors.New("fov: field-of-view angle must lie in (0, 179) degrees")
 	ErrInvalidRange   = errors.New("fov: requires 0 <= MinRangeM < MaxRangeM")
-	ErrInvalidProp    = errors.New("fov: invalid propeller disk dimensions")
+	ErrInvalidDisk    = errors.New("fov: invalid disk occluder dimensions")
 	ErrNilPanelMesh   = errors.New("fov: nil PanelMesh")
 )
 
@@ -35,19 +35,20 @@ type Occluder struct {
 	BBox          math3d.BBox3
 }
 
-// PropDiskOccluder models a spinning rotor or fan disk in CAD frame.
-type PropDiskOccluder struct {
+// DiskOccluder models a spinning rotor, fan, or circular aperture disk in CAD frame.
+type DiskOccluder struct {
 	ID              string
+	Category        string      // Optional category tag (defaults to "disk_occluder")
 	CenterCAD       math3d.Vec3
-	AxisCAD         math3d.Vec3 // Rotor normal axis (zero defaults to forward (-1, 0, 0))
-	RadiusM         float64     // Outer tip radius [m]
-	HubRadiusM      float64     // Solid spinner/hub radius [m]
-	NumBlades       int         // Blade count for optical solidity calculation
+	AxisCAD         math3d.Vec3 // Disk normal axis (zero defaults to forward (-1, 0, 0))
+	RadiusM         float64     // Outer radius [m]
+	HubRadiusM      float64     // Solid central hub radius [m]
+	NumBlades       int         // Blade count for time-averaged optical solidity
 	MeanBladeChordM float64     // Mean blade chord [m] for time-averaged optical blockage
 	OpaqueSweptDisk bool        // When true, treats entire swept disk r <= RadiusM as obstructed keepout
 }
 
-// RayHit records the closest intersection along a sensor or pilot sightline ray.
+// RayHit records the closest intersection along a sensor or observer sightline ray.
 type RayHit struct {
 	Hit           bool
 	DistanceM     float64
@@ -228,7 +229,7 @@ func buildOccluderBVH(tris []prepTri) []bvhNode {
 	return nodes
 }
 
-func validateOccluders(occs []Occluder, props []PropDiskOccluder) ([]preparedOccluder, []PropDiskOccluder, error) {
+func validateOccluders(occs []Occluder, disks []DiskOccluder) ([]preparedOccluder, []DiskOccluder, error) {
 	prepOccs := make([]preparedOccluder, len(occs))
 	for i, occ := range occs {
 		if !isFinite(occ.Transmittance) || occ.Transmittance < 0 || occ.Transmittance >= 1.0 {
@@ -284,14 +285,14 @@ func validateOccluders(occs []Occluder, props []PropDiskOccluder) ([]preparedOcc
 		}
 	}
 
-	prepProps := make([]PropDiskOccluder, len(props))
-	for i, pd := range props {
+	prepDisks := make([]DiskOccluder, len(disks))
+	for i, pd := range disks {
 		if !pd.CenterCAD.IsFinite() || !pd.AxisCAD.IsFinite() ||
 			!isFinite(pd.RadiusM) || !isFinite(pd.HubRadiusM) || !isFinite(pd.MeanBladeChordM) {
-			return nil, nil, fmt.Errorf("%w: prop disk %q", ErrNonFiniteInput, pd.ID)
+			return nil, nil, fmt.Errorf("%w: disk occluder %q", ErrNonFiniteInput, pd.ID)
 		}
 		if pd.RadiusM <= 0 || pd.HubRadiusM < 0 || pd.HubRadiusM > pd.RadiusM || pd.MeanBladeChordM < 0 {
-			return nil, nil, fmt.Errorf("%w: prop disk %q radius=%.3f hub=%.3f", ErrInvalidProp, pd.ID, pd.RadiusM, pd.HubRadiusM)
+			return nil, nil, fmt.Errorf("%w: disk occluder %q radius=%.3f hub=%.3f", ErrInvalidDisk, pd.ID, pd.RadiusM, pd.HubRadiusM)
 		}
 		p := pd
 		if p.AxisCAD.NormSq() < 1e-12 {
@@ -300,11 +301,14 @@ func validateOccluders(occs []Occluder, props []PropDiskOccluder) ([]preparedOcc
 			p.AxisCAD = p.AxisCAD.Normalized()
 		}
 		if p.ID == "" {
-			p.ID = fmt.Sprintf("prop_disk_%d", i)
+			p.ID = fmt.Sprintf("disk_occluder_%d", i)
 		}
-		prepProps[i] = p
+		if p.Category == "" {
+			p.Category = "disk_occluder"
+		}
+		prepDisks[i] = p
 	}
-	return prepOccs, prepProps, nil
+	return prepOccs, prepDisks, nil
 }
 
 // intersectRayAABB performs slab-method ray vs axis-aligned bounding-box culling over [tMin, tMax].
@@ -437,7 +441,7 @@ func intersectRayBounds(orig, dir, bMin, bMax math3d.Vec3, tMin, tMax float64) b
 }
 
 // traceRay finds the closest intersection (or cumulative blockage) along orig + t*dir for t in [tMin, tMax].
-func traceRay(orig, dir math3d.Vec3, tMin, tMax float64, occs []preparedOccluder, props []PropDiskOccluder) RayHit {
+func traceRay(orig, dir math3d.Vec3, tMin, tMax float64, occs []preparedOccluder, disks []DiskOccluder) RayHit {
 	bestT := tMax
 	var best RayHit
 	best.Transmittance = 1.0
@@ -496,8 +500,8 @@ func traceRay(orig, dir math3d.Vec3, tMin, tMax float64, occs []preparedOccluder
 		}
 	}
 
-	for i := range props {
-		pd := &props[i]
+	for i := range disks {
+		pd := &disks[i]
 		denom := dir.Dot(pd.AxisCAD)
 		if math.Abs(denom) < 1e-12 {
 			continue
@@ -528,7 +532,7 @@ func traceRay(orig, dir math3d.Vec3, tMin, tMax float64, occs []preparedOccluder
 			DistanceM:     t,
 			PointCAD:      pt,
 			OccluderID:    pd.ID,
-			Category:      "prop_disk",
+			Category:      pd.Category,
 			Transmittance: trans,
 		}
 	}
@@ -538,7 +542,7 @@ func traceRay(orig, dir math3d.Vec3, tMin, tMax float64, occs []preparedOccluder
 // dirFromAzElCAD maps spherical operator/sensor angles (azRad, elRad) to a unit direction
 // in standard CAD coordinates (+X aft, +Y right, +Z up):
 //   - az = 0, el = 0   -> (-1,  0,  0) straight forward
-//   - az = +pi/2, el=0 -> ( 0, +1,  0) starboard (+Y)
+//   - az = +pi/2, el=0 -> ( 0, +1,  0) right (+Y)
 //   - az = 0, el > 0   -> upward (+Z), el < 0 -> downward (-Z)
 func dirFromAzElCAD(azRad, elRad float64) math3d.Vec3 {
 	ce, se := math.Cos(elRad), math.Sin(elRad)

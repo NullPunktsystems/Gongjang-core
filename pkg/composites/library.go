@@ -1,4 +1,4 @@
-// Package composites implements aerospace composite Classical Laminate Theory
+// Package composites implements composite Classical Laminate Theory
 // (CLT) [A B; B D] stiffness assembly, orthotropic CFK/GFK/Aramid/Core material
 // catalogs, ply-by-ply stress/strain recovery, Tsai-Wu and Max-Strain failure
 // envelopes, sandwich wrinkling/crimping/buckling stability, OML areal-mass
@@ -372,7 +372,7 @@ func isFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
-// ListPlies returns a copy of the built-in aerospace ply catalog.
+// ListPlies returns a copy of the built-in composite ply catalog.
 func ListPlies() []PlyMaterial {
 	out := make([]PlyMaterial, len(builtinPlies))
 	copy(out, builtinPlies)

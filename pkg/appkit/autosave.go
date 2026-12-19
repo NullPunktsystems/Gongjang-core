@@ -11,6 +11,7 @@ import (
 // goroutines on Stop.
 type DebouncedAutosave struct {
 	mu       sync.Mutex
+	saveMu   sync.Mutex
 	debounce time.Duration
 	saveFn   func() error
 	dirty    bool
@@ -107,7 +108,11 @@ func (a *DebouncedAutosave) MarkDirty() {
 }
 
 // FlushNow synchronously invokes saveFn if dirty and clears the dirty flag.
+// Concurrent flushes are serialized via saveMu while MarkDirty stays non-blocking.
 func (a *DebouncedAutosave) FlushNow() error {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+
 	a.mu.Lock()
 	if !a.dirty {
 		a.mu.Unlock()

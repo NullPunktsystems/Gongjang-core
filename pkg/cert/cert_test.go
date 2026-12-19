@@ -48,6 +48,28 @@ func TestEvaluateCbACredit(t *testing.T) {
 	if bad.CreditAuthorized || !bad.Extrapolated || len(bad.Reasons) != 3 {
 		t.Fatalf("expected blocked extrapolation verdict, got %+v", bad)
 	}
+
+	// Non-finite or inverted calibration bounds and negative correlation errors must be rejected.
+	malformed := EvaluateCbACredit(CalibrationDomain{
+		Bounds: []ParamBound{
+			{Name: "nan_min", Min: math.NaN(), Max: 10.0},
+			{Name: "inverted", Min: 10.0, Max: 1.0},
+		},
+		MaxCorrelationErrPct: -1.0,
+	}, CbAQuery{
+		Values:            map[string]float64{"nan_min": 5.0, "inverted": 5.0},
+		CorrelationErrPct: -0.5,
+	})
+	if malformed.CreditAuthorized || !malformed.Extrapolated || len(malformed.Reasons) != 3 {
+		t.Fatalf("expected malformed domain to be rejected with 3 reasons, got %+v", malformed)
+	}
+	negErr := EvaluateCbACredit(dom, CbAQuery{
+		Values:            map[string]float64{"pressure_bar": 5.0, "temp_c": 25.0},
+		CorrelationErrPct: -0.5,
+	})
+	if negErr.CreditAuthorized || len(negErr.Reasons) != 1 {
+		t.Fatalf("expected negative query correlation error to be rejected, got %+v", negErr)
+	}
 }
 
 func TestEvidenceMatrixAndQualKitDeterministic(t *testing.T) {

@@ -16,44 +16,43 @@ const (
 	FOVCircular
 )
 
-// CockpitConfig configures civilian pilot eye-point visibility and approach sightline evaluation
-// per SAE AS580B and FAR/CS-25.773 cockpit ergonomics.
-type CockpitConfig struct {
-	DesignEyePointCAD     math3d.Vec3 // Pilot Design Eye Point (DEP) in CAD coordinates [m]
-	ApproachAlphaDeg      float64     // Landing approach angle of attack [deg]
-	GlidepathDeg          float64     // Approach glidepath angle below horizontal [deg] (0 defaults to 3.0 deg unless ExplicitZeroGlidepath)
-	ExplicitZeroGlidepath bool        // Keep GlidepathDeg == 0 when true
-	ThresholdEyeHeightM   float64     // Eye height over runway threshold for ground-intercept sightline [m] (default 15.0 m)
-	TargetDownVisionDeg   float64     // Civil SAE AS580B static over-the-nose depression target [deg] (default 17.0 deg)
-	MinApproachMarginDeg  float64     // Minimum downward sightline margin below horizon on approach [deg] (default 4.5 deg)
-	MinClearanceM         float64     // Near clip distance around pilot eye point [m] (default 0.05 m)
-	MaxRayRangeM          float64     // Occluder raycast range [m] (default 200.0 m)
-	AzimuthStepDeg        float64     // Angular step for 360-deg panoramic horizon mask [deg] (default 5.0 deg)
+// ObserverConfig configures a 3D viewpoint visibility and sightline clearance evaluation.
+type ObserverConfig struct {
+	EyePointCAD         math3d.Vec3 // Observer viewpoint in CAD coordinates [m]
+	ReferencePitchDeg   float64     // Reference pitch attitude angle [deg]
+	SightlineSlopeDeg   float64     // Target downward sightline slope below horizontal [deg] (0 defaults to 3.0 deg unless ExplicitZeroSlope)
+	ExplicitZeroSlope   bool        // Keep SightlineSlopeDeg == 0 when true
+	ReferenceEyeHeightM float64     // Observer height above reference ground plane [m] (default 15.0 m)
+	TargetDownAngleDeg  float64     // Minimum static forward downward depression target [deg] (default 17.0 deg)
+	MinDownMarginDeg    float64     // Minimum downward sightline margin below horizon [deg] (default 4.5 deg)
+	MinClearanceM       float64     // Near clip distance around observer viewpoint [m] (default 0.05 m)
+	MaxRayRangeM        float64     // Occluder raycast range [m] (default 200.0 m)
+	AzimuthStepDeg      float64     // Angular step for 360-deg panoramic horizon mask [deg] (default 5.0 deg)
 }
 
-// HorizonSample records the vertical visibility window at one cockpit azimuth station.
+// HorizonSample records the vertical visibility window at one azimuth station.
 type HorizonSample struct {
-	AzimuthDeg                 float64 // 0 = straight ahead (-X), +90 = starboard (+Y), -90 = port (-Y)
+	AzimuthDeg                 float64 // 0 = straight ahead (-X), +90 = right (+Y), -90 = left (-Y)
 	LowestUnobstructedElevDeg  float64 // Negative value = downward vision angle below reference level plane
-	HighestUnobstructedElevDeg float64 // Roof / overhead canopy brow cutoff elevation
+	HighestUnobstructedElevDeg float64 // Overhead structural cutoff elevation
 	HorizonClear               bool    // True when level sightline (elevation = 0 deg) is unobstructed
 	LowerOccluderID            string
 }
 
-// CockpitVisibilityResult summarizes over-the-nose downward vision, approach sightline margins,
+// ObserverVisibilityResult summarizes forward downward vision, sightline margins,
 // and the 360-degree azimuthal panoramic horizon mask.
-type CockpitVisibilityResult struct {
-	OverNoseDownAngleDeg       float64 // Static downward vision angle theta_down at az = 0 (+deg downward)
-	ForwardSectorMinDownDeg    float64 // Minimum downward vision angle across forward [-15, +15] deg sector
-	ApproachPitchAttitudeDeg   float64 // Pitch attitude theta = ApproachAlphaDeg - GlidepathDeg
-	VelocityVectorMarginDeg    float64 // theta_down - ApproachAlphaDeg (margin below velocity vector)
-	ApproachHorizonMarginDeg   float64 // theta_down - ApproachPitchAttitudeDeg (depression below ground horizon)
-	VisibleGroundInterceptM    float64 // Runway surface distance ahead of eye point visible over nose (+Inf if blocked)
-	RunwayThresholdVisible     bool
-	MeetsSAEAS580              bool
-	PanoramicHorizonClearPct   float64
-	NoseBlockingOccluderID     string
-	HorizonMask                []HorizonSample
+type ObserverVisibilityResult struct {
+	ForwardDownAngleDeg       float64 // Static downward vision angle theta_down at az = 0 (+deg downward)
+	ForwardSectorMinDownDeg   float64 // Minimum downward vision angle across forward [-15, +15] deg sector
+	EffectivePitchDeg         float64 // Effective pitch attitude = ReferencePitchDeg - SightlineSlopeDeg
+	PitchMarginDeg            float64 // theta_down - ReferencePitchDeg
+	HorizonMarginDeg          float64 // theta_down - EffectivePitchDeg (depression below level horizon)
+	VisibleGroundInterceptM   float64 // Ground-plane distance ahead of viewpoint visible over sill (+Inf if blocked)
+	GroundTargetVisible       bool
+	MeetsVisibilityTarget     bool
+	PanoramicHorizonClearPct  float64
+	ForwardBlockingOccluderID string
+	HorizonMask               []HorizonSample
 }
 
 // SensorFOVConfig configures a parametric 3D camera, LiDAR, or stabilized gimbal FOV frustum.
@@ -61,7 +60,7 @@ type SensorFOVConfig struct {
 	ID               string
 	OriginCAD        math3d.Vec3
 	Shape            FOVShape
-	PanDeg           float64 // Azimuth: 0 = forward (-X), +90 = starboard (+Y)
+	PanDeg           float64 // Azimuth: 0 = forward (-X), +90 = right (+Y)
 	TiltDeg          float64 // Elevation: 0 = level, -90 = nadir (-Z), +90 = zenith (+Z)
 	RollDeg          float64 // Sensor roll around boresight [deg]
 	HFOVDeg          float64 // Horizontal full FOV (or full cone apex angle for FOVCircular) [deg]
@@ -77,7 +76,7 @@ type SectorCell struct {
 	DirectionCAD  math3d.Vec3
 	SolidAngleSr  float64
 	Occluded      bool
-	Transmittance float64 // 1.0 = clear, 0.0 = opaque obstruction, (0,1) = partial prop disk
+	Transmittance float64 // 1.0 = clear, 0.0 = opaque obstruction, (0,1) = partial disk occluder
 	HitDistanceM  float64
 	EndPointCAD   math3d.Vec3
 	OccluderID    string
@@ -108,39 +107,39 @@ type FOVOcclusionResult struct {
 	FrustumMesh              *mesh.PanelMesh
 }
 
-// EvaluateCockpitVisibility computes pilot over-the-nose downward vision angle theta_down,
-// approach runway sightline margins, and the 360-degree azimuthal panoramic horizon mask.
-func EvaluateCockpitVisibility(cfg CockpitConfig, occluders []Occluder, propDisks []PropDiskOccluder) (*CockpitVisibilityResult, error) {
-	if !cfg.DesignEyePointCAD.IsFinite() {
+// EvaluateObserverVisibility computes forward downward vision angle theta_down,
+// ground-plane sightline margins, and the 360-degree azimuthal panoramic horizon mask.
+func EvaluateObserverVisibility(cfg ObserverConfig, occluders []Occluder, disks []DiskOccluder) (*ObserverVisibilityResult, error) {
+	if !cfg.EyePointCAD.IsFinite() {
 		return nil, ErrNonFiniteInput
 	}
 	for _, v := range []float64{
-		cfg.ApproachAlphaDeg, cfg.GlidepathDeg, cfg.ThresholdEyeHeightM,
-		cfg.TargetDownVisionDeg, cfg.MinApproachMarginDeg, cfg.MinClearanceM,
+		cfg.ReferencePitchDeg, cfg.SightlineSlopeDeg, cfg.ReferenceEyeHeightM,
+		cfg.TargetDownAngleDeg, cfg.MinDownMarginDeg, cfg.MinClearanceM,
 		cfg.MaxRayRangeM, cfg.AzimuthStepDeg,
 	} {
 		if !isFinite(v) {
 			return nil, ErrNonFiniteInput
 		}
 	}
-	prepOccs, prepProps, err := validateOccluders(occluders, propDisks)
+	prepOccs, prepDisks, err := validateOccluders(occluders, disks)
 	if err != nil {
 		return nil, err
 	}
 
-	glide := cfg.GlidepathDeg
-	if glide == 0 && !cfg.ExplicitZeroGlidepath {
-		glide = 3.0
+	slope := cfg.SightlineSlopeDeg
+	if slope == 0 && !cfg.ExplicitZeroSlope {
+		slope = 3.0
 	}
-	eyeH := cfg.ThresholdEyeHeightM
+	eyeH := cfg.ReferenceEyeHeightM
 	if eyeH <= 0 {
 		eyeH = 15.0
 	}
-	targetDown := cfg.TargetDownVisionDeg
+	targetDown := cfg.TargetDownAngleDeg
 	if targetDown <= 0 {
 		targetDown = 17.0
 	}
-	minMargin := cfg.MinApproachMarginDeg
+	minMargin := cfg.MinDownMarginDeg
 	if minMargin <= 0 {
 		minMargin = 4.5
 	}
@@ -161,18 +160,18 @@ func EvaluateCockpitVisibility(cfg CockpitConfig, occluders []Occluder, propDisk
 	}
 
 	// lowestClearElevation finds the lowest elevation angle [deg] at azimuth azRad that has a clear
-	// sightline below the cockpit reference plane, accounting for glareshield/nose cowling curvature.
+	// sightline below the observer reference plane.
 	lowestClearElevation := func(azRad float64) (lowDeg, highDeg float64, horizonClear bool, lowID string) {
 		isBlocked := func(elDeg float64) (bool, string) {
 			dir := dirFromAzElCAD(azRad, elDeg*math.Pi/180.0)
-			hit := traceRay(cfg.DesignEyePointCAD, dir, tMin, tMax, prepOccs, prepProps)
+			hit := traceRay(cfg.EyePointCAD, dir, tMin, tMax, prepOccs, prepDisks)
 			if hit.Hit && hit.Transmittance < 0.5 {
 				return true, hit.OccluderID
 			}
 			return false, ""
 		}
 
-		// Coarse 2-deg scan downward from +30 deg to -86 deg to locate upper boundary of nose/sill obstruction.
+		// Coarse scan downward to locate upper boundary of lower sill obstruction.
 		horizonBlocked, hID := isBlocked(0.0)
 		horizonClear = !horizonBlocked
 
@@ -219,7 +218,7 @@ func EvaluateCockpitVisibility(cfg CockpitConfig, occluders []Occluder, propDisk
 			lowDeg = -88.0
 		}
 
-		// Step upward from startClearDeg to find canopy roof / brow cutoff.
+		// Step upward from startClearDeg to find overhead structural cutoff.
 		prevUp := startClearDeg
 		hitRoof := false
 		for el := startClearDeg + 2.0; el <= 88.0; el += 2.0 {
@@ -245,7 +244,7 @@ func EvaluateCockpitVisibility(cfg CockpitConfig, occluders []Occluder, propDisk
 		return lowDeg, highDeg, horizonClear, blockerID
 	}
 
-	low0, _, _, noseBlocker := lowestClearElevation(0)
+	low0, _, _, fwdBlocker := lowestClearElevation(0)
 	thetaDown := -low0
 
 	minFwdDown := thetaDown
@@ -277,35 +276,35 @@ func EvaluateCockpitVisibility(cfg CockpitConfig, occluders []Occluder, propDisk
 		})
 	}
 
-	pitchDeg := cfg.ApproachAlphaDeg - glide
-	velMargin := thetaDown - cfg.ApproachAlphaDeg
+	pitchDeg := cfg.ReferencePitchDeg - slope
+	pitchMargin := thetaDown - cfg.ReferencePitchDeg
 	horizMargin := thetaDown - pitchDeg
 
 	interceptM := math.Inf(1)
-	thresholdVis := horizMargin > 0.5
+	targetVis := horizMargin > 0.5
 	if horizMargin > 1e-3 {
 		interceptM = eyeH / math.Tan(horizMargin*math.Pi/180.0)
 	}
 	meets := thetaDown >= targetDown && horizMargin >= minMargin
 
-	return &CockpitVisibilityResult{
-		OverNoseDownAngleDeg:     thetaDown,
-		ForwardSectorMinDownDeg:  minFwdDown,
-		ApproachPitchAttitudeDeg: pitchDeg,
-		VelocityVectorMarginDeg:  velMargin,
-		ApproachHorizonMarginDeg: horizMargin,
-		VisibleGroundInterceptM:  interceptM,
-		RunwayThresholdVisible:   thresholdVis,
-		MeetsSAEAS580:            meets,
-		PanoramicHorizonClearPct: 100.0 * float64(clearCount) / float64(len(mask)),
-		NoseBlockingOccluderID:   noseBlocker,
-		HorizonMask:              mask,
+	return &ObserverVisibilityResult{
+		ForwardDownAngleDeg:       thetaDown,
+		ForwardSectorMinDownDeg:   minFwdDown,
+		EffectivePitchDeg:         pitchDeg,
+		PitchMarginDeg:            pitchMargin,
+		HorizonMarginDeg:          horizMargin,
+		VisibleGroundInterceptM:   interceptM,
+		GroundTargetVisible:       targetVis,
+		MeetsVisibilityTarget:     meets,
+		PanoramicHorizonClearPct:  100.0 * float64(clearCount) / float64(len(mask)),
+		ForwardBlockingOccluderID: fwdBlocker,
+		HorizonMask:               mask,
 	}, nil
 }
 
 // ComputeFOVOcclusion integrates unobstructed and occluded solid angles across a 3D
-// rectangular or circular sensor FOV frustum against body meshes and spinning rotor disks.
-func ComputeFOVOcclusion(cfg SensorFOVConfig, occluders []Occluder, propDisks []PropDiskOccluder) (*FOVOcclusionResult, error) {
+// rectangular or circular sensor FOV frustum against body meshes and spinning disk occluders.
+func ComputeFOVOcclusion(cfg SensorFOVConfig, occluders []Occluder, disks []DiskOccluder) (*FOVOcclusionResult, error) {
 	if !cfg.OriginCAD.IsFinite() {
 		return nil, ErrNonFiniteInput
 	}
@@ -333,7 +332,7 @@ func ComputeFOVOcclusion(cfg SensorFOVConfig, occluders []Occluder, propDisks []
 		return nil, fmt.Errorf("%w: MinRangeM=%.3f MaxRangeM=%.3f", ErrInvalidRange, tMin, cfg.MaxRangeM)
 	}
 
-	prepOccs, prepProps, err := validateOccluders(occluders, propDisks)
+	prepOccs, prepDisks, err := validateOccluders(occluders, disks)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +378,7 @@ func ComputeFOVOcclusion(cfg SensorFOVConfig, occluders []Occluder, propDisks []
 					Add(up.Scale(sinTheta * math.Sin(phi))).
 					Normalized()
 
-				cell := evalSectorRay(cfg.OriginCAD, dir, dOmega, tMin, cfg.MaxRangeM, prepOccs, prepProps)
+				cell := evalSectorRay(cfg.OriginCAD, dir, dOmega, tMin, cfg.MaxRangeM, prepOccs, prepDisks)
 				sectors[r][c] = cell
 				totalOmega += dOmega
 				clearOmega += dOmega * cell.Transmittance
@@ -413,7 +412,7 @@ func ComputeFOVOcclusion(cfg SensorFOVConfig, occluders []Occluder, propDisks []
 				dOmega := (du * dv) / (r2 * math.Sqrt(r2))
 				dir := boresight.Add(right.Scale(u)).Add(up.Scale(v)).Normalized()
 
-				cell := evalSectorRay(cfg.OriginCAD, dir, dOmega, tMin, cfg.MaxRangeM, prepOccs, prepProps)
+				cell := evalSectorRay(cfg.OriginCAD, dir, dOmega, tMin, cfg.MaxRangeM, prepOccs, prepDisks)
 				sectors[r][c] = cell
 				totalOmega += dOmega
 				clearOmega += dOmega * cell.Transmittance
@@ -446,7 +445,7 @@ func ComputeFOVOcclusion(cfg SensorFOVConfig, occluders []Occluder, propDisks []
 		}
 	}
 
-	fMesh := buildFrustumMesh(cfg, hfov, vfov, boresight, right, up, tMin, prepOccs, prepProps)
+	fMesh := buildFrustumMesh(cfg, hfov, vfov, boresight, right, up, tMin, prepOccs, prepDisks)
 
 	return &FOVOcclusionResult{
 		TotalSolidAngleSr:        totalOmega,
@@ -463,7 +462,7 @@ func ComputeFOVOcclusion(cfg SensorFOVConfig, occluders []Occluder, propDisks []
 	}, nil
 }
 
-func evalSectorRay(orig, dir math3d.Vec3, dOmega, tMin, tMax float64, occs []preparedOccluder, props []PropDiskOccluder) SectorCell {
+func evalSectorRay(orig, dir math3d.Vec3, dOmega, tMin, tMax float64, occs []preparedOccluder, props []DiskOccluder) SectorCell {
 	hit := traceRay(orig, dir, tMin, tMax, occs, props)
 	if hit.Hit {
 		return SectorCell{
@@ -495,7 +494,7 @@ func buildFrustumMesh(
 	boresight, right, up math3d.Vec3,
 	tMin float64,
 	occs []preparedOccluder,
-	props []PropDiskOccluder,
+	props []DiskOccluder,
 ) *mesh.PanelMesh {
 	var rimDirs []math3d.Vec3
 	if cfg.Shape == FOVCircular {
