@@ -55,6 +55,11 @@ var defaultStudioVulkanPool = NewSharedVulkanPool(func() (StudioVulkanDevice, er
 	return r, nil
 })
 
+// DefaultSharedVulkanPool returns the process-wide shared Vulkan device pool.
+func DefaultSharedVulkanPool() *SharedVulkanPool {
+	return defaultStudioVulkanPool
+}
+
 // Acquire increments the pool reference count and lazily initializes the shared device once.
 func (p *SharedVulkanPool) Acquire() (StudioVulkanDevice, error) {
 	if p == nil {

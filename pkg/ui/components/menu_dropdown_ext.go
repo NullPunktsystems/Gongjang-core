@@ -228,10 +228,9 @@ func MenuDropdownWithState(
 	if widthDp <= 0 {
 		widthDp = 210
 	}
-	var localState MenuDropdownState
 	blockerTarget := &menuDropdownBlockerTag
 	if state == nil {
-		state = &localState
+		state = &MenuDropdownState{}
 	} else {
 		blockerTarget = &state.blockerTag
 	}
