@@ -93,6 +93,8 @@ type cadEdgeScratch struct {
 	links   []edgeLink
 	recs    []cadEdgeRec
 	vertIDs []uint32
+	hard    []CADEdge
+	seams   []seamEdge
 }
 
 // Persistent bounded scratch pool (not evicted by GC between geometry rebuilds).
@@ -116,7 +118,7 @@ func acquireCADScratch() *cadEdgeScratch {
 
 func releaseCADScratch(sc *cadEdgeScratch) {
 	// Cap retained capacity so one giant mesh doesn't pin >16 MB forever.
-	if cap(sc.slots) > 1<<18 || cap(sc.recs) > 1<<18 {
+	if cap(sc.slots) > 1<<18 || cap(sc.recs) > 1<<18 || cap(sc.hard) > 1<<17 || cap(sc.seams) > 1<<17 {
 		return
 	}
 	cadScratchMu.Lock()
@@ -386,7 +388,7 @@ func (ea *edgeAdjacency) recordTriangle(
 	ea.recordEdge(id2, id0, fn, cent, compID, cosThresh)
 }
 
-func collectHardEdges(recs []cadEdgeRec, weldPos [][3]float32) []CADEdge {
+func countHardEdges(recs []cadEdgeRec) int {
 	hardCount := 0
 	for i := range recs {
 		rec := &recs[i]
@@ -394,10 +396,10 @@ func collectHardEdges(recs []cadEdgeRec, weldPos [][3]float32) []CADEdge {
 			hardCount++
 		}
 	}
-	if hardCount == 0 {
-		return []CADEdge{}
-	}
-	out := make([]CADEdge, 0, hardCount)
+	return hardCount
+}
+
+func appendHardEdges(out []CADEdge, recs []cadEdgeRec, weldPos [][3]float32) []CADEdge {
 	for i := range recs {
 		rec := &recs[i]
 		isBoundary := rec.count == 1
@@ -418,6 +420,15 @@ func collectHardEdges(recs []cadEdgeRec, weldPos [][3]float32) []CADEdge {
 	return out
 }
 
+func collectHardEdges(recs []cadEdgeRec, weldPos [][3]float32) []CADEdge {
+	hardCount := countHardEdges(recs)
+	if hardCount == 0 {
+		return []CADEdge{}
+	}
+	out := make([]CADEdge, 0, hardCount)
+	return appendHardEdges(out, recs, weldPos)
+}
+
 // seamEdge carries an open chunk-boundary edge (local count == 1) so parallel
 // chunk workers only serialize the ~3-5% of edges that cross chunk boundaries.
 type seamEdge struct {
@@ -427,7 +438,7 @@ type seamEdge struct {
 	compID   uint32
 }
 
-func splitHardAndSeamEdges(recs []cadEdgeRec, weldPos [][3]float32) (hard []CADEdge, seams []seamEdge) {
+func splitHardAndSeamEdgesScratch(recs []cadEdgeRec, weldPos [][3]float32, dstHard []CADEdge, dstSeams []seamEdge) (hard []CADEdge, seams []seamEdge) {
 	hardCount := 0
 	seamCount := 0
 	for i := range recs {
@@ -438,17 +449,21 @@ func splitHardAndSeamEdges(recs []cadEdgeRec, weldPos [][3]float32) (hard []CADE
 			hardCount++
 		}
 	}
-	if hardCount > 0 {
+	if cap(dstHard) < hardCount {
 		hard = make([]CADEdge, 0, hardCount)
+	} else {
+		hard = dstHard[:0]
 	}
-	if seamCount > 0 {
+	if cap(dstSeams) < seamCount {
 		seams = make([]seamEdge, 0, seamCount)
+	} else {
+		seams = dstSeams[:0]
 	}
 	for i := range recs {
 		rec := &recs[i]
-		p0 := weldPos[rec.va]
-		p1 := weldPos[rec.vb]
 		if rec.count == 1 {
+			p0 := weldPos[rec.va]
+			p1 := weldPos[rec.vb]
 			seams = append(seams, seamEdge{
 				p0:       p0,
 				p1:       p1,
@@ -459,6 +474,8 @@ func splitHardAndSeamEdges(recs []cadEdgeRec, weldPos [][3]float32) (hard []CADE
 			continue
 		}
 		if rec.count >= 3 || (rec.flags&(cadEdgeFlagCrease|cadEdgeFlagPartBound)) != 0 {
+			p0 := weldPos[rec.va]
+			p1 := weldPos[rec.vb]
 			hard = append(hard, CADEdge{
 				A:            p0,
 				B:            p1,
@@ -471,20 +488,30 @@ func splitHardAndSeamEdges(recs []cadEdgeRec, weldPos [][3]float32) (hard []CADE
 	return hard, seams
 }
 
-func mergeChunkHardAndSeams(hardLists [][]CADEdge, seamLists [][]seamEdge, cosThresh float32) []CADEdge {
+func mergeChunkScratches(scratches []*cadEdgeScratch, cosThresh float32) []CADEdge {
 	totalSeams := 0
 	totalHard := 0
-	for i := range hardLists {
-		totalHard += len(hardLists[i])
-		totalSeams += len(seamLists[i])
+	for _, sc := range scratches {
+		if sc == nil {
+			continue
+		}
+		totalHard += len(sc.hard)
+		totalSeams += len(sc.seams)
 	}
-	var seamHard []CADEdge
+	var mergeSc *cadEdgeScratch
+	var mergeRecs []cadEdgeRec
+	var mergePos [][3]float32
+	seamHardCount := 0
 	if totalSeams > 0 {
-		sc := acquireCADScratch()
-		wt := sc.resetWeld(totalSeams)
-		links, recs := sc.resetRecs(totalSeams)
+		mergeSc = acquireCADScratch()
+		wt := mergeSc.resetWeld(totalSeams)
+		links, recs := mergeSc.resetRecs(totalSeams)
 		ea := edgeAdjacency{links: links, recs: recs}
-		for _, sl := range seamLists {
+		for _, sc := range scratches {
+			if sc == nil {
+				continue
+			}
+			sl := sc.seams
 			for i := range sl {
 				se := &sl[i]
 				id0 := wt.intern(se.p0[0], se.p0[1], se.p0[2])
@@ -493,27 +520,42 @@ func mergeChunkHardAndSeams(hardLists [][]CADEdge, seamLists [][]seamEdge, cosTh
 				ea.recordEdge(id0, id1, se.n0, se.centroid, se.compID, cosThresh)
 			}
 		}
-		seamHard = collectHardEdges(ea.recs, wt.pos)
-		sc.slots = wt.slots
-		sc.pos = wt.pos
-		sc.head = wt.head
-		sc.links = ea.links
-		sc.recs = ea.recs
-		releaseCADScratch(sc)
+		mergeRecs = ea.recs
+		mergePos = wt.pos
+		seamHardCount = countHardEdges(mergeRecs)
+		mergeSc.slots = wt.slots
+		mergeSc.pos = wt.pos
+		mergeSc.head = wt.head
+		mergeSc.links = ea.links
+		mergeSc.recs = ea.recs
 	}
-	total := totalHard + len(seamHard)
+	total := totalHard + seamHardCount
+	var out []CADEdge
 	if total == 0 {
-		return []CADEdge{}
+		out = []CADEdge{}
+	} else {
+		out = make([]CADEdge, 0, total)
+		for _, sc := range scratches {
+			if sc != nil && len(sc.hard) > 0 {
+				out = append(out, sc.hard...)
+			}
+		}
+		if seamHardCount > 0 {
+			out = appendHardEdges(out, mergeRecs, mergePos)
+		}
 	}
-	out := make([]CADEdge, 0, total)
-	for _, hl := range hardLists {
-		out = append(out, hl...)
+	if mergeSc != nil {
+		releaseCADScratch(mergeSc)
 	}
-	out = append(out, seamHard...)
+	for _, sc := range scratches {
+		if sc != nil {
+			releaseCADScratch(sc)
+		}
+	}
 	return out
 }
 
-func extractCADChunk(tris []CADTriangle, cosThresh float32) ([]CADEdge, []seamEdge) {
+func extractCADChunk(tris []CADTriangle, cosThresh float32) *cadEdgeScratch {
 	nTris := len(tris)
 	sc := acquireCADScratch()
 	wt := sc.resetWeld(nTris)
@@ -539,23 +581,23 @@ func extractCADChunk(tris []CADTriangle, cosThresh float32) ([]CADEdge, []seamEd
 		ea.recordEdge(id1, id2, fn, cent, tri.ComponentID, cosThresh)
 		ea.recordEdge(id2, id0, fn, cent, tri.ComponentID, cosThresh)
 	}
-	hard, seams := splitHardAndSeamEdges(ea.recs, wt.pos)
+	sc.hard, sc.seams = splitHardAndSeamEdgesScratch(ea.recs, wt.pos, sc.hard, sc.seams)
 	sc.slots = wt.slots
 	sc.pos = wt.pos
 	sc.head = wt.head
 	sc.links = ea.links
 	sc.recs = ea.recs
-	releaseCADScratch(sc)
-	return hard, seams
+	return sc
 }
 
-func extractMeshChunk(pos []float32, indices, compIDs []uint32, t0, t1 int, cosThresh float32) ([]CADEdge, []seamEdge) {
+func extractMeshChunk(pos []float32, indices, compIDs []uint32, t0, t1 int, cosThresh float32) *cadEdgeScratch {
 	nTris := t1 - t0
 	sc := acquireCADScratch()
 	wt := sc.resetWeld(nTris)
 	links, recs := sc.resetRecs(nTris)
 	ea := edgeAdjacency{links: links, recs: recs}
 	const inv3 = float32(1.0 / 3.0)
+	hasComps := len(compIDs) >= t1
 	for t := t0; t < t1; t++ {
 		t3 := t * 3
 		vi0 := indices[t3]
@@ -574,7 +616,9 @@ func extractMeshChunk(pos []float32, indices, compIDs []uint32, t0, t1 int, cosT
 		id2 := wt.intern(v2[0], v2[1], v2[2])
 		ea.head = wt.head
 		var compID uint32
-		if t < len(compIDs) {
+		if hasComps {
+			compID = compIDs[t]
+		} else if t < len(compIDs) {
 			compID = compIDs[t]
 		}
 		cent := [3]float32{
@@ -586,14 +630,13 @@ func extractMeshChunk(pos []float32, indices, compIDs []uint32, t0, t1 int, cosT
 		ea.recordEdge(id1, id2, fn, cent, compID, cosThresh)
 		ea.recordEdge(id2, id0, fn, cent, compID, cosThresh)
 	}
-	hard, seams := splitHardAndSeamEdges(ea.recs, wt.pos)
+	sc.hard, sc.seams = splitHardAndSeamEdgesScratch(ea.recs, wt.pos, sc.hard, sc.seams)
 	sc.slots = wt.slots
 	sc.pos = wt.pos
 	sc.head = wt.head
 	sc.links = ea.links
 	sc.recs = ea.recs
-	releaseCADScratch(sc)
-	return hard, seams
+	return sc
 }
 
 // ExtractCADHardEdges welds vertices at 1e-4 m precision and returns only
@@ -615,8 +658,8 @@ func ExtractCADHardEdges(tris []CADTriangle, creaseAngleDeg float64) []CADEdge {
 		if nTris < 8192 {
 			workers = min(workers, 4)
 		}
-		hardLists := make([][]CADEdge, workers)
-		seamLists := make([][]seamEdge, workers)
+		var scratchesBuf [6]*cadEdgeScratch
+		scratches := scratchesBuf[:workers]
 		chunk := (nTris + workers - 1) / workers
 		var wg sync.WaitGroup
 		for w := 1; w < workers; w++ {
@@ -628,12 +671,12 @@ func ExtractCADHardEdges(tris []CADTriangle, creaseAngleDeg float64) []CADEdge {
 			wg.Add(1)
 			go func(idx, a, b int) {
 				defer wg.Done()
-				hardLists[idx], seamLists[idx] = extractCADChunk(tris[a:b], cosThresh)
+				scratches[idx] = extractCADChunk(tris[a:b], cosThresh)
 			}(w, s0, s1)
 		}
-		hardLists[0], seamLists[0] = extractCADChunk(tris[:min(chunk, nTris)], cosThresh)
+		scratches[0] = extractCADChunk(tris[:min(chunk, nTris)], cosThresh)
 		wg.Wait()
-		return mergeChunkHardAndSeams(hardLists, seamLists, cosThresh)
+		return mergeChunkScratches(scratches, cosThresh)
 	}
 
 	sc := acquireCADScratch()
@@ -675,6 +718,10 @@ func ExtractCADHardEdges(tris []CADTriangle, creaseAngleDeg float64) []CADEdge {
 // ExtractMeshCADHardEdges extracts CAD hard/boundary edges directly from a
 // scene.MeshBuffer without allocating an intermediate triangle slice.
 func ExtractMeshCADHardEdges(m *scene.MeshBuffer, creaseAngleDeg float64) []CADEdge {
+	return extractMeshCADHardEdgesWorkers(m, creaseAngleDeg, 6)
+}
+
+func extractMeshCADHardEdgesWorkers(m *scene.MeshBuffer, creaseAngleDeg float64, maxWorkers int) []CADEdge {
 	if m == nil || m.TriangleCount() == 0 {
 		return []CADEdge{}
 	}
@@ -688,13 +735,13 @@ func ExtractMeshCADHardEdges(m *scene.MeshBuffer, creaseAngleDeg float64) []CADE
 	compIDs := m.ComponentID
 	nVerts := len(pos) / 3
 
-	workers := min(max(runtime.GOMAXPROCS(0), 1), 6)
+	workers := min(max(runtime.GOMAXPROCS(0), 1), maxWorkers)
 	if nTris >= 2048 && workers > 1 {
 		if nTris < 8192 {
 			workers = min(workers, 4)
 		}
-		hardLists := make([][]CADEdge, workers)
-		seamLists := make([][]seamEdge, workers)
+		var scratchesBuf [6]*cadEdgeScratch
+		scratches := scratchesBuf[:workers]
 		chunk := (nTris + workers - 1) / workers
 		var wg sync.WaitGroup
 		for w := 1; w < workers; w++ {
@@ -706,12 +753,12 @@ func ExtractMeshCADHardEdges(m *scene.MeshBuffer, creaseAngleDeg float64) []CADE
 			wg.Add(1)
 			go func(idx, a, b int) {
 				defer wg.Done()
-				hardLists[idx], seamLists[idx] = extractMeshChunk(pos, indices, compIDs, a, b, cosThresh)
+				scratches[idx] = extractMeshChunk(pos, indices, compIDs, a, b, cosThresh)
 			}(w, s0, s1)
 		}
-		hardLists[0], seamLists[0] = extractMeshChunk(pos, indices, compIDs, 0, min(chunk, nTris), cosThresh)
+		scratches[0] = extractMeshChunk(pos, indices, compIDs, 0, min(chunk, nTris), cosThresh)
 		wg.Wait()
-		return mergeChunkHardAndSeams(hardLists, seamLists, cosThresh)
+		return mergeChunkScratches(scratches, cosThresh)
 	}
 
 	sc := acquireCADScratch()

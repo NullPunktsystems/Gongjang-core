@@ -5,8 +5,10 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -134,20 +136,23 @@ type occTri struct {
 	minV     float64
 	maxV     float64
 	maxDepth float64
+	cx0, cx1 uint8
+	cy0, cy1 uint8
 }
 
 // screenGrid stores projected triangles in a flat Compressed Sparse Row (CSR)
 // 32x32 screen-space grid so cell construction uses one contiguous int32 slice
 // instead of 1024 individually growing slices.
 type screenGrid struct {
-	tris       []occTri
-	offsets    [hlrGridSize*hlrGridSize + 1]int32
-	cellTris   []int32
-	minU, minV float64
-	invCellW   float64
-	invCellH   float64
-	diag2D     float64
-	depthBias  float64
+	tris         []occTri
+	offsets      [hlrGridSize*hlrGridSize + 1]int32
+	cellMaxDepth [hlrGridSize * hlrGridSize]float64
+	cellTris     []int32
+	minU, minV   float64
+	invCellW     float64
+	invCellH     float64
+	diag2D       float64
+	depthBias    float64
 }
 
 func (g *screenGrid) build(tris []Tri3D, cam Camera) {
@@ -228,16 +233,29 @@ func (g *screenGrid) build(tris []Tri3D, cam Camera) {
 	g.invCellH = float64(hlrGridSize) / spanV
 
 	var counts [hlrGridSize * hlrGridSize]int32
+	negInf := math.Inf(-1)
+	for i := range g.cellMaxDepth {
+		g.cellMaxDepth[i] = negInf
+	}
 	for i := range g.tris {
 		ot := &g.tris[i]
 		cx0 := clampCell(int((ot.minU - g.minU) * g.invCellW))
 		cx1 := clampCell(int((ot.maxU - g.minU) * g.invCellW))
 		cy0 := clampCell(int((ot.minV - g.minV) * g.invCellH))
 		cy1 := clampCell(int((ot.maxV - g.minV) * g.invCellH))
+		ot.cx0 = uint8(cx0)
+		ot.cx1 = uint8(cx1)
+		ot.cy0 = uint8(cy0)
+		ot.cy1 = uint8(cy1)
+		md := ot.maxDepth
 		for cy := cy0; cy <= cy1; cy++ {
 			row := cy * hlrGridSize
 			for cx := cx0; cx <= cx1; cx++ {
-				counts[row+cx]++
+				cell := row + cx
+				counts[cell]++
+				if md > g.cellMaxDepth[cell] {
+					g.cellMaxDepth[cell] = md
+				}
 			}
 		}
 	}
@@ -259,10 +277,8 @@ func (g *screenGrid) build(tris []Tri3D, cam Camera) {
 
 	for idx := range g.tris {
 		ot := &g.tris[idx]
-		cx0 := clampCell(int((ot.minU - g.minU) * g.invCellW))
-		cx1 := clampCell(int((ot.maxU - g.minU) * g.invCellW))
-		cy0 := clampCell(int((ot.minV - g.minV) * g.invCellH))
-		cy1 := clampCell(int((ot.maxV - g.minV) * g.invCellH))
+		cx0, cx1 := int(ot.cx0), int(ot.cx1)
+		cy0, cy1 := int(ot.cy0), int(ot.cy1)
 		triIdx := int32(idx)
 		for cy := cy0; cy <= cy1; cy++ {
 			row := cy * hlrGridSize
@@ -308,6 +324,9 @@ func (g *screenGrid) isOccludedProjected(p math3d.Vec3, qx, qy, depth float64, c
 	const uvEps = 1e-6
 	bias := g.depthBias
 	depthThresh := depth + bias
+	if g.cellMaxDepth[cell] <= depthThresh {
+		return false
+	}
 	tris := g.tris
 	for _, idx := range g.cellTris[start:end] {
 		tr := &tris[idx]
@@ -339,26 +358,73 @@ func (g *screenGrid) isOccludedProjected(p math3d.Vec3, qx, qy, depth float64, c
 	return false
 }
 
-// MeshProjector caches welded edge topology and reusable HLR scratch buffers
-// across multiple camera views of the same 3D mesh (e.g., Side/Top/Front/Iso
-// on one part blueprint). Not safe for concurrent calls on the same instance;
-// create one per goroutine/sheet.
-type MeshProjector struct {
-	tris         []Tri3D
-	topo         []topoEdge
+type hlrViewScratch struct {
 	grid         screenGrid
 	edgesScratch []Edge3D
 	rawScratch   []ProjectedSegment
 	ivScratch    []taggedInterval
 }
 
+var (
+	hlrViewScratchMu   sync.Mutex
+	hlrViewScratchFree []*hlrViewScratch
+)
+
+func acquireHLRViewScratch() *hlrViewScratch {
+	hlrViewScratchMu.Lock()
+	if n := len(hlrViewScratchFree); n > 0 {
+		sc := hlrViewScratchFree[n-1]
+		hlrViewScratchFree[n-1] = nil
+		hlrViewScratchFree = hlrViewScratchFree[:n-1]
+		hlrViewScratchMu.Unlock()
+		return sc
+	}
+	hlrViewScratchMu.Unlock()
+	return &hlrViewScratch{}
+}
+
+func releaseHLRViewScratch(sc *hlrViewScratch) {
+	if cap(sc.grid.tris) > 1<<18 || cap(sc.grid.cellTris) > 1<<19 || cap(sc.rawScratch) > 1<<18 {
+		return
+	}
+	hlrViewScratchMu.Lock()
+	if len(hlrViewScratchFree) < 8 {
+		hlrViewScratchFree = append(hlrViewScratchFree, sc)
+	}
+	hlrViewScratchMu.Unlock()
+}
+
+// MeshProjector caches welded edge topology across multiple camera views of the
+// same 3D mesh (e.g., Side/Top/Front/Iso on one part blueprint). Safe for
+// concurrent Project / ProjectViews calls because per-view scratch is pooled.
+type MeshProjector struct {
+	tris []Tri3D
+	topo []topoEdge
+}
+
 // NewMeshProjector builds the camera-independent edge topology for tris once
-// so subsequent Project calls reuse both topology and screen-grid scratch buffers.
+// so subsequent Project / ProjectViews calls reuse topology and pooled scratch.
 func NewMeshProjector(tris []Tri3D) *MeshProjector {
 	return &MeshProjector{
 		tris: tris,
 		topo: buildMeshTopology(tris),
 	}
+}
+
+// ProjectViews runs spatial-grid HLR for all cams in parallel via pkg/compute,
+// returning deterministic results identical to calling Project sequentially.
+func (mp *MeshProjector) ProjectViews(cams []Camera, opts MeshHLROptions) [][]ProjectedSegment {
+	if mp == nil || len(cams) == 0 {
+		return nil
+	}
+	out := make([][]ProjectedSegment, len(cams))
+	if len(mp.tris) == 0 {
+		return out
+	}
+	compute.RunIndexedParallel(len(cams), len(cams), func(i int) {
+		out[i] = mp.Project(cams[i], opts)
+	})
+	return out
 }
 
 // Project runs spatial-grid HLR for cam against the cached mesh topology.
@@ -383,41 +449,46 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 		minPaperMM = 0.35
 	}
 
-	mp.edgesScratch = extractFeatureEdgesFromTopology(mp.topo, cam, creaseDeg, strongDeg, mp.edgesScratch)
-	edges := mp.edgesScratch
+	sc := acquireHLRViewScratch()
+	defer releaseHLRViewScratch(sc)
+
+	sc.edgesScratch = extractFeatureEdgesFromTopology(mp.topo, cam, creaseDeg, strongDeg, sc.edgesScratch)
+	edges := sc.edgesScratch
 	if len(edges) == 0 {
 		return nil
 	}
-	mp.grid.build(mp.tris, cam)
+	sc.grid.build(mp.tris, cam)
 
 	minLenM := opts.MinEdgeLenM
 	if minLenM <= 0 {
 		if opts.PaperScale > 0 {
 			minLenM = minPaperMM / opts.PaperScale
 		} else {
-			minLenM = math.Max(1e-5, mp.grid.diag2D*0.002)
+			minLenM = math.Max(1e-5, sc.grid.diag2D*0.002)
 		}
 	}
 
-	if cap(mp.rawScratch) < len(edges)*2 {
-		mp.rawScratch = make([]ProjectedSegment, 0, len(edges)*2)
+	if cap(sc.rawScratch) < len(edges)*2 {
+		sc.rawScratch = make([]ProjectedSegment, 0, len(edges)*2)
 	} else {
-		mp.rawScratch = mp.rawScratch[:0]
+		sc.rawScratch = sc.rawScratch[:0]
 	}
-	raw := mp.rawScratch
+	raw := sc.rawScratch
 	camN := cam.N
 	for _, e := range edges {
 		q0, d0 := cam.Project(e.A)
 		q1, d1 := cam.Project(e.B)
-		segLen := q0.Dist(q1)
+		dqx := q1.X - q0.X
+		dqy := q1.Y - q0.Y
+		segLen := math.Sqrt(dqx*dqx + dqy*dqy)
 		if !(segLen >= 1e-7) || math.IsInf(segLen, 0) {
 			continue
 		}
 
 		// Adaptive sampling: short edges need 1-2 tests; long edges get finer visibility splits.
 		nSub := baseSamples
-		if mp.grid.diag2D > 1e-6 {
-			rel := segLen / mp.grid.diag2D
+		if sc.grid.diag2D > 1e-6 {
+			rel := segLen / sc.grid.diag2D
 			switch {
 			case rel < 0.015:
 				nSub = 1
@@ -434,15 +505,13 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 		var cur ProjectedSegment
 		hasCur := false
 		invN := 1.0 / float64(nSub)
-		dqx := q1.X - q0.X
-		dqy := q1.Y - q0.Y
 		dd := d1 - d0
 		for i := 0; i < nSub; i++ {
 			t0 := float64(i) * invN
 			t1 := float64(i+1) * invN
 			tm := 0.5 * (t0 + t1)
 			mid := e.A.Lerp(e.B, tm)
-			hidden := mp.grid.isOccludedProjected(mid, q0.X+tm*dqx, q0.Y+tm*dqy, d0+tm*dd, camN)
+			hidden := sc.grid.isOccludedProjected(mid, q0.X+tm*dqx, q0.Y+tm*dqy, d0+tm*dd, camN)
 			if hidden && !opts.IncludeHidden {
 				if hasCur {
 					raw = append(raw, cur)
@@ -470,10 +539,10 @@ func (mp *MeshProjector) Project(cam Camera, opts MeshHLROptions) []ProjectedSeg
 			raw = append(raw, cur)
 		}
 	}
-	mp.rawScratch = raw
+	sc.rawScratch = raw
 
 	var out []ProjectedSegment
-	out, mp.ivScratch = coalesceAndPruneSegmentsScratch(raw, minLenM, mp.ivScratch)
+	out, sc.ivScratch = coalesceAndPruneSegmentsScratch(raw, minLenM, sc.ivScratch)
 	return out
 }
 
@@ -548,11 +617,12 @@ func coalesceAndPruneSegmentsScratch(
 	for _, s := range segs {
 		dx := s.B.X - s.A.X
 		dy := s.B.Y - s.A.Y
-		l := math.Hypot(dx, dy)
+		l := math.Sqrt(dx*dx + dy*dy)
 		if !(l >= 1e-7) || math.IsInf(l, 0) || math.IsNaN(s.A.X) || math.IsNaN(s.A.Y) || math.IsInf(s.A.X, 0) || math.IsInf(s.A.Y, 0) {
 			continue
 		}
-		ux, uy := dx/l, dy/l
+		invL := 1.0 / l
+		ux, uy := dx*invL, dy*invL
 		// Canonicalize direction to upper half-plane (uy > 0, or uy == 0 && ux > 0).
 		if uy < -1e-9 || (math.Abs(uy) <= 1e-9 && ux < 0) {
 			ux, uy = -ux, -uy
@@ -625,6 +695,7 @@ func coalesceAndPruneSegmentsScratch(
 		if k.layer == standards.LayerOMLVisible {
 			thresh *= 0.65
 		}
+		threshSq := thresh * thresh
 		j := i + 1
 		for j < len(scratch) && scratch[j].key == k {
 			next := scratch[j].iv
@@ -634,14 +705,18 @@ func coalesceAndPruneSegmentsScratch(
 					cur.b = next.b
 				}
 			} else {
-				if cur.a.Dist(cur.b) >= thresh {
+				dx := cur.b.X - cur.a.X
+				dy := cur.b.Y - cur.a.Y
+				if dx*dx+dy*dy >= threshSq {
 					out = append(out, ProjectedSegment{A: cur.a, B: cur.b, Layer: k.layer, Hidden: k.hidden})
 				}
 				cur = next
 			}
 			j++
 		}
-		if cur.a.Dist(cur.b) >= thresh {
+		dx := cur.b.X - cur.a.X
+		dy := cur.b.Y - cur.a.Y
+		if dx*dx+dy*dy >= threshSq {
 			out = append(out, ProjectedSegment{A: cur.a, B: cur.b, Layer: k.layer, Hidden: k.hidden})
 		}
 		i = j

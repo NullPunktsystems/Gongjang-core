@@ -17,6 +17,71 @@ func fastInvSqrt32(x float32) float32 {
 	return y * (1.5 - xhalf*y*y)
 }
 
+func shadeMatteFlatBase(tr *projTri) (r, g, b float32, packed uint32) {
+	nx, ny, nz := tr.n0x, tr.n0y, tr.n0z
+	nLenSq := nx*nx + ny*ny + nz*nz
+	if nLenSq > 1e-12 {
+		invN := fastInvSqrt32(nLenSq)
+		nx, ny, nz = nx*invN, ny*invN, nz*invN
+	} else {
+		nx, ny, nz = 0, 0, 1
+	}
+
+	const (
+		lx0, ly0, lz0 float32 = -0.3482, 0.4477, 0.8238
+		lx1, ly1, lz1 float32 = 0.7171, -0.5976, -0.3586
+		lx2, ly2, lz2 float32 = 0.3536, 0.3536, 0.8660
+	)
+
+	ndotv := nx*tr.vx + ny*tr.vy + nz*tr.vz
+	if ndotv < 0 {
+		nx, ny, nz = -nx, -ny, -nz
+		ndotv = -ndotv
+	}
+	if ndotv > 1 {
+		ndotv = 1
+	}
+
+	diff0 := max32(0, nx*lx0+ny*ly0+nz*lz0)
+	diff1 := max32(0, nx*lx1+ny*ly1+nz*lz1)
+	diff2 := max32(0, nx*lx2+ny*ly2+nz*lz2)
+	hemi := 0.5 + 0.5*nz
+
+	ndoth := max32(0, nx*tr.hx+ny*tr.hy+nz*tr.hz)
+	var spec float32
+	if ndoth > 0.70 {
+		s2 := ndoth * ndoth
+		s4 := s2 * s2
+		s8 := s4 * s4
+		s16 := s8 * s8
+		spec = s16 * s16 * s4
+	}
+	oneMinusV := 1.0 - ndotv
+	rim := oneMinusV * oneMinusV * oneMinusV
+
+	studioShade := 0.26 + 0.18*hemi + 0.52*diff0 + 0.16*diff1 + 0.10*diff2
+	if studioShade > 1 {
+		studioShade = 1
+	}
+	specMul := float32(1.0)
+	if tr.specBoost > 0 {
+		specMul = tr.specBoost
+	}
+	rimR, rimG, rimB := float32(42), float32(46), float32(54)
+	if tr.rimStrength > 0 {
+		rimR = tr.rimR * tr.rimStrength
+		rimG = tr.rimG * tr.rimStrength
+		rimB = tr.rimB * tr.rimStrength
+	}
+	r = min(max(tr.baseR*studioShade+94*specMul*spec+rimR*rim, 0), 255)
+	g = min(max(tr.baseG*studioShade+96*specMul*spec+rimG*rim, 0), 255)
+	b = min(max(tr.baseB*studioShade+100*specMul*spec+rimB*rim, 0), 255)
+	ri := uint32(int32(r + 0.5))
+	gi := uint32(int32(g + 0.5))
+	bi := uint32(int32(b + 0.5))
+	return r, g, b, ri | (gi << 8) | (bi << 16) | 0xFF000000
+}
+
 func shadeMatteFastPacked(tr *projTri, w0, w1, w2 float32) uint32 {
 	nx := w0*tr.n0x + w1*tr.n1x + w2*tr.n2x
 	ny := w0*tr.n0y + w1*tr.n1y + w2*tr.n2y

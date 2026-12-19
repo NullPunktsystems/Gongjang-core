@@ -179,7 +179,36 @@ func (w *stepWriter) appendRef(id int) {
 }
 
 func (w *stepWriter) appendFloat(v float64, prec int) {
-	w.buf = strconv.AppendFloat(w.buf, stepCleanFloat(v), 'f', prec, 64)
+	v = stepCleanFloat(v)
+	if v == 0 {
+		switch prec {
+		case 12:
+			w.buf = append(w.buf, "0.000000000000"...)
+			return
+		case 15:
+			w.buf = append(w.buf, "0.000000000000000"...)
+			return
+		}
+	} else if v == 1 {
+		switch prec {
+		case 12:
+			w.buf = append(w.buf, "1.000000000000"...)
+			return
+		case 15:
+			w.buf = append(w.buf, "1.000000000000000"...)
+			return
+		}
+	} else if v == -1 {
+		switch prec {
+		case 12:
+			w.buf = append(w.buf, "-1.000000000000"...)
+			return
+		case 15:
+			w.buf = append(w.buf, "-1.000000000000000"...)
+			return
+		}
+	}
+	w.buf = strconv.AppendFloat(w.buf, v, 'f', prec, 64)
 }
 
 func (w *stepWriter) emitPoint(name string, p math3d.Vec3) int {
@@ -258,64 +287,74 @@ func (w *stepWriter) emitOrientedEdge(i, j, edgeID int) int {
 	return oeID
 }
 
-type quantVertexKey struct {
-	x, y, z int64
-}
-
-func makeQuantVertexKey(p math3d.Vec3) quantVertexKey {
-	return quantVertexKey{
-		x: int64(math.Round(p.X * stepVertexQuant)),
-		y: int64(math.Round(p.Y * stepVertexQuant)),
-		z: int64(math.Round(p.Z * stepVertexQuant)),
-	}
-}
-
-type undirectedEdgeKey struct {
-	u, v int
-}
-
-func makeUndirectedEdgeKey(a, b int) undirectedEdgeKey {
-	if a < b {
-		return undirectedEdgeKey{u: a, v: b}
-	}
-	return undirectedEdgeKey{u: b, v: a}
-}
-
-func packUndirectedEdgeKey(a, b int) uint64 {
-	if a < b {
-		return uint64(uint32(a))<<32 | uint64(uint32(b))
-	}
-	return uint64(uint32(b))<<32 | uint64(uint32(a))
-}
-
-type edgeHalfCounts struct {
-	fwd int32
-	rev int32
-}
-
-type indexedTri struct {
-	a, b, c int
-}
-
 // emitTriangleBRep builds a mathematically exact, shared-edge STEP AP242 B-Rep
 // from a triangle mesh. Closed 2-manifolds are oriented outward (positive signed
 // volume) and emitted as CLOSED_SHELL -> MANIFOLD_SOLID_BREP; open meshes are
 // emitted as OPEN_SHELL -> SHELL_BASED_SURFACE_MODEL.
 func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID int, isSolid bool) {
+	sc := acquireStepBRepScratch()
+	defer releaseStepBRepScratch(sc)
+
 	vertCap := len(raw)/2 + 16
-	vertIndex := make(map[quantVertexKey]int, vertCap)
-	verts := make([]math3d.Vec3, 0, vertCap)
-	tris := make([]indexedTri, 0, len(raw))
+	weldSz := nextStepPow2(len(raw) + len(raw)/4)
+	if cap(sc.weldSlots) < weldSz {
+		sc.weldSlots = make([]stepWeldSlot, weldSz)
+	} else {
+		sc.weldSlots = sc.weldSlots[:weldSz]
+		clear(sc.weldSlots)
+	}
+	weldSlots := sc.weldSlots
+	weldMask := uint64(weldSz - 1)
+
+	if cap(sc.verts) < vertCap {
+		sc.verts = make([]math3d.Vec3, 0, vertCap)
+	} else {
+		sc.verts = sc.verts[:0]
+	}
+	verts := sc.verts
+
+	if cap(sc.tris) < len(raw) {
+		sc.tris = make([]indexedTri, 0, len(raw))
+	} else {
+		sc.tris = sc.tris[:0]
+	}
+	tris := sc.tris
 
 	addVertex := func(p math3d.Vec3) int {
 		k := makeQuantVertexKey(p)
-		if idx, ok := vertIndex[k]; ok {
-			return idx
+		idx := hashStepQuantKey(k) & weldMask
+		for {
+			s := &weldSlots[idx]
+			if s.idPlus1 == 0 {
+				id := len(verts)
+				verts = append(verts, p)
+				s.key = k
+				s.idPlus1 = uint32(id + 1)
+				if len(verts)*10 >= len(weldSlots)*7 {
+					newSz := len(weldSlots) * 2
+					ns := make([]stepWeldSlot, newSz)
+					nm := uint64(newSz - 1)
+					for i := range weldSlots {
+						os := weldSlots[i]
+						if os.idPlus1 == 0 {
+							continue
+						}
+						np := hashStepQuantKey(os.key) & nm
+						for ns[np].idPlus1 != 0 {
+							np = (np + 1) & nm
+						}
+						ns[np] = os
+					}
+					weldSlots = ns
+					weldMask = nm
+				}
+				return id
+			}
+			if s.key == k {
+				return int(s.idPlus1 - 1)
+			}
+			idx = (idx + 1) & weldMask
 		}
-		idx := len(verts)
-		verts = append(verts, p)
-		vertIndex[k] = idx
-		return idx
 	}
 
 	for _, t := range raw {
@@ -338,36 +377,79 @@ func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID 
 		}
 		tris = append(tris, indexedTri{a: ia, b: ib, c: ic})
 	}
+	sc.weldSlots = weldSlots
+	sc.verts = verts
+	sc.tris = tris
 	if len(tris) == 0 {
 		return 0, false
 	}
 
-	// Count forward/reverse half-edges on each canonical undirected edge using
-	// packed uint64 keys to cut hash-map footprint and lookup overhead in half.
+	// Count forward/reverse half-edges on each canonical undirected edge using a
+	// flat per-vertex linked list backed by pooled scratch slices.
 	edgeCap := len(tris)*3/2 + 1
-	edgeIndex := make(map[uint64]int, edgeCap)
-	edgeOrder := make([]undirectedEdgeKey, 0, edgeCap)
-	edgeCounts := make([]edgeHalfCounts, 0, edgeCap)
-	triEdges := make([][3]int, len(tris))
+	if cap(sc.edgeHead) < len(verts) {
+		sc.edgeHead = make([]int32, len(verts))
+	} else {
+		sc.edgeHead = sc.edgeHead[:len(verts)]
+		clear(sc.edgeHead)
+	}
+	edgeHead := sc.edgeHead
+	if cap(sc.edgeLinks) < edgeCap {
+		sc.edgeLinks = make([]stepEdgeLink, 0, edgeCap)
+	} else {
+		sc.edgeLinks = sc.edgeLinks[:0]
+	}
+	edgeLinks := sc.edgeLinks
+	if cap(sc.edgeOrder) < edgeCap {
+		sc.edgeOrder = make([]undirectedEdgeKey, 0, edgeCap)
+	} else {
+		sc.edgeOrder = sc.edgeOrder[:0]
+	}
+	edgeOrder := sc.edgeOrder
+	if cap(sc.edgeCounts) < edgeCap {
+		sc.edgeCounts = make([]edgeHalfCounts, 0, edgeCap)
+	} else {
+		sc.edgeCounts = sc.edgeCounts[:0]
+	}
+	edgeCounts := sc.edgeCounts
+	if cap(sc.triEdges) < len(tris) {
+		sc.triEdges = make([][3]int, len(tris))
+	} else {
+		sc.triEdges = sc.triEdges[:len(tris)]
+	}
+	triEdges := sc.triEdges
+
 	recordHalfEdge := func(i, j int) int {
-		pk := packUndirectedEdgeKey(i, j)
-		idx, ok := edgeIndex[pk]
-		if !ok {
-			idx = len(edgeOrder)
-			edgeIndex[pk] = idx
-			if i < j {
-				edgeOrder = append(edgeOrder, undirectedEdgeKey{u: i, v: j})
-			} else {
-				edgeOrder = append(edgeOrder, undirectedEdgeKey{u: j, v: i})
+		u, v := i, j
+		fwd := true
+		if v < u {
+			u, v = v, u
+			fwd = false
+		}
+		vb := uint32(v)
+		for idx := edgeHead[u]; idx != 0; {
+			lk := edgeLinks[idx-1]
+			if lk.vb == vb {
+				ei := int(idx - 1)
+				if fwd {
+					edgeCounts[ei].fwd++
+				} else {
+					edgeCounts[ei].rev++
+				}
+				return ei
 			}
-			edgeCounts = append(edgeCounts, edgeHalfCounts{})
+			idx = lk.next
 		}
-		if i < j {
-			edgeCounts[idx].fwd++
+		ei := len(edgeOrder)
+		edgeLinks = append(edgeLinks, stepEdgeLink{vb: vb, next: edgeHead[u]})
+		edgeOrder = append(edgeOrder, undirectedEdgeKey{u: u, v: v})
+		if fwd {
+			edgeCounts = append(edgeCounts, edgeHalfCounts{fwd: 1})
 		} else {
-			edgeCounts[idx].rev++
+			edgeCounts = append(edgeCounts, edgeHalfCounts{rev: 1})
 		}
-		return idx
+		edgeHead[u] = int32(ei + 1)
+		return ei
 	}
 	for ti, tri := range tris {
 		triEdges[ti] = [3]int{
@@ -376,6 +458,9 @@ func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID 
 			recordHalfEdge(tri.c, tri.a),
 		}
 	}
+	sc.edgeLinks = edgeLinks
+	sc.edgeOrder = edgeOrder
+	sc.edgeCounts = edgeCounts
 
 	// Verify closed 2-manifold condition: >= 4 faces and every undirected edge
 	// shared by exactly 2 opposite half-edges (1 forward, 1 reverse).
@@ -404,14 +489,30 @@ func (w *stepWriter) emitTriangleBRep(partID string, raw []Triangle) (repItemID 
 	}
 
 	// Emit CARTESIAN_POINT + VERTEX_POINT for all referenced vertices.
-	usedVert := make([]bool, len(verts))
+	if cap(sc.usedVert) < len(verts) {
+		sc.usedVert = make([]bool, len(verts))
+	} else {
+		sc.usedVert = sc.usedVert[:len(verts)]
+		clear(sc.usedVert)
+	}
+	usedVert := sc.usedVert
 	for _, tri := range tris {
 		usedVert[tri.a] = true
 		usedVert[tri.b] = true
 		usedVert[tri.c] = true
 	}
-	ptIDs := make([]int, len(verts))
-	vertIDs := make([]int, len(verts))
+	if cap(sc.ptIDs) < len(verts) {
+		sc.ptIDs = make([]int, len(verts))
+	} else {
+		sc.ptIDs = sc.ptIDs[:len(verts)]
+	}
+	ptIDs := sc.ptIDs
+	if cap(sc.vertIDs) < len(verts) {
+		sc.vertIDs = make([]int, len(verts))
+	} else {
+		sc.vertIDs = sc.vertIDs[:len(verts)]
+	}
+	vertIDs := sc.vertIDs
 	for i, p := range verts {
 		if !usedVert[i] {
 			continue

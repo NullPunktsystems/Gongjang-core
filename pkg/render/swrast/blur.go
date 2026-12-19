@@ -635,7 +635,13 @@ func downsampleQuarterRows(spix []byte, sstride, sw, sh int, dpix []byte, dstrid
 			p2 := unsafe.Pointer(&spix[(sy0+2)*sstride])
 			p3 := unsafe.Pointer(&spix[(sy0+3)*sstride])
 			pD := unsafe.Pointer(&d32[0])
-			for dx := 0; dx < fullQuads; dx++ {
+			dx := 0
+			if hasAVX2 && fullQuads >= 2 {
+				n2 := fullQuads >> 1
+				downsampleQuarterRowAVX2(p0, p1, p2, p3, pD, n2)
+				dx = n2 << 1
+			}
+			for ; dx < fullQuads; dx++ {
 				off := uintptr(dx) * 16
 				// 64-bit SWAR: 8 loads instead of 16 loads per 4x4 block.
 				a0 := *(*uint64)(unsafe.Add(p0, off))
@@ -730,6 +736,20 @@ func kawasePassRows(spix []byte, sstride int, dpix []byte, dstride, w, h, offset
 			const maskRB = uint64(0x00FF00FF00FF00FF)
 			const maskG = uint64(0x000000FF000000FF)
 			x := leftEnd
+			if hasAVX2 && rightStart-x >= 8 {
+				n8 := (rightStart - x) >> 3
+				off0 := uintptr(x) * 4
+				kawaseRowOffsetAVX2(
+					unsafe.Add(pC, off0),
+					unsafe.Add(pM, off0-offBytes),
+					unsafe.Add(pM, off0+offBytes),
+					unsafe.Add(pP, off0-offBytes),
+					unsafe.Add(pP, off0+offBytes),
+					unsafe.Add(pD, off0),
+					n8,
+				)
+				x += n8 << 3
+			}
 			for ; x+1 < rightStart; x += 2 {
 				off := uintptr(x) * 4
 				c := *(*uint64)(unsafe.Add(pC, off))

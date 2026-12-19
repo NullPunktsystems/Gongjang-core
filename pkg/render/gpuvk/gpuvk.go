@@ -13,6 +13,7 @@ import (
 	"image"
 	"math"
 	"strings"
+	"sync"
 )
 
 // ErrUnavailable is returned when hardware Vulkan rendering is not available on
@@ -302,15 +303,19 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 	focusOn := isFocusActive(s)
 	focusDim := s.FocusDimAlpha
 
-	// Overlap sequential CAD hard-edge extraction of the primary mesh with parallel
+	// Overlap CAD hard-edge extraction of the primary mesh with parallel
 	// vertex buffer construction when both are needed for large meshes.
-	var primaryEdgesCh chan []CADEdge
+	var primaryEdgesWG sync.WaitGroup
+	var primaryEdges []CADEdge
+	primaryEdgesStarted := false
 	if cachedEdges == nil && (effMode == ShadingCADWithEdges || effMode == ShadingWireframe) &&
 		s.Primary != nil && s.Primary.TriangleCount() >= 2048 {
-		primaryEdgesCh = make(chan []CADEdge, 1)
+		primaryEdgesStarted = true
 		primaryMesh := s.Primary
+		primaryEdgesWG.Add(1)
 		go func() {
-			primaryEdgesCh <- ExtractMeshCADHardEdges(primaryMesh, DefaultCADCreaseAngleDeg)
+			defer primaryEdgesWG.Done()
+			primaryEdges = extractMeshCADHardEdgesWorkers(primaryMesh, DefaultCADCreaseAngleDeg, 4)
 		}()
 	}
 	if opts.Shading == swrast.ShadingXRay {
@@ -444,8 +449,9 @@ func buildSceneGeometryWithEdgesReuse(s *scene.Scene, opts swrast.Options, viewM
 		if outEdges == nil {
 			emptyPrimary := s.Primary == nil || s.Primary.TriangleCount() == 0
 			if !emptyPrimary {
-				if primaryEdgesCh != nil {
-					outEdges = <-primaryEdgesCh
+				if primaryEdgesStarted {
+					primaryEdgesWG.Wait()
+					outEdges = primaryEdges
 				} else {
 					outEdges = append(outEdges, ExtractMeshCADHardEdges(s.Primary, DefaultCADCreaseAngleDeg)...)
 				}

@@ -49,8 +49,45 @@ func appendQuad(mb *scene.MeshBuffer, p0, p1, p2, p3 math3d.Vec3, compID uint32,
 	*panelID++
 }
 
+func reserveMeshTris(mb *scene.MeshBuffer, extraTris int) {
+	if extraTris <= 0 {
+		return
+	}
+	if need := len(mb.Positions) + extraTris*9; cap(mb.Positions) < need {
+		nc := max(need, cap(mb.Positions)*2)
+		grown := make([]float32, len(mb.Positions), nc)
+		copy(grown, mb.Positions)
+		mb.Positions = grown
+	}
+	if need := len(mb.Normals) + extraTris*9; cap(mb.Normals) < need {
+		nc := max(need, cap(mb.Normals)*2)
+		grown := make([]float32, len(mb.Normals), nc)
+		copy(grown, mb.Normals)
+		mb.Normals = grown
+	}
+	if need := len(mb.Indices) + extraTris*3; cap(mb.Indices) < need {
+		nc := max(need, cap(mb.Indices)*2)
+		grown := make([]uint32, len(mb.Indices), nc)
+		copy(grown, mb.Indices)
+		mb.Indices = grown
+	}
+	if need := len(mb.ComponentID) + extraTris; cap(mb.ComponentID) < need {
+		nc := max(need, cap(mb.ComponentID)*2)
+		grown := make([]uint32, len(mb.ComponentID), nc)
+		copy(grown, mb.ComponentID)
+		mb.ComponentID = grown
+	}
+	if need := len(mb.PanelID) + extraTris; cap(mb.PanelID) < need {
+		nc := max(need, cap(mb.PanelID)*2)
+		grown := make([]uint32, len(mb.PanelID), nc)
+		copy(grown, mb.PanelID)
+		mb.PanelID = grown
+	}
+}
+
 // appendBox appends a closed axis-aligned outward-CCW-wound box centered at c.
 func appendBox(mb *scene.MeshBuffer, c math3d.Vec3, lx, ly, lz float64, compID uint32, panelID *uint32) {
+	reserveMeshTris(mb, 12)
 	hx, hy, hz := 0.5*lx, 0.5*ly, 0.5*lz
 	x0, x1 := c.X-hx, c.X+hx
 	y0, y1 := c.Y-hy, c.Y+hy
@@ -133,6 +170,7 @@ func appendOrientedPrism(
 	compID uint32,
 	panelID *uint32,
 ) {
+	reserveMeshTris(mb, 12)
 	appendQuad(mb, t0, t1, t2, t3, compID, panelID)
 	appendQuad(mb, b0, b3, b2, b1, compID, panelID)
 	appendQuad(mb, b0, b1, t1, t0, compID, panelID)
@@ -165,37 +203,76 @@ func rotateMeshBufferAbout(mb *scene.MeshBuffer, center, rotDeg math3d.Vec3) {
 	if mb == nil || (rotDeg.X == 0 && rotDeg.Y == 0 && rotDeg.Z == 0) {
 		return
 	}
-	for i := 0; i+2 < len(mb.Positions); i += 3 {
-		rel := math3d.Vec3{
-			X: float64(mb.Positions[i]) - center.X,
-			Y: float64(mb.Positions[i+1]) - center.Y,
-			Z: float64(mb.Positions[i+2]) - center.Z,
-		}
-		rot := rotateVecEulerXYZ(rel, rotDeg).Add(center)
-		mb.Positions[i] = float32(rot.X)
-		mb.Positions[i+1] = float32(rot.Y)
-		mb.Positions[i+2] = float32(rot.Z)
+	rx := rotDeg.X * math.Pi / 180.0
+	ry := rotDeg.Y * math.Pi / 180.0
+	rz := rotDeg.Z * math.Pi / 180.0
+	hasRX, hasRY, hasRZ := rx != 0, ry != 0, rz != 0
+	var sx, cx, sy, cy, sz, cz float64
+	if hasRX {
+		sx, cx = math.Sincos(rx)
 	}
-	for i := 0; i+2 < len(mb.Normals); i += 3 {
-		n := math3d.Vec3{
-			X: float64(mb.Normals[i]),
-			Y: float64(mb.Normals[i+1]),
-			Z: float64(mb.Normals[i+2]),
+	if hasRY {
+		sy, cy = math.Sincos(ry)
+	}
+	if hasRZ {
+		sz, cz = math.Sincos(rz)
+	}
+
+	rotVec := func(x, y, z float64) (float64, float64, float64) {
+		if hasRX {
+			y, z = y*cx-z*sx, y*sx+z*cx
 		}
-		rn := rotateVecEulerXYZ(n, rotDeg).Normalized()
-		mb.Normals[i] = float32(rn.X)
-		mb.Normals[i+1] = float32(rn.Y)
-		mb.Normals[i+2] = float32(rn.Z)
+		if hasRY {
+			x, z = x*cy+z*sy, -x*sy+z*cy
+		}
+		if hasRZ {
+			x, y = x*cz-y*sz, x*sz+y*cz
+		}
+		return x, y, z
+	}
+
+	pos := mb.Positions
+	for i := 0; i+2 < len(pos); i += 3 {
+		x, y, z := rotVec(float64(pos[i])-center.X, float64(pos[i+1])-center.Y, float64(pos[i+2])-center.Z)
+		pos[i] = float32(x + center.X)
+		pos[i+1] = float32(y + center.Y)
+		pos[i+2] = float32(z + center.Z)
+	}
+	norms := mb.Normals
+	for i := 0; i+2 < len(norms); i += 3 {
+		x, y, z := rotVec(float64(norms[i]), float64(norms[i+1]), float64(norms[i+2]))
+		l := math.Sqrt(x*x + y*y + z*z)
+		if l > 1e-12 {
+			invL := 1.0 / l
+			x, y, z = x*invL, y*invL, z*invL
+		}
+		norms[i] = float32(x)
+		norms[i+1] = float32(y)
+		norms[i+2] = float32(z)
 	}
 	mb.ComputeBBox()
-	mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	if len(mb.SmoothNormals) == len(mb.Indices) && len(mb.SmoothNormals) > 0 {
+		sn := mb.SmoothNormals
+		for i := range sn {
+			x, y, z := rotVec(float64(sn[i][0]), float64(sn[i][1]), float64(sn[i][2]))
+			l := math.Sqrt(x*x + y*y + z*z)
+			if l > 1e-12 {
+				invL := 1.0 / l
+				x, y, z = x*invL, y*invL, z*invL
+			}
+			sn[i] = [3]float32{float32(x), float32(y), float32(z)}
+		}
+	} else {
+		mb.ComputeSmoothNormals(defaultSmoothCreaseAngleDeg)
+	}
 }
 
 func hwEllipseRing(x, cy, cz, ry, rz float64, nSeg int) []math3d.Vec3 {
 	ring := make([]math3d.Vec3, nSeg)
+	step := 2.0 * math.Pi / float64(nSeg)
 	for k := 0; k < nSeg; k++ {
-		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
-		ring[k] = math3d.Vec3{X: x, Y: cy + ry*math.Cos(th), Z: cz + rz*math.Sin(th)}
+		st, ct := math.Sincos(step * float64(k))
+		ring[k] = math3d.Vec3{X: x, Y: cy + ry*ct, Z: cz + rz*st}
 	}
 	return ring
 }
@@ -203,12 +280,13 @@ func hwEllipseRing(x, cy, cz, ry, rz float64, nSeg int) []math3d.Vec3 {
 func hwSuperEllipseRing(x, cy, cz, ry, rz, exp float64, nSeg int) []math3d.Vec3 {
 	ring := make([]math3d.Vec3, nSeg)
 	inv := 2.0 / exp
+	step := 2.0 * math.Pi / float64(nSeg)
 	for k := 0; k < nSeg; k++ {
-		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
+		st, ct := math.Sincos(step * float64(k))
 		ring[k] = math3d.Vec3{
 			X: x,
-			Y: cy + ry*signPow(math.Cos(th), inv),
-			Z: cz + rz*signPow(math.Sin(th), inv),
+			Y: cy + ry*signPow(ct, inv),
+			Z: cz + rz*signPow(st, inv),
 		}
 	}
 	return ring
@@ -232,6 +310,14 @@ func appendLoftedRings(mb *scene.MeshBuffer, rings [][]math3d.Vec3, compID uint3
 		return
 	}
 	nSeg := len(rings[0])
+	extraTris := (len(rings) - 1) * nSeg * 2
+	if capFront {
+		extraTris += nSeg
+	}
+	if capBack {
+		extraTris += nSeg
+	}
+	reserveMeshTris(mb, extraTris)
 	for i := 1; i < len(rings); i++ {
 		prev, cur := rings[i-1], rings[i]
 		for k := 0; k < nSeg; k++ {
@@ -283,16 +369,25 @@ func appendOrientedCylinder(mb *scene.MeshBuffer, p0, p1 math3d.Vec3, r0, r1 flo
 	u := ref.Cross(ax).Normalized()
 	v := ax.Cross(u).Normalized()
 
-	ring0 := make([]math3d.Vec3, nSeg)
-	ring1 := make([]math3d.Vec3, nSeg)
+	var stackRings [64]math3d.Vec3
+	var ring0, ring1 []math3d.Vec3
+	if nSeg <= 32 {
+		ring0 = stackRings[:nSeg]
+		ring1 = stackRings[nSeg : nSeg*2]
+	} else {
+		slab := make([]math3d.Vec3, nSeg*2)
+		ring0 = slab[:nSeg]
+		ring1 = slab[nSeg:]
+	}
+	step := 2.0 * math.Pi / float64(nSeg)
 	for k := 0; k < nSeg; k++ {
-		th := 2.0 * math.Pi * float64(k) / float64(nSeg)
-		ct, st := math.Cos(th), math.Sin(th)
+		st, ct := math.Sincos(step * float64(k))
 		dir := u.Scale(ct).Add(v.Scale(st))
 		ring0[k] = p0.Add(dir.Scale(r0))
 		ring1[k] = p1.Add(dir.Scale(r1))
 	}
-	appendLoftedRings(mb, [][]math3d.Vec3{ring0, ring1}, compID, panelID, true, true)
+	pair := [2][]math3d.Vec3{ring0, ring1}
+	appendLoftedRings(mb, pair[:], compID, panelID, true, true)
 }
 
 func appendOrientedStrut(mb *scene.MeshBuffer, p0, p1 math3d.Vec3, halfW, halfT float64, compID uint32, panelID *uint32) {
@@ -309,15 +404,22 @@ func appendOrientedStrut(mb *scene.MeshBuffer, p0, p1 math3d.Vec3, halfW, halfT 
 	u := ref.Cross(ax).Normalized()
 	v := ax.Cross(u).Normalized()
 
-	mkRing := func(p math3d.Vec3) []math3d.Vec3 {
-		return []math3d.Vec3{
-			p.Add(u.Scale(halfW)).Add(v.Scale(halfT)),
-			p.Add(u.Scale(-halfW)).Add(v.Scale(halfT)),
-			p.Add(u.Scale(-halfW)).Add(v.Scale(-halfT)),
-			p.Add(u.Scale(halfW)).Add(v.Scale(-halfT)),
-		}
+	uW := u.Scale(halfW)
+	vT := v.Scale(halfT)
+	r0 := [4]math3d.Vec3{
+		p0.Add(uW).Add(vT),
+		p0.Sub(uW).Add(vT),
+		p0.Sub(uW).Sub(vT),
+		p0.Add(uW).Sub(vT),
 	}
-	appendLoftedRings(mb, [][]math3d.Vec3{mkRing(p0), mkRing(p1)}, compID, panelID, true, true)
+	r1 := [4]math3d.Vec3{
+		p1.Add(uW).Add(vT),
+		p1.Sub(uW).Add(vT),
+		p1.Sub(uW).Sub(vT),
+		p1.Add(uW).Sub(vT),
+	}
+	pair := [2][]math3d.Vec3{r0[:], r1[:]}
+	appendLoftedRings(mb, pair[:], compID, panelID, true, true)
 }
 
 func appendAerodynamicFin(mb *scene.MeshBuffer, rootLE, rootTE, tipLE, tipTE math3d.Vec3, halfThick float64, compID uint32, panelID *uint32) {
@@ -358,20 +460,34 @@ func appendGroovedTire(mb *scene.MeshBuffer, center math3d.Vec3, outerR, innerR,
 		{halfW * 0.92, outerR * 0.94},
 		{halfW, innerR},
 	}
-	rings := make([][]math3d.Vec3, len(profile))
+	var cosStack, sinStack [32]float64
+	var cosTab, sinTab []float64
+	if nSeg <= 32 {
+		cosTab = cosStack[:nSeg]
+		sinTab = sinStack[:nSeg]
+	} else {
+		cosTab = make([]float64, nSeg)
+		sinTab = make([]float64, nSeg)
+	}
+	step := 2.0 * math.Pi / float64(nSeg)
+	for k := 0; k < nSeg; k++ {
+		sinTab[k], cosTab[k] = math.Sincos(step * float64(k))
+	}
+	slab := make([]math3d.Vec3, len(profile)*nSeg)
+	var ringsBuf [7][]math3d.Vec3
 	for i, pr := range profile {
-		ring := make([]math3d.Vec3, nSeg)
+		ring := slab[i*nSeg : (i+1)*nSeg]
+		cy := center.Y + pr.dy
 		for k := 0; k < nSeg; k++ {
-			th := 2.0 * math.Pi * float64(k) / float64(nSeg)
 			ring[k] = math3d.Vec3{
-				X: center.X + pr.r*math.Cos(th),
-				Y: center.Y + pr.dy,
-				Z: center.Z + pr.r*math.Sin(th),
+				X: center.X + pr.r*cosTab[k],
+				Y: cy,
+				Z: center.Z + pr.r*sinTab[k],
 			}
 		}
-		rings[i] = ring
+		ringsBuf[i] = ring
 	}
-	appendLoftedRings(mb, rings, compID, panelID, true, true)
+	appendLoftedRings(mb, ringsBuf[:], compID, panelID, true, true)
 	appendOrientedCylinder(
 		mb,
 		math3d.Vec3{X: center.X, Y: center.Y - halfW*0.75, Z: center.Z},

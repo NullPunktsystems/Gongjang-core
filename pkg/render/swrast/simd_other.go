@@ -68,7 +68,11 @@ func makeFlatToneParams(tintR, tintG, tintB, vibMul, maxVib float32) flatTonePar
 
 func downsampleHalfRowAVX2(r0, r1, out unsafe.Pointer, n4 int) {}
 
+func downsampleQuarterRowAVX2(r0, r1, r2, r3, out unsafe.Pointer, n2 int) {}
+
 func kawaseRowAVX2(rC, rM, rP, dst unsafe.Pointer, n8 int) {}
+
+func kawaseRowOffsetAVX2(rC, rMMinus, rMPlus, rPMinus, rPPlus, dst unsafe.Pointer, n8 int) {}
 
 func flatUnitRowAVX2(src, dst unsafe.Pointer, n8 int, params unsafe.Pointer) {}
 

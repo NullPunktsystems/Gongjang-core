@@ -39,8 +39,8 @@ func BenchmarkHLRTopologyAnd4Views(b *testing.B) {
 	var sink int
 	for i := 0; i < b.N; i++ {
 		mp := NewMeshProjector(tris)
-		for _, cam := range cams {
-			segs := mp.Project(cam, opts)
+		views := mp.ProjectViews(cams, opts)
+		for _, segs := range views {
 			sink += len(segs)
 		}
 	}

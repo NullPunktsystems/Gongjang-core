@@ -2,7 +2,6 @@ package vector
 
 import (
 	"math"
-	"strconv"
 	"strings"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -177,7 +176,7 @@ func appendPDFStrokedText(dst []byte, t Text, restoreWidthMM float64) []byte {
 	sinA, cosA := math.Sincos(t.AngleRad)
 
 	strokeW := math.Max(0.16, t.HeightMM*0.09) * mmToPt
-	dst = strconv.AppendFloat(dst, strokeW, 'f', 4, 64)
+	dst = appendFixed4(dst, strokeW)
 	dst = append(dst, " w [] 0 d\n"...)
 
 	for i, r := range upper {
@@ -195,9 +194,9 @@ func appendPDFStrokedText(dst []byte, t Text, restoreWidthMM float64) []byte {
 				ly := p[1] * t.HeightMM
 				x := (t.Pos.X + lx*cosA - ly*sinA) * mmToPt
 				y := (t.Pos.Y + lx*sinA + ly*cosA) * mmToPt
-				dst = strconv.AppendFloat(dst, x, 'f', 3, 64)
+				dst = appendFixed3(dst, x)
 				dst = append(dst, ' ')
-				dst = strconv.AppendFloat(dst, y, 'f', 3, 64)
+				dst = appendFixed3(dst, y)
 				if j == 0 {
 					dst = append(dst, " m\n"...)
 				} else {
@@ -207,7 +206,7 @@ func appendPDFStrokedText(dst []byte, t Text, restoreWidthMM float64) []byte {
 			dst = append(dst, "S\n"...)
 		}
 	}
-	dst = strconv.AppendFloat(dst, restoreWidthMM*mmToPt, 'f', 4, 64)
+	dst = appendFixed4(dst, restoreWidthMM*mmToPt)
 	dst = append(dst, " w\n"...)
 	return dst
 }
