@@ -26,6 +26,13 @@ const (
 	maxValidFrameDelta = 2 * time.Second
 )
 
+// LiveHUDWindow is satisfied directly by *santokki/app.Window so LiveHUDTicker
+// can delegate coalesced periodic invalidation to Santokki's native zero-idle
+// window ticker.
+type LiveHUDWindow interface {
+	SetLiveHUDRate(hz float64)
+}
+
 // LiveHUDTicker schedules throttled Gio redraw invalidations for always-updating
 // telemetry overlays (such as FPS or live sensor counters) without spinning the
 // UI loop at 100% CPU when the rest of the application is idle.
@@ -35,6 +42,25 @@ type LiveHUDTicker struct {
 	paused        bool
 	lastScheduled time.Time
 	ticks         uint64
+	win           LiveHUDWindow
+}
+
+// AttachWindow binds a Santokki app.Window so SetHz and SetPaused drive
+// Window.SetLiveHUDRate directly (0 idle goroutines when paused).
+func (t *LiveHUDTicker) AttachWindow(win LiveHUDWindow) {
+	t.win = win
+	t.syncWindowRate()
+}
+
+func (t *LiveHUDTicker) syncWindowRate() {
+	if t.win == nil {
+		return
+	}
+	if t.paused {
+		t.win.SetLiveHUDRate(0)
+		return
+	}
+	t.win.SetLiveHUDRate(t.Hz())
 }
 
 // NewLiveHUDTicker creates a ticker clamped to [1, 120] Hz (default 10 Hz).
@@ -60,6 +86,7 @@ func (t *LiveHUDTicker) SetHz(hz float64) {
 	if t.interval < time.Millisecond {
 		t.interval = time.Millisecond
 	}
+	t.syncWindowRate()
 }
 
 // Hz returns the configured refresh frequency in Hertz.
@@ -81,6 +108,7 @@ func (t *LiveHUDTicker) Interval() time.Duration {
 // SetPaused pauses or resumes scheduled invalidations.
 func (t *LiveHUDTicker) SetPaused(paused bool) {
 	t.paused = paused
+	t.syncWindowRate()
 }
 
 // Paused reports whether scheduled invalidations are currently paused.
@@ -99,6 +127,12 @@ func (t *LiveHUDTicker) Ticks() uint64 {
 func (t *LiveHUDTicker) Schedule(gtx layout.Context) (next time.Time, scheduled bool) {
 	if t.paused {
 		return time.Time{}, false
+	}
+	// When bound to a Santokki app.Window, Window.SetLiveHUDRate already drives
+	// coalesced invalidation natively without per-frame op.InvalidateCmd churn.
+	if t.win != nil {
+		t.ticks++
+		return time.Time{}, true
 	}
 	iv := t.Interval()
 	now := gtx.Now

@@ -54,6 +54,32 @@ func TestLiveHUDTickerClampingAndPause(t *testing.T) {
 	}
 }
 
+type mockLiveHUDWindow struct {
+	rates []float64
+}
+
+func (m *mockLiveHUDWindow) SetLiveHUDRate(hz float64) {
+	m.rates = append(m.rates, hz)
+}
+
+func TestLiveHUDTickerAttachWindow(t *testing.T) {
+	tk := NewLiveHUDTicker(15)
+	win := &mockLiveHUDWindow{}
+	tk.AttachWindow(win)
+	tk.SetHz(30)
+	tk.SetPaused(true)
+	tk.SetPaused(false)
+	want := []float64{15, 30, 0, 30}
+	if len(win.rates) != len(want) {
+		t.Fatalf("SetLiveHUDRate calls = %v, want %v", win.rates, want)
+	}
+	for i := range want {
+		if win.rates[i] != want[i] {
+			t.Fatalf("rate[%d] = %v, want %v", i, win.rates[i], want[i])
+		}
+	}
+}
+
 func TestFrameTimerStatsAndCompactFormat(t *testing.T) {
 	var ft FrameTimer
 	base := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)

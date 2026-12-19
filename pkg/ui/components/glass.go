@@ -7,6 +7,7 @@ import (
 
 	"github.com/NullPunktsystems/santokki/f32"
 	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/liquidglass"
 	"github.com/NullPunktsystems/santokki/op"
 	"github.com/NullPunktsystems/santokki/op/clip"
 	"github.com/NullPunktsystems/santokki/op/paint"
@@ -23,8 +24,9 @@ type GlassOpts struct {
 	Clear            bool          // Apple HIG Clear Liquid Glass for floating HUD pills over 3D canvas
 	FillOverride     color.NRGBA   // Optional tint override when A > 0
 	BackdropOp       paint.ImageOp // Legacy pre-blurred viewport backdrop ImageOp (0ms idle upload)
-	BackdropImg      *image.RGBA   // Frosted viewport RGBA for Snell's Law Liquid Glass optics on Regular sheets
-	SharpBackdropImg *image.RGBA   // Crisp full-res viewport RGBA preferred for Clear pills so Snell's Law bends sharp geometry
+	BackdropImg      *image.RGBA              // Frosted viewport RGBA for Snell's Law Liquid Glass optics on Regular sheets
+	SharpBackdropImg *image.RGBA              // Crisp full-res viewport RGBA preferred for Clear pills so Snell's Law bends sharp geometry
+	ExternalBackdrop *paint.ExternalImageHandle // Optional zero-copy GPU texture handle for native Vulkan/Metal/D3D11 Liquid Glass passes
 	BackdropVersion  uint64        // Monotonic scene version keying the 32-slot lens + ImageOp cache (0ms idle)
 	BackdropFullSize image.Point   // Full viewport pixel size that BackdropOp / BackdropImg spans
 	BackdropOffset   image.Point   // Top-left offset of this GlassSurface inside the viewport
@@ -147,9 +149,23 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	} else if lensBackdrop == nil && opts.SharpBackdropImg != nil {
 		lensBackdrop = opts.SharpBackdropImg
 	}
-	useLegacyBackdropOp := lensBackdrop == nil && opts.BackdropOp.Size().X > 0 && opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0
+	useLegacyBackdropOp := opts.ExternalBackdrop == nil && lensBackdrop == nil && opts.BackdropOp.Size().X > 0 && opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0
 	if !useLegacyBackdropOp {
 		fill := glassFillColor(th, opts)
+		if opts.ExternalBackdrop != nil {
+			lgParams := liquidglass.DefaultParams(th.Dark, opts.Clear, fill, float32(r))
+			if opts.Hovered {
+				lgParams.SpecularStrength *= 1.22
+			}
+			lgOp := paint.NewLiquidGlassOp(opts.BackdropOffset, image.Pt(w, h), lgParams)
+			lgOp.ExternalBackdrop = opts.ExternalBackdrop
+			lgOp.Backdrop = lensBackdrop
+			lgOp.Add(gtx.Ops)
+			rrClip := rr.Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			rrClip.Pop()
+			return layout.Dimensions{Size: rect.Max, Baseline: dims.Baseline}
+		}
 		params := swrast.DefaultLiquidLensParams(th.Dark, opts.Clear, fill, float32(r))
 		if opts.Hovered {
 			params.Specular *= 1.22
@@ -244,10 +260,24 @@ type glassLensOpSlot struct {
 }
 
 var (
-	glassLensOpMu    sync.Mutex
-	glassLensOpClock uint64
-	glassLensOpSlots [glassLensOpCacheSlots]glassLensOpSlot
+	glassLensOpMu       sync.Mutex
+	glassLensOpClock    uint64
+	glassLensOpSlots    [glassLensOpCacheSlots]glassLensOpSlot
+	santokkiGlassEngine = liquidglass.NewEngine()
 )
+
+func renderGlassLens(dst, backdrop *image.RGBA, fullSize, origin, size image.Point, p swrast.LiquidLensParams, clear bool) *image.RGBA {
+	if backdrop != nil {
+		lgParams := liquidglass.DefaultParams(p.Dark, clear, p.Tint, p.Radius)
+		if p.Specular > 0 {
+			lgParams.SpecularStrength = p.Specular
+		}
+		if img := santokkiGlassEngine.Render(dst, backdrop, origin, size, lgParams); img != nil {
+			return img
+		}
+	}
+	return swrast.RenderLiquidLens(dst, backdrop, fullSize, origin, size, p)
+}
 
 func getCachedLiquidLensOp(
 	backdrop *image.RGBA,
@@ -260,7 +290,7 @@ func getCachedLiquidLensOp(
 		return paint.ImageOp{}
 	}
 	if backdropVersion == 0 {
-		img := swrast.RenderLiquidLens(nil, backdrop, fullSize, origin, size, p)
+		img := renderGlassLens(nil, backdrop, fullSize, origin, size, p, clear)
 		if img == nil {
 			return paint.ImageOp{}
 		}
@@ -335,7 +365,7 @@ func getCachedLiquidLensOp(
 	}
 
 	slot := &glassLensOpSlots[evictIdx]
-	slot.img = swrast.RenderLiquidLens(slot.img, backdrop, fullSize, origin, size, p)
+	slot.img = renderGlassLens(slot.img, backdrop, fullSize, origin, size, p, clear)
 	if slot.img == nil {
 		slot.valid = false
 		return paint.ImageOp{}
