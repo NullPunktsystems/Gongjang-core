@@ -22,7 +22,13 @@ func streamCopyAVX2(dst, src unsafe.Pointer, n uintptr)
 func downsampleHalfRowAVX2(r0, r1, out unsafe.Pointer, n4 int)
 
 //go:noescape
+func downsampleQuarterRowAVX2(r0, r1, r2, r3, out unsafe.Pointer, n2 int)
+
+//go:noescape
 func kawaseRowAVX2(rC, rM, rP, dst unsafe.Pointer, n8 int)
+
+//go:noescape
+func kawaseRowOffsetAVX2(rC, rMMinus, rMPlus, rPMinus, rPPlus, dst unsafe.Pointer, n8 int)
 
 //go:noescape
 func flatUnitRowAVX2(src, dst unsafe.Pointer, n8 int, params unsafe.Pointer)

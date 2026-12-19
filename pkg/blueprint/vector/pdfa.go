@@ -6,11 +6,44 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 )
 
 const mmToPt = 72.0 / 25.4
+
+var (
+	pdfContentPoolMu   sync.Mutex
+	pdfContentPoolFree [][]byte
+)
+
+func acquirePDFContentBuf(capHint int) []byte {
+	pdfContentPoolMu.Lock()
+	if n := len(pdfContentPoolFree); n > 0 {
+		b := pdfContentPoolFree[n-1]
+		pdfContentPoolFree[n-1] = nil
+		pdfContentPoolFree = pdfContentPoolFree[:n-1]
+		pdfContentPoolMu.Unlock()
+		if cap(b) < capHint {
+			return make([]byte, 0, capHint)
+		}
+		return b[:0]
+	}
+	pdfContentPoolMu.Unlock()
+	return make([]byte, 0, capHint)
+}
+
+func releasePDFContentBuf(b []byte) {
+	if cap(b) > 4<<20 {
+		return
+	}
+	pdfContentPoolMu.Lock()
+	if len(pdfContentPoolFree) < 8 {
+		pdfContentPoolFree = append(pdfContentPoolFree, b[:0])
+	}
+	pdfContentPoolMu.Unlock()
+}
 
 func estimatePDFContentBytes(doc *SheetDocument) int {
 	est := 2048 +
@@ -33,7 +66,8 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 		return nil, fmt.Errorf("vector: nil SheetDocument")
 	}
 
-	content := make([]byte, 0, estimatePDFContentBytes(doc))
+	content := acquirePDFContentBuf(estimatePDFContentBytes(doc))
+	defer func() { releasePDFContentBuf(content) }()
 	content = append(content, "1 J 1 j\n"...) // round line caps & joins
 
 	// Single-pass presence flags per canonical layer avoid scanning empty entity slices 13x.
@@ -70,19 +104,19 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 	for li := range layers {
 		st := &layers[li]
 		r, g, b := parseHexRGB(st.PrintHex)
-		content = strconv.AppendFloat(content, r, 'f', 4, 64)
+		content = appendFixed4(content, r)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, g, 'f', 4, 64)
+		content = appendFixed4(content, g)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, b, 'f', 4, 64)
+		content = appendFixed4(content, b)
 		content = append(content, " RG "...)
-		content = strconv.AppendFloat(content, r, 'f', 4, 64)
+		content = appendFixed4(content, r)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, g, 'f', 4, 64)
+		content = appendFixed4(content, g)
 		content = append(content, ' ')
-		content = strconv.AppendFloat(content, b, 'f', 4, 64)
+		content = appendFixed4(content, b)
 		content = append(content, " rg "...)
-		content = strconv.AppendFloat(content, st.WidthMM*mmToPt, 'f', 4, 64)
+		content = appendFixed4(content, st.WidthMM*mmToPt)
 		content = append(content, " w "...)
 		if len(st.DashMM) > 0 {
 			content = append(content, '[')
@@ -90,7 +124,7 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 				if i > 0 {
 					content = append(content, ' ')
 				}
-				content = strconv.AppendFloat(content, d*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, d*mmToPt)
 			}
 			content = append(content, "] 0 d\n"...)
 		} else {
@@ -108,13 +142,13 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 				if ln.Layer != layerID || !isFinite2(ln.A.X, ln.A.Y) || !isFinite2(ln.B.X, ln.B.Y) {
 					continue
 				}
-				content = strconv.AppendFloat(content, ln.A.X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, ln.A.X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, ln.A.Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, ln.A.Y*mmToPt)
 				content = append(content, " m "...)
-				content = strconv.AppendFloat(content, ln.B.X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, ln.B.X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, ln.B.Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, ln.B.Y*mmToPt)
 				content = append(content, " l S\n"...)
 			}
 		}
@@ -134,14 +168,14 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 				if !valid {
 					continue
 				}
-				content = strconv.AppendFloat(content, pl.Points[0].X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, pl.Points[0].X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, pl.Points[0].Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, pl.Points[0].Y*mmToPt)
 				content = append(content, " m\n"...)
 				for _, p := range pl.Points[1:] {
-					content = strconv.AppendFloat(content, p.X*mmToPt, 'f', 3, 64)
+					content = appendFixed3(content, p.X*mmToPt)
 					content = append(content, ' ')
-					content = strconv.AppendFloat(content, p.Y*mmToPt, 'f', 3, 64)
+					content = appendFixed3(content, p.Y*mmToPt)
 					content = append(content, " l\n"...)
 				}
 				if pl.Filled {
@@ -180,21 +214,21 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 					!isFinite2(bz.P2.X, bz.P2.Y) || !isFinite2(bz.P3.X, bz.P3.Y) {
 					continue
 				}
-				content = strconv.AppendFloat(content, bz.P0.X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P0.X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, bz.P0.Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P0.Y*mmToPt)
 				content = append(content, " m "...)
-				content = strconv.AppendFloat(content, bz.P1.X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P1.X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, bz.P1.Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P1.Y*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, bz.P2.X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P2.X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, bz.P2.Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P2.Y*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, bz.P3.X*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P3.X*mmToPt)
 				content = append(content, ' ')
-				content = strconv.AppendFloat(content, bz.P3.Y*mmToPt, 'f', 3, 64)
+				content = appendFixed3(content, bz.P3.Y*mmToPt)
 				content = append(content, " c S\n"...)
 			}
 		}
@@ -239,9 +273,9 @@ func ExportPDFA(doc *SheetDocument) ([]byte, error) {
 	// Obj 3: Page.
 	offsets[3] = len(out)
 	out = append(out, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "...)
-	out = strconv.AppendFloat(out, wPt, 'f', 3, 64)
+	out = appendFixed3(out, wPt)
 	out = append(out, ' ')
-	out = strconv.AppendFloat(out, hPt, 'f', 3, 64)
+	out = appendFixed3(out, hPt)
 	out = append(out, "] /Resources << /ProcSet [/PDF] >> /Contents 4 0 R >>\nendobj\n"...)
 
 	// Obj 4: Content Stream.
@@ -300,9 +334,9 @@ func appendZeroPadded10(dst []byte, v int) []byte {
 func appendPDFCircle(dst []byte, cx, cy, r float64) []byte {
 	const k = 0.5522847498307936
 	kr := k * r
-	dst = strconv.AppendFloat(dst, cx+r, 'f', 3, 64)
+	dst = appendFixed3(dst, cx+r)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, cy, 'f', 3, 64)
+	dst = appendFixed3(dst, cy)
 	dst = append(dst, " m\n"...)
 
 	dst = appendPDFCubic(dst, cx+r, cy+kr, cx+kr, cy+r, cx, cy+r, " c\n")
@@ -313,17 +347,17 @@ func appendPDFCircle(dst []byte, cx, cy, r float64) []byte {
 }
 
 func appendPDFCubic(dst []byte, x1, y1, x2, y2, x3, y3 float64, suffix string) []byte {
-	dst = strconv.AppendFloat(dst, x1, 'f', 3, 64)
+	dst = appendFixed3(dst, x1)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, y1, 'f', 3, 64)
+	dst = appendFixed3(dst, y1)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, x2, 'f', 3, 64)
+	dst = appendFixed3(dst, x2)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, y2, 'f', 3, 64)
+	dst = appendFixed3(dst, y2)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, x3, 'f', 3, 64)
+	dst = appendFixed3(dst, x3)
 	dst = append(dst, ' ')
-	dst = strconv.AppendFloat(dst, y3, 'f', 3, 64)
+	dst = appendFixed3(dst, y3)
 	return append(dst, suffix...)
 }
 
@@ -338,9 +372,9 @@ func appendPDFArc(dst []byte, cx, cy, r, start, end float64) []byte {
 		sinT, cosT := math.Sincos(t)
 		x := cx + r*cosT
 		y := cy + r*sinT
-		dst = strconv.AppendFloat(dst, x, 'f', 3, 64)
+		dst = appendFixed3(dst, x)
 		dst = append(dst, ' ')
-		dst = strconv.AppendFloat(dst, y, 'f', 3, 64)
+		dst = appendFixed3(dst, y)
 		if i == 0 {
 			dst = append(dst, " m\n"...)
 		} else {

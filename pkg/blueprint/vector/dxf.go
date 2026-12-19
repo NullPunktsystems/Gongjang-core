@@ -52,9 +52,9 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 	if !isFinite(h) {
 		h = 0
 	}
-	out = strconv.AppendFloat(out, w, 'f', 6, 64)
+	out = appendFixed6(out, w)
 	out = append(out, "\n20\n"...)
-	out = strconv.AppendFloat(out, h, 'f', 6, 64)
+	out = appendFixed6(out, h)
 	out = append(out, "\n30\n0.0\n0\nENDSEC\n"...)
 
 	// TABLES section: LTYPE and LAYER.
@@ -96,13 +96,13 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 		out = append(out, "0\nLINE\n8\n"...)
 		out = append(out, string(ln.Layer)...)
 		out = append(out, "\n10\n"...)
-		out = strconv.AppendFloat(out, ln.A.X, 'f', 6, 64)
+		out = appendFixed6(out, ln.A.X)
 		out = append(out, "\n20\n"...)
-		out = strconv.AppendFloat(out, ln.A.Y, 'f', 6, 64)
+		out = appendFixed6(out, ln.A.Y)
 		out = append(out, "\n30\n0.0\n11\n"...)
-		out = strconv.AppendFloat(out, ln.B.X, 'f', 6, 64)
+		out = appendFixed6(out, ln.B.X)
 		out = append(out, "\n21\n"...)
-		out = strconv.AppendFloat(out, ln.B.Y, 'f', 6, 64)
+		out = appendFixed6(out, ln.B.Y)
 		out = append(out, "\n31\n0.0\n"...)
 	}
 
@@ -132,9 +132,9 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 		}
 		for _, p := range pl.Points {
 			out = append(out, "10\n"...)
-			out = strconv.AppendFloat(out, p.X, 'f', 6, 64)
+			out = appendFixed6(out, p.X)
 			out = append(out, "\n20\n"...)
-			out = strconv.AppendFloat(out, p.Y, 'f', 6, 64)
+			out = appendFixed6(out, p.Y)
 			out = append(out, '\n')
 		}
 	}
@@ -147,11 +147,11 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 		out = append(out, "0\nCIRCLE\n8\n"...)
 		out = append(out, string(c.Layer)...)
 		out = append(out, "\n10\n"...)
-		out = strconv.AppendFloat(out, c.Center.X, 'f', 6, 64)
+		out = appendFixed6(out, c.Center.X)
 		out = append(out, "\n20\n"...)
-		out = strconv.AppendFloat(out, c.Center.Y, 'f', 6, 64)
+		out = appendFixed6(out, c.Center.Y)
 		out = append(out, "\n30\n0.0\n40\n"...)
-		out = strconv.AppendFloat(out, c.Radius, 'f', 6, 64)
+		out = appendFixed6(out, c.Radius)
 		out = append(out, '\n')
 	}
 
@@ -165,15 +165,15 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 		out = append(out, "0\nARC\n8\n"...)
 		out = append(out, string(a.Layer)...)
 		out = append(out, "\n10\n"...)
-		out = strconv.AppendFloat(out, a.Center.X, 'f', 6, 64)
+		out = appendFixed6(out, a.Center.X)
 		out = append(out, "\n20\n"...)
-		out = strconv.AppendFloat(out, a.Center.Y, 'f', 6, 64)
+		out = appendFixed6(out, a.Center.Y)
 		out = append(out, "\n30\n0.0\n40\n"...)
-		out = strconv.AppendFloat(out, a.Radius, 'f', 6, 64)
+		out = appendFixed6(out, a.Radius)
 		out = append(out, "\n50\n"...)
-		out = strconv.AppendFloat(out, a.StartRad*radToDeg, 'f', 6, 64)
+		out = appendFixed6(out, a.StartRad*radToDeg)
 		out = append(out, "\n51\n"...)
-		out = strconv.AppendFloat(out, a.EndRad*radToDeg, 'f', 6, 64)
+		out = appendFixed6(out, a.EndRad*radToDeg)
 		out = append(out, '\n')
 	}
 
@@ -192,9 +192,9 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 		pts := [4][2]float64{{bz.P0.X, bz.P0.Y}, {bz.P1.X, bz.P1.Y}, {bz.P2.X, bz.P2.Y}, {bz.P3.X, bz.P3.Y}}
 		for _, p := range pts {
 			out = append(out, "10\n"...)
-			out = strconv.AppendFloat(out, p[0], 'f', 6, 64)
+			out = appendFixed6(out, p[0])
 			out = append(out, "\n20\n"...)
-			out = strconv.AppendFloat(out, p[1], 'f', 6, 64)
+			out = appendFixed6(out, p[1])
 			out = append(out, "\n30\n0.0\n"...)
 		}
 	}
@@ -207,13 +207,13 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 		out = append(out, "0\nTEXT\n8\n"...)
 		out = append(out, string(t.Layer)...)
 		out = append(out, "\n10\n"...)
-		out = strconv.AppendFloat(out, t.Pos.X, 'f', 6, 64)
+		out = appendFixed6(out, t.Pos.X)
 		out = append(out, "\n20\n"...)
-		out = strconv.AppendFloat(out, t.Pos.Y, 'f', 6, 64)
+		out = appendFixed6(out, t.Pos.Y)
 		out = append(out, "\n30\n0.0\n40\n"...)
-		out = strconv.AppendFloat(out, t.HeightMM, 'f', 6, 64)
+		out = appendFixed6(out, t.HeightMM)
 		out = append(out, "\n50\n"...)
-		out = strconv.AppendFloat(out, t.AngleRad*radToDeg, 'f', 6, 64)
+		out = appendFixed6(out, t.AngleRad*radToDeg)
 		out = append(out, "\n1\n"...)
 		out = appendSanitizedDXFText(out, t.Content)
 		out = append(out, '\n')
@@ -235,11 +235,11 @@ func appendDXFLType(dst []byte, name, desc string, pattern []float64) []byte {
 	dst = append(dst, "\n72\n65\n73\n"...)
 	dst = strconv.AppendInt(dst, int64(len(pattern)), 10)
 	dst = append(dst, "\n40\n"...)
-	dst = strconv.AppendFloat(dst, total, 'f', 4, 64)
+	dst = appendFixed4(dst, total)
 	dst = append(dst, '\n')
 	for _, v := range pattern {
 		dst = append(dst, "49\n"...)
-		dst = strconv.AppendFloat(dst, v, 'f', 4, 64)
+		dst = appendFixed4(dst, v)
 		dst = append(dst, '\n')
 	}
 	return dst

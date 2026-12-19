@@ -3,7 +3,6 @@ package vector
 import (
 	"fmt"
 	"math"
-	"strconv"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 )
@@ -96,13 +95,13 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 	// repeated multi-100KB buffer reallocations and fmt.Fprintf overhead.
 	out := make([]byte, 0, estimateSVGBytes(doc))
 	out = append(out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\""...)
-	out = strconv.AppendFloat(out, w, 'f', 2, 64)
+	out = appendFixed2(out, w)
 	out = append(out, "mm\" height=\""...)
-	out = strconv.AppendFloat(out, h, 'f', 2, 64)
+	out = appendFixed2(out, h)
 	out = append(out, "mm\" viewBox=\"0 0 "...)
-	out = strconv.AppendFloat(out, uw, 'f', 3, 64)
+	out = appendFixed3(out, uw)
 	out = append(out, ' ')
-	out = strconv.AppendFloat(out, uh, 'f', 3, 64)
+	out = appendFixed3(out, uh)
 	out = append(out, "\" shape-rendering=\"geometricPrecision\" text-rendering=\"geometricPrecision\">\n<metadata><aperture sheet=\""...)
 	out = appendXMLEscaped(out, doc.SheetID)
 	out = append(out, "\" rev=\""...)
@@ -110,9 +109,9 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 	out = append(out, "\" prov=\""...)
 	out = appendXMLEscaped(out, doc.TitleBlock.ProvenanceHash)
 	out = append(out, "\"/></metadata>\n<rect x=\"0\" y=\"0\" width=\""...)
-	out = strconv.AppendFloat(out, uw, 'f', 3, 64)
+	out = appendFixed3(out, uw)
 	out = append(out, "\" height=\""...)
-	out = strconv.AppendFloat(out, uh, 'f', 3, 64)
+	out = appendFixed3(out, uh)
 	out = append(out, "\" fill=\"#FFFFFF\"/>\n"...)
 
 	groups := [4]svgSemanticGroup{
@@ -200,13 +199,13 @@ func ExportSVG(doc *SheetDocument) ([]byte, error) {
 			out = append(out, "\" data-target-sheet=\""...)
 			out = appendXMLEscaped(out, hr.TargetSheetID)
 			out = append(out, "\">\n    <rect x=\""...)
-			out = strconv.AppendFloat(out, hr.BoundsMM.MinX*svgUnitsPerMM, 'f', 3, 64)
+			out = appendFixed3(out, hr.BoundsMM.MinX*svgUnitsPerMM)
 			out = append(out, "\" y=\""...)
-			out = strconv.AppendFloat(out, (h-hr.BoundsMM.MaxY)*svgUnitsPerMM, 'f', 3, 64)
+			out = appendFixed3(out, (h-hr.BoundsMM.MaxY)*svgUnitsPerMM)
 			out = append(out, "\" width=\""...)
-			out = strconv.AppendFloat(out, rw*svgUnitsPerMM, 'f', 3, 64)
+			out = appendFixed3(out, rw*svgUnitsPerMM)
 			out = append(out, "\" height=\""...)
-			out = strconv.AppendFloat(out, rh*svgUnitsPerMM, 'f', 3, 64)
+			out = appendFixed3(out, rh*svgUnitsPerMM)
 			out = append(out, "\" fill=\"transparent\" stroke=\"none\"/>\n  </g>\n"...)
 		}
 		out = append(out, "</g>\n"...)
@@ -255,7 +254,7 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 	out = append(out, "\" fill=\"none\" stroke=\""...)
 	out = append(out, st.PrintHex...)
 	out = append(out, "\" stroke-width=\""...)
-	out = strconv.AppendFloat(out, widthMM*s, 'f', 3, 64)
+	out = appendFixed3(out, widthMM*s)
 	out = append(out, "\" stroke-linecap=\"round\" stroke-linejoin=\"round\""...)
 	if len(dashMM) > 0 {
 		out = append(out, " stroke-dasharray=\""...)
@@ -263,7 +262,7 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 			if i > 0 {
 				out = append(out, ',')
 			}
-			out = strconv.AppendFloat(out, v*s, 'f', 2, 64)
+			out = appendFixed2(out, v*s)
 		}
 		out = append(out, '"')
 	}
@@ -281,13 +280,13 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 				continue
 			}
 			out = append(out, "    <line x1=\""...)
-			out = strconv.AppendFloat(out, ln.A.X*s, 'f', 3, 64)
+			out = appendFixed3(out, ln.A.X*s)
 			out = append(out, "\" y1=\""...)
-			out = strconv.AppendFloat(out, (h-ln.A.Y)*s, 'f', 3, 64)
+			out = appendFixed3(out, (h-ln.A.Y)*s)
 			out = append(out, "\" x2=\""...)
-			out = strconv.AppendFloat(out, ln.B.X*s, 'f', 3, 64)
+			out = appendFixed3(out, ln.B.X*s)
 			out = append(out, "\" y2=\""...)
-			out = strconv.AppendFloat(out, (h-ln.B.Y)*s, 'f', 3, 64)
+			out = appendFixed3(out, (h-ln.B.Y)*s)
 			out = append(out, "\"/>\n"...)
 		}
 	}
@@ -314,9 +313,9 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 				} else {
 					out = append(out, " L"...)
 				}
-				out = strconv.AppendFloat(out, p.X*s, 'f', 3, 64)
+				out = appendFixed3(out, p.X*s)
 				out = append(out, ' ')
-				out = strconv.AppendFloat(out, (h-p.Y)*s, 'f', 3, 64)
+				out = appendFixed3(out, (h-p.Y)*s)
 			}
 			if pl.Closed {
 				out = append(out, " Z"...)
@@ -337,11 +336,11 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 				continue
 			}
 			out = append(out, "    <circle cx=\""...)
-			out = strconv.AppendFloat(out, c.Center.X*s, 'f', 3, 64)
+			out = appendFixed3(out, c.Center.X*s)
 			out = append(out, "\" cy=\""...)
-			out = strconv.AppendFloat(out, (h-c.Center.Y)*s, 'f', 3, 64)
+			out = appendFixed3(out, (h-c.Center.Y)*s)
 			out = append(out, "\" r=\""...)
-			out = strconv.AppendFloat(out, c.Radius*s, 'f', 3, 64)
+			out = appendFixed3(out, c.Radius*s)
 			out = append(out, "\"/>\n"...)
 		}
 	}
@@ -369,19 +368,19 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 			}
 			rU := a.Radius * s
 			out = append(out, "    <path d=\"M"...)
-			out = strconv.AppendFloat(out, x1, 'f', 3, 64)
+			out = appendFixed3(out, x1)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, y1, 'f', 3, 64)
+			out = appendFixed3(out, y1)
 			out = append(out, " A"...)
-			out = strconv.AppendFloat(out, rU, 'f', 3, 64)
+			out = appendFixed3(out, rU)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, rU, 'f', 3, 64)
+			out = appendFixed3(out, rU)
 			out = append(out, " 0 "...)
 			out = append(out, largeArc)
 			out = append(out, " 0 "...)
-			out = strconv.AppendFloat(out, x2, 'f', 3, 64)
+			out = appendFixed3(out, x2)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, y2, 'f', 3, 64)
+			out = appendFixed3(out, y2)
 			out = append(out, "\"/>\n"...)
 		}
 	}
@@ -394,21 +393,21 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 				continue
 			}
 			out = append(out, "    <path d=\"M"...)
-			out = strconv.AppendFloat(out, bz.P0.X*s, 'f', 3, 64)
+			out = appendFixed3(out, bz.P0.X*s)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, (h-bz.P0.Y)*s, 'f', 3, 64)
+			out = appendFixed3(out, (h-bz.P0.Y)*s)
 			out = append(out, " C"...)
-			out = strconv.AppendFloat(out, bz.P1.X*s, 'f', 3, 64)
+			out = appendFixed3(out, bz.P1.X*s)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, (h-bz.P1.Y)*s, 'f', 3, 64)
+			out = appendFixed3(out, (h-bz.P1.Y)*s)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, bz.P2.X*s, 'f', 3, 64)
+			out = appendFixed3(out, bz.P2.X*s)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, (h-bz.P2.Y)*s, 'f', 3, 64)
+			out = appendFixed3(out, (h-bz.P2.Y)*s)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, bz.P3.X*s, 'f', 3, 64)
+			out = appendFixed3(out, bz.P3.X*s)
 			out = append(out, ' ')
-			out = strconv.AppendFloat(out, (h-bz.P3.Y)*s, 'f', 3, 64)
+			out = appendFixed3(out, (h-bz.P3.Y)*s)
 			out = append(out, "\"/>\n"...)
 		}
 	}
@@ -431,23 +430,23 @@ func appendSVGLayer(out []byte, doc *SheetDocument, st standards.LayerStyle, h f
 				weight = "600"
 			}
 			out = append(out, "    <text x=\""...)
-			out = strconv.AppendFloat(out, tx, 'f', 3, 64)
+			out = appendFixed3(out, tx)
 			out = append(out, "\" y=\""...)
-			out = strconv.AppendFloat(out, ty, 'f', 3, 64)
+			out = appendFixed3(out, ty)
 			out = append(out, '"')
 			if math.Abs(rotDeg) > 1e-6 {
 				out = append(out, " transform=\"rotate("...)
-				out = strconv.AppendFloat(out, -rotDeg, 'f', 2, 64)
+				out = appendFixed2(out, -rotDeg)
 				out = append(out, ' ')
-				out = strconv.AppendFloat(out, tx, 'f', 3, 64)
+				out = appendFixed3(out, tx)
 				out = append(out, ' ')
-				out = strconv.AppendFloat(out, ty, 'f', 3, 64)
+				out = appendFixed3(out, ty)
 				out = append(out, ")\""...)
 			}
 			out = append(out, svgTextFontAttrs...)
 			out = append(out, weight...)
 			out = append(out, "\" font-size=\""...)
-			out = strconv.AppendFloat(out, t.HeightMM*s, 'f', 2, 64)
+			out = appendFixed2(out, t.HeightMM*s)
 			out = append(out, "\" letter-spacing=\"-0.015em\" fill=\""...)
 			out = append(out, st.PrintHex...)
 			out = append(out, "\" stroke=\"none\" text-anchor=\""...)

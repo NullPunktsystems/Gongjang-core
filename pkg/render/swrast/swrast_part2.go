@@ -717,6 +717,73 @@ func rasterTriInTile(fb *Framebuffer, tr *projTri, x0, y0, x1, y1 int, sctx shad
 		dzdy := dw0dy*(sz0-sz2) + dw1dy*(sz1-sz2)
 		zRow := w0Row*sz0 + w1Row*sz1 + (1.0-w0Row-w1Row)*sz2
 
+		flatN := tr.n0x == tr.n1x && tr.n0y == tr.n1y && tr.n0z == tr.n1z &&
+			tr.n0x == tr.n2x && tr.n0y == tr.n2y && tr.n0z == tr.n2z
+		if flatN {
+			rFlat, gFlat, bFlat, flatPx := shadeMatteFlatBase(tr)
+			wireR := float32(tr.wireColor.R)
+			wireG := float32(tr.wireColor.G)
+			wireB := float32(tr.wireColor.B)
+			for y := minY; y <= maxY; y++ {
+				dStart := y*w + minX
+				pStart := y*stride + minX*4
+				depthRow := depth[dStart : dStart+span+1]
+				pickRow := pickIDs[dStart : dStart+span+1]
+				pixBase := unsafe.Pointer(&pix[pStart])
+
+				w0 := w0Row
+				w1 := w1Row
+				z := zRow
+				entered := false
+				for i := 0; i <= span; i++ {
+					w2 := 1.0 - w0 - w1
+					if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+						entered = true
+						if z >= 0 && z < depthRow[i] {
+							depthRow[i] = z
+							if pickID != 0 {
+								pickRow[i] = pickID
+							}
+							px := flatPx
+							if wire {
+								edgeMin := w0
+								if w1 < edgeMin {
+									edgeMin = w1
+								}
+								if w2 < edgeMin {
+									edgeMin = w2
+								}
+								if edgeMin < 0.042 {
+									wt := (0.042 - edgeMin) * (1.0 / 0.022)
+									if wt > 1 {
+										wt = 1
+									}
+									invW := 1.0 - wt
+									r := wireR*wt + rFlat*invW
+									g := wireG*wt + gFlat*invW
+									b := wireB*wt + bFlat*invW
+									ri := uint32(int32(min(max(r, 0), 255) + 0.5))
+									gi := uint32(int32(min(max(g, 0), 255) + 0.5))
+									bi := uint32(int32(min(max(b, 0), 255) + 0.5))
+									px = ri | (gi << 8) | (bi << 16) | 0xFF000000
+								}
+							}
+							*(*uint32)(unsafe.Add(pixBase, uintptr(i)*4)) = px
+						}
+					} else if entered {
+						break
+					}
+					w0 += dw0dx
+					w1 += dw1dx
+					z += dzdx
+				}
+				w0Row += dw0dy
+				w1Row += dw1dy
+				zRow += dzdy
+			}
+			return 0
+		}
+
 		for y := minY; y <= maxY; y++ {
 			dStart := y*w + minX
 			pStart := y*stride + minX*4
