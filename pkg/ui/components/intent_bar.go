@@ -655,7 +655,7 @@ func intentButton(
 	}
 
 	h := gtx.Dp(unit.Dp(26))
-	r := gtx.Dp(unit.Dp(2))
+	r := themeRadiusPx(gtx, th.RadiusButton, unit.Dp(10), h*3, h)
 
 	return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		macro := op.Record(gtx.Ops)
@@ -682,7 +682,7 @@ func intentButton(
 
 func intentTag(gtx layout.Context, th *theme.Theme, text string, bg, border, fg color.NRGBA) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(20))
-	r := gtx.Dp(unit.Dp(2))
+	r := h / 2
 	macro := op.Record(gtx.Ops)
 	tgtx := gtx
 	tgtx.Constraints.Min = image.Point{}
@@ -705,7 +705,7 @@ func intentTag(gtx layout.Context, th *theme.Theme, text string, bg, border, fg 
 }
 
 func intentSurfaceBox(gtx layout.Context, bg, border color.NRGBA, body layout.Widget) layout.Dimensions {
-	r := gtx.Dp(unit.Dp(2))
+	r := gtx.Dp(unit.Dp(12))
 	macro := op.Record(gtx.Ops)
 	dims := body(gtx)
 	call := macro.Stop()

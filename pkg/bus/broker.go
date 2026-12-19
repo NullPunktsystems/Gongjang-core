@@ -145,11 +145,11 @@ func (b *Broker) Close() error {
 // ConnectedApps returns a sorted snapshot of all registered apps on the bus.
 func (b *Broker) ConnectedApps() []AppInfo {
 	b.mu.RLock()
-	defer b.mu.RUnlock()
 	out := make([]AppInfo, 0, len(b.byAppID))
 	for _, p := range b.byAppID {
 		out = append(out, p.info)
 	}
+	b.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].AppID < out[j].AppID })
 	return out
 }

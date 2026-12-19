@@ -263,7 +263,7 @@ func TonalCard(gtx layout.Context, th *theme.Theme, pad layout.Inset, body layou
 	}
 
 	rect := image.Rect(0, 0, w, h)
-	r := themeRadiusPx(gtx, th.RadiusCard, unit.Dp(3), w, h)
+	r := themeRadiusPx(gtx, th.RadiusCard, unit.Dp(10), w, h)
 	rr := clip.UniformRRect(rect, r)
 	bg := th.Pal.BgCardInset
 	if bg.A == 0 {
@@ -315,7 +315,10 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 
 	radDp := opts.Radius
 	if radDp <= 0 {
-		radDp = unit.Dp(14)
+		radDp = th.RadiusCADPanel
+		if radDp <= 0 {
+			radDp = unit.Dp(16)
+		}
 	}
 	r := clampRadiusPx(gtx.Dp(radDp), w, h)
 	rect := image.Rect(0, 0, w, h)
@@ -327,34 +330,32 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 
 	rr := clip.UniformRRect(rect, r)
 
-	// 2. Resolve live backdrop sources (zero-copy ExternalBackdrop preferred,
-	// else live RGBA backdrop or ambient tile for software fallback).
-	extBackdrop := opts.ExternalBackdrop
+	// 2. Resolve live RGBA backdrop for software fallback while letting native
+	// GPU LiquidGlassOp capture directly from the live composited framebuffer at
+	// exact window coordinates (preserving Single 3D, 4-Quad, MenuBar, and Modal
+	// scrim alignment with 0-pixel offset).
 	lensBackdrop := opts.SharpBackdropImg
 	if lensBackdrop == nil {
 		lensBackdrop = opts.BackdropImg
 	} else if opts.BackdropImg != nil && opts.BackdropImg.Bounds().Dx() > lensBackdrop.Bounds().Dx() {
 		lensBackdrop = opts.BackdropImg
 	}
-	if extBackdrop == nil || lensBackdrop == nil {
+	if lensBackdrop == nil {
 		var fb GlassBackdrop
 		if opts.Backdrop != nil {
 			fb = *opts.Backdrop
 		} else {
 			fb = FrameBackdrop()
 		}
-		if extBackdrop == nil && fb.External != nil {
-			extBackdrop = fb.External
-		}
-		if lensBackdrop == nil && fb.Img != nil && !fb.Img.Bounds().Empty() {
+		if fb.Img != nil && !fb.Img.Bounds().Empty() {
 			lensBackdrop = fb.Img
 		}
 	}
 
 	// If a legacy pre-blurred BackdropOp was explicitly provided without an
-	// ExternalBackdrop, paint it underneath so Carbon C2 LiquidGlassOp refracts
+	// RGBA backdrop, paint it underneath so Carbon C2 LiquidGlassOp refracts
 	// it live on the GPU framebuffer.
-	if imgSz := opts.BackdropOp.Size(); extBackdrop == nil && lensBackdrop == nil &&
+	if imgSz := opts.BackdropOp.Size(); lensBackdrop == nil &&
 		imgSz.X > 0 && imgSz.Y > 0 &&
 		opts.BackdropFullSize.X > 0 && opts.BackdropFullSize.Y > 0 {
 		rrBg := rr.Push(gtx.Ops)
@@ -370,8 +371,8 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	}
 
 	// 3. Always render translucent floating glass surfaces via Santokki's native
-	// Carbon C2 GPU LiquidGlassOp (using ExternalBackdrop when available, else
-	// live GPU framebuffer with automatic AVX2 CPU fallback via Backdrop).
+	// Carbon C2 GPU LiquidGlassOp against the live GPU framebuffer (with automatic
+	// AVX2 CPU fallback via Backdrop).
 	luma := opts.BackdropLuma
 	if luma <= 0 {
 		if th.Dark {
@@ -383,12 +384,9 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 	effUseStyle := opts.UseStyle
 	effStyle := opts.Style
 	if !effUseStyle {
-		switch {
-		case opts.Clear:
+		if opts.Clear {
 			effStyle = GlassStyleClear
-		case th.Dark:
-			effStyle = GlassStyleDarkObsidian
-		default:
+		} else {
 			effStyle = GlassStyleFrosted
 		}
 	}
@@ -397,10 +395,9 @@ func GlassSurface(gtx layout.Context, th *theme.Theme, opts GlassOpts, body layo
 		lgParams.Tint = opts.FillOverride
 	}
 	if opts.Hovered {
-		lgParams.SpecularStrength *= 1.22
+		lgParams.SpecularStrength *= 1.18
 	}
 	lgOp := paint.NewLiquidGlassOp(image.Point{}, image.Pt(w, h), lgParams)
-	lgOp.ExternalBackdrop = extBackdrop
 	if lensBackdrop != nil {
 		lgOp.Backdrop = lensBackdrop
 	} else {
@@ -742,6 +739,78 @@ func drawGlassInnerTopLine(ops *op.Ops, th *theme.Theme, rect image.Rectangle, r
 		Width: 1,
 	}.Op())
 	st.Pop()
+}
+
+// GlassActiveFill returns the canonical soft luminous frosted active pill fill:
+// rgba(255,255,255,0.14) in Precision Dark and rgba(0,0,0,0.08) in Technical Daylight.
+func GlassActiveFill(th *theme.Theme) color.NRGBA {
+	if th == nil {
+		return color.NRGBA{R: 255, G: 255, B: 255, A: 36}
+	}
+	if !th.Dark {
+		return color.NRGBA{R: 0, G: 0, B: 0, A: 20}
+	}
+	return color.NRGBA{R: 255, G: 255, B: 255, A: 36}
+}
+
+// GlassHoverFill returns the canonical whisper-soft frosted hover pill fill:
+// rgba(255,255,255,0.08) in Precision Dark and rgba(0,0,0,0.05) in Technical Daylight.
+func GlassHoverFill(th *theme.Theme) color.NRGBA {
+	if th == nil {
+		return color.NRGBA{R: 255, G: 255, B: 255, A: 20}
+	}
+	if !th.Dark {
+		return color.NRGBA{R: 0, G: 0, B: 0, A: 13}
+	}
+	return color.NRGBA{R: 255, G: 255, B: 255, A: 20}
+}
+
+// GlassActivePill paints the single canonical concentric inset Liquid Glass
+// active selection pill across all floating capsule bars, segmented switchers,
+// Left Tool Rail items, ViewCube buttons, Inspector sub-tabs, dropdown rows,
+// and modal tabs. Pass radius <= 0 for a full stadium capsule (min(w,h)/2).
+func GlassActivePill(ops *op.Ops, gtx layout.Context, th *theme.Theme, rect image.Rectangle, radius int, accentIcon bool) {
+	_ = accentIcon
+	if ops == nil || th == nil || rect.Dx() <= 0 || rect.Dy() <= 0 {
+		return
+	}
+	r := radius
+	if r <= 0 {
+		r = min(rect.Dx(), rect.Dy()) / 2
+	} else {
+		r = clampRadiusPx(r, rect.Dx(), rect.Dy())
+	}
+	rr := clip.UniformRRect(rect, r)
+	paint.FillShape(ops, GlassActiveFill(th), rr.Op(ops))
+
+	if rect.Dx() >= 4 && rect.Dy() >= 4 {
+		bw := float32(th.HairlinePx(gtx.Metric))
+		hl := color.NRGBA{R: 255, G: 255, B: 255, A: 38}
+		if !th.Dark {
+			hl = color.NRGBA{R: 255, G: 255, B: 255, A: 165}
+		}
+		topBand := clip.Rect{
+			Min: image.Pt(rect.Min.X, rect.Min.Y),
+			Max: image.Pt(rect.Max.X, rect.Min.Y+max(2, int(bw)+1)),
+		}.Push(ops)
+		paint.FillShape(ops, hl, clip.Stroke{Path: rr.Path(ops), Width: bw}.Op())
+		topBand.Pop()
+	}
+}
+
+// GlassHoverPill paints the matching concentric hover pill with stadium-safe radius.
+func GlassHoverPill(ops *op.Ops, th *theme.Theme, rect image.Rectangle, radius int) {
+	if ops == nil || th == nil || rect.Dx() <= 0 || rect.Dy() <= 0 {
+		return
+	}
+	r := radius
+	if r <= 0 {
+		r = min(rect.Dx(), rect.Dy()) / 2
+	} else {
+		r = clampRadiusPx(r, rect.Dx(), rect.Dy())
+	}
+	rr := clip.UniformRRect(rect, r)
+	paint.FillShape(ops, GlassHoverFill(th), rr.Op(ops))
 }
 
 // drawActivePillTopEdge paints crisp top and subtle opposite-bottom curved

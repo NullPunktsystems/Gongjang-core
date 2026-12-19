@@ -150,11 +150,11 @@ func (l *Launcher) DiscoverDefaultApps() {
 // InstalledApps returns all registered/discovered app descriptors sorted by ID.
 func (l *Launcher) InstalledApps() []AppDescriptor {
 	l.mu.RLock()
-	defer l.mu.RUnlock()
 	out := make([]AppDescriptor, 0, len(l.registry))
 	for _, d := range l.registry {
 		out = append(out, d)
 	}
+	l.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }

@@ -90,14 +90,14 @@ func TestPrecisionDarkLiquidGlassTokens(t *testing.T) {
 	if p.BgControl.R != 60 || p.BgControl.G != 65 || p.BgControl.B != 78 || p.BgControl.A != 72 {
 		t.Fatalf("PrecisionDark BgControl = %#v, want {60,65,78,72}", p.BgControl)
 	}
-	if p.BgHover.R != 92 || p.BgHover.G != 98 || p.BgHover.B != 114 || p.BgHover.A != 96 {
-		t.Fatalf("PrecisionDark BgHover = %#v, want {92,98,114,96}", p.BgHover)
+	if p.BgHover.R != 255 || p.BgHover.G != 255 || p.BgHover.B != 255 || p.BgHover.A != 20 {
+		t.Fatalf("PrecisionDark BgHover = %#v, want {255,255,255,20}", p.BgHover)
 	}
-	if p.BgActive.R != 88 || p.BgActive.G != 94 || p.BgActive.B != 110 || p.BgActive.A != 115 {
-		t.Fatalf("PrecisionDark BgActive = %#v, want {88,94,110,115}", p.BgActive)
+	if p.BgActive.R != 255 || p.BgActive.G != 255 || p.BgActive.B != 255 || p.BgActive.A != 36 {
+		t.Fatalf("PrecisionDark BgActive = %#v, want {255,255,255,36}", p.BgActive)
 	}
-	if p.BgSelection.R != 84 || p.BgSelection.G != 90 || p.BgSelection.B != 106 || p.BgSelection.A != 105 {
-		t.Fatalf("PrecisionDark BgSelection = %#v, want {84,90,106,105}", p.BgSelection)
+	if p.BgSelection.R != 255 || p.BgSelection.G != 255 || p.BgSelection.B != 255 || p.BgSelection.A != 36 {
+		t.Fatalf("PrecisionDark BgSelection = %#v, want {255,255,255,36}", p.BgSelection)
 	}
 	if p.TextSecondary.R != 0xC8 || p.TextSecondary.G != 0xCD || p.TextSecondary.B != 0xD8 ||
 		p.TextMuted.R != 0x8E || p.TextMuted.G != 0x95 || p.TextMuted.B != 0xA5 {
@@ -122,7 +122,7 @@ func TestTechnicalDaylightFrostedGlassTokens(t *testing.T) {
 	if p.BgWindow.R != 0xF2 || p.BgWindow.G != 0xF1 || p.BgWindow.B != 0xEC || p.BgWindow.A != 0xFF {
 		t.Fatalf("TechnicalDaylight BgWindow = %#v, want #F2F1ECFF", p.BgWindow)
 	}
-	if p.BgCardInset.A != 12 || p.BgControl.A != 18 || p.BgHover.A != 28 || p.BgActive.A != 41 {
+	if p.BgCardInset.A != 12 || p.BgControl.A != 18 || p.BgHover.A != 13 || p.BgActive.A != 20 {
 		t.Fatalf("TechnicalDaylight tonal alphas unexpected: card=%d ctrl=%d hover=%d active=%d",
 			p.BgCardInset.A, p.BgControl.A, p.BgHover.A, p.BgActive.A)
 	}
@@ -137,11 +137,11 @@ func TestTechnicalDaylightFrostedGlassTokens(t *testing.T) {
 
 func TestThemeSemanticRadii(t *testing.T) {
 	th := theme.New()
-	if th.RadiusPill != 2 || th.RadiusDock != 3 || th.RadiusCard != 3 || th.RadiusButton != 2 || th.RadiusInput != 2 || th.RadiusRow != 2 {
+	if th.RadiusPill != 999 || th.RadiusDock != 16 || th.RadiusCard != 10 || th.RadiusButton != 10 || th.RadiusInput != 10 || th.RadiusRow != 10 {
 		t.Fatalf("unexpected theme radii: pill=%v dock=%v card=%v btn=%v input=%v row=%v",
 			th.RadiusPill, th.RadiusDock, th.RadiusCard, th.RadiusButton, th.RadiusInput, th.RadiusRow)
 	}
-	if th.RadiusCADPanel != 3 || th.RadiusCADControl != 2 || th.IndicatorBarDp != 2 {
+	if th.RadiusCADPanel != 16 || th.RadiusCADControl != 10 || th.IndicatorBarDp != 2 {
 		t.Fatalf("unexpected CAD chrome tokens: panel=%v control=%v indicator=%v",
 			th.RadiusCADPanel, th.RadiusCADControl, th.IndicatorBarDp)
 	}

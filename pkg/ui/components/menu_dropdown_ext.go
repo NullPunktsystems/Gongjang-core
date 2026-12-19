@@ -316,15 +316,11 @@ func MenuDropdownWithStateAt(
 	box := image.Rect(0, 0, w, boxH)
 	glassGtx := gtx
 	glassGtx.Constraints = layout.Exact(image.Pt(w, boxH))
-	menuStyle := GlassStyleDarkObsidian
-	if !th.Dark {
-		menuStyle = GlassStyleFrosted
-	}
 	GlassSurface(glassGtx, th, GlassOpts{
-		Radius:         unit.Dp(14),
+		Radius:         th.RadiusCADPanel,
 		Elevated:       true,
 		UseStyle:       true,
-		Style:          menuStyle,
+		Style:          GlassStyleFrosted,
 		BackdropOffset: screenPos,
 		NoBorder:       true,
 	}, func(gtx layout.Context) layout.Dimensions {
@@ -515,11 +511,9 @@ func (s *MenuDropdownState) drawCurrentRow(gtx layout.Context) layout.Dimensions
 
 	focused := !it.Disabled && (s.FocusedIdx == i || s.OpenSubmenuIdx == i)
 	if focused {
-		pillRR := clip.UniformRRect(c.pillRect, c.pillR)
-		paint.FillShape(gtx.Ops, c.selBg, pillRR.Op(gtx.Ops))
+		GlassActivePill(gtx.Ops, gtx, th, c.pillRect, c.pillR, false)
 	} else if hovered {
-		pillRR := clip.UniformRRect(c.pillRect, c.pillR)
-		paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
+		GlassHoverPill(gtx.Ops, th, c.pillRect, c.pillR)
 	}
 	if c.clickable {
 		addPointerCursor(gtx, c.rowRect)

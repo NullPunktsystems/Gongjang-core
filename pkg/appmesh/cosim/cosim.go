@@ -220,8 +220,12 @@ func (c *Coordinator) Register(ep BridgeEndpoint) error {
 		}
 	}
 	c.endpoints = append(c.endpoints, ep)
-	sort.Slice(c.endpoints, func(i, j int) bool { return c.endpoints[i].ID() < c.endpoints[j].ID() })
+	sortEndpointsByID(c.endpoints)
 	return nil
+}
+
+func sortEndpointsByID(eps []BridgeEndpoint) {
+	sort.Slice(eps, func(i, j int) bool { return eps[i].ID() < eps[j].ID() })
 }
 
 // Latest returns a copy of the most recent frame from endpoint id.

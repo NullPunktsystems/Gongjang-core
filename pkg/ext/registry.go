@@ -226,11 +226,11 @@ func (r *Registry) RegisterUIPanel(p GongjangPanel) error {
 // Menus returns all registered menus sorted by ID.
 func (r *Registry) Menus() []MenuExtension {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	out := make([]MenuExtension, 0, len(r.menus))
 	for _, v := range r.menus {
 		out = append(out, v)
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
 	return out
 }
@@ -238,11 +238,11 @@ func (r *Registry) Menus() []MenuExtension {
 // Renderers returns all registered renderer extensions sorted by ID.
 func (r *Registry) Renderers() []RendererExtension {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	out := make([]RendererExtension, 0, len(r.renderers))
 	for _, v := range r.renderers {
 		out = append(out, v)
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
 	return out
 }
@@ -250,11 +250,11 @@ func (r *Registry) Renderers() []RendererExtension {
 // PhysicsSolvers returns all registered physics solvers sorted by ID.
 func (r *Registry) PhysicsSolvers() []PhysicsSolver {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	out := make([]PhysicsSolver, 0, len(r.solvers))
 	for _, v := range r.solvers {
 		out = append(out, v)
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
 	return out
 }
@@ -262,11 +262,11 @@ func (r *Registry) PhysicsSolvers() []PhysicsSolver {
 // Exporters returns all registered exporters sorted by ID.
 func (r *Registry) Exporters() []Exporter {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	out := make([]Exporter, 0, len(r.exporters))
 	for _, v := range r.exporters {
 		out = append(out, v)
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
 	return out
 }
@@ -274,13 +274,13 @@ func (r *Registry) Exporters() []Exporter {
 // PanelsForZone returns all registered UI panels targeting zone, sorted by ID.
 func (r *Registry) PanelsForZone(zone PanelZone) []GongjangPanel {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	var out []GongjangPanel
+	out := make([]GongjangPanel, 0, len(r.panels))
 	for _, p := range r.panels {
 		if p.Zone() == zone {
 			out = append(out, p)
 		}
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
 	return out
 }

@@ -343,7 +343,7 @@ func (r *Repo[T]) Tag(name, ref string) error {
 	}
 	if prev, ok := r.st.Tags[name]; ok && prev != id {
 		if pc, ok := r.st.Commits[prev]; ok {
-			pc.Tags = slices.DeleteFunc(pc.Tags, func(s string) bool { return s == name })
+			pc.Tags = removeTagName(pc.Tags, name)
 		}
 	}
 	r.st.Tags[name] = id
@@ -386,15 +386,19 @@ func (r *Repo[T]) SnapshotAt(ref string) (T, error) {
 	return r.snapshotLocked(id)
 }
 
+func removeTagName(tags []string, target string) []string {
+	return slices.DeleteFunc(tags, func(s string) bool { return s == target })
+}
+
 // Log returns commits reachable from HEAD, newest first. limit <= 0 returns all.
 func (r *Repo[T]) Log(limit int) []*Commit {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := []*Commit{}
 	if r.st.HeadCommitID == "" {
-		return out
+		r.mu.RUnlock()
+		return []*Commit{}
 	}
-	visited := map[string]bool{}
+	out := make([]*Commit, 0, len(r.st.Commits))
+	visited := make(map[string]bool, len(r.st.Commits))
 	queue := []string{r.st.HeadCommitID}
 	for len(queue) > 0 {
 		id := queue[0]
@@ -414,6 +418,7 @@ func (r *Repo[T]) Log(limit int) []*Commit {
 	for i, id := range r.st.CommitOrder {
 		order[id] = i
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool {
 		oi, okI := order[out[i].ID]
 		oj, okJ := order[out[j].ID]

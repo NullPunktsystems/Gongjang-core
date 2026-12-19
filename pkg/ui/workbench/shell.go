@@ -437,7 +437,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		for i := startIdx; i < endIdx; i++ {
 			visW += tabWidths[i]
 		}
-		capPadX := gtx.Dp(unit.Dp(4))
+		capPadX := gtx.Dp(unit.Dp(3))
 		wantCapH := gtx.Dp(unit.Dp(34))
 		capH := min(wantCapH, h)
 		capY := gtx.Dp(unit.Dp(10))
@@ -462,20 +462,19 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		capOff := op.Offset(image.Pt(capX, capY)).Push(gtx.Ops)
 		cgtx := gtx
 		cgtx.Constraints = layout.Exact(image.Pt(capW, capH))
-		extHandle, _, extVer := components.FrameExternalBackdrop()
+		_, _, extVer := components.FrameExternalBackdrop()
 		components.CADSurface(cgtx, th, components.CADSurfaceOpts{
-			Radius:           unit.Dp(18),
-			Translucent:      true,
-			UseStyle:         true,
-			Style:            components.GlassStyleClear,
-			NoBorder:         true,
-			ExternalBackdrop: extHandle,
-			BackdropVersion:  extVer,
+			Radius:          th.RadiusPill,
+			Translucent:     true,
+			UseStyle:        true,
+			Style:           components.GlassStyleClear,
+			NoBorder:        true,
+			BackdropVersion: extVer,
+			BackdropOffset:  image.Pt(capX, capY),
 		}, func(gtx layout.Context) layout.Dimensions {
 			innerW := max(0, capW-capPadX*2)
 			pillPadY := gtx.Dp(unit.Dp(3))
 			pillH := max(1, capH-pillPadY*2)
-			pillRad := pillH / 2
 
 			visCount := endIdx - startIdx
 			visOffsets := make([]int, visCount)
@@ -496,8 +495,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 				ax, aw := s.updateTabAnim(gtx, frame.ActiveTab, startIdx, visOffsets, visWidths)
 				if aw > 0 {
 					aRect := image.Rect(ax, pillPadY, ax+aw, pillPadY+pillH)
-					aRR := clip.UniformRRect(aRect, pillRad)
-					paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
+					components.GlassActivePill(gtx.Ops, gtx, th, aRect, 0, false)
 				}
 			}
 
@@ -527,8 +525,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 					}
 					if !isActive && hovered {
 						pillRect := image.Rect(0, pillPadY, tw, pillPadY+pillH)
-						rr := clip.UniformRRect(pillRect, pillRad)
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+						components.GlassHoverPill(gtx.Ops, th, pillRect, 0)
 					}
 					if !tab.Disabled {
 						addPointerCursor(gtx, image.Rect(0, 0, tw, capH))

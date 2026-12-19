@@ -79,21 +79,13 @@ func SubTabStrip(
 		overflowState.Close()
 	}
 
-	activeBg := th.Pal.BgActive
-	if activeBg.A == 0 {
-		activeBg = th.Pal.BgSelection
-	}
-	trackBg := th.Pal.BgHeader
-	if trackBg.A == 0 {
-		trackBg = th.Pal.BgPanel
-	}
 	ctrlRadDp := th.RadiusCADControl
 	if ctrlRadDp <= 0 {
-		ctrlRadDp = unit.Dp(2)
+		ctrlRadDp = unit.Dp(10)
 	}
+	pillPadY := min(gtx.Dp(unit.Dp(2)), max(0, tabH/6))
 
 	var activeX, activeW int
-	var activeHovered bool
 
 	macro := op.Record(gtx.Ops)
 	curX := 0
@@ -136,14 +128,13 @@ func SubTabStrip(
 
 			tabW := innerDims.Size.X
 			tabRect := image.Rect(0, 0, tabW, tabH)
-			tabR := themeRadiusPx(gtx, ctrlRadDp, unit.Dp(2), tabW, tabH)
-			tabRR := clip.UniformRRect(tabRect, tabR)
+			pillRect := image.Rect(0, pillPadY, tabW, max(pillPadY+1, tabH-pillPadY))
+			tabR := themeRadiusPx(gtx, ctrlRadDp, unit.Dp(10), pillRect.Dx(), pillRect.Dy())
 			if isActive {
 				activeX = curX
 				activeW = tabW
-				activeHovered = hovered
 			} else if hovered {
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, tabRR.Op(gtx.Ops))
+				GlassHoverPill(gtx.Ops, th, pillRect, tabR)
 			}
 			addPointerCursor(gtx, tabRect)
 
@@ -169,18 +160,12 @@ func SubTabStrip(
 	call := macro.Stop()
 
 	barRect := image.Rect(0, 0, barW, barH)
-	paint.FillShape(gtx.Ops, trackBg, clip.Rect(barRect).Op())
 	barClip := clip.Rect(barRect).Push(gtx.Ops)
 	if activeW > 0 {
 		drawX, drawW := stepPillSlide(gtx, &clicks[0], activeIdx, activeX, activeW)
-		tabRect := image.Rect(drawX, 0, drawX+drawW, tabH)
-		tabR := themeRadiusPx(gtx, ctrlRadDp, unit.Dp(2), tabRect.Dx(), tabRect.Dy())
-		fill := activeBg
-		if activeHovered {
-			fill = liftGlassFill(fill, th.Dark)
-		}
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(tabRect, tabR).Op(gtx.Ops))
-		DrawCADIndicatorBar(gtx.Ops, gtx, th, tabRect, false, th.Pal.AccentPrimary)
+		pillRect := image.Rect(drawX, pillPadY, drawX+drawW, max(pillPadY+1, tabH-pillPadY))
+		tabR := themeRadiusPx(gtx, ctrlRadDp, unit.Dp(10), pillRect.Dx(), pillRect.Dy())
+		GlassActivePill(gtx.Ops, gtx, th, pillRect, tabR, false)
 	}
 	call.Add(gtx.Ops)
 	// Crisp 1px HairlinePx bottom divider spanning the full strip width.

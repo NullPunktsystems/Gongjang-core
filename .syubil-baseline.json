@@ -1254,13 +1254,6 @@
       "message": "fmt.Errorf() allocates a formatted string and boxes arguments on every iteration"
     },
     {
-      "fingerprint": "2a5ceb5e139fe1b8",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/appmesh/cosim/cosim.go",
-      "function": "(Coordinator).Register",
-      "message": "lock Coordinator.mu (Lock at line 215) may be leaked on return without Unlock or defer [(Coordinator).Register (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/appmesh/cosim/cosim.go:215): acquires Coordinator.mu.Lock -> (Coordinator).Register (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/appmesh/cosim/cosim.go:223): returns while still holding lock]"
-    },
-    {
       "fingerprint": "5178f041afbf59fc",
       "rule_id": "SYUBIL005",
       "file": "pkg/appmesh/mesh.go",
@@ -2441,7 +2434,7 @@
       "rule_id": "SYUBIL021",
       "file": "pkg/blueprint/ga/annotations.go",
       "function": "renderDimensionChains",
-      "message": "fmt.Sprintf(\"%s ±%.2f\", ...) inside loop allocates via reflection on every iteration"
+      "message": "fmt.Sprintf(\"%s \u00b1%.2f\", ...) inside loop allocates via reflection on every iteration"
     },
     {
       "fingerprint": "7f3583d95109b7cc",
@@ -4101,13 +4094,6 @@
       "file": "pkg/bus/broker.go",
       "function": "(Broker).disconnectPeer",
       "message": "slice \"orphaned\" is appended inside a loop with known bound (len(b.pending)) without preallocated capacity"
-    },
-    {
-      "fingerprint": "341ebf832fa3b862",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/bus/broker.go",
-      "function": "(Broker).ConnectedApps",
-      "message": "lock Broker.mu (RLock at line 147) may be leaked on return without Unlock or defer [(Broker).ConnectedApps (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/bus/broker.go:147): acquires Broker.mu.RLock -> (Broker).ConnectedApps (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/bus/broker.go:153): returns while still holding lock]"
     },
     {
       "fingerprint": "106e7049fd94b348",
@@ -6560,41 +6546,6 @@
       "message": "slice \"out\" is appended inside a loop with known bound (len(r.panels)) without preallocated capacity"
     },
     {
-      "fingerprint": "6e44ec26b5efee9f",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ext/registry.go",
-      "function": "(Registry).PhysicsSolvers",
-      "message": "lock Registry.mu (RLock at line 252) may be leaked on return without Unlock or defer [(Registry).PhysicsSolvers (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:252): acquires Registry.mu.RLock -> (Registry).PhysicsSolvers (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:258): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "85502925a3a21df0",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ext/registry.go",
-      "function": "(Registry).Renderers",
-      "message": "lock Registry.mu (RLock at line 240) may be leaked on return without Unlock or defer [(Registry).Renderers (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:240): acquires Registry.mu.RLock -> (Registry).Renderers (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:246): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "8a4bfad2bc47f66f",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ext/registry.go",
-      "function": "(Registry).Menus",
-      "message": "lock Registry.mu (RLock at line 228) may be leaked on return without Unlock or defer [(Registry).Menus (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:228): acquires Registry.mu.RLock -> (Registry).Menus (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:234): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "8d61740bd21f4a75",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ext/registry.go",
-      "function": "(Registry).PanelsForZone",
-      "message": "lock Registry.mu (RLock at line 276) may be leaked on return without Unlock or defer [(Registry).PanelsForZone (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:276): acquires Registry.mu.RLock -> (Registry).PanelsForZone (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:284): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "e594bb5fb50b43e0",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ext/registry.go",
-      "function": "(Registry).Exporters",
-      "message": "lock Registry.mu (RLock at line 264) may be leaked on return without Unlock or defer [(Registry).Exporters (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:264): acquires Registry.mu.RLock -> (Registry).Exporters (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ext/registry.go:270): returns while still holding lock]"
-    },
-    {
       "fingerprint": "d0fe2e319e329ec1",
       "rule_id": "SYUBIL010",
       "file": "pkg/fastjson/fastjson.go",
@@ -8205,34 +8156,6 @@
       "message": "fmt.Errorf() allocates a formatted string and boxes arguments on every iteration"
     },
     {
-      "fingerprint": "0a570e2bddc58e6f",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/hwvcs/repo.go",
-      "function": "(Repo).Tag",
-      "message": "lock Repo.mu (Lock at line 328) may be leaked on return without Unlock or defer [(Repo).Tag (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:328): acquires Repo.mu.Lock -> (Repo).Tag (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:346): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "3104b655872ae64d",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/hwvcs/repo.go",
-      "function": "(Repo).Log",
-      "message": "lock Repo.mu (RLock at line 391) may be leaked on return without Unlock or defer [(Repo).Log (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:391): acquires Repo.mu.RLock -> (Repo).Log (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:424): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "87ce2f03484195c4",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/hwvcs/repo.go",
-      "function": "(Repo).Log",
-      "message": "lock Repo.mu (RLock at line 391) may be leaked on return without Unlock or defer [(Repo).Log (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:391): acquires Repo.mu.RLock -> (Repo).Log (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:426): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "c40ebd47465d6be3",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/hwvcs/repo.go",
-      "function": "(Repo).Log",
-      "message": "lock Repo.mu (RLock at line 391) may be leaked on return without Unlock or defer [(Repo).Log (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:391): acquires Repo.mu.RLock -> (Repo).Log (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/hwvcs/repo.go:421): returns while still holding lock]"
-    },
-    {
       "fingerprint": "241f443677b1da81",
       "rule_id": "SYUBIL021",
       "file": "pkg/hwvcs/repo_part2.go",
@@ -8420,13 +8343,6 @@
       "file": "pkg/kinematics/solver.go",
       "function": "NewKinematicRig",
       "message": "fmt.Errorf() allocates a formatted string and boxes arguments on every iteration"
-    },
-    {
-      "fingerprint": "de57aca19f83f034",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/launcher/launcher.go",
-      "function": "(Launcher).InstalledApps",
-      "message": "lock Launcher.mu (RLock at line 152) may be leaked on return without Unlock or defer [(Launcher).InstalledApps (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/launcher/launcher.go:152): acquires Launcher.mu.RLock -> (Launcher).InstalledApps (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/launcher/launcher.go:158): returns while still holding lock]"
     },
     {
       "fingerprint": "15afc9be9e91ad89",
@@ -8875,20 +8791,6 @@
       "file": "pkg/mass/mass.go",
       "function": "ComputeCGEnvelope",
       "message": "non-constant-time equality check on secret/token/MAC/signature leaks timing information"
-    },
-    {
-      "fingerprint": "4db2c48c63bcd766",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/materials/engineering_catalog.go",
-      "function": "(EngineeringCatalog).Search",
-      "message": "lock EngineeringCatalog.mu (RLock at line 147) may be leaked on return without Unlock or defer [(EngineeringCatalog).Search (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/materials/engineering_catalog.go:147): acquires EngineeringCatalog.mu.RLock -> (EngineeringCatalog).Search (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/materials/engineering_catalog.go:199): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "66295cc703847eb8",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/materials/engineering_catalog.go",
-      "function": "(EngineeringCatalog).Search",
-      "message": "lock EngineeringCatalog.mu (RLock at line 147) may be leaked on return without Unlock or defer [(EngineeringCatalog).Search (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/materials/engineering_catalog.go:147): acquires EngineeringCatalog.mu.RLock -> (EngineeringCatalog).Search (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/materials/engineering_catalog.go:197): returns while still holding lock]"
     },
     {
       "fingerprint": "b4f0f429c30457e2",
@@ -9393,13 +9295,6 @@
       "file": "pkg/mcpcore/packs/vault_server_pack.go",
       "function": "RegisterVaultServer",
       "message": "unguarded field access srv.RegisterTool on pointer parameter"
-    },
-    {
-      "fingerprint": "4ec95e42b54c1c0e",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/mcpcore/registry.go",
-      "function": "(Registry).List",
-      "message": "lock Registry.mu (RLock at line 61) may be leaked on return without Unlock or defer [(Registry).List (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/mcpcore/registry.go:61): acquires Registry.mu.RLock -> (Registry).List (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/mcpcore/registry.go:67): returns while still holding lock]"
     },
     {
       "fingerprint": "ec43e7abf01b98a9",
@@ -16878,27 +16773,6 @@
       "message": "slice \"out\" is appended inside a loop with known bound (len(byCat)) without preallocated capacity"
     },
     {
-      "fingerprint": "26c35a8b3e30ab9b",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/server/org_library.go",
-      "function": "(orgLibraryStore).listLatest",
-      "message": "lock orgLibraryStore.mu (RLock at line 397) may be leaked on return without Unlock or defer [(orgLibraryStore).listLatest (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/server/org_library.go:397): acquires orgLibraryStore.mu.RLock -> (orgLibraryStore).listLatest (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/server/org_library.go:419): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "a9734aa2e017c690",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/server/org_library.go",
-      "function": "(orgLibraryStore).listVersions",
-      "message": "lock orgLibraryStore.mu (RLock at line 427) may be leaked on return without Unlock or defer [(orgLibraryStore).listVersions (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/server/org_library.go:427): acquires orgLibraryStore.mu.RLock -> (orgLibraryStore).listVersions (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/server/org_library.go:443): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "aa5b2a7ea7db4ba7",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/server/org_library.go",
-      "function": "(orgLibraryStore).listLatest",
-      "message": "lock orgLibraryStore.mu (RLock at line 397) may be leaked on return without Unlock or defer [(orgLibraryStore).listLatest (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/server/org_library.go:397): acquires orgLibraryStore.mu.RLock -> (orgLibraryStore).listLatest (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/server/org_library.go:421): returns while still holding lock]"
-    },
-    {
       "fingerprint": "03313090152b990a",
       "rule_id": "SYUBIL005",
       "file": "pkg/server/rbac_approval.go",
@@ -21222,7 +21096,7 @@
       "rule_id": "SYUBIL021",
       "file": "pkg/ui/plugins/panel.go",
       "function": "(Panel).layoutInspector",
-      "message": "fmt.Sprintf(\"%s → %s\", ...) inside loop allocates via reflection on every iteration"
+      "message": "fmt.Sprintf(\"%s \u2192 %s\", ...) inside loop allocates via reflection on every iteration"
     },
     {
       "fingerprint": "4a6780c5f40a1147",
@@ -21594,41 +21468,6 @@
       "file": "pkg/ui/studio/panel.go",
       "function": "(Panel).Layout",
       "message": "unsynchronized write of struct field Panel.lastAspect without holding mutex (protected under lock in other methods)"
-    },
-    {
-      "fingerprint": "76d0cae35dde05b9",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ui/studio/panel.go",
-      "function": "(Panel).layoutCanvas",
-      "message": "lock Panel.renderMu (Lock at line 522) may be leaked on return without Unlock or defer [(Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:522): acquires Panel.renderMu.Lock -> (Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:576): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "84d78cb7332c6680",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ui/studio/panel.go",
-      "function": "(Panel).layoutCanvas",
-      "message": "lock Panel.renderMu (Lock at line 522) may be leaked on return without Unlock or defer [(Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:522): acquires Panel.renderMu.Lock -> (Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:531): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "8b4ae272a983b62c",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ui/studio/panel.go",
-      "function": "(Panel).layoutCanvas",
-      "message": "lock Panel.renderMu (Lock at line 522) may be leaked on return without Unlock or defer [(Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:522): acquires Panel.renderMu.Lock -> (Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:583): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "b13bedbcdc959dec",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ui/studio/panel.go",
-      "function": "(Panel).layoutCanvas",
-      "message": "lock Panel.renderMu (Lock at line 522) may be leaked on return without Unlock or defer [(Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:522): acquires Panel.renderMu.Lock -> (Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:537): returns while still holding lock]"
-    },
-    {
-      "fingerprint": "dfc09ad3ed6a0fd7",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/ui/studio/panel.go",
-      "function": "(Panel).layoutCanvas",
-      "message": "lock Panel.renderMu (Lock at line 522) may be leaked on return without Unlock or defer [(Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:522): acquires Panel.renderMu.Lock -> (Panel).layoutCanvas (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/ui/studio/panel.go:570): returns while still holding lock]"
     },
     {
       "fingerprint": "1fd23b824c410bbf",
@@ -22476,13 +22315,6 @@
       "file": "pkg/userplugin/manager.go",
       "function": "cloneRecord",
       "message": "unguarded dereference of pointer parameter r"
-    },
-    {
-      "fingerprint": "b163518e20b7f92f",
-      "rule_id": "SYUBIL_LOCK",
-      "file": "pkg/userplugin/manager.go",
-      "function": "(Manager).List",
-      "message": "lock Manager.mu (RLock at line 236) may be leaked on return without Unlock or defer [(Manager).List (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/userplugin/manager.go:236): acquires Manager.mu.RLock -> (Manager).List (/mnt/bigdrive/Projects/gongjang-core/.worktrees/feat-syubil-gate/pkg/userplugin/manager.go:242): returns while still holding lock]"
     },
     {
       "fingerprint": "16622210a00c7101",

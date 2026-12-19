@@ -25,6 +25,7 @@ import (
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -526,16 +527,7 @@ func (p *Panel) layoutCanvas(gtx layout.Context, th *theme.Theme) layout.Dimensi
 	usePathTrace := effectiveShading == swrast.ShadingPathTrace
 	ptSamples := 0
 	if usePathTrace && hasGPU {
-		_ = pool.WithDevice(func(dev viewport.StudioVulkanDevice) error {
-			if dev == nil {
-				return nil
-			}
-			if !p.cacheValid || !p.cacheKey.liveRT || p.cacheKey.interactive {
-				dev.ResetPathTraceAccum()
-			}
-			ptSamples = dev.PathTraceSampleCount()
-			return nil
-		})
+		ptSamples = p.queryPTSamplesLocked(pool)
 	}
 
 	key := cacheKey{
@@ -565,23 +557,7 @@ func (p *Panel) layoutCanvas(gtx layout.Context, th *theme.Theme) layout.Dimensi
 		}
 		var outImg *image.RGBA
 		if hasGPU {
-			_ = pool.WithDevice(func(dev viewport.StudioVulkanDevice) error {
-				if dev == nil {
-					return nil
-				}
-				dev.SetViewportShadingMode(gpuvk.ShadingStudioPBR)
-				img, err := dev.Render(p.vkImg, renderScene, opts, sceneVer)
-				if err != nil {
-					ptSamples = 0
-					return err
-				}
-				p.vkImg = img
-				outImg = img
-				if usePathTrace {
-					ptSamples = dev.PathTraceSampleCount()
-				}
-				return nil
-			})
+			outImg, ptSamples = p.renderStudioGPULocked(pool, renderScene, opts, sceneVer, usePathTrace, ptSamples)
 		}
 		if outImg == nil {
 			if p.fb == nil || p.fb.Width != physW || p.fb.Height != physH {
@@ -611,6 +587,56 @@ func (p *Panel) layoutCanvas(gtx layout.Context, th *theme.Theme) layout.Dimensi
 	area.Pop()
 
 	return layout.Dimensions{Size: image.Pt(physW, physH)}
+}
+
+func (p *Panel) queryPTSamplesLocked(pool *viewport.SharedVulkanPool) int {
+	if pool == nil {
+		return 0
+	}
+	ptSamples := 0
+	_ = pool.WithDevice(func(dev viewport.StudioVulkanDevice) error {
+		if dev == nil {
+			return nil
+		}
+		if !p.cacheValid || !p.cacheKey.liveRT || p.cacheKey.interactive {
+			dev.ResetPathTraceAccum()
+		}
+		ptSamples = dev.PathTraceSampleCount()
+		return nil
+	})
+	return ptSamples
+}
+
+func (p *Panel) renderStudioGPULocked(
+	pool *viewport.SharedVulkanPool,
+	renderScene *scene.Scene,
+	opts swrast.Options,
+	sceneVer uint64,
+	usePathTrace bool,
+	ptSamples int,
+) (*image.RGBA, int) {
+	if pool == nil {
+		return nil, ptSamples
+	}
+	var outImg *image.RGBA
+	_ = pool.WithDevice(func(dev viewport.StudioVulkanDevice) error {
+		if dev == nil {
+			return nil
+		}
+		dev.SetViewportShadingMode(gpuvk.ShadingStudioPBR)
+		img, err := dev.Render(p.vkImg, renderScene, opts, sceneVer)
+		if err != nil {
+			ptSamples = 0
+			return err
+		}
+		p.vkImg = img
+		outImg = img
+		if usePathTrace {
+			ptSamples = dev.PathTraceSampleCount()
+		}
+		return nil
+	})
+	return outImg, ptSamples
 }
 
 func (p *Panel) layoutControlStrip(gtx layout.Context, th *theme.Theme, stripH int) layout.Dimensions {

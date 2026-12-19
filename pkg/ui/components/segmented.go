@@ -92,31 +92,23 @@ func segmentedControlPtrs(
 	if hDp <= 0 {
 		hDp = unit.Dp(26)
 	}
-	insetPx := th.HairlinePx(gtx.Metric)
-	innerH := max(1, gtx.Dp(hDp)-2*insetPx)
+	totalH := max(1, gtx.Dp(hDp))
+	insetPx := 0
+	if opts.FullWidth {
+		insetPx = max(1, min(gtx.Dp(unit.Dp(2)), totalH/6))
+	}
+	innerH := max(1, totalH-2*insetPx)
 	padX := unit.Dp(10)
 	if opts.FullWidth {
 		padX = unit.Dp(6)
 	}
 
-	trackBg := th.Pal.BgPanel
-	if !th.Dark {
-		trackBg = th.Pal.BgCardInset
-		if trackBg.A == 0 {
-			trackBg = th.Pal.BgControl
-		}
-	}
-	activeBg := th.Pal.BgActive
-	if activeBg.A == 0 {
-		activeBg = th.Pal.BgSelection
-	}
 	ctrlRadDp := th.RadiusCADControl
 	if ctrlRadDp <= 0 {
-		ctrlRadDp = unit.Dp(2)
+		ctrlRadDp = unit.Dp(10)
 	}
 
 	var activeX, activeW int
-	var activeHovered bool
 	var animKey *widget.Clickable
 	for _, c := range clicks[:n] {
 		if c != nil {
@@ -187,17 +179,21 @@ func segmentedControlPtrs(
 				segW = fixedW
 			}
 			segRect := image.Rect(0, 0, segW, innerH)
-			segR := themeRadiusPx(gtx, ctrlRadDp, unit.Dp(2), segW, innerH)
+			segR := 0
+			if opts.FullWidth {
+				segR = max(4, themeRadiusPx(gtx, ctrlRadDp, unit.Dp(10), segW, innerH)-insetPx)
+			} else {
+				segR = min(segW, innerH) / 2
+			}
 			segRR := clip.UniformRRect(segRect, segR)
 			switch {
 			case isActive:
 				activeX = curX
 				activeW = segW
-				activeHovered = hovered
 			case pressed:
-				paint.FillShape(gtx.Ops, activeBg, segRR.Op(gtx.Ops))
+				GlassActivePill(gtx.Ops, gtx, th, segRect, segR, false)
 			case hovered:
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, segRR.Op(gtx.Ops))
+				GlassHoverPill(gtx.Ops, th, segRect, segR)
 			}
 			addPointerCursor(gtx, segRect)
 			cl := segRR.Push(gtx.Ops)
@@ -209,13 +205,6 @@ func segmentedControlPtrs(
 			return layout.Dimensions{Size: image.Pt(segW, innerH)}
 		})
 		off.Pop()
-		// Crisp 1px vertical hairline divider between adjacent inactive segments.
-		if idx > 0 && idx != activeIdx && idx-1 != activeIdx && th.Pal.BorderSubtle.A > 0 {
-			divW := th.HairlinePx(gtx.Metric)
-			divPad := max(2, innerH/5)
-			divRect := image.Rect(curX, divPad, curX+divW, max(divPad+1, innerH-divPad))
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect(divRect).Op())
-		}
 		curX += d.Size.X
 	}
 	offInner.Pop()
@@ -225,27 +214,34 @@ func segmentedControlPtrs(
 	if opts.FullWidth && gtx.Constraints.Max.X > 0 {
 		outW = max(outW, gtx.Constraints.Max.X)
 	}
-	outH := innerH + 2*insetPx
+	outH := totalH
 	rect := image.Rect(0, 0, outW, outH)
-	radius := themeRadiusPx(gtx, ctrlRadDp, unit.Dp(2), rect.Dx(), rect.Dy())
-	rr := clip.UniformRRect(rect, radius)
-	paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
-	outerClip := rr.Push(gtx.Ops)
+	var radius int
+	if opts.FullWidth {
+		radius = themeRadiusPx(gtx, ctrlRadDp, unit.Dp(10), rect.Dx(), rect.Dy())
+		rr := clip.UniformRRect(rect, radius)
+		trackBg := th.Pal.BgCardInset
+		if trackBg.A == 0 {
+			trackBg = th.Pal.BgControl
+		}
+		if trackBg.A > 0 {
+			paint.FillShape(gtx.Ops, trackBg, rr.Op(gtx.Ops))
+		}
+	} else {
+		radius = min(rect.Dx(), rect.Dy()) / 2
+	}
+	outerClip := clip.UniformRRect(rect, radius).Push(gtx.Ops)
 	if activeW > 0 {
 		drawX, drawW := stepPillSlide(gtx, animKey, activeIdx, activeX, activeW)
 		segRect := image.Rect(insetPx+drawX, insetPx, insetPx+drawX+drawW, insetPx+innerH)
-		segR := themeRadiusPx(gtx, ctrlRadDp, unit.Dp(2), segRect.Dx(), segRect.Dy())
-		segRR := clip.UniformRRect(segRect, segR)
-		fill := activeBg
-		if activeHovered {
-			fill = liftGlassFill(fill, th.Dark)
+		segR := 0
+		if opts.FullWidth {
+			segR = max(4, radius-insetPx)
 		}
-		paint.FillShape(gtx.Ops, fill, segRR.Op(gtx.Ops))
-		DrawCADIndicatorBar(gtx.Ops, gtx, th, segRect, opts.IndicatorTop, th.Pal.AccentPrimary)
+		GlassActivePill(gtx.Ops, gtx, th, segRect, segR, false)
 	}
 	call.Add(gtx.Ops)
 	outerClip.Pop()
-	DrawCADBorder(gtx.Ops, gtx, th, rect, radius, th.Pal.BorderSubtle)
 	return layout.Dimensions{Size: rect.Max}
 }
 
