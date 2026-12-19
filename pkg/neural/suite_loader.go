@@ -2,7 +2,7 @@ package neural
 
 import (
 	"bytes"
-	"compress/gzip"
+	"github.com/klauspost/compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"

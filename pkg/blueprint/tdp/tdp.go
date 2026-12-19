@@ -3,7 +3,7 @@
 package tdp
 
 import (
-	"archive/zip"
+	"github.com/klauspost/compress/zip"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"

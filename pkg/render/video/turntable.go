@@ -4,13 +4,12 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
@@ -148,35 +147,12 @@ func BuildTurntableCamera(base camera.State, st ShowcaseFrameState) camera.State
 	return cam
 }
 
-type turntablePNGPool struct {
-	pool sync.Pool
-}
-
-func (p *turntablePNGPool) Get() *png.EncoderBuffer {
-	if v := p.pool.Get(); v != nil {
-		return v.(*png.EncoderBuffer)
-	}
-	return nil
-}
-
-func (p *turntablePNGPool) Put(b *png.EncoderBuffer) {
-	if b != nil {
-		p.pool.Put(b)
-	}
-}
-
-var sharedTurntablePNGPool turntablePNGPool
-
 func writeTurntableFramePNG(path string, img *image.RGBA) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	enc := png.Encoder{
-		CompressionLevel: png.BestSpeed,
-		BufferPool:       &sharedTurntablePNGPool,
-	}
-	encErr := enc.Encode(f, img)
+	encErr := fastpng.EncodeFast(f, img)
 	closeErr := f.Close()
 	if encErr != nil {
 		return encErr

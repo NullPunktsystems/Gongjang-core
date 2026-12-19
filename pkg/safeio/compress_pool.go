@@ -3,12 +3,14 @@ package safeio
 import (
 	"archive/zip"
 	"bytes"
-	"compress/flate"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+
+	"github.com/klauspost/compress/flate"
+	"github.com/klauspost/compress/gzip"
+	kpzip "github.com/klauspost/compress/zip"
 )
 
 // DefaultMaxPooledBufferBytes caps the capacity of bytes.Buffers returned to
@@ -29,6 +31,7 @@ var (
 
 	gzipWriterPools  [12]sync.Pool // indexed by level+2 for [-2..9] (flate.HuffmanOnly..flate.BestCompression)
 	flateWriterPools [12]sync.Pool
+	gzipReaderPool   sync.Pool
 )
 
 func compressLevelSlot(level int) int {
@@ -128,6 +131,19 @@ func RegisterPooledZipDeflate(zw *zip.Writer, level int) {
 	})
 }
 
+// RegisterPooledKPZipDeflate installs a pooled klauspost flate.Writer compressor
+// on a klauspost/compress/zip.Writer for Deflate entries.
+func RegisterPooledKPZipDeflate(zw *kpzip.Writer, level int) {
+	if zw == nil {
+		return
+	}
+	lvl := normalizeCompressLevel(level)
+	zw.RegisterCompressor(kpzip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
+		fw, release := GetFlateWriter(out, lvl)
+		return &pooledFlateWriteCloser{fw: fw, release: release}, nil
+	})
+}
+
 func getPooledBuf() *bytes.Buffer {
 	buf := compressBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
@@ -165,11 +181,22 @@ func GzipBytes(src []byte, level int) ([]byte, error) {
 // GunzipBytes decompresses src while enforcing maxDecompressedBytes (if > 0)
 // to defend against zip-bomb payloads.
 func GunzipBytes(src []byte, maxDecompressedBytes int64) ([]byte, error) {
-	gr, err := gzip.NewReader(bytes.NewReader(src))
+	sr := bytes.NewReader(src)
+	var gr *gzip.Reader
+	var err error
+	if v := gzipReaderPool.Get(); v != nil {
+		gr = v.(*gzip.Reader)
+		err = gr.Reset(sr)
+	} else {
+		gr, err = gzip.NewReader(sr)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("safeio: gunzip open: %w", err)
 	}
-	defer gr.Close()
+	defer func() {
+		_ = gr.Close()
+		gzipReaderPool.Put(gr)
+	}()
 
 	buf := getPooledBuf()
 	defer putPooledBuf(buf)
