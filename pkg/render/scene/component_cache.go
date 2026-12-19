@@ -139,6 +139,9 @@ func NewComponentCache[V any](maxEntries, maxTotalBytes, maxEntryBytes int, size
 	if maxEntryBytes <= 0 {
 		maxEntryBytes = DefaultComponentMaxEntryBytes
 	}
+	if maxEntryBytes > maxTotalBytes {
+		maxEntryBytes = maxTotalBytes
+	}
 	return &ComponentCache[V]{
 		maxEntries:    maxEntries,
 		maxTotalBytes: maxTotalBytes,

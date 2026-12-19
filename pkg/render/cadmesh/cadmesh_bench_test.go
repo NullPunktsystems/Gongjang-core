@@ -70,11 +70,11 @@ func BenchmarkBuildHardwareParts(b *testing.B) {
 	items := []HardwareSpec{
 		{ID: "eng_1", CatalogID: "f119", Category: "engine", NozzleStyle: NozzleStealth2D, PositionCAD: math3d.Vec3{X: 9, Y: 0.6, Z: 0}, RotationDeg: math3d.Vec3{Y: 2.0}, LengthM: 3.5, WidthM: 0.9, HeightM: 0.9, Symmetric: true},
 		{ID: "pump_1", CatalogID: "pump_fuel_centrifugal_28v", Category: "fuel", PositionCAD: math3d.Vec3{X: 5, Y: 0, Z: -0.2}},
-		{ID: "radar_1", CatalogID: "apg81_aesa", Category: "avionics", PositionCAD: math3d.Vec3{X: 1.2, Y: 0, Z: 0}, LengthM: 0.7, WidthM: 0.6, HeightM: 0.6},
-		{ID: "seat_1", CatalogID: "martin_baker_us16e", Category: "cockpit", PositionCAD: math3d.Vec3{X: 3.2, Y: 0, Z: 0.2}, LengthM: 0.8, WidthM: 0.6, HeightM: 1.1},
-		{ID: "gear_1", CatalogID: "nose_gear", Category: "gear", PositionCAD: math3d.Vec3{X: 2.5, Y: 0, Z: -0.9}, LengthM: 0.6, WidthM: 0.5, HeightM: 1.0},
-		{ID: "duct_1", CatalogID: "s_duct_dsi_inlet", Category: "inlet_nozzle", PositionCAD: math3d.Vec3{X: 6.0, Y: 0.7, Z: -0.1}, LengthM: 2.2, WidthM: 0.6, HeightM: 0.5},
-		{ID: "pylon_1", CatalogID: "wing_pylon_launcher", Category: "weapons", PositionCAD: math3d.Vec3{X: 6.5, Y: 2.4, Z: -0.3}, LengthM: 2.0, WidthM: 0.22, HeightM: 0.45, External: true},
+		{ID: "sensor_1", CatalogID: "sensor_array_1", Category: "sensor", PositionCAD: math3d.Vec3{X: 1.2, Y: 0, Z: 0}, LengthM: 0.7, WidthM: 0.6, HeightM: 0.6},
+		{ID: "seat_1", CatalogID: "seat_module_1", Category: "enclosure", PositionCAD: math3d.Vec3{X: 3.2, Y: 0, Z: 0.2}, LengthM: 0.8, WidthM: 0.6, HeightM: 1.1},
+		{ID: "gear_1", CatalogID: "retract_strut_1", Category: "gear", PositionCAD: math3d.Vec3{X: 2.5, Y: 0, Z: -0.9}, LengthM: 0.6, WidthM: 0.5, HeightM: 1.0},
+		{ID: "duct_1", CatalogID: "intake_duct_1", Category: "inlet_nozzle", PositionCAD: math3d.Vec3{X: 6.0, Y: 0.7, Z: -0.1}, LengthM: 2.2, WidthM: 0.6, HeightM: 0.5},
+		{ID: "mount_1", CatalogID: "external_mount_rack", Category: "mount", PositionCAD: math3d.Vec3{X: 6.5, Y: 2.4, Z: -0.3}, LengthM: 2.0, WidthM: 0.22, HeightM: 0.45, External: true},
 		{ID: "mod_1", CatalogID: "generic_battery_pack", Category: "power", PositionCAD: math3d.Vec3{X: 4.0, Y: 0, Z: 0}, LengthM: 0.8, WidthM: 0.5, HeightM: 0.3},
 	}
 	b.ReportAllocs()

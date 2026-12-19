@@ -659,6 +659,7 @@ func ExtractCADHardEdges(tris []CADTriangle, creaseAngleDeg float64) []CADEdge {
 			workers = min(workers, 4)
 		}
 		var scratchesBuf [6]*cadEdgeScratch
+		workers = min(workers, len(scratchesBuf))
 		scratches := scratchesBuf[:workers]
 		chunk := (nTris + workers - 1) / workers
 		var wg sync.WaitGroup
@@ -741,6 +742,7 @@ func extractMeshCADHardEdgesWorkers(m *scene.MeshBuffer, creaseAngleDeg float64,
 			workers = min(workers, 4)
 		}
 		var scratchesBuf [6]*cadEdgeScratch
+		workers = min(workers, len(scratchesBuf))
 		scratches := scratchesBuf[:workers]
 		chunk := (nTris + workers - 1) / workers
 		var wg sync.WaitGroup

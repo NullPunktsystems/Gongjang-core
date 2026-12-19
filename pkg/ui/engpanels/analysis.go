@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -427,14 +428,27 @@ func (p *AnalysisPanel) LoadBaselineBytes(label string, raw []byte) error {
 	return nil
 }
 
-// LoadBaselineFile reads a baseline file from disk and loads it.
+const maxBaselineFileBytes = 32 << 20 // 32 MiB cap for revision baseline files
+
+// LoadBaselineFile reads a baseline file from disk (bounded to 32 MiB) and loads it.
 func (p *AnalysisPanel) LoadBaselineFile(path string) error {
 	clean := filepath.Clean(strings.TrimSpace(path))
 	if clean == "" || clean == "." {
 		return errors.New("diff: empty baseline path")
 	}
-	raw, err := os.ReadFile(clean)
+	f, err := os.Open(clean)
 	if err != nil {
+		p.setDiffError(err)
+		return err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxBaselineFileBytes+1))
+	if err != nil {
+		p.setDiffError(err)
+		return err
+	}
+	if len(raw) > maxBaselineFileBytes {
+		err = fmt.Errorf("diff: baseline file exceeds %d byte limit", maxBaselineFileBytes)
 		p.setDiffError(err)
 		return err
 	}

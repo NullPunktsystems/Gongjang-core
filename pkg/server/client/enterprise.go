@@ -132,9 +132,12 @@ func (c *EnterpriseClient) doJSON(ctx context.Context, method, path string, out 
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseSize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseSize+1))
 	if err != nil {
 		return fmt.Errorf("enterprise: read response: %w", err)
+	}
+	if int64(len(body)) > MaxResponseSize {
+		return fmt.Errorf("enterprise: response exceeded maximum size of %d bytes", MaxResponseSize)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var apiErr coresrv.APIError
