@@ -1,4 +1,4 @@
-// Package theme implements Aperture's Precision Dark & Technical Daylight
+// Package theme implements Nullpunkt's Precision Dark & Technical Daylight
 // engineering themes, embedded typography, and live SI/Aviation/Imperial unit
 // formatting and expression parsing.
 package theme
@@ -155,7 +155,7 @@ func hexA(v uint32, a uint8) color.NRGBA {
 	}
 }
 
-// Theme wraps Gio's material.Theme with Aperture's palette, semantic corner radii, and unit profile.
+// Theme wraps Gio's base text shaper/theme with Nullpunkt's palette, semantic corner radii, and unit profile.
 type Theme struct {
 	Mat   *material.Theme
 	Pal   Palette

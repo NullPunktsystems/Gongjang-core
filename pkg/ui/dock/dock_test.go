@@ -176,3 +176,113 @@ func TestDockNodeSplitResizableAndDoubleClickReset(t *testing.T) {
 		t.Fatalf("double-clicking dock.Node splitter must reset Ratio to 0.50, got %v", node.Ratio)
 	}
 }
+
+func TestDockTabBarScrollPersistenceAndOverflowSwitch(t *testing.T) {
+	t.Parallel()
+
+	th := theme.New()
+	titles := []string{
+		"Flight PFD",
+		"Aerodynamics",
+		"Propulsion Deck",
+		"Structural V-n",
+		"Telemetry Stream",
+		"S-Plane Poles",
+	}
+	tabs := make([]dock.PanelID, len(titles))
+	reg := make(map[dock.PanelID]dock.Panel, len(titles))
+	for i, title := range titles {
+		id := dock.PanelID("tab_" + title)
+		tabs[i] = id
+		reg[id] = &stubPanel{id: id, title: title}
+	}
+
+	leaf := &dock.Node{
+		ID:     "multi_leaf",
+		Tabs:   tabs,
+		Active: 0,
+	}
+
+	var r input.Router
+	paneSize := image.Pt(320, 400)
+	step := func(evs ...pointer.Event) layout.Dimensions {
+		for _, e := range evs {
+			r.Queue(e)
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(paneSize),
+		}
+		dims := leaf.Layout(gtx, th, reg)
+		r.Frame(&ops)
+		return dims
+	}
+
+	// Frame 1 & 2: layout 6 tabs in 320px width; bounds must not overflow and overflow state must engage.
+	dims := step()
+	if dims.Size.X > paneSize.X || dims.Size.Y > paneSize.Y {
+		t.Fatalf("6-tab bar overflowed %v: got %v", paneSize, dims.Size)
+	}
+	dims = step()
+	if dims.Size.X > paneSize.X || dims.Size.Y > paneSize.Y {
+		t.Fatalf("6-tab bar frame 2 overflowed %v: got %v", paneSize, dims.Size)
+	}
+	pos0 := leaf.TabScrollPosition()
+	if !pos0.BeforeEnd && pos0.Count >= len(tabs) {
+		t.Fatalf("expected 6 tabs in 320px to overflow horizontally, got position %+v", pos0)
+	}
+
+	// Scroll the horizontal tab bar right and confirm scroll position persists on a subsequent idle frame.
+	step(pointer.Event{
+		Kind:     pointer.Scroll,
+		Source:   pointer.Mouse,
+		Position: f32.Pt(120, 14),
+		Scroll:   f32.Pt(140, 0),
+		Time:     100 * time.Millisecond,
+	})
+	posScrolled := leaf.TabScrollPosition()
+	if posScrolled.First == 0 && posScrolled.Offset == 0 {
+		t.Fatalf("expected horizontal scroll to advance tab list position, got %+v", posScrolled)
+	}
+	step()
+	posPersisted := leaf.TabScrollPosition()
+	if posPersisted.First != posScrolled.First || posPersisted.Offset != posScrolled.Offset {
+		t.Fatalf("tab scroll position did not persist across frames: got %+v, want %+v", posPersisted, posScrolled)
+	}
+
+	// Click the "..." overflow button at the right edge of the 320px tab bar (width 28dp -> x ~ 306, y ~ 14).
+	btnPos := f32.Pt(float32(paneSize.X-14), 14)
+	step(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: btnPos, Time: 200 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: btnPos, Time: 220 * time.Millisecond},
+	)
+	step()
+	if !leaf.TabOverflowOpen() {
+		t.Fatalf("clicking tab overflow button must open overflow dropdown")
+	}
+
+	// Click the last item (index 5, "S-Plane Poles") inside the deferred dropdown below the 28px bar.
+	// Dropdown is anchored at dropX = 320-190 = 130, y = 28, top inset 4px, each row ~26px.
+	itemPos := f32.Pt(220, float32(28+4+5*26+13))
+	step(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: itemPos, Time: 300 * time.Millisecond},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: itemPos, Time: 320 * time.Millisecond},
+	)
+	step()
+	if leaf.Active != 5 {
+		t.Fatalf("clicking 6th overflow item must switch Active to 5, got %d", leaf.Active)
+	}
+	if leaf.TabOverflowOpen() {
+		t.Fatalf("selecting an overflow tab must close the overflow dropdown")
+	}
+
+	// Also verify 1024x700 split pane width (e.g. 460px left pane) never clips constraints.
+	paneSize = image.Pt(460, 700)
+	dims = step()
+	if dims.Size.X > paneSize.X || dims.Size.Y > paneSize.Y {
+		t.Fatalf("6-tab bar overflowed 1024x700 pane %v: got %v", paneSize, dims.Size)
+	}
+}

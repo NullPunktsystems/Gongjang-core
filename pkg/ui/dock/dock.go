@@ -1,4 +1,4 @@
-// Package dock implements Aperture's custom immediate-mode binary-tree
+// Package dock implements Nullpunkt's custom immediate-mode binary-tree
 // split-pane and tabbed workspace docking manager for Gio.
 package dock
 
@@ -7,13 +7,13 @@ import (
 	"image"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -51,12 +51,18 @@ type Node struct {
 	Tabs          []PanelID `json:"tabs,omitempty"`
 	Active        int       `json:"active_tab,omitempty"`
 
-	tabClicks        []widget.Clickable      `json:"-"`
-	splitter         components.DragSplitter `json:"-"`
-	defaultRatio     float32                 `json:"-"`
-	defaultFirstDp   float32                 `json:"-"`
-	defaultSecondDp  float32                 `json:"-"`
-	defaultsCaptured bool                    `json:"-"`
+	tabClicks        []widget.Clickable          `json:"-"`
+	tabList          widget.List                 `json:"-"`
+	tabListInit      bool                        `json:"-"`
+	tabOverflow      components.TabOverflowState `json:"-"`
+	tabOverflowShown bool                        `json:"-"`
+	lastActiveTab    int                         `json:"-"`
+	lastActiveSet    bool                        `json:"-"`
+	splitter         components.DragSplitter     `json:"-"`
+	defaultRatio     float32                     `json:"-"`
+	defaultFirstDp   float32                     `json:"-"`
+	defaultSecondDp  float32                     `json:"-"`
+	defaultsCaptured bool                        `json:"-"`
 }
 
 // WorkspaceLayout is a serializable docking tree for one engineering mode.
@@ -451,6 +457,20 @@ func clampFixedPx(desired, avail int) int {
 	return sz
 }
 
+// TabScrollPosition returns the current persistent horizontal scroll position
+// of this leaf node's tab bar.
+func (n *Node) TabScrollPosition() layout.Position {
+	if n == nil {
+		return layout.Position{}
+	}
+	return n.tabList.Position
+}
+
+// TabOverflowOpen reports whether the leaf tab bar overflow dropdown is open.
+func (n *Node) TabOverflowOpen() bool {
+	return n != nil && n.tabOverflow.Open
+}
+
 func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[PanelID]Panel) layout.Dimensions {
 	if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.Y <= 0 {
 		return layout.Dimensions{}
@@ -464,59 +484,160 @@ func (n *Node) layoutTabBar(gtx layout.Context, th *theme.Theme, registry map[Pa
 		return components.DockHeader(gtx, th, title, nil)
 	}
 
+	if !n.tabListInit {
+		n.tabList.Axis = layout.Horizontal
+		n.tabListInit = true
+	}
+
+	if !n.lastActiveSet || n.lastActiveTab != n.Active {
+		pos := n.tabList.Position
+		if pos.Count > 0 && (n.Active < pos.First || n.Active >= pos.First+pos.Count) {
+			n.tabList.ScrollTo(n.Active)
+		}
+		n.lastActiveTab = n.Active
+		n.lastActiveSet = true
+	}
+
+	totalW := gtx.Constraints.Max.X
 	barH := min(gtx.Dp(unit.Dp(28)), gtx.Constraints.Max.Y)
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
 		Min: image.Pt(0, max(0, barH-1)),
-		Max: image.Pt(gtx.Constraints.Max.X, barH),
+		Max: image.Pt(totalW, barH),
 	}.Op())
 
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	gtx.Constraints.Min.Y = barH
-	gtx.Constraints.Max.Y = barH
-	var list layout.List
-	list.Axis = layout.Horizontal
-	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return list.Layout(gtx, len(n.Tabs), func(gtx layout.Context, idx int) layout.Dimensions {
-			id := n.Tabs[idx]
-			for n.tabClicks[idx].Clicked(gtx) {
-				n.Active = idx
-			}
-			title := string(id)
-			if p, ok := registry[id]; ok && p != nil {
-				title = p.Title()
-			}
-			return layout.Inset{Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				pillH := max(1, barH-gtx.Dp(unit.Dp(6)))
-				return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					macro := op.Record(gtx.Ops)
-					tgtx := gtx
-					tgtx.Constraints.Min = image.Point{}
-					tgtx.Constraints.Max.Y = pillH
-					inner := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
-						lbl := material.Body2(th.Mat, title)
-						lbl.TextSize = unit.Sp(12)
-						lbl.MaxLines = 1
-						if idx == n.Active {
-							lbl.Font.Weight = font.SemiBold
-							lbl.Color = th.Pal.TextPrimary
-						} else {
-							lbl.Color = th.Pal.TextSecondary
-						}
-						return components.CenteredLabel(gtx, pillH, layout.Center, lbl)
-					})
-					call := macro.Stop()
-					rect := image.Rect(0, 0, inner.Size.X, pillH)
-					rad := min(gtx.Dp(th.RadiusPill), pillH/2)
-					rr := clip.UniformRRect(rect, rad)
-					if idx == n.Active {
-						paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
-					} else if n.tabClicks[idx].Hovered() {
-						paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+	tabTitle := func(id PanelID) string {
+		if p, ok := registry[id]; ok && p != nil {
+			return p.Title()
+		}
+		return string(id)
+	}
+
+	overflowBtnW := gtx.Dp(components.TabOverflowButtonWidthDp)
+	showOverflow := n.tabOverflowShown || n.tabOverflow.Open ||
+		n.tabList.Position.BeforeEnd || n.tabList.Position.First > 0 || n.tabList.Position.Offset > 0 ||
+		(n.tabList.Position.Count > 0 && n.tabList.Position.Count < len(n.Tabs))
+
+	bgtx := gtx
+	bgtx.Constraints = layout.Exact(image.Pt(totalW, barH))
+
+	dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(bgtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				lgtx := gtx
+				lgtx.Constraints.Min.Y = barH
+				lgtx.Constraints.Max.Y = barH
+				return n.tabList.Layout(lgtx, len(n.Tabs), func(gtx layout.Context, idx int) layout.Dimensions {
+					id := n.Tabs[idx]
+					tabClicked := false
+					for n.tabClicks[idx].Clicked(gtx) {
+						n.Active = idx
+						n.lastActiveTab = idx
+						n.lastActiveSet = true
+						n.tabOverflow.Close()
+						tabClicked = true
 					}
-					call.Add(gtx.Ops)
-					return layout.Dimensions{Size: rect.Max}
+					if tabClicked {
+						gtx.Execute(op.InvalidateCmd{})
+					}
+					title := tabTitle(id)
+					return layout.Inset{Right: unit.Dp(4), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						pillH := max(1, barH-gtx.Dp(unit.Dp(6)))
+						return n.tabClicks[idx].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							macro := op.Record(gtx.Ops)
+							tgtx := gtx
+							tgtx.Constraints.Min = image.Point{}
+							tgtx.Constraints.Max.Y = pillH
+							inner := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
+								lbl := components.Label(th, title)
+								lbl.TextSize = unit.Sp(12)
+								lbl.MaxLines = 1
+								if idx == n.Active {
+									lbl.Font.Weight = font.SemiBold
+									lbl.Color = th.Pal.TextPrimary
+								} else {
+									lbl.Color = th.Pal.TextSecondary
+								}
+								return components.CenteredText(gtx, th, pillH, layout.Center, lbl)
+							})
+							call := macro.Stop()
+							rect := image.Rect(0, 0, inner.Size.X, pillH)
+							rad := min(gtx.Dp(unit.Dp(2)), pillH/2)
+							rr := clip.UniformRRect(rect, rad)
+							if idx == n.Active {
+								paint.FillShape(gtx.Ops, th.Pal.BgActive, rr.Op(gtx.Ops))
+							} else if n.tabClicks[idx].Hovered() {
+								paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+							}
+							call.Add(gtx.Ops)
+							return layout.Dimensions{Size: rect.Max}
+						})
+					})
 				})
 			})
-		})
-	})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !showOverflow || overflowBtnW <= 0 || totalW <= overflowBtnW {
+				return layout.Dimensions{}
+			}
+			return components.LayoutTabOverflowButton(gtx, th, &n.tabOverflow, barH)
+		}),
+	)
+
+	nowOverflows := n.tabList.Position.BeforeEnd || n.tabList.Position.First > 0 || n.tabList.Position.Offset > 0 ||
+		(n.tabList.Position.Count > 0 && n.tabList.Position.Count < len(n.Tabs))
+	if nowOverflows != n.tabOverflowShown {
+		n.tabOverflowShown = nowOverflows
+		if !nowOverflows {
+			n.tabOverflow.Close()
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
+
+	if n.tabOverflow.Open && len(n.Tabs) > 0 {
+		escClosed := false
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				escClosed = true
+			}
+		}
+		if escClosed {
+			n.tabOverflow.Close()
+			gtx.Execute(op.InvalidateCmd{})
+		} else {
+			n.tabOverflow.EnsureClicks(len(n.Tabs))
+			items := make([]components.MenuItem, len(n.Tabs))
+			for i, id := range n.Tabs {
+				idx := i
+				items[i] = components.MenuItem{
+					Label:   tabTitle(id),
+					Checked: i == n.Active,
+					Click:   &n.tabOverflow.ItemClicks[i],
+					OnClick: func() {
+						n.Active = idx
+						n.lastActiveTab = idx
+						n.lastActiveSet = true
+						n.tabList.ScrollTo(idx)
+						n.tabOverflow.Close()
+					},
+				}
+			}
+			const dropWidthDp = 190
+			dropW := gtx.Dp(unit.Dp(dropWidthDp))
+			dropX := max(0, totalW-dropW)
+			m := op.Record(gtx.Ops)
+			st := op.Offset(image.Pt(dropX, barH)).Push(gtx.Ops)
+			dgtx := gtx
+			dgtx.Constraints.Min = image.Point{}
+			dgtx.Constraints.Max = image.Pt(max(dropW, totalW-dropX), gtx.Dp(unit.Dp(280)))
+			components.MenuDropdownWithState(dgtx, th, dropWidthDp, items, &n.tabOverflow.DropState)
+			st.Pop()
+			op.Defer(gtx.Ops, m.Stop())
+		}
+	}
+
+	return dims
 }
