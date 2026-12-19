@@ -60,6 +60,7 @@ type Config struct {
 	Adapter              DomainAdapter // Optional domain adapter (defaults to DefaultDomainAdapter)
 	VaultFormat          *vault.Format // Optional blind vault format (defaults to vault.DefaultFormat)
 	Integrated           bool          // Singleplayer integrated localhost server mode
+	LocalPeerMode        bool          // Local LAN/SSH-tunnel peer sync mode (Pro up to 3 peers; Enterprise-only endpoints disabled)
 	SessionTTL           time.Duration // Defaults to 24h
 	MaxConcurrentCompute int           // Optional compute concurrency limit (defaults to 4)
 	ComputeTimeout       time.Duration // Optional per-job compute timeout (defaults to 120s)
@@ -316,12 +317,23 @@ func New(cfg Config) (*Server, error) {
 	if cfg.SeatTTL <= 0 {
 		cfg.SeatTTL = defaultSeatTTL
 	}
+	if cfg.LocalPeerMode {
+		if err := validateLocalPeerListenAddr(cfg.ListenAddr); err != nil {
+			return nil, err
+		}
+	}
 	licStatus, err := resolveAndVerifyLicense(cfg)
 	if err != nil {
 		return nil, err
 	}
 	var seats *seatTracker
-	if cfg.RequireLicense && licStatus != nil && licStatus.Payload != nil {
+	if cfg.LocalPeerMode {
+		maxPeers := license.ProMaxLocalPeers
+		if licStatus != nil && licStatus.LocalPeerCollabAllowed() {
+			maxPeers = licStatus.MaxLocalPeers()
+		}
+		seats = newSeatTracker(maxPeers, cfg.SeatTTL)
+	} else if cfg.RequireLicense && licStatus != nil && licStatus.Payload != nil {
 		seats = newSeatTracker(licStatus.Payload.Seats, cfg.SeatTTL)
 	}
 	adapter := cfg.Adapter
@@ -436,7 +448,30 @@ func StartIntegrated(ctx context.Context, opts ...func(*Config)) (*Server, error
 	return s, nil
 }
 
-// RegisterCommand registers a custom named CommandHandler on the server.
+// StartLocalPeer launches a loopback/LAN/SSH-tunnel local-peer collaboration
+// server enforcing Pro 3-peer licensing and blocking Enterprise-only endpoints.
+func StartLocalPeer(ctx context.Context, opts ...func(*Config)) (*Server, error) {
+	cfg := Config{
+		ListenAddr:     "127.0.0.1:0",
+		LocalPeerMode:  true,
+		RequireLicense: true,
+	}
+	for _, fn := range opts {
+		if fn != nil {
+			fn(&cfg)
+		}
+	}
+	cfg.LocalPeerMode = true
+	s, err := New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Start(ctx); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
+}
 // Registered handlers take precedence over DomainAdapter.ApplyCommand for the same op.
 func (s *Server) RegisterCommand(op string, handler CommandHandler) error {
 	op = strings.ToLower(strings.TrimSpace(op))

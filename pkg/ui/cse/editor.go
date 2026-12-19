@@ -44,6 +44,7 @@ type Callbacks struct {
 	OnExtrudeStation func(stationIdx int)
 	OnVertexFocus    func(activeVert, hoverVert int)
 	OnFocusChange    func(focused bool)
+	OnUnderlayChange func(cfg UnderlayConfig)
 }
 
 // Editor implements a dockable, interactive 2D Cross-Section / Loop Editor
@@ -109,6 +110,10 @@ type Editor struct {
 	btnClearSel       widget.Clickable
 	matTagClicks      []widget.Clickable
 	btnBlendNeighbors widget.Clickable
+	curveModeClicks   [2]widget.Clickable
+	btnHardCorner     widget.Clickable
+	btnResetTangents  widget.Clickable
+	underlay          underlayState
 
 	// Active vertex numeric (Y, Z) inputs
 	edVertY        widget.Editor
@@ -136,8 +141,12 @@ type Editor struct {
 	panStartY         float64
 	panStartZ         float64
 	dragVert          int
+	dragTanVert       int
+	dragTanOut        bool
 	dragCanceled      bool
 	hoverVert         int
+	hoverTanVert      int
+	hoverTanOut       bool
 	hoverEdge         int
 	activeVert        int
 	lastClickTime     time.Time
@@ -196,11 +205,14 @@ func NewEditor(cfg Config, cb Callbacks) *Editor {
 		canvasHeightDp: 286,
 		viewStationIdx: -1,
 		dragVert:       -1,
+		dragTanVert:    -1,
 		hoverVert:      -1,
+		hoverTanVert:   -1,
 		hoverEdge:      -1,
 		activeVert:     -1,
 		lastClickEdge:  -1,
 		dragPartners:   MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1},
+		underlay:       underlayState{cfg: DefaultUnderlayConfig()},
 	}
 }
 
@@ -338,9 +350,9 @@ func (e *Editor) CanvasHeightDp() int {
 	return e.canvasHeightDp
 }
 
-// CancelDrag cancels any active 2D vertex drag and restores exact pre-drag coordinates.
+// CancelDrag cancels any active 2D vertex or tangent drag and restores exact pre-drag coordinates.
 func (e *Editor) CancelDrag() bool {
-	if e.dragVert < 0 {
+	if e.dragVert < 0 && e.dragTanVert < 0 {
 		if e.marqueeActive {
 			e.marqueeActive = false
 			return true
@@ -456,7 +468,7 @@ func (e *Editor) vertexCount() int {
 
 func (e *Editor) currentSection(sIdx int) Section {
 	sec := e.sections[sIdx]
-	if e.dragVert >= 0 && e.dragDirty && sIdx == e.dragStaIdx {
+	if (e.dragVert >= 0 || e.dragTanVert >= 0) && e.dragDirty && sIdx == e.dragStaIdx {
 		return e.dragCurSec
 	}
 	if e.sliderActive != nil && e.sliderDirty && sIdx == e.sliderStaIdx {
@@ -607,6 +619,8 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 								s.OpenArcStartDeg = cp.OpenArcStartDeg
 								s.OpenArcEndDeg = cp.OpenArcEndDeg
 								s.PanelMaterial = cp.PanelMaterial
+								s.SmoothContour = cp.SmoothContour
+								s.VertexMeta = cloneVertexMeta(cp.VertexMeta)
 								if len(cp.ContourYZ) > 0 {
 									s.ContourYZ = append([][2]float64(nil), cp.ContourYZ...)
 								} else {

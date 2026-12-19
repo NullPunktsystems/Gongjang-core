@@ -332,3 +332,61 @@ func TestMetalConcurrentRenderAndShadingRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestMetalProbeDarwinWithNativeInfoAndConcurrentClose(t *testing.T) {
+	hw := metalHardwareInfo{
+		available:  true,
+		deviceName: "Apple M4 Max",
+		driverInfo: "Apple Metal (4x MSAA, unified=yes)",
+		maxMSAA:    8,
+	}
+	rep := probeDarwinCapabilitiesWithNative("arm64", "", "", hw)
+	if !rep.HardwareAvailable || rep.ActiveBackend != BackendID || rep.DeviceName != "Apple M4 Max" || rep.PreferredMSAA != 4 {
+		t.Fatalf("unexpected native hardware report: %+v", rep)
+	}
+
+	lowMSAA := metalHardwareInfo{available: true, deviceName: "Legacy GPU", maxMSAA: 2}
+	repLow := probeDarwinCapabilitiesWithNative("amd64", "auto", "", lowMSAA)
+	if !repLow.HardwareAvailable || repLow.PreferredMSAA != 2 {
+		t.Fatalf("expected MSAA capped at 2, got %+v", repLow)
+	}
+
+	// Env override must still disable hardware Metal even when native probe succeeds.
+	repDis := probeDarwinCapabilitiesWithNative("arm64", "", "1", hw)
+	if repDis.HardwareAvailable || repDis.ActiveBackend != FallbackBackendID {
+		t.Fatalf("expected env disable to override native hardware, got %+v", repDis)
+	}
+
+	// Headless / missing device must fall back cleanly with reason preserved.
+	repHeadless := probeDarwinCapabilitiesWithNative("arm64", "", "", metalHardwareInfo{
+		available: false,
+		reason:    "no Metal GPU device available",
+	})
+	if repHeadless.HardwareAvailable || repHeadless.ActiveBackend != FallbackBackendID || !strings.Contains(repHeadless.Reason, "no Metal GPU") {
+		t.Fatalf("unexpected headless fallback report: %+v", repHeadless)
+	}
+
+	// Concurrent Render + Close must remain race-free and idempotent.
+	r, err := NewWithFallback()
+	if err != nil {
+		t.Fatalf("NewWithFallback: %v", err)
+	}
+	sc := buildTestScene()
+	var wg sync.WaitGroup
+	wg.Add(4)
+	for i := 0; i < 3; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 4; j++ {
+				_, _ = r.Render(nil, sc, swrast.Options{Width: 32, Height: 24, Camera: camera.DefaultIso()}, uint64(j+1))
+				_, _ = r.PickAt(16, 12)
+			}
+		}()
+	}
+	go func() {
+		defer wg.Done()
+		_ = r.Close()
+		_ = r.Close()
+	}()
+	wg.Wait()
+}

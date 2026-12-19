@@ -1,10 +1,13 @@
-// Package filedialog provides a lightweight, zero-CGO native file picker across
-// Linux (zenity/kdialog), Windows (Win32 comdlg32.dll), and macOS (osascript).
+// Package filedialog provides native OS file pickers across Linux
+// (xdg-desktop-portal D-Bus -> zenity -> kdialog -> Gio browser), Windows
+// (modal COM IFileOpenDialog/IFileSaveDialog -> comdlg32 -> Gio browser), and
+// macOS (AppKit NSOpenPanel/NSSavePanel -> Gio browser).
 package filedialog
 
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -403,6 +406,77 @@ func buildMacSaveScript(title, defaultName string) string {
 	}
 	b.WriteByte(')')
 	return b.String()
+}
+
+// portalFilterRule matches an xdg-desktop-portal FileChooser filter rule (us):
+// Type 0 = glob pattern, Type 1 = MIME type.
+type portalFilterRule struct {
+	Type    uint32
+	Pattern string
+}
+
+// portalFilterSpec matches an xdg-desktop-portal FileChooser filter entry (sa(us)).
+type portalFilterSpec struct {
+	Name  string
+	Rules []portalFilterRule
+}
+
+// buildPortalFilterSpecs builds xdg-desktop-portal FileChooser filter entries.
+func buildPortalFilterSpecs(filterLabel, pattern string) []portalFilterSpec {
+	pats := parseFilterPatterns(pattern)
+	if len(pats) == 0 {
+		return nil
+	}
+	lbl := strings.TrimSpace(filterLabel)
+	if lbl == "" {
+		lbl = "Files (" + strings.Join(pats, " ") + ")"
+	}
+	rules := make([]portalFilterRule, 0, len(pats))
+	for _, p := range pats {
+		rules = append(rules, portalFilterRule{Type: 0, Pattern: stripNUL(p)})
+	}
+	specs := []portalFilterSpec{
+		{Name: stripNUL(lbl), Rules: rules},
+	}
+	if !isAllFilesPattern(pattern) {
+		specs = append(specs, portalFilterSpec{
+			Name:  "All Files (*)",
+			Rules: []portalFilterRule{{Type: 0, Pattern: "*"}},
+		})
+	}
+	return specs
+}
+
+// portalRequestObjectPath constructs the predictable xdg-desktop-portal Request
+// D-Bus object path from the caller's unique bus name (e.g. ":1.42") and token.
+func portalRequestObjectPath(senderName, token string) string {
+	sanitized := strings.TrimPrefix(strings.TrimSpace(senderName), ":")
+	sanitized = strings.ReplaceAll(sanitized, ".", "_")
+	return "/org/freedesktop/portal/desktop/request/" + sanitized + "/" + stripNUL(token)
+}
+
+// parsePortalFileURI decodes a file:// URI returned by xdg-desktop-portal.
+func parsePortalFileURI(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ErrCanceled
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("filedialog: invalid portal URI %q: %w", trimmed, err)
+	}
+	if !strings.EqualFold(u.Scheme, "file") {
+		return "", fmt.Errorf("filedialog: unsupported portal URI scheme %q", u.Scheme)
+	}
+	decoded, err := url.PathUnescape(u.Path)
+	if err != nil {
+		return "", fmt.Errorf("filedialog: decode portal URI path: %w", err)
+	}
+	decoded = strings.TrimSpace(decoded)
+	if decoded == "" {
+		return "", ErrCanceled
+	}
+	return decoded, nil
 }
 
 func stripNUL(s string) string {

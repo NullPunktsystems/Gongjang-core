@@ -133,6 +133,9 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 				)
 			})
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return e.layoutCurveModeControls(gtx, th, sIdx, sec, sel)
+		}),
 	}
 
 	if len(sel) >= 1 {
@@ -190,6 +193,12 @@ func (e *Editor) layoutVertexAndMaterialTools(gtx layout.Context, th *theme.Them
 				})
 			}),
 		)
+	}
+
+	if e.underlay.src != nil {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return e.layoutUnderlayControls(gtx, th)
+		}))
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -455,6 +464,7 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 						for i := range s.ContourYZ {
 							s.ContourYZ[i][0] *= scaleY
 						}
+						scaleVertexMetaTangents(s, scaleY, 1.0)
 					}
 					s.Width = v
 				})
@@ -471,6 +481,7 @@ func (e *Editor) layoutStationSliders(gtx layout.Context, th *theme.Theme, sIdx 
 						for i := range s.ContourYZ {
 							s.ContourYZ[i][1] *= scaleZ
 						}
+						scaleVertexMetaTangents(s, 1.0, scaleZ)
 					}
 					s.Height = v
 				})
@@ -748,6 +759,7 @@ func (e *Editor) extrudeStationLocally(sIdx int) {
 // ContourYZ back to nil for default-density sections.
 func resampleContourPreservingCount(s *Section, prevCount, defaultCount int) {
 	s.ContourYZ = nil
+	s.VertexMeta = nil
 	if prevCount >= 3 && prevCount != defaultCount {
 		s.ContourYZ = ContourPoints(*s, prevCount)
 		s.RotateDeg = 0
