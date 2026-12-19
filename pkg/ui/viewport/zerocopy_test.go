@@ -96,6 +96,10 @@ func TestZeroCopyBridgeAllNativeHandleKinds(t *testing.T) {
 			if !bridge.HasExternal() {
 				t.Fatalf("expected HasExternal() == true")
 			}
+			extH := bridge.ExternalHandle()
+			if extH == nil || !extH.Valid() || extH.Backend != tc.backend || extH.Size != size {
+				t.Fatalf("ExternalHandle() = %+v, want valid backend=%v size=%v", extH, tc.backend, size)
+			}
 
 			var ops op.Ops
 			bridge.BeginFrame(1)
@@ -201,13 +205,17 @@ func TestZeroCopyBridgeConcurrentRaceAndClose(t *testing.T) {
 		defer wg.Done()
 		for i := 0; i < 50; i++ {
 			_ = bridge.HasExternal()
+			_ = bridge.ExternalHandle()
 		}
 		bridge.Close()
 	}()
 
 	wg.Wait()
 
-	// After Close, Present returns (false, false) and mutators return ErrBridgeClosed.
+	// After Close, Present returns (false, false), ExternalHandle is nil, and mutators return ErrBridgeClosed.
+	if extH := bridge.ExternalHandle(); extH != nil {
+		t.Fatalf("ExternalHandle after Close = %+v, want nil", extH)
+	}
 	var ops op.Ops
 	if usedExt, ok := bridge.Present(&ops); usedExt || ok {
 		t.Fatalf("Present after Close = (%v, %v), want (false, false)", usedExt, ok)

@@ -511,10 +511,11 @@ func (r *Renderer) prepareFrameLocked(s *scene.Scene, opts swrast.Options, scene
 	}
 	if opts.DarkTheme {
 		params.darkTheme = 1
-		// Precision charcoal-slate CAD studio backdrop (#0E1219 zenith -> #19212D horizon lift)
-		params.bgTop = [4]C.float{25.0 / 255.0, 33.0 / 255.0, 45.0 / 255.0, C.float(horizonY)}
-		params.bgMid = [4]C.float{25.0 / 255.0, 33.0 / 255.0, 45.0 / 255.0, 1.0}
-		params.bgBot = [4]C.float{14.0 / 255.0, 18.0 / 255.0, 25.0 / 255.0, C.float(aspect)}
+		// Linear-space dark studio backdrop: sleek obsidian-charcoal outer (#0B0E14)
+		// to ultra-subtle center lift (#121721), preventing GL/sRGB gamma washout.
+		params.bgTop = [4]C.float{0.0048, 0.0070, 0.0116, C.float(horizonY)}
+		params.bgMid = [4]C.float{0.0048, 0.0070, 0.0116, 1.0}
+		params.bgBot = [4]C.float{0.0024, 0.0033, 0.0052, C.float(aspect)}
 	} else {
 		params.darkTheme = 0
 		// Crisp warm drafting vellum viewport (#E8E6DF)

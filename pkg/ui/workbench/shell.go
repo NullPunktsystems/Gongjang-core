@@ -462,15 +462,20 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 		capOff := op.Offset(image.Pt(capX, capY)).Push(gtx.Ops)
 		cgtx := gtx
 		cgtx.Constraints = layout.Exact(image.Pt(capW, capH))
+		extHandle, _, extVer := components.FrameExternalBackdrop()
 		components.CADSurface(cgtx, th, components.CADSurfaceOpts{
-			Radius:      th.RadiusCADControl,
-			Translucent: true,
-			NoShadow:    true,
+			Radius:           unit.Dp(18),
+			Translucent:      true,
+			UseStyle:         true,
+			Style:            components.GlassStyleClear,
+			NoBorder:         true,
+			ExternalBackdrop: extHandle,
+			BackdropVersion:  extVer,
 		}, func(gtx layout.Context) layout.Dimensions {
 			innerW := max(0, capW-capPadX*2)
 			pillPadY := gtx.Dp(unit.Dp(3))
 			pillH := max(1, capH-pillPadY*2)
-			pillRad := min(gtx.Dp(th.RadiusCADControl), pillH/2)
+			pillRad := pillH / 2
 
 			visCount := endIdx - startIdx
 			visOffsets := make([]int, visCount)
@@ -493,7 +498,6 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, th *theme.Theme, frame Frame)
 					aRect := image.Rect(ax, pillPadY, ax+aw, pillPadY+pillH)
 					aRR := clip.UniformRRect(aRect, pillRad)
 					paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
-					components.DrawCADIndicatorBar(gtx.Ops, gtx, th, aRect, false, th.Pal.AccentPrimary)
 				}
 			}
 

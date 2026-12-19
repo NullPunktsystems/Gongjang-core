@@ -52,7 +52,7 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 	}
 
 	return GlassSurface(mgtx, th, GlassOpts{
-		Radius:   th.RadiusCard,
+		Radius:   unit.Dp(14),
 		Elevated: true,
 		Padding:  layout.UniformInset(unit.Dp(4)),
 	}, func(gtx layout.Context) layout.Dimensions {

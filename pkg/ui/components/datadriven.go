@@ -104,7 +104,7 @@ func (s *SchemaToolRailState) ensureClicks(n int) {
 	}
 }
 
-// SchemaToolRail renders a 36dp vertical Left Tool Rail directly from
+// SchemaToolRail renders a 42dp vertical Left Tool Rail directly from
 // tool_rail.json using pkg/ui/icons.Draw and floating plain-English hover
 // tooltips (Nullpunkt Law 1 & Law 10).
 func SchemaToolRail(
@@ -115,11 +115,12 @@ func SchemaToolRail(
 	activeID string,
 	onTrigger func(commandID string),
 ) layout.Dimensions {
-	w := gtx.Dp(unit.Dp(36))
+	w := gtx.Dp(unit.Dp(42))
 	if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < w {
 		w = gtx.Constraints.Max.X
 	}
-	itemH := gtx.Dp(unit.Dp(32))
+	insetPad := gtx.Dp(unit.Dp(4))
+	itemH := gtx.Dp(unit.Dp(36))
 	sepH := gtx.Dp(unit.Dp(7))
 	iconPx := float32(gtx.Dp(unit.Dp(18)))
 
@@ -190,11 +191,13 @@ func SchemaToolRail(
 		drawBtn := func(gtx layout.Context) layout.Dimensions {
 			hovered, _ = trackHover(gtx, clk)
 			rect := image.Rect(0, 0, w, itemH)
-			btnSz := min(w, itemH)
+			hitW := max(1, w-insetPad*2)
+			hitH := min(gtx.Dp(unit.Dp(34)), max(1, itemH-gtx.Dp(unit.Dp(2))))
+			btnSz := min(hitW, hitH)
 			bx := (w - btnSz) / 2
 			by := (itemH - btnSz) / 2
 			pillRect := image.Rect(bx, by, bx+btnSz, by+btnSz)
-			pillR := btnSz / 2
+			pillR := clampRadiusPx(gtx.Dp(unit.Dp(12)), btnSz, btnSz)
 			pillRR := clip.UniformRRect(pillRect, pillR)
 			iconCol := th.Pal.TextSecondary
 			switch {
@@ -298,7 +301,7 @@ func drawRailTooltip(gtx layout.Context, th *theme.Theme, text string) {
 	tgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(260)), tipH)
 
 	GlassSurface(tgtx, th, GlassOpts{
-		Radius:   th.RadiusInput,
+		Radius:   unit.Dp(12),
 		Elevated: true,
 		Padding:  layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)},
 	}, func(gtx layout.Context) layout.Dimensions {

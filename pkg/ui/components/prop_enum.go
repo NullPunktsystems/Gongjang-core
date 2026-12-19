@@ -385,7 +385,7 @@ func PropRowEnum(
 					mgtx := gtx
 					mgtx.Constraints = layout.Exact(image.Pt(fw, menuH))
 					GlassSurface(mgtx, th, GlassOpts{
-						Radius:   th.RadiusCard,
+						Radius:   unit.Dp(14),
 						Elevated: true,
 					}, func(gtx layout.Context) layout.Dimensions {
 						for i, opt := range options {

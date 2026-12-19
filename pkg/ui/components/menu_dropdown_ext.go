@@ -321,7 +321,7 @@ func MenuDropdownWithStateAt(
 		menuStyle = GlassStyleFrosted
 	}
 	GlassSurface(glassGtx, th, GlassOpts{
-		Radius:         unit.Dp(12),
+		Radius:         unit.Dp(14),
 		Elevated:       true,
 		UseStyle:       true,
 		Style:          menuStyle,

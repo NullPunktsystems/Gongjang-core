@@ -345,7 +345,7 @@ func layoutFloatingDockPane(gtx layout.Context, th *theme.Theme, pos, size image
 	pgtx := gtx
 	pgtx.Constraints = layout.Exact(innerSize)
 	components.GlassSurface(pgtx, th, components.GlassOpts{
-		Radius: th.RadiusDock,
+		Radius: unit.Dp(14),
 	}, func(gtx layout.Context) layout.Dimensions {
 		if slot != nil {
 			sgtx := gtx

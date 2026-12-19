@@ -290,7 +290,7 @@ func TestGlassSurfaceSnellLensCacheHitZeroAllocs(t *testing.T) {
 		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Exact(image.Pt(W, H)),
 	}
-	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(W, H)}.Op())
+	paint.FillShape(gtx.Ops, color.NRGBA{R: 220, G: 130, B: 50, A: 255}, clip.Rect{Max: image.Pt(W, H)}.Op())
 	GlassSurface(gtx, th, GlassOpts{
 		Radius:           th.RadiusPill,
 		Clear:            true,
@@ -331,5 +331,25 @@ func TestGlassSurfaceSnellLensCacheHitZeroAllocs(t *testing.T) {
 	})
 	if nilAllocs != 0 {
 		t.Fatalf("expected 0 allocs on nil-backdrop LiquidLens cache hit, got %.1f", nilAllocs)
+	}
+}
+
+func TestFrameExternalBackdropLifecycle(t *testing.T) {
+	ClearFrameBackdrop()
+	defer ClearFrameBackdrop()
+
+	h := &paint.ExternalImageHandle{Size: image.Pt(1280, 720)}
+	vp := image.Rect(0, 28, 1280, 748)
+	SetFrameExternalBackdrop(h, vp, 42)
+
+	gotH, gotVP, gotVer := FrameExternalBackdrop()
+	if gotH != h || gotVP != vp || gotVer != 42 {
+		t.Fatalf("FrameExternalBackdrop = (%p, %v, %d), want (%p, %v, 42)", gotH, gotVP, gotVer, h, vp)
+	}
+
+	SetFrameExternalBackdrop(nil, image.Rectangle{}, 0)
+	gotH, _, _ = FrameExternalBackdrop()
+	if gotH != nil {
+		t.Fatalf("expected nil handle after clearing external backdrop, got %v", gotH)
 	}
 }

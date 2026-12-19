@@ -40,6 +40,18 @@ type State struct {
 	Near       float64
 	Far        float64
 	Proj       Projection
+	OffsetX    float64 // Normalized NDC center shift [-0.5..0.5] (0 = centered)
+	OffsetY    float64 // Normalized NDC center shift [-0.5..0.5] (0 = centered)
+}
+
+func (c State) clampedOffset() (ox, oy float64) {
+	if !math.IsNaN(c.OffsetX) && !math.IsInf(c.OffsetX, 0) {
+		ox = math.Max(-0.5, math.Min(0.5, c.OffsetX))
+	}
+	if !math.IsNaN(c.OffsetY) && !math.IsInf(c.OffsetY, 0) {
+		oy = math.Max(-0.5, math.Min(0.5, c.OffsetY))
+	}
+	return ox, oy
 }
 
 // DefaultIso returns a classic aerospace front-3/4 upper isometric CAD camera
@@ -184,6 +196,10 @@ func (c *State) ZoomAtCursor(ndcX, ndcY, factor, aspect float64) {
 		aspect = 1.0
 	}
 
+	ox, oy := c.clampedOffset()
+	effX := ndcX - ox*2.0
+	effY := ndcY - oy*2.0
+
 	r, u, _ := c.Basis()
 	if c.Proj == Orthographic {
 		h0 := c.OrthoHalfH
@@ -194,7 +210,7 @@ func (c *State) ZoomAtCursor(ndcX, ndcY, factor, aspect float64) {
 		h1 := c.OrthoHalfH
 		dh := h0 - h1
 		if dh != 0 {
-			c.Target = c.Target.Add(r.Scale(ndcX * aspect * dh)).Add(u.Scale(ndcY * dh))
+			c.Target = c.Target.Add(r.Scale(effX * aspect * dh)).Add(u.Scale(effY * dh))
 		}
 		return
 	}
@@ -215,7 +231,7 @@ func (c *State) ZoomAtCursor(ndcX, ndcY, factor, aspect float64) {
 	hh1 := c.Distance * tanHalf
 	dh := hh0 - hh1
 	if dh != 0 {
-		c.Target = c.Target.Add(r.Scale(ndcX * aspect * dh)).Add(u.Scale(ndcY * dh))
+		c.Target = c.Target.Add(r.Scale(effX * aspect * dh)).Add(u.Scale(effY * dh))
 	}
 }
 
@@ -354,30 +370,37 @@ func (c State) ProjMatrix(aspect float64) Mat4 {
 	if !(far > near+1) || math.IsInf(far, 0) {
 		far = 5000.0
 	}
+	ox, oy := c.clampedOffset()
 	if c.Proj == Orthographic {
 		h := c.OrthoHalfH
 		if !(h > 0) || math.IsInf(h, 0) {
 			h = 5.0
 		}
 		w := h * aspect
-		return Mat4{
+		m := Mat4{
 			float32(1.0 / w), 0, 0, 0,
 			0, float32(1.0 / h), 0, 0,
 			0, 0, float32(-1.0 / (far - near)), 0,
 			0, 0, float32(-near / (far - near)), 1,
 		}
+		m[12] += float32(ox * 2.0)
+		m[13] += float32(oy * 2.0)
+		return m
 	}
 	fov := c.FOVDeg
 	if !(fov > 1 && fov < 179) {
 		fov = 38.0
 	}
 	f := 1.0 / math.Tan(fov*math.Pi/360.0)
-	return Mat4{
+	m := Mat4{
 		float32(f / aspect), 0, 0, 0,
 		0, float32(f), 0, 0,
 		0, 0, float32(far / (near - far)), -1,
 		0, 0, float32((far * near) / (near - far)), 0,
 	}
+	m[8] -= float32(ox * 2.0)
+	m[9] -= float32(oy * 2.0)
+	return m
 }
 
 // ViewProj returns ProjMatrix(aspect) * ViewMatrix().
@@ -390,6 +413,9 @@ func (c State) RayFromNDC(ndcX, ndcY, aspect float64) (origin, dir math3d.Vec3) 
 	if !(aspect > 0) || math.IsInf(aspect, 0) {
 		aspect = 1.0
 	}
+	ox, oy := c.clampedOffset()
+	effX := ndcX - ox*2.0
+	effY := ndcY - oy*2.0
 	r, u, f := c.Basis()
 	eye := c.Eye()
 	if c.Proj == Orthographic {
@@ -398,7 +424,7 @@ func (c State) RayFromNDC(ndcX, ndcY, aspect float64) (origin, dir math3d.Vec3) 
 			h = 5.0
 		}
 		w := h * aspect
-		origin = eye.Add(r.Scale(ndcX * w)).Add(u.Scale(ndcY * h))
+		origin = eye.Add(r.Scale(effX * w)).Add(u.Scale(effY * h))
 		return origin, f
 	}
 	fov := c.FOVDeg
@@ -406,6 +432,6 @@ func (c State) RayFromNDC(ndcX, ndcY, aspect float64) (origin, dir math3d.Vec3) 
 		fov = 38.0
 	}
 	tanHalf := math.Tan(fov * math.Pi / 360.0)
-	dir = f.Add(r.Scale(ndcX * aspect * tanHalf)).Add(u.Scale(ndcY * tanHalf)).Normalized()
+	dir = f.Add(r.Scale(effX * aspect * tanHalf)).Add(u.Scale(effY * tanHalf)).Normalized()
 	return eye, dir
 }
