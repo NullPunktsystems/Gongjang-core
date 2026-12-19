@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vault"
 )
 
@@ -733,7 +733,7 @@ func (c *Client) subscribeEvents(ctx context.Context, projectID string, handler 
 		joined := strings.Join(dataLines, "\n")
 		dataLines = dataLines[:0]
 		var ev SSEEvent
-		if err := json.Unmarshal([]byte(joined), &ev); err == nil && handler != nil {
+		if err := fastjson.Unmarshal([]byte(joined), &ev); err == nil && handler != nil {
 			handler(ev)
 		}
 	}
@@ -768,7 +768,7 @@ func (c *Client) subscribeEvents(ctx context.Context, projectID string, handler 
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any, requireAuth bool) error {
 	var rdr io.Reader
 	if body != nil {
-		raw, err := json.Marshal(body)
+		raw, err := fastjson.Marshal(body)
 		if err != nil {
 			return err
 		}
@@ -800,7 +800,11 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, maxVaultBodyBytes)).Decode(out)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxVaultBodyBytes))
+	if err != nil {
+		return err
+	}
+	return fastjson.Unmarshal(raw, out)
 }
 
 func parseErrorResponse(resp *http.Response) error {
@@ -811,20 +815,20 @@ func parseErrorResponse(resp *http.Response) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if resp.StatusCode == http.StatusConflict {
 		var vce VaultCommitConflictError
-		if err := json.Unmarshal(raw, &vce); err == nil && vce.Code == "vault_commit_conflict" {
+		if err := fastjson.Unmarshal(raw, &vce); err == nil && vce.Code == "vault_commit_conflict" {
 			return &vce
 		}
 		var mce MergeConflictError
-		if err := json.Unmarshal(raw, &mce); err == nil && mce.Code == "merge_conflict" {
+		if err := fastjson.Unmarshal(raw, &mce); err == nil && mce.Code == "merge_conflict" {
 			return &mce
 		}
 		var ce ConflictError
-		if err := json.Unmarshal(raw, &ce); err == nil && ce.CurrentRevision != "" {
+		if err := fastjson.Unmarshal(raw, &ce); err == nil && ce.CurrentRevision != "" {
 			return &ce
 		}
 	}
 	var ae APIError
-	if err := json.Unmarshal(raw, &ae); err == nil && ae.Message != "" {
+	if err := fastjson.Unmarshal(raw, &ae); err == nil && ae.Message != "" {
 		if ae.Status == 0 {
 			ae.Status = resp.StatusCode
 		}

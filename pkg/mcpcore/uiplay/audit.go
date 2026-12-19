@@ -6,10 +6,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image"
-	"image/png"
 	"path/filepath"
 	"strings"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 )
 
@@ -172,7 +172,7 @@ func WriteSafePNG(path string, img *image.RGBA) (int, error) {
 		return 0, fmt.Errorf("uiplay: screenshot path must end in .png: %q", path)
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if err := fastpng.EncodeFast(&buf, img); err != nil {
 		return 0, fmt.Errorf("uiplay: encode png: %w", err)
 	}
 	if err := safeio.WriteFileAtomic(path, buf.Bytes(), 0o600); err != nil {

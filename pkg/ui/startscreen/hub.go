@@ -26,8 +26,16 @@ import (
 
 // Hub section indices.
 const (
-	SectionProjects  = 0
-	SectionTemplates = 1
+	SectionProjects   = 0
+	SectionTemplates  = 1
+	SectionNewProject = 2
+)
+
+const (
+	hubPanelRadius   = unit.Dp(4)
+	hubControlRadius = unit.Dp(3)
+	hubRowRadius     = unit.Dp(3)
+	narrowStageDp    = 760
 )
 
 // Hub renders the domain-agnostic industrial Project Hub, right-click project
@@ -47,7 +55,7 @@ type Hub struct {
 	modalConfirmEd widget.Editor
 
 	// Retained interactive controls.
-	tabClicks         [2]widget.Clickable
+	tabClicks         [3]widget.Clickable
 	templatePickerBtn widget.Clickable
 	refreshBtn        widget.Clickable
 	openFileBtn       widget.Clickable
@@ -77,7 +85,6 @@ type Hub struct {
 	projectList   widget.List
 	templateList  widget.List
 	inspectorList widget.List
-	narrowList    widget.List
 	rowClicks     []widget.Clickable
 	rowMoreClicks []widget.Clickable
 	rowPtrTags    []*uint8
@@ -130,7 +137,6 @@ func New(cfg Config) *Hub {
 		projectList:   widget.List{List: layout.List{Axis: layout.Vertical}},
 		templateList:  widget.List{List: layout.List{Axis: layout.Vertical}},
 		inspectorList: widget.List{List: layout.List{Axis: layout.Vertical}},
-		narrowList:    widget.List{List: layout.List{Axis: layout.Vertical}},
 		tmplClicks:    make([]widget.Clickable, len(cfg.Templates)),
 	}
 	if len(cfg.Templates) > 0 {
@@ -188,9 +194,9 @@ func (h *Hub) Projects() []ProjectEntry {
 	return out
 }
 
-// SetActiveSection switches between SectionProjects and SectionTemplates.
+// SetActiveSection switches between SectionProjects, SectionTemplates, and SectionNewProject.
 func (h *Hub) SetActiveSection(section int) {
-	if section < SectionProjects || section > SectionTemplates {
+	if section < SectionProjects || section > SectionNewProject {
 		section = SectionProjects
 	}
 	h.activeSection.Store(int32(section))
@@ -438,14 +444,25 @@ func (h *Hub) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 }
 
 func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(48))
+	barH := gtx.Dp(unit.Dp(44))
 	totalW := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgWindow, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
+	winDp := float32(totalW) / max(gtx.Metric.PxPerDp, 1)
+	paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(totalW, barH)}.Op())
+
+	compact := winDp < 560
+	medium := winDp < 700
 
 	themeLabel := "Daylight"
 	if !th.Dark {
 		themeLabel = "Dark"
+	} else if compact {
+		themeLabel = "Light"
 	}
+	blankLabel := "Blank Workspace"
+	if compact || medium {
+		blankLabel = "Blank"
+	}
+
 	for h.themeBtn.Clicked(gtx) {
 		th.ToggleTheme()
 		if h.cfg.OnThemeToggle != nil {
@@ -464,10 +481,15 @@ func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensi
 		}
 	}
 
+	padX := unit.Dp(14)
+	if compact {
+		padX = unit.Dp(10)
+	}
+
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if h.cfg.AppIcon != nil {
-				iconSz := gtx.Dp(unit.Dp(24))
+				iconSz := gtx.Dp(unit.Dp(22))
 				yOff := max(0, (barH-iconSz)/2)
 				st := op.Offset(image.Pt(0, yOff)).Push(gtx.Ops)
 				igtx := gtx
@@ -485,80 +507,81 @@ func (h *Hub) layoutTitleBar(gtx layout.Context, th *theme.Theme) layout.Dimensi
 			}.Op())
 			return layout.Dimensions{Size: image.Pt(markW, barH)}
 		}),
-		layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := material.Body2(th.Mat, strings.ToUpper(h.cfg.AppName))
-			lbl.TextSize = unit.Sp(15)
+			lbl.TextSize = unit.Sp(14)
 			lbl.Font.Weight = font.Bold
 			lbl.MaxLines = 1
 			lbl.Color = th.Pal.TextPrimary
 			return components.CenteredLabel(gtx, barH, layout.W, lbl)
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.ToolSep(gtx, th)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := material.Body2(th.Mat, h.cfg.Subtitle)
-			lbl.TextSize = unit.Sp(12.5)
-			lbl.MaxLines = 1
-			lbl.Color = th.Pal.TextSecondary
-			return components.CenteredLabel(gtx, barH, layout.W, lbl)
-		}),
+	}
+	if !compact {
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.ToolSep(gtx, th)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				lbl := material.Body2(th.Mat, h.cfg.Subtitle)
+				lbl.TextSize = unit.Sp(12.5)
+				lbl.MaxLines = 1
+				lbl.Color = th.Pal.TextSecondary
+				return components.CenteredLabel(gtx, barH, layout.W, lbl)
+			}),
+		)
+	}
+	children = append(children,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 		}),
-	}
+	)
 	if h.cfg.HeaderRight != nil {
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return h.cfg.HeaderRight(gtx, th)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 		)
 	}
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.GlassSurface(gtx, th, components.GlassOpts{
-				Radius:   th.RadiusPill,
-				Clear:    true,
-				NoShadow: true,
-			}, func(gtx layout.Context) layout.Dimensions {
-				items := []layout.FlexChild{
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &h.themeBtn, themeLabel, components.ButtonGhost, components.ButtonStandard, false, nil)
-					}),
-				}
-				if h.cfg.OnBlankWorkspace != nil {
-					items = append(items,
-						layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.Button(gtx, th, &h.blankBtn, "Blank Workspace", components.ButtonGhost, components.ButtonStandard, false, nil, components.ButtonOpts{Disabled: h.busy.Load()})
-						}),
-					)
-				}
-				return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
-				})
-			})
+			return industrialButton(gtx, th, &h.themeBtn, themeLabel, false, false, 28)
 		}),
 	)
-	return components.HRow(gtx, barH, unit.Dp(16), children...)
+	if h.cfg.OnBlankWorkspace != nil {
+		children = append(children,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return industrialButton(gtx, th, &h.blankBtn, blankLabel, false, h.busy.Load(), 28)
+			}),
+		)
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HRow(gtx, barH, padX, children...)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return drawHHairline(gtx, th)
+		}),
+	)
 }
 
 func (h *Hub) layoutWorkspaceStage(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	availW := gtx.Constraints.Max.X
 	winDp := float32(availW) / max(gtx.Metric.PxPerDp, 1)
-	if winDp < 860 {
-		return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	if winDp < narrowStageDp {
+		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(10), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return h.layoutNarrowBody(gtx, th)
 		})
 	}
 
-	padX := unit.Dp(28)
-	padY := unit.Dp(24)
-	if winDp >= 1320 {
-		padX = unit.Dp(36)
-		padY = unit.Dp(28)
+	padX := unit.Dp(20)
+	padY := unit.Dp(16)
+	if winDp >= 1200 {
+		padX = unit.Dp(28)
+		padY = unit.Dp(20)
 	}
 
 	return layout.Inset{Top: padY, Bottom: padY, Left: padX, Right: padX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -573,9 +596,9 @@ func (h *Hub) layoutWorkspaceStage(gtx layout.Context, th *theme.Theme) layout.D
 			sgtx.Constraints.Min = image.Pt(stageW, stageH)
 			sgtx.Constraints.Max = image.Pt(stageW, stageH)
 
-			rightPx := gtx.Dp(unit.Dp(348))
-			if winDp >= 1200 {
-				rightPx = gtx.Dp(unit.Dp(368))
+			rightPx := gtx.Dp(unit.Dp(320))
+			if winDp >= 1100 {
+				rightPx = gtx.Dp(unit.Dp(352))
 			}
 
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(sgtx,
@@ -583,9 +606,9 @@ func (h *Hub) layoutWorkspaceStage(gtx layout.Context, th *theme.Theme) layout.D
 					bgtx := gtx
 					bgtx.Constraints.Min.Y = stageH
 					bgtx.Constraints.Max.Y = stageH
-					return h.layoutBrowserCard(bgtx, th)
+					return h.layoutBrowserCard(bgtx, th, false)
 				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(20)}.Layout),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(14)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					rgtx := gtx
 					rgtx.Constraints.Min = image.Pt(rightPx, 0)
@@ -598,20 +621,10 @@ func (h *Hub) layoutWorkspaceStage(gtx layout.Context, th *theme.Theme) layout.D
 }
 
 func (h *Hub) layoutNarrowBody(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	return h.narrowList.Layout(gtx, 2, func(gtx layout.Context, idx int) layout.Dimensions {
-		if idx == 0 {
-			egtx := gtx
-			egtx.Constraints.Min.Y = gtx.Dp(unit.Dp(280))
-			egtx.Constraints.Max.Y = gtx.Dp(unit.Dp(380))
-			return h.layoutBrowserCard(egtx, th)
-		}
-		return layout.Inset{Top: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return h.layoutNewProjectCard(gtx, th)
-		})
-	})
+	return h.layoutBrowserCard(gtx, th, true)
 }
 
-func (h *Hub) layoutBrowserCard(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+func (h *Hub) layoutBrowserCard(gtx layout.Context, th *theme.Theme, includeNewTab bool) layout.Dimensions {
 	w := gtx.Constraints.Max.X
 	minH := gtx.Constraints.Min.Y
 	maxH := gtx.Constraints.Max.Y
@@ -620,33 +633,51 @@ func (h *Hub) layoutBrowserCard(gtx layout.Context, th *theme.Theme) layout.Dime
 	projCount := len(h.projects)
 	h.mu.Unlock()
 	active := h.ActiveSection()
+	if !includeNewTab && active == SectionNewProject {
+		active = SectionProjects
+	}
 
 	igtx := gtx
 	igtx.Constraints.Min = image.Pt(w, minH)
 	igtx.Constraints.Max = image.Pt(w, maxH)
-	return components.GlassSurface(igtx, th, components.GlassOpts{
-		Radius: th.RadiusDock,
-	}, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return industrialPanel(igtx, th, false, func(gtx layout.Context) layout.Dimensions {
+		rows := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return h.layoutBrowserHeader(gtx, th, projCount, len(h.cfg.Templates), active)
+				return h.layoutBrowserHeader(gtx, th, projCount, len(h.cfg.Templates), active, includeNewTab)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return drawHHairline(gtx, th)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				if active == SectionTemplates {
+				switch active {
+				case SectionTemplates:
 					return h.layoutTemplatesView(gtx, th)
+				case SectionNewProject:
+					return h.inspectorList.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+						return h.layoutNewProjectForm(gtx, th)
+					})
+				default:
+					return h.layoutProjectsView(gtx, th)
 				}
-				return h.layoutProjectsView(gtx, th)
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return h.layoutBrowserFooter(gtx, th)
-			}),
-		)
+		}
+		if active != SectionNewProject {
+			rows = append(rows,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return drawHHairline(gtx, th)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return h.layoutBrowserFooter(gtx, th)
+				}),
+			)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})
 }
 
-func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount, tmplCount, active int) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(54))
+func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount, tmplCount, active int, includeNewTab bool) layout.Dimensions {
 	w := gtx.Constraints.Max.X
+	wDp := float32(w) / max(gtx.Metric.PxPerDp, 1)
 
 	for h.refreshBtn.Clicked(gtx) {
 		if h.cfg.OnRefresh != nil {
@@ -663,71 +694,136 @@ func (h *Hub) layoutBrowserHeader(gtx layout.Context, th *theme.Theme, projCount
 	}
 
 	hasOpenFile := h.cfg.OnOpenFile != nil
-	filterW := gtx.Dp(unit.Dp(200))
-	if hasOpenFile {
-		switch {
-		case w < gtx.Dp(unit.Dp(540)):
-			filterW = max(gtx.Dp(unit.Dp(90)), w/5)
-		case w < gtx.Dp(unit.Dp(660)):
-			filterW = max(gtx.Dp(unit.Dp(110)), w-gtx.Dp(unit.Dp(450)))
-		}
-	} else if w < gtx.Dp(unit.Dp(580)) {
-		filterW = max(gtx.Dp(unit.Dp(110)), w/4)
-	}
-
 	tabLabels := []string{
 		fmt.Sprintf("Projects (%d)", projCount),
 		fmt.Sprintf("Templates (%d)", tmplCount),
 	}
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.SegmentedControl(gtx, th, tabLabels, active, h.tabClicks[:], components.SegmentedOpts{HeightDp: 32}, func(idx int) {
-				h.SetActiveSection(idx)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			egtx := gtx
-			egtx.Constraints.Min.X = filterW
-			egtx.Constraints.Max.X = filterW
-			return pillInput(egtx, th, &h.filterEd, "Filter...", 32)
-		}),
+	if includeNewTab {
+		if wDp < 440 {
+			tabLabels = []string{
+				fmt.Sprintf("Projects (%d)", projCount),
+				"Templates",
+				"New",
+			}
+		} else {
+			tabLabels = append(tabLabels, "New Project")
+		}
 	}
-	if hasOpenFile {
-		children = append(children,
-			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+
+	openLabel := "Open File..."
+	if wDp < 480 {
+		openLabel = "Open..."
+	}
+
+	// On New Project tab (narrow mode), only show the tab strip so the form gets maximum space.
+	if includeNewTab && active == SectionNewProject {
+		rowH := gtx.Dp(unit.Dp(40))
+		return components.HRow(gtx, rowH, unit.Dp(12),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return industrialButton(gtx, th, &h.openFileBtn, "Open File...", false, false, 32)
+				return layoutHubTabs(gtx, th, tabLabels, active, h.tabClicks[:len(tabLabels)], func(idx int) {
+					h.SetActiveSection(idx)
+				})
 			}),
 		)
 	}
-	children = append(children,
-		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+
+	// Wide single-row toolbar when there is guaranteed room for tabs + filter + actions without clipping.
+	if !includeNewTab && wDp >= 640 {
+		barH := gtx.Dp(unit.Dp(46))
+		filterW := min(gtx.Dp(unit.Dp(210)), max(gtx.Dp(unit.Dp(130)), w-gtx.Dp(unit.Dp(470))))
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layoutHubTabs(gtx, th, tabLabels, active, h.tabClicks[:len(tabLabels)], func(idx int) {
+					h.SetActiveSection(idx)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				egtx := gtx
+				egtx.Constraints.Min.X = filterW
+				egtx.Constraints.Max.X = filterW
+				return industrialInput(egtx, th, &h.filterEd, "Filter...", 30)
+			}),
+		}
+		if hasOpenFile {
+			children = append(children,
+				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return industrialButton(gtx, th, &h.openFileBtn, openLabel, false, false, 30)
+				}),
+			)
+		}
+		children = append(children,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 30)
+			}),
+		)
+		return components.HRow(gtx, barH, unit.Dp(14), children...)
+	}
+
+	// Medium & narrow 2-row responsive toolbar so Refresh & Open File NEVER clip.
+	row1H := gtx.Dp(unit.Dp(40))
+	row2H := gtx.Dp(unit.Dp(40))
+	padX := unit.Dp(12)
+	row2 := []layout.FlexChild{
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return industrialInput(gtx, th, &h.filterEd, "Filter...", 28)
+		}),
+	}
+	if hasOpenFile {
+		row2 = append(row2,
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return industrialButton(gtx, th, &h.openFileBtn, openLabel, false, false, 28)
+			}),
+		)
+	}
+	row2 = append(row2,
+		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 32)
+			return industrialButton(gtx, th, &h.refreshBtn, "Refresh", false, h.cfg.OnRefresh == nil, 28)
 		}),
 	)
 
-	return components.HRow(gtx, barH, unit.Dp(16), children...)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HRow(gtx, row1H, padX,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layoutHubTabs(gtx, th, tabLabels, active, h.tabClicks[:len(tabLabels)], func(idx int) {
+						h.SetActiveSection(idx)
+					})
+				}),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HRow(gtx, row2H, padX, row2...)
+		}),
+	)
 }
 
 func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	barH := gtx.Dp(unit.Dp(40))
+	barH := gtx.Dp(unit.Dp(32))
+	wDp := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
 
+	maxPathRunes := 52
+	if wDp < 460 {
+		maxPathRunes = max(18, int(wDp/8))
+	}
 	leftTxt := "Local workspace storage"
 	if strings.TrimSpace(h.cfg.StorageDir) != "" {
-		leftTxt = ShortenPath(h.cfg.StorageDir, 52)
+		leftTxt = ShortenPath(h.cfg.StorageDir, maxPathRunes)
 	}
 	rightTxt := "Click to open · Right-click to manage"
 	if h.ActiveSection() == SectionTemplates {
 		rightTxt = "Select a template for New Project"
 	}
 
-	return layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16), Bottom: unit.Dp(6), Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		innerH := max(1, barH-gtx.Dp(unit.Dp(10)))
-		return components.HRow(gtx, innerH, 0,
+	return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Bottom: unit.Dp(4), Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		innerH := max(1, barH-gtx.Dp(unit.Dp(8)))
+		cols := []layout.FlexChild{
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				lbl := material.Body2(th.Mat, leftTxt)
 				lbl.TextSize = unit.Sp(11.5)
@@ -735,15 +831,20 @@ func (h *Hub) layoutBrowserFooter(gtx layout.Context, th *theme.Theme) layout.Di
 				lbl.Color = th.Pal.TextMuted
 				return components.CenteredLabel(gtx, innerH, layout.W, lbl)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := material.Body2(th.Mat, rightTxt)
-				lbl.TextSize = unit.Sp(11.5)
-				lbl.MaxLines = 1
-				lbl.Color = th.Pal.TextMuted
-				return components.CenteredLabel(gtx, innerH, layout.E, lbl)
-			}),
-		)
+		}
+		if wDp >= 460 {
+			cols = append(cols,
+				layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					lbl := material.Body2(th.Mat, rightTxt)
+					lbl.TextSize = unit.Sp(11.5)
+					lbl.MaxLines = 1
+					lbl.Color = th.Pal.TextMuted
+					return components.CenteredLabel(gtx, innerH, layout.E, lbl)
+				}),
+			)
+		}
+		return components.HRow(gtx, innerH, 0, cols...)
 	})
 }
 

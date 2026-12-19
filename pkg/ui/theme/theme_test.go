@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NullPunktsystems/santokki/unit"
+
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
@@ -138,5 +140,21 @@ func TestThemeSemanticRadii(t *testing.T) {
 	if th.RadiusPill != 999 || th.RadiusDock != 20 || th.RadiusCard != 12 || th.RadiusButton != 10 || th.RadiusInput != 8 || th.RadiusRow != 8 {
 		t.Fatalf("unexpected theme radii: pill=%v dock=%v card=%v btn=%v input=%v row=%v",
 			th.RadiusPill, th.RadiusDock, th.RadiusCard, th.RadiusButton, th.RadiusInput, th.RadiusRow)
+	}
+}
+
+func TestThemeHiDPISnapAndHairline(t *testing.T) {
+	th := theme.New()
+	for _, scale := range []float32{1.0, 1.25, 1.5, 1.75, 2.0} {
+		m := unit.Metric{PxPerDp: scale, PxPerSp: scale}
+		if got := th.HairlinePx(m); got != 1 {
+			t.Fatalf("scale=%v HairlinePx = %d, want 1", scale, got)
+		}
+		if got := th.BorderPx(m); got < 1 {
+			t.Fatalf("scale=%v BorderPx = %d, want >= 1", scale, got)
+		}
+		if got := th.SnapPx(m, unit.Dp(float32(math.NaN()))); got != 0 {
+			t.Fatalf("scale=%v SnapPx(NaN) = %d, want 0", scale, got)
+		}
 	}
 }

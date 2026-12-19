@@ -320,3 +320,21 @@ func ParseLengthSI(expr string) (float64, error) {
 	}
 	return meters, nil
 }
+
+// SnapPx converts dp to an exact integer physical pixel distance at fractional
+// HiDPI scales (125%, 150%, 175%, 200%) via Santokki's NaN-safe unit.Metric.SnapPx.
+func (t *Theme) SnapPx(m unit.Metric, dp unit.Dp) int {
+	return m.SnapPx(dp)
+}
+
+// HairlinePx returns the crisp 1-physical-pixel border/divider width at any
+// fractional HiDPI scale via Santokki's unit.Metric.HairlinePx.
+func (t *Theme) HairlinePx(m unit.Metric) int {
+	return m.HairlinePx()
+}
+
+// BorderPx returns the theme's standard hairline border thickness snapped to
+// exact physical pixels (at least 1px).
+func (t *Theme) BorderPx(m unit.Metric) int {
+	return m.HairlinePx()
+}

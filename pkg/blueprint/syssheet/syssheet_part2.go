@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/layout"
@@ -30,7 +31,12 @@ func drawEngineManifoldBox(
 	sub := "PROPULSION"
 	if plant != nil && idx < len(plant.Engines) && plant.Engines[idx] != nil {
 		eng := plant.Engines[idx]
-		sub = fmt.Sprintf("%.0f RPM %.0fkN", eng.CurrentRPM, eng.ThrustN*1e-3)
+		var buf [48]byte
+		b := strconv.AppendFloat(buf[:0], eng.CurrentRPM, 'f', 0, 64)
+		b = append(b, " RPM "...)
+		b = strconv.AppendFloat(b, eng.ThrustN*1e-3, 'f', 0, 64)
+		b = append(b, "kN"...)
+		sub = string(b)
 	}
 	placeNonOverlapText(doc, occ, standards.LayerDimGDT, x+w*0.5, y+3.5, 2.0, vector.AlignCenter, sub)
 }
@@ -40,22 +46,56 @@ func buildFluidScheduleRows(fld *fluidnet.FluidNetwork) [][]string {
 		return nil
 	}
 	rows := make([][]string, 0, len(fld.Tanks)+len(fld.Pipes)+len(fld.Valves))
+	var buf [96]byte
 	for _, tk := range sortedTanks(fld) {
+		b := strconv.AppendFloat(buf[:0], tk.LevelLiters, 'f', 0, 64)
+		b = append(b, " / "...)
+		b = strconv.AppendFloat(b, tk.CapacityLiters, 'f', 0, 64)
+		b = append(b, " L"...)
+		capStr := string(b)
+
+		b = strconv.AppendFloat(buf[:0], tk.MassKg(), 'f', 0, 64)
+		b = append(b, " KG"...)
+		massStr := string(b)
+
+		b = append(buf[:0], "CG ["...)
+		b = strconv.AppendFloat(b, tk.PositionM[0], 'f', 1, 64)
+		b = append(b, ", "...)
+		b = strconv.AppendFloat(b, tk.PositionM[1], 'f', 1, 64)
+		b = append(b, ", "...)
+		b = strconv.AppendFloat(b, tk.PositionM[2], 'f', 1, 64)
+		b = append(b, "] m"...)
+		cgStr := string(b)
+
 		rows = append(rows, []string{
 			strings.ToUpper(tk.ID),
 			"TANK / " + string(tk.Fluid),
-			fmt.Sprintf("%.0f / %.0f L", tk.LevelLiters, tk.CapacityLiters),
-			fmt.Sprintf("%.0f KG", tk.MassKg()),
-			fmt.Sprintf("CG [%.1f, %.1f, %.1f] m", tk.PositionM[0], tk.PositionM[1], tk.PositionM[2]),
+			capStr,
+			massStr,
+			cgStr,
 		})
 	}
 	for _, p := range sortedPipes(fld) {
+		b := append(buf[:0], "ID "...)
+		b = strconv.AppendFloat(b, p.InnerDiamMM, 'f', 0, 64)
+		b = append(b, "mm L="...)
+		b = strconv.AppendFloat(b, p.EffectiveLengthM(), 'f', 1, 64)
+		b = append(b, 'm')
+		dimStr := string(b)
+
+		b = append(buf[:0], "MAX "...)
+		b = strconv.AppendFloat(b, p.MaxPressureBar, 'f', 0, 64)
+		b = append(b, " BAR | "...)
+		b = strconv.AppendFloat(b, p.FlowLPM, 'f', 1, 64)
+		b = append(b, " LPM"...)
+		flowStr := string(b)
+
 		rows = append(rows, []string{
 			strings.ToUpper(p.ID),
 			"PIPE / CONDUIT",
-			fmt.Sprintf("ID %.0fmm L=%.1fm", p.InnerDiamMM, p.EffectiveLengthM()),
+			dimStr,
 			p.WallMaterial,
-			fmt.Sprintf("MAX %.0f BAR | %.1f LPM", p.MaxPressureBar, p.FlowLPM),
+			flowStr,
 		})
 	}
 	for _, v := range sortedValves(fld) {
@@ -63,12 +103,19 @@ func buildFluidScheduleRows(fld *fluidnet.FluidNetwork) [][]string {
 		if v.OpenFraction > 0.5 || v.Open {
 			state = "OPEN"
 		}
+		b := append(buf[:0], "Cv="...)
+		b = strconv.AppendFloat(b, v.Cv, 'f', 0, 64)
+		b = append(b, " ("...)
+		b = append(b, state...)
+		b = append(b, ')')
+		cvStr := string(b)
+
 		rows = append(rows, []string{
 			strings.ToUpper(v.ID),
 			"VALVE / " + strings.ToUpper(string(v.Kind)),
-			fmt.Sprintf("Cv=%.0f (%s)", v.Cv, state),
+			cvStr,
 			"TI-6AL-4V",
-			fmt.Sprintf("%s -> %s", truncateASCII(v.FromNode, 11), truncateASCII(v.ToNode, 11)),
+			truncateASCII(v.FromNode, 11) + " -> " + truncateASCII(v.ToNode, 11),
 		})
 	}
 	return rows
