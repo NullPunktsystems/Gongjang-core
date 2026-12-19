@@ -101,8 +101,12 @@ func (k *HybridSignKey) VerifyKey() (*HybridVerifyKey, error) {
 	if k == nil || len(k.Ed25519) != ed25519.PrivateKeySize || k.MLDSA65 == nil {
 		return nil, ErrInvalidSignKey
 	}
+	edPub, ok := k.Ed25519.Public().(ed25519.PublicKey)
+	if !ok {
+		return nil, ErrInvalidSignKey
+	}
 	return &HybridVerifyKey{
-		Ed25519: k.Ed25519.Public().(ed25519.PublicKey),
+		Ed25519: edPub,
 		MLDSA65: k.MLDSA65.PublicKey(),
 	}, nil
 }

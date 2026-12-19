@@ -459,6 +459,12 @@ func (n *Node) connectOrBootstrap(ctx context.Context) error {
 	}
 
 	var lastErr error
+	var retryTimer *time.Timer
+	defer func() {
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+	}()
 	for attempt := 0; attempt < 5; attempt++ {
 		// 1. Try dialing an existing peer-hosted broker first.
 		dialCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
@@ -486,10 +492,22 @@ func (n *Node) connectOrBootstrap(ctx context.Context) error {
 		}
 
 		// Brief jittered retry in case two apps raced to start simultaneously.
+		delay := time.Duration(25+attempt*25) * time.Millisecond
+		if retryTimer == nil {
+			retryTimer = time.NewTimer(delay)
+		} else {
+			if !retryTimer.Stop() {
+				select {
+				case <-retryTimer.C:
+				default:
+				}
+			}
+			retryTimer.Reset(delay)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Duration(25+attempt*25) * time.Millisecond):
+		case <-retryTimer.C:
 		}
 	}
 	return fmt.Errorf("appmesh: connect or bootstrap failed: %w", lastErr)

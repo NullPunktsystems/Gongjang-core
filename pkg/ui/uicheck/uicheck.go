@@ -252,8 +252,14 @@ func isVerticalFlexLayoutCall(call *ast.CallExpr) bool {
 	if !isLayoutFlexLayoutCall(call) {
 		return false
 	}
-	sel := call.Fun.(*ast.SelectorExpr)
-	comp := sel.X.(*ast.CompositeLit)
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	comp, ok := sel.X.(*ast.CompositeLit)
+	if !ok {
+		return false
+	}
 	for _, elt := range comp.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {

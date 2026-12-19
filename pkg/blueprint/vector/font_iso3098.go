@@ -130,40 +130,38 @@ func appendPDFStrokedText(dst []byte, t Text, restoreWidthMM float64) []byte {
 	if len(s) == 0 {
 		return dst
 	}
-	// Fast check: verify at least one glyph produces strokes before changing line width.
+	// Single pass: verify at least one glyph produces strokes and detect non-ASCII.
 	hasGlyph := false
+	isASCII := true
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c < 128 {
+		if c >= 128 {
+			isASCII = false
+			break
+		}
+		if !hasGlyph {
 			if c >= 'a' && c <= 'z' {
 				c -= 'a' - 'A'
 			}
 			if iso3098ASCII[c] != nil {
 				hasGlyph = true
+			}
+		}
+	}
+	upper := s
+	if !isASCII {
+		upper = strings.ToUpper(s)
+		for _, r := range upper {
+			if _, ok := lookupISO3098Glyph(r); ok {
+				hasGlyph = true
 				break
 			}
-		} else {
-			for _, r := range strings.ToUpper(s) {
-				if _, ok := lookupISO3098Glyph(r); ok {
-					hasGlyph = true
-					break
-				}
-			}
-			break
 		}
 	}
 	if !hasGlyph {
 		return dst
 	}
 
-	// Preserve exact StrokeText byte-index advance semantics (matching strings.ToUpper).
-	upper := s
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 128 {
-			upper = strings.ToUpper(s)
-			break
-		}
-	}
 	advance := t.HeightMM * 0.72
 	totalW := float64(len(upper)) * advance
 	ox := 0.0
@@ -173,37 +171,101 @@ func appendPDFStrokedText(dst []byte, t Text, restoreWidthMM float64) []byte {
 	case AlignRight:
 		ox = -totalW
 	}
-	sinA, cosA := math.Sincos(t.AngleRad)
 
 	strokeW := math.Max(0.16, t.HeightMM*0.09) * mmToPt
 	dst = appendFixed4(dst, strokeW)
 	dst = append(dst, " w [] 0 d\n"...)
 
-	for i, r := range upper {
-		glyph, ok := lookupISO3098Glyph(r)
-		if !ok {
-			continue
-		}
-		gx := ox + float64(i)*advance
-		for _, poly := range glyph {
-			if len(poly) < 2 {
-				continue
-			}
-			for j, p := range poly {
-				lx := gx + p[0]*t.HeightMM
-				ly := p[1] * t.HeightMM
-				x := (t.Pos.X + lx*cosA - ly*sinA) * mmToPt
-				y := (t.Pos.Y + lx*sinA + ly*cosA) * mmToPt
-				dst = appendFixed3(dst, x)
-				dst = append(dst, ' ')
-				dst = appendFixed3(dst, y)
-				if j == 0 {
-					dst = append(dst, " m\n"...)
-				} else {
-					dst = append(dst, " l\n"...)
+	if t.AngleRad == 0 {
+		baseX := (t.Pos.X + ox) * mmToPt
+		baseY := t.Pos.Y * mmToPt
+		hPt := t.HeightMM * mmToPt
+		advPt := advance * mmToPt
+		if isASCII {
+			for i := 0; i < len(upper); i++ {
+				c := upper[i]
+				if c >= 'a' && c <= 'z' {
+					c -= 'a' - 'A'
+				}
+				glyph := iso3098ASCII[c]
+				if glyph == nil {
+					continue
+				}
+				gxPt := baseX + float64(i)*advPt
+				for _, poly := range glyph {
+					if len(poly) < 2 {
+						continue
+					}
+					for j, p := range poly {
+						dst = appendFixed3(dst, gxPt+p[0]*hPt)
+						dst = append(dst, ' ')
+						dst = appendFixed3(dst, baseY+p[1]*hPt)
+						if j == 0 {
+							dst = append(dst, " m\n"...)
+						} else {
+							dst = append(dst, " l\n"...)
+						}
+					}
+					dst = append(dst, "S\n"...)
 				}
 			}
-			dst = append(dst, "S\n"...)
+		} else {
+			for i, r := range upper {
+				glyph, ok := lookupISO3098Glyph(r)
+				if !ok {
+					continue
+				}
+				gxPt := baseX + float64(i)*advPt
+				for _, poly := range glyph {
+					if len(poly) < 2 {
+						continue
+					}
+					for j, p := range poly {
+						dst = appendFixed3(dst, gxPt+p[0]*hPt)
+						dst = append(dst, ' ')
+						dst = appendFixed3(dst, baseY+p[1]*hPt)
+						if j == 0 {
+							dst = append(dst, " m\n"...)
+						} else {
+							dst = append(dst, " l\n"...)
+						}
+					}
+					dst = append(dst, "S\n"...)
+				}
+			}
+		}
+	} else {
+		sinA, cosA := math.Sincos(t.AngleRad)
+		posXPt := t.Pos.X * mmToPt
+		posYPt := t.Pos.Y * mmToPt
+		cosPt := cosA * mmToPt
+		sinPt := sinA * mmToPt
+		hCos := t.HeightMM * cosPt
+		hSin := t.HeightMM * sinPt
+		for i, r := range upper {
+			glyph, ok := lookupISO3098Glyph(r)
+			if !ok {
+				continue
+			}
+			gx := ox + float64(i)*advance
+			gxCos := posXPt + gx*cosPt
+			gxSin := posYPt + gx*sinPt
+			for _, poly := range glyph {
+				if len(poly) < 2 {
+					continue
+				}
+				for j, p := range poly {
+					dst = appendFixed3(dst, gxCos+p[0]*hCos-p[1]*hSin)
+					dst = append(dst, ' ')
+					dst = appendFixed3(dst, gxSin+p[0]*hSin+p[1]*hCos)
+					if j == 0 {
+						dst = append(dst, " m\n"...)
+					} else {
+						dst = append(dst, " l\n"...)
+					}
+				}
+				dst = append(dst, "S\n"...)
+			}
 		}
 	}
 	dst = appendFixed4(dst, restoreWidthMM*mmToPt)

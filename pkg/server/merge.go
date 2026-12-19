@@ -854,7 +854,7 @@ func setPathValue(node any, segs []pathSegment, val any, isDelete bool) (any, er
 		if len(rest) == 0 {
 			if isDelete {
 				if seg.index < len(arr) {
-					return append(arr[:seg.index], arr[seg.index+1:]...), nil
+					return append(arr[:seg.index:seg.index], arr[seg.index+1:]...), nil
 				}
 				return arr, nil
 			}
@@ -894,7 +894,7 @@ func setPathValue(node any, segs []pathSegment, val any, isDelete bool) (any, er
 		if len(rest) == 0 {
 			if isDelete {
 				if matchIdx >= 0 {
-					return append(arr[:matchIdx], arr[matchIdx+1:]...), nil
+					return append(arr[:matchIdx:matchIdx], arr[matchIdx+1:]...), nil
 				}
 				return arr, nil
 			}

@@ -21,42 +21,10 @@ func appendSanitizedDXFText(dst []byte, s string) []byte {
 	return append(dst, s[last:]...)
 }
 
-func estimateDXFBytes(doc *SheetDocument) int {
-	est := 4096 +
-		len(doc.Lines)*96 +
-		len(doc.Circles)*80 +
-		len(doc.Arcs)*104 +
-		len(doc.Beziers)*240 +
-		len(doc.Texts)*128
-	for i := range doc.Polylines {
-		est += 64 + len(doc.Polylines[i].Points)*36
-	}
-	return est
-}
+var cachedDXFTables = buildDXFTablesSection()
 
-// ExportDXF renders a SheetDocument to deterministic AutoCAD R2018 (AC1032)
-// ASCII DXF with the full canonical aerospace layer taxonomy.
-func ExportDXF(doc *SheetDocument) ([]byte, error) {
-	if doc == nil {
-		return nil, fmt.Errorf("vector: nil SheetDocument")
-	}
-
-	out := make([]byte, 0, estimateDXFBytes(doc))
-
-	// HEADER section (AC1032 = AutoCAD 2018, $INSUNITS = 4 = mm).
-	out = append(out, "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n9\n$INSUNITS\n70\n4\n9\n$MEASUREMENT\n70\n1\n9\n$EXTMIN\n10\n0.0\n20\n0.0\n30\n0.0\n9\n$EXTMAX\n10\n"...)
-	w, h := doc.Spec.WidthMM, doc.Spec.HeightMM
-	if !isFinite(w) {
-		w = 0
-	}
-	if !isFinite(h) {
-		h = 0
-	}
-	out = appendFixed6(out, w)
-	out = append(out, "\n20\n"...)
-	out = appendFixed6(out, h)
-	out = append(out, "\n30\n0.0\n0\nENDSEC\n"...)
-
+func buildDXFTablesSection() string {
+	out := make([]byte, 0, 2048)
 	// TABLES section: LTYPE and LAYER.
 	out = append(out, "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n4\n"...)
 	out = appendDXFLType(out, "CONTINUOUS", "Solid line", nil)
@@ -84,6 +52,46 @@ func ExportDXF(doc *SheetDocument) ([]byte, error) {
 		out = append(out, '\n')
 	}
 	out = append(out, "0\nENDTAB\n0\nENDSEC\n"...)
+	return string(out)
+}
+
+func estimateDXFBytes(doc *SheetDocument) int {
+	est := len(cachedDXFTables) + 512 +
+		len(doc.Lines)*112 +
+		len(doc.Circles)*96 +
+		len(doc.Arcs)*128 +
+		len(doc.Beziers)*288 +
+		len(doc.Texts)*160
+	for i := range doc.Polylines {
+		est += 72 + len(doc.Polylines[i].Points)*44
+	}
+	return est
+}
+
+// ExportDXF renders a SheetDocument to deterministic AutoCAD R2018 (AC1032)
+// ASCII DXF with the full canonical aerospace layer taxonomy.
+func ExportDXF(doc *SheetDocument) ([]byte, error) {
+	if doc == nil {
+		return nil, fmt.Errorf("vector: nil SheetDocument")
+	}
+
+	out := make([]byte, 0, estimateDXFBytes(doc))
+
+	// HEADER section (AC1032 = AutoCAD 2018, $INSUNITS = 4 = mm).
+	out = append(out, "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n9\n$INSUNITS\n70\n4\n9\n$MEASUREMENT\n70\n1\n9\n$EXTMIN\n10\n0.0\n20\n0.0\n30\n0.0\n9\n$EXTMAX\n10\n"...)
+	w, h := doc.Spec.WidthMM, doc.Spec.HeightMM
+	if !isFinite(w) {
+		w = 0
+	}
+	if !isFinite(h) {
+		h = 0
+	}
+	out = appendFixed6(out, w)
+	out = append(out, "\n20\n"...)
+	out = appendFixed6(out, h)
+	out = append(out, "\n30\n0.0\n0\nENDSEC\n"...)
+
+	out = append(out, cachedDXFTables...)
 
 	// ENTITIES section.
 	out = append(out, "0\nSECTION\n2\nENTITIES\n"...)

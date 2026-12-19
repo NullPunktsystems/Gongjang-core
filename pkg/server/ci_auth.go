@@ -251,10 +251,11 @@ func newCIAuthState(signingKey ed25519.PrivateKey, pubKeys []ed25519.PublicKey, 
 	if len(signingKey) == ed25519.PrivateKeySize {
 		st.signingKey = make(ed25519.PrivateKey, ed25519.PrivateKeySize)
 		copy(st.signingKey, signingKey)
-		pub := signingKey.Public().(ed25519.PublicKey)
-		cp := make(ed25519.PublicKey, ed25519.PublicKeySize)
-		copy(cp, pub)
-		st.pubKeys = append(st.pubKeys, cp)
+		if pub, ok := signingKey.Public().(ed25519.PublicKey); ok {
+			cp := make(ed25519.PublicKey, ed25519.PublicKeySize)
+			copy(cp, pub)
+			st.pubKeys = append(st.pubKeys, cp)
+		}
 	}
 	for _, pub := range pubKeys {
 		if len(pub) == ed25519.PublicKeySize {

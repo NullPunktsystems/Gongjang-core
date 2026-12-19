@@ -212,8 +212,8 @@ func SignDelegatedSeatLease(orgPriv ed25519.PrivateKey, cert DelegatedOrgCert, l
 	if err != nil || len(expectedPub) != ed25519.PublicKeySize {
 		return DelegatedSeatLease{}, errors.New("delegated_seats: invalid org_pub_key_b64 in certificate")
 	}
-	actualPub := orgPriv.Public().(ed25519.PublicKey)
-	if subtle.ConstantTimeCompare(expectedPub, actualPub) != 1 {
+	actualPub, ok := orgPriv.Public().(ed25519.PublicKey)
+	if !ok || subtle.ConstantTimeCompare(expectedPub, actualPub) != 1 {
 		return DelegatedSeatLease{}, ErrInvalidLeaseSignature
 	}
 	seatID = strings.TrimSpace(seatID)
@@ -354,7 +354,8 @@ func NewDelegatedSeatAllocator(cert DelegatedOrgCert, orgPriv ed25519.PrivateKey
 	if len(orgPriv) != ed25519.PrivateKeySize {
 		return nil, errors.New("delegated_seats: invalid intermediate org private key")
 	}
-	if subtle.ConstantTimeCompare(orgPub, orgPriv.Public().(ed25519.PublicKey)) != 1 {
+	actualPub, ok := orgPriv.Public().(ed25519.PublicKey)
+	if !ok || subtle.ConstantTimeCompare(orgPub, actualPub) != 1 {
 		return nil, ErrInvalidLeaseSignature
 	}
 	cpPriv := make(ed25519.PrivateKey, ed25519.PrivateKeySize)
