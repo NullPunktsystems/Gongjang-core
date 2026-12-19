@@ -59,5 +59,13 @@ func (r *Renderer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
 // MemoryStats returns zero stats on stub builds.
 func (r *Renderer) MemoryStats() MemoryStats { return MemoryStats{} }
 
+// ExportResolveImage always returns (zero, false) on stub builds.
+func (r *Renderer) ExportResolveImage() (ExportedImage, bool) { return ExportedImage{}, false }
+
+// RenderGPU returns ErrUnavailable on stub builds.
+func (r *Renderer) RenderGPU(s *scene.Scene, opts swrast.Options, sceneVersion uint64) (ExportedImage, error) {
+	return ExportedImage{}, ErrUnavailable
+}
+
 // Close is a no-op on stub builds.
 func (r *Renderer) Close() error { return nil }

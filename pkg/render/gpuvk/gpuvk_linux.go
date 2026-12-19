@@ -144,6 +144,7 @@ type Renderer struct {
 	ptSampleCount int
 
 	lastFrameValid bool
+	resolveGen     uint64
 	lastParams     C.VkFrameParams
 	mappedPtr      *C.uint8_t
 	mappedBytes    C.size_t
@@ -324,6 +325,42 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		return r.renderPathTraceLocked(out, s, opts, sceneVersion, w, h)
 	}
 
+	params, err := r.prepareFrameLocked(s, opts, sceneVersion, w, h)
+	if err != nil {
+		return nil, err
+	}
+
+	var hostPtr *C.uint8_t
+	var hostCap C.size_t
+	prevPin := r.hostImportPin
+	if len(out.Pix) > 0 {
+		hostPtr = (*C.uint8_t)(unsafe.Pointer(&out.Pix[0]))
+		hostCap = C.size_t(len(out.Pix))
+		r.hostImportPin = out.Pix
+	}
+	rc := C.vk_engine_render_direct(r.eng, params, hostPtr, hostCap, &r.mappedPtr, &r.mappedBytes, &r.usedDirect)
+	if rc != 0 {
+		r.hostImportPin = nil
+		return nil, fmt.Errorf("gpuvk: vk_engine_render failed (%d)", int(rc))
+	}
+	if r.usedDirect == 0 {
+		r.hostImportPin = prevPin
+		nBytes := int(r.mappedBytes)
+		if r.mappedPtr != nil && nBytes > 0 && nBytes <= len(out.Pix) {
+			src := unsafe.Slice((*byte)(unsafe.Pointer(r.mappedPtr)), nBytes)
+			parallelCopyBytes(out.Pix[:nBytes], src)
+		}
+	}
+
+	r.lastFrameValid = true
+	r.resolveGen++
+
+	// Overlay crisp 2D HUD elements (CG/NP markers, control points, bottom-left triad, Cp/RCS colorbar)
+	drawHUD(out, s, opts)
+	return out, nil
+}
+
+func (r *Renderer) prepareFrameLocked(s *scene.Scene, opts swrast.Options, sceneVersion uint64, w, h int) (*C.VkFrameParams, error) {
 	// Upload scene VBOs only when sceneVersion or shading/selection/theme/livery changes.
 	var selComp uint32
 	var selHash uint64
@@ -507,34 +544,7 @@ func (r *Renderer) Render(dst *image.RGBA, s *scene.Scene, opts swrast.Options, 
 		params.skipTranslucentPick = 1
 	}
 	params.selLineStart = C.uint32_t(r.selLineStart)
-
-	var hostPtr *C.uint8_t
-	var hostCap C.size_t
-	prevPin := r.hostImportPin
-	if len(out.Pix) > 0 {
-		hostPtr = (*C.uint8_t)(unsafe.Pointer(&out.Pix[0]))
-		hostCap = C.size_t(len(out.Pix))
-		r.hostImportPin = out.Pix
-	}
-	rc := C.vk_engine_render_direct(r.eng, params, hostPtr, hostCap, &r.mappedPtr, &r.mappedBytes, &r.usedDirect)
-	if rc != 0 {
-		r.hostImportPin = nil
-		return nil, fmt.Errorf("gpuvk: vk_engine_render failed (%d)", int(rc))
-	}
-	if r.usedDirect == 0 {
-		r.hostImportPin = prevPin
-		nBytes := int(r.mappedBytes)
-		if r.mappedPtr != nil && nBytes > 0 && nBytes <= len(out.Pix) {
-			src := unsafe.Slice((*byte)(unsafe.Pointer(r.mappedPtr)), nBytes)
-			parallelCopyBytes(out.Pix[:nBytes], src)
-		}
-	}
-
-	r.lastFrameValid = true
-
-	// Overlay crisp 2D HUD elements (CG/NP markers, control points, bottom-left triad, Cp/RCS colorbar)
-	drawHUD(out, s, opts)
-	return out, nil
+	return params, nil
 }
 
 // PickAt performs a lazy hardware R32_UINT pick pass for the most recently
@@ -616,6 +626,7 @@ func (r *Renderer) Close() error {
 		C.vk_engine_destroy(r.eng)
 		r.eng = nil
 	}
+	r.lastFrameValid = false
 	r.hostImportPin = nil
 	return nil
 }

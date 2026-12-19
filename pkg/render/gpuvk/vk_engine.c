@@ -384,6 +384,7 @@ void vk_eng_destroy_targets(VkEngine *eng) {
     if (eng->resolveView) { vkDestroyImageView(dev, eng->resolveView, NULL); eng->resolveView = VK_NULL_HANDLE; }
     if (eng->resolveImg)  { vkDestroyImage(dev, eng->resolveImg, NULL); eng->resolveImg = VK_NULL_HANDLE; }
     vk_eng_free_mem(eng, &eng->resolveMem, &eng->resolveBytes, &eng->resolveDevLocal);
+    eng->resolveLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     if (eng->pickView) { vkDestroyImageView(dev, eng->pickView, NULL); eng->pickView = VK_NULL_HANDLE; }
     if (eng->pickImg)  { vkDestroyImage(dev, eng->pickImg, NULL); eng->pickImg = VK_NULL_HANDLE; }
@@ -436,11 +437,12 @@ int vk_eng_ensure_targets(VkEngine *eng, int w, int h) {
     }
 
     if (create_image_2d(eng, (uint32_t)w, (uint32_t)h, VK_FORMAT_R8G8B8A8_UNORM,
-            VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, &eng->resolveImg, &eng->resolveMem, &eng->resolveView,
             &eng->resolveBytes, &eng->resolveDevLocal) != 0) {
         goto fail;
     }
+    eng->resolveLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     VkImageView mainAtts[3];
     uint32_t mainAttCount = 0;

@@ -181,6 +181,23 @@ int vk_engine_render_direct(
     int *outUsedDirect
 );
 
+// Exported non-owning resolve image handle for zero-copy GPU composition.
+typedef struct VkExportedImage {
+    uint64_t vkImage;
+    uint64_t vkView;
+    int32_t  vkFormat;
+    int32_t  vkLayout;
+    int32_t  width;
+    int32_t  height;
+} VkExportedImage;
+
+// Export the current resolved offscreen VkImage/VkImageView handles for zero-copy
+// presentation (returns 0 on success, -1 if no render targets are allocated).
+int vk_engine_export_resolve_image(const VkEngine *eng, VkExportedImage *out);
+
+// Render main 4x MSAA frame into resolveImg with zero CPU readback (skips staging copy).
+int vk_engine_render_gpu(VkEngine *eng, const VkFrameParams *params, VkExportedImage *outExport);
+
 // Lazy hardware R32_UINT pick pass + single-pixel readback at (x, y)
 int vk_engine_pick(VkEngine *eng, const VkFrameParams *params, int x, int y, uint32_t *outPickID);
 

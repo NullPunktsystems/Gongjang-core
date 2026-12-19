@@ -100,6 +100,7 @@ struct VkEngine {
     VkImageView    resolveView;
     VkDeviceSize   resolveBytes;
     int            resolveDevLocal;
+    VkImageLayout  resolveLayout;
 
     VkFramebuffer  mainFB;
     GpuBuffer      readbackBuf;
