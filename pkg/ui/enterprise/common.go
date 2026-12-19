@@ -7,12 +7,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gioui.org/io/key"
-	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	coresrv "github.com/NullPunktsystems/Gongjang-core/pkg/server"
 	srvclient "github.com/NullPunktsystems/Gongjang-core/pkg/server/client"

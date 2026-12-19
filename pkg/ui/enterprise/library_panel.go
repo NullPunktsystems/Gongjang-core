@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	coresrv "github.com/NullPunktsystems/Gongjang-core/pkg/server"
 	srvclient "github.com/NullPunktsystems/Gongjang-core/pkg/server/client"

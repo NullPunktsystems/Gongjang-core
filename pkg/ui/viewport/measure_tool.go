@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"gioui.org/f32"
+	"github.com/NullPunktsystems/santokki/f32"
 
 	coremeasure "github.com/NullPunktsystems/Gongjang-core/pkg/cad/measure"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	gioapp "gioui.org/app"
-	"gioui.org/io/transfer"
+	gioapp "github.com/NullPunktsystems/santokki/app"
+	"github.com/NullPunktsystems/santokki/io/transfer"
 )
 
 func TestParseDropPayloadSecurity(t *testing.T) {

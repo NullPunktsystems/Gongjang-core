@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/composite"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/composites"

@@ -22,8 +22,8 @@ func TestCheckSource(t *testing.T) {
 
 import (
 	"image"
-	"gioui.org/layout"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/widget/material"
 )
 
 func BadRow(gtx layout.Context, th *material.Theme) layout.Dimensions {
@@ -43,8 +43,8 @@ func BadRow(gtx layout.Context, th *material.Theme) layout.Dimensions {
 			src: `package sample
 
 import (
-	"gioui.org/layout"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/widget/material"
 )
 
 func BadMinYRow(gtx layout.Context, th *material.Theme, h int) layout.Dimensions {
@@ -64,9 +64,9 @@ func BadMinYRow(gtx layout.Context, th *material.Theme, h int) layout.Dimensions
 
 import (
 	"image"
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget/material"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 )
 
@@ -89,8 +89,8 @@ func GoodHRow(gtx layout.Context, th *material.Theme) layout.Dimensions {
 
 import (
 	"image"
-	"gioui.org/layout"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/widget/material"
 )
 
 func GoodResetRow(gtx layout.Context, th *material.Theme) layout.Dimensions {
@@ -112,8 +112,8 @@ func GoodResetRow(gtx layout.Context, th *material.Theme) layout.Dimensions {
 
 import (
 	"image"
-	"gioui.org/layout"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/widget/material"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 )
 
@@ -152,8 +152,8 @@ func TestCheckDirWalksAndSkipsTests(t *testing.T) {
 	badSrc := `package demo
 import (
 	"image"
-	"gioui.org/layout"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/widget/material"
 )
 func Bad(gtx layout.Context, th *material.Theme) layout.Dimensions {
 	gtx.Constraints = layout.Exact(image.Pt(200, 24))

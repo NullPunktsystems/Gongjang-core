@@ -4,7 +4,7 @@ import (
 	"image/color"
 	"testing"
 
-	"gioui.org/op"
+	"github.com/NullPunktsystems/santokki/op"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/icons"
 )

@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/f32"
-	"gioui.org/io/event"
-	"gioui.org/io/input"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/io/input"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/io/pointer"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/unit"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
@@ -74,7 +74,7 @@ func TestCarpetPlot_MaterialFreeAST(t *testing.T) {
 			t.Fatalf("parse %s: %v", file, err)
 		}
 		for _, imp := range f.Imports {
-			if imp.Path.Value == `"gioui.org/widget/material"` {
+			if imp.Path.Value == `"github.com/NullPunktsystems/santokki/widget/material"` {
 				t.Fatalf("%s must not import gioui.org/widget/material", file)
 			}
 		}

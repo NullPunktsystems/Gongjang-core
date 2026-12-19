@@ -6,9 +6,9 @@ import (
 	"time"
 	"weak"
 
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/widget"
 )
 
 const pillSlideDuration = 160 * time.Millisecond

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/optim/montecarlo"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"

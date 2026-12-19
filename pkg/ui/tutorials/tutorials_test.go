@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"gioui.org/layout"
-	"gioui.org/op"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 

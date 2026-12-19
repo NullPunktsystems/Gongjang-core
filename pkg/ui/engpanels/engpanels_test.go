@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/layout"
-	"gioui.org/op"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/equations"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"

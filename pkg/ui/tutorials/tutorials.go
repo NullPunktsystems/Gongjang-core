@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 )

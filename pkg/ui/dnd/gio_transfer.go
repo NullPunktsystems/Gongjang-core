@@ -5,10 +5,10 @@ import (
 	"io"
 	"strings"
 
-	gioapp "gioui.org/app"
-	gioevent "gioui.org/io/event"
-	"gioui.org/io/transfer"
-	"gioui.org/layout"
+	gioapp "github.com/NullPunktsystems/santokki/app"
+	gioevent "github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/io/transfer"
+	"github.com/NullPunktsystems/santokki/layout"
 )
 
 // MaxDropEventPayloadBytes bounds OS drag-and-drop URI-list transfer payloads.
