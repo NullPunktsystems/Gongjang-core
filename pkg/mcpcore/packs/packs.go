@@ -50,6 +50,8 @@ func RegisterAll(srv *mcpcore.Server, cfg PackConfig) error {
 		RegisterCyclesExport,
 		RegisterAppMeshHWVCS,
 		RegisterPlugins,
+		RegisterMechatronics,
+		RegisterDiagnostics,
 	}
 	for _, reg := range registrars {
 		if err := reg(srv, cfg); err != nil {

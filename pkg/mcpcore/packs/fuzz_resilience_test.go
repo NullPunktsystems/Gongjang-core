@@ -45,11 +45,14 @@ var ignoresArgsTools = map[string]bool{
 // optionalArgsTools succeed with defaults on nil / {} / {"bad":true} when
 // their runtime backends are attached.
 var optionalArgsTools = map[string]bool{
-	"cycles_validate_options": true,
-	"hwvcs_branch":            true,
-	"hwvcs_log":               true,
-	"materials_list":          true,
-	"topology_simp_optimize":  true,
+	"cycles_validate_options":      true,
+	"hwvcs_branch":                 true,
+	"hwvcs_log":                    true,
+	"materials_list":               true,
+	"mechatronics_bolt_circle":     true,
+	"mechatronics_fastener_lookup": true,
+	"runtime_diagnostics":          true,
+	"topology_simp_optimize":       true,
 }
 
 // backendRequiredTools must return BACKEND_UNAVAILABLE when registered with a
@@ -160,6 +163,9 @@ func TestAllPacksRegisteredCoverage(t *testing.T) {
 		"plugins_scaffold",
 		"plugins_dispatch_hook",
 		"plugins_set_param",
+		"mechatronics_fastener_lookup",
+		"mechatronics_bolt_circle",
+		"runtime_diagnostics",
 	}
 	for _, name := range mustHave {
 		if !present[name] {
