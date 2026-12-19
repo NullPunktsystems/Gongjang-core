@@ -76,27 +76,231 @@ type ProjectedSegment struct {
 	Hidden bool
 }
 
+// precompTri caches per-view Möller-Trumbore constants and 2D screen-space AABB
+// so orthographic HLR queries reject non-overlapping triangles in O(1) via a 2D grid.
+type precompTri struct {
+	a, e1, e2, h math3d.Vec3
+	f            float64
+	minU, maxU   float64
+	minV, maxV   float64
+	maxDepth     float64
+}
+
+type hlrOccGrid struct {
+	tris       []precompTri
+	nx, ny     int
+	minU, minV float64
+	invDU      float64
+	invDV      float64
+	cellOff    []int32
+	cellIdx    []int32
+	viewDir    math3d.Vec3
+}
+
+func buildHLROccGrid(raw []Tri3D, cam Camera) *hlrOccGrid {
+	const eps = 1e-6
+	g := &hlrOccGrid{
+		tris:    make([]precompTri, 0, len(raw)),
+		viewDir: cam.N,
+	}
+	gMinU, gMinV := math.Inf(1), math.Inf(1)
+	gMaxU, gMaxV := math.Inf(-1), math.Inf(-1)
+
+	for _, tr := range raw {
+		e1 := tr.B.Sub(tr.A)
+		e2 := tr.C.Sub(tr.A)
+		h := cam.N.Cross(e2)
+		a := e1.Dot(h)
+		if math.Abs(a) < 1e-10 || math.IsNaN(a) || math.IsInf(a, 0) {
+			continue
+		}
+		au, av, ad := tr.A.Dot(cam.U), tr.A.Dot(cam.V), tr.A.Dot(cam.N)
+		bu, bv, bd := tr.B.Dot(cam.U), tr.B.Dot(cam.V), tr.B.Dot(cam.N)
+		cu, cv, cd := tr.C.Dot(cam.U), tr.C.Dot(cam.V), tr.C.Dot(cam.N)
+		minU := math.Min(au, math.Min(bu, cu))
+		maxU := math.Max(au, math.Max(bu, cu))
+		minV := math.Min(av, math.Min(bv, cv))
+		maxV := math.Max(av, math.Max(bv, cv))
+		maxD := math.Max(ad, math.Max(bd, cd))
+		if math.IsNaN(minU) || math.IsNaN(maxU) || math.IsNaN(minV) || math.IsNaN(maxV) || math.IsNaN(maxD) {
+			continue
+		}
+		// Conservative AABB pad matching the 1e-6 barycentric tolerance in Möller-Trumbore.
+		padU := 1e-5*(maxU-minU) + 1e-5
+		padV := 1e-5*(maxV-minV) + 1e-5
+		minU -= padU
+		maxU += padU
+		minV -= padV
+		maxV += padV
+
+		g.tris = append(g.tris, precompTri{
+			a: tr.A, e1: e1, e2: e2, h: h, f: 1.0 / a,
+			minU: minU, maxU: maxU, minV: minV, maxV: maxV, maxDepth: maxD,
+		})
+		if minU < gMinU {
+			gMinU = minU
+		}
+		if maxU > gMaxU {
+			gMaxU = maxU
+		}
+		if minV < gMinV {
+			gMinV = minV
+		}
+		if maxV > gMaxV {
+			gMaxV = maxV
+		}
+	}
+	if len(g.tris) < 16 {
+		return g
+	}
+	spanU := gMaxU - gMinU
+	spanV := gMaxV - gMinV
+	if spanU <= eps || spanV <= eps || math.IsInf(spanU, 0) || math.IsInf(spanV, 0) {
+		return g
+	}
+	res := int(math.Sqrt(float64(len(g.tris))))
+	if res < 8 {
+		res = 8
+	} else if res > 48 {
+		res = 48
+	}
+	g.nx = res
+	g.ny = res
+	g.minU = gMinU
+	g.minV = gMinV
+	g.invDU = float64(res) / spanU
+	g.invDV = float64(res) / spanV
+
+	nCells := res * res
+	counts := make([]int32, nCells)
+	clampCell := func(v, n int) int {
+		if v < 0 {
+			return 0
+		}
+		if v >= n {
+			return n - 1
+		}
+		return v
+	}
+	totalRefs := 0
+	for i := range g.tris {
+		t := &g.tris[i]
+		x0 := clampCell(int((t.minU-gMinU)*g.invDU), res)
+		x1 := clampCell(int((t.maxU-gMinU)*g.invDU), res)
+		y0 := clampCell(int((t.minV-gMinV)*g.invDV), res)
+		y1 := clampCell(int((t.maxV-gMinV)*g.invDV), res)
+		for cy := y0; cy <= y1; cy++ {
+			row := cy * res
+			for cx := x0; cx <= x1; cx++ {
+				counts[row+cx]++
+				totalRefs++
+			}
+		}
+	}
+	g.cellOff = make([]int32, nCells+1)
+	for i := 0; i < nCells; i++ {
+		g.cellOff[i+1] = g.cellOff[i] + counts[i]
+	}
+	g.cellIdx = make([]int32, totalRefs)
+	cursor := make([]int32, nCells)
+	copy(cursor, g.cellOff[:nCells])
+	for i := range g.tris {
+		t := &g.tris[i]
+		x0 := clampCell(int((t.minU-gMinU)*g.invDU), res)
+		x1 := clampCell(int((t.maxU-gMinU)*g.invDU), res)
+		y0 := clampCell(int((t.minV-gMinV)*g.invDV), res)
+		y1 := clampCell(int((t.maxV-gMinV)*g.invDV), res)
+		ti := int32(i)
+		for cy := y0; cy <= y1; cy++ {
+			row := cy * res
+			for cx := x0; cx <= x1; cx++ {
+				c := row + cx
+				g.cellIdx[cursor[c]] = ti
+				cursor[c]++
+			}
+		}
+	}
+	return g
+}
+
+func (g *hlrOccGrid) isOccluded(p math3d.Vec3, pu, pv, pDepth float64) bool {
+	const eps = 1e-6
+	if len(g.tris) == 0 {
+		return false
+	}
+	if g.nx == 0 {
+		for i := range g.tris {
+			if g.hitTri(&g.tris[i], p, pu, pv, pDepth) {
+				return true
+			}
+		}
+		return false
+	}
+	cx := int((pu - g.minU) * g.invDU)
+	cy := int((pv - g.minV) * g.invDV)
+	if cx < 0 || cx >= g.nx || cy < 0 || cy >= g.ny {
+		return false
+	}
+	cell := cy*g.nx + cx
+	start, end := g.cellOff[cell], g.cellOff[cell+1]
+	for k := start; k < end; k++ {
+		if g.hitTri(&g.tris[g.cellIdx[k]], p, pu, pv, pDepth) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *hlrOccGrid) hitTri(tr *precompTri, p math3d.Vec3, pu, pv, pDepth float64) bool {
+	const eps = 1e-6
+	if tr.maxDepth <= pDepth+eps || pu < tr.minU || pu > tr.maxU || pv < tr.minV || pv > tr.maxV {
+		return false
+	}
+	s := p.Sub(tr.a)
+	u := tr.f * s.Dot(tr.h)
+	if u < -1e-6 || u > 1.0+1e-6 {
+		return false
+	}
+	q := s.Cross(tr.e1)
+	v := tr.f * g.viewDir.Dot(q)
+	if v < -1e-6 || u+v > 1.0+1e-6 {
+		return false
+	}
+	t := tr.f * tr.e2.Dot(q)
+	return t > eps
+}
+
 // ProjectWithHLR projects all 3D edges into 2D view space, subdivides each edge,
 // and tests midpoint visibility against all occluding triangles along the view ray.
 func ProjectWithHLR(scene Scene3D, cam Camera, subSamples int) []ProjectedSegment {
 	if subSamples < 1 {
 		subSamples = 4
 	}
+	grid := buildHLROccGrid(scene.Tris, cam)
 	out := make([]ProjectedSegment, 0, len(scene.Edges)*subSamples)
+	invSub := 1.0 / float64(subSamples)
 	for _, e := range scene.Edges {
+		qA, dA := cam.Project(e.A)
+		qB, dB := cam.Project(e.B)
+		dqX, dqY := qB.X-qA.X, qB.Y-qA.Y
+		if math.Hypot(dqX, dqY)*invSub < 1e-9 && !math.IsNaN(dqX) && !math.IsNaN(dqY) {
+			continue
+		}
 		for i := 0; i < subSamples; i++ {
-			t0 := float64(i) / float64(subSamples)
-			t1 := float64(i+1) / float64(subSamples)
-			p0 := e.A.Lerp(e.B, t0)
-			p1 := e.A.Lerp(e.B, t1)
-			mid := e.A.Lerp(e.B, 0.5*(t0+t1))
-			q0, _ := cam.Project(p0)
-			q1, _ := cam.Project(p1)
+			t0 := float64(i) * invSub
+			t1 := float64(i+1) * invSub
+			tMid := 0.5 * (t0 + t1)
+			q0 := math3d.Vec2{X: qA.X + dqX*t0, Y: qA.Y + dqY*t0}
+			q1 := math3d.Vec2{X: qA.X + dqX*t1, Y: qA.Y + dqY*t1}
 			d := q0.Dist(q1)
 			if !(d >= 1e-9) || math.IsInf(d, 0) {
 				continue
 			}
-			hidden := isOccluded(mid, cam.N, scene.Tris)
+			mid := e.A.Lerp(e.B, tMid)
+			midU := qA.X + dqX*tMid
+			midV := qA.Y + dqY*tMid
+			midDepth := dA + (dB-dA)*tMid
+			hidden := grid.isOccluded(mid, midU, midV, midDepth)
 			layer := e.Layer
 			if hidden {
 				layer = standards.LayerHidden
@@ -148,8 +352,13 @@ func BBoxOfSegments(segs []ProjectedSegment) vector.BBox2D {
 		return vector.BBox2D{}
 	}
 	b := vector.BBox2D{MinX: math.Inf(1), MinY: math.Inf(1), MaxX: math.Inf(-1), MaxY: math.Inf(-1)}
+	found := false
 	for _, s := range segs {
-		for _, p := range []math3d.Vec2{s.A, s.B} {
+		for _, p := range [2]math3d.Vec2{s.A, s.B} {
+			if math.IsNaN(p.X) || math.IsInf(p.X, 0) || math.IsNaN(p.Y) || math.IsInf(p.Y, 0) {
+				continue
+			}
+			found = true
 			if p.X < b.MinX {
 				b.MinX = p.X
 			}
@@ -163,6 +372,9 @@ func BBoxOfSegments(segs []ProjectedSegment) vector.BBox2D {
 				b.MaxY = p.Y
 			}
 		}
+	}
+	if !found {
+		return vector.BBox2D{}
 	}
 	return b
 }

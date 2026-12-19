@@ -41,7 +41,10 @@ type BulkheadRingSpec struct {
 func SliceFoilRibs(ribs []FoilRibSpec) []CuttingContour {
 	contours := make([]CuttingContour, 0, len(ribs)*3)
 	for idx, rib := range ribs {
-		if rib.ChordMM <= 1e-3 || math.IsNaN(rib.ChordMM) || math.IsInf(rib.ChordMM, 0) || len(rib.ProfilePts) < 3 {
+		if rib.ChordMM <= 1e-3 || math.IsNaN(rib.ChordMM) || math.IsInf(rib.ChordMM, 0) ||
+			math.IsNaN(rib.OffsetXMM) || math.IsInf(rib.OffsetXMM, 0) ||
+			math.IsNaN(rib.OffsetYMM) || math.IsInf(rib.OffsetYMM, 0) ||
+			len(rib.ProfilePts) < 3 {
 			continue
 		}
 		label := rib.Label
@@ -69,14 +72,14 @@ func SliceFoilRibs(ribs []FoilRibSpec) []CuttingContour {
 		})
 
 		sparW := rib.SparWidthMM
-		if sparW <= 0 {
+		if math.IsNaN(sparW) || math.IsInf(sparW, 0) || sparW <= 0 {
 			sparW = math.Max(4.0, 0.03*rib.ChordMM)
 		}
 		for _, spar := range [2]struct {
 			suffix string
 			frac   float64
 		}{{"SPAR_FRONT", rib.FrontSparFrac}, {"SPAR_REAR", rib.RearSparFrac}} {
-			if spar.frac <= 0.02 || spar.frac >= 0.98 {
+			if math.IsNaN(spar.frac) || math.IsInf(spar.frac, 0) || spar.frac <= 0.02 || spar.frac >= 0.98 {
 				continue
 			}
 			yMin, yMax, ok := foilYBoundsAtFrac(rib.ProfilePts, spar.frac)

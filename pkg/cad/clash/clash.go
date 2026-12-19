@@ -151,6 +151,7 @@ func CheckAssemblyClash(items []AssemblyItem, minClearanceMM float64) (*ClashRep
 	}
 
 	const eps = 1e-12
+	var scratch clashScratch
 	for i := 0; i < len(prepared); i++ {
 		for j := i + 1; j < len(prepared); j++ {
 			rep.PairsChecked++
@@ -169,7 +170,7 @@ func CheckAssemblyClash(items []AssemblyItem, minClearanceMM float64) (*ClashRep
 			}
 
 			if len(a.tris) > 0 && len(b.tris) > 0 {
-				hit, pen, dist, pt := narrowPhaseMeshPair(a.tris, b.tris, minClearanceM)
+				hit, pen, dist, pt := scratch.narrowPhaseMeshPair(a.tris, a.bMin, a.bMax, b.tris, b.bMin, b.bMax, minClearanceM)
 				if hit {
 					if pen <= 0 {
 						pen = aabbOverlapDepth(a.bMin, a.bMax, b.bMin, b.bMax)
@@ -234,7 +235,16 @@ func CheckAssemblyClash(items []AssemblyItem, minClearanceMM float64) (*ClashRep
 }
 
 func prepareItem(it AssemblyItem) ([3]float64, [3]float64, []tri3, error) {
+	totalTris := 0
+	for _, mb := range it.Meshes {
+		if mb != nil {
+			totalTris += len(mb.Indices) / 3
+		}
+	}
 	var tris []tri3
+	if totalTris > 0 {
+		tris = make([]tri3, 0, totalTris)
+	}
 	meshBBox := math3d.EmptyBBox3()
 	for _, mb := range it.Meshes {
 		if mb == nil {
@@ -275,6 +285,205 @@ func prepareItem(it AssemblyItem) ([3]float64, [3]float64, []tri3, error) {
 		}
 	}
 	return bMin, bMax, tris, nil
+}
+
+type clashBVHNode struct {
+	bMin  [3]float64
+	bMax  [3]float64
+	left  int32 // >=0: left child index; <0: leaf with start = ^left
+	right int32 // if internal: right child index; if leaf: count
+}
+
+type clashScratch struct {
+	candA []int32
+	candB []int32
+	nodes []clashBVHNode
+	stack [64]int32
+}
+
+func (sc *clashScratch) buildBVHRange(tris []tri3, start, end, depth int) int32 {
+	nodeIdx := int32(len(sc.nodes))
+	sc.nodes = append(sc.nodes, clashBVHNode{})
+	first := &tris[sc.candB[start]]
+	bMin := first.bMin
+	bMax := first.bMax
+	for i := start + 1; i < end; i++ {
+		t := &tris[sc.candB[i]]
+		for k := 0; k < 3; k++ {
+			if t.bMin[k] < bMin[k] {
+				bMin[k] = t.bMin[k]
+			}
+			if t.bMax[k] > bMax[k] {
+				bMax[k] = t.bMax[k]
+			}
+		}
+	}
+	count := end - start
+	if count <= 8 || depth >= 28 {
+		sc.nodes[nodeIdx] = clashBVHNode{
+			bMin:  bMin,
+			bMax:  bMax,
+			left:  ^int32(start),
+			right: int32(count),
+		}
+		return nodeIdx
+	}
+	// Split along longest AABB axis at midpoint of centroids.
+	axis := 0
+	ext0 := bMax[0] - bMin[0]
+	ext1 := bMax[1] - bMin[1]
+	ext2 := bMax[2] - bMin[2]
+	if ext1 > ext0 {
+		axis = 1
+		ext0 = ext1
+	}
+	if ext2 > ext0 {
+		axis = 2
+	}
+	midVal := 0.5 * (bMin[axis] + bMax[axis])
+	l, r := start, end-1
+	for l <= r {
+		t := &tris[sc.candB[l]]
+		c := 0.5 * (t.bMin[axis] + t.bMax[axis])
+		if c < midVal {
+			l++
+		} else {
+			sc.candB[l], sc.candB[r] = sc.candB[r], sc.candB[l]
+			r--
+		}
+	}
+	mid := l
+	if mid == start || mid == end {
+		mid = start + count/2
+	}
+	leftChild := sc.buildBVHRange(tris, start, mid, depth+1)
+	rightChild := sc.buildBVHRange(tris, mid, end, depth+1)
+	sc.nodes[nodeIdx] = clashBVHNode{
+		bMin:  bMin,
+		bMax:  bMax,
+		left:  leftChild,
+		right: rightChild,
+	}
+	return nodeIdx
+}
+
+func (sc *clashScratch) narrowPhaseMeshPair(
+	trisA []tri3, aMin, aMax [3]float64,
+	trisB []tri3, bMin, bMax [3]float64,
+	minClearanceM float64,
+) (intersect bool, penM, minDist float64, contact [3]float64) {
+	minDist = math.Inf(1)
+	cutoff := minClearanceM + 1e-12
+	cutoffSq := cutoff * cutoff
+	minDistSq := cutoffSq
+
+	// Filter each mesh to triangles within cutoff of the partner's AABB.
+	sc.candA = sc.candA[:0]
+	for i := range trisA {
+		if aabbDistSq(trisA[i].bMin, trisA[i].bMax, bMin, bMax) <= cutoffSq {
+			sc.candA = append(sc.candA, int32(i))
+		}
+	}
+	if len(sc.candA) == 0 {
+		return false, 0, minDist, contact
+	}
+	sc.candB = sc.candB[:0]
+	for j := range trisB {
+		if aabbDistSq(trisB[j].bMin, trisB[j].bMax, aMin, aMax) <= cutoffSq {
+			sc.candB = append(sc.candB, int32(j))
+		}
+	}
+	if len(sc.candB) == 0 {
+		return false, 0, minDist, contact
+	}
+
+	// Small candidate sets: direct tight scan without BVH build overhead.
+	if len(sc.candA)*len(sc.candB) <= 256 || len(sc.candB) <= 16 {
+		for _, ia := range sc.candA {
+			ta := &trisA[ia]
+			for _, ib := range sc.candB {
+				tb := &trisB[ib]
+				dSq := aabbDistSq(ta.bMin, ta.bMax, tb.bMin, tb.bMax)
+				if dSq > cutoffSq {
+					continue
+				}
+				if dSq <= 1e-18 {
+					if hit, pt := triTriIntersect(ta.a, ta.b, ta.c, tb.a, tb.b, tb.c); hit {
+						ov := aabbOverlapDepth(ta.bMin, ta.bMax, tb.bMin, tb.bMax)
+						if ov < 1e-6 {
+							ov = 1e-6
+						}
+						return true, ov, 0, pt
+					}
+				} else if dSq >= minDistSq {
+					continue
+				}
+				d, pt := triTriClosestDist(ta.a, ta.b, ta.c, tb.a, tb.b, tb.c)
+				if d < minDist {
+					minDist = d
+					if sq := d * d; sq < minDistSq {
+						minDistSq = sq
+					}
+					contact = pt
+				}
+			}
+		}
+		return false, 0, minDist, contact
+	}
+
+	// Build flat BVH over candB and query each candidate triangle in candA.
+	sc.nodes = sc.nodes[:0]
+	root := sc.buildBVHRange(trisB, 0, len(sc.candB), 0)
+	for _, ia := range sc.candA {
+		ta := &trisA[ia]
+		sp := 1
+		sc.stack[0] = root
+		for sp > 0 {
+			sp--
+			n := &sc.nodes[sc.stack[sp]]
+			ndSq := aabbDistSq(ta.bMin, ta.bMax, n.bMin, n.bMax)
+			if ndSq > cutoffSq || (ndSq > 1e-18 && ndSq >= minDistSq) {
+				continue
+			}
+			if n.left < 0 {
+				start := int(^n.left)
+				end := start + int(n.right)
+				for k := start; k < end; k++ {
+					tb := &trisB[sc.candB[k]]
+					dSq := aabbDistSq(ta.bMin, ta.bMax, tb.bMin, tb.bMax)
+					if dSq > cutoffSq {
+						continue
+					}
+					if dSq <= 1e-18 {
+						if hit, pt := triTriIntersect(ta.a, ta.b, ta.c, tb.a, tb.b, tb.c); hit {
+							ov := aabbOverlapDepth(ta.bMin, ta.bMax, tb.bMin, tb.bMax)
+							if ov < 1e-6 {
+								ov = 1e-6
+							}
+							return true, ov, 0, pt
+						}
+					} else if dSq >= minDistSq {
+						continue
+					}
+					d, pt := triTriClosestDist(ta.a, ta.b, ta.c, tb.a, tb.b, tb.c)
+					if d < minDist {
+						minDist = d
+						if sq := d * d; sq < minDistSq {
+							minDistSq = sq
+						}
+						contact = pt
+					}
+				}
+				continue
+			}
+			if sp+2 <= len(sc.stack) {
+				sc.stack[sp] = n.right
+				sc.stack[sp+1] = n.left
+				sp += 2
+			}
+		}
+	}
+	return false, 0, minDist, contact
 }
 
 func narrowPhaseMeshPair(trisA, trisB []tri3, minClearanceM float64) (intersect bool, penM, minDist float64, contact [3]float64) {

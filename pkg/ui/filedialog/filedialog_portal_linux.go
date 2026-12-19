@@ -74,8 +74,10 @@ func runPortalFileChooser(method, title, defaultName, filterLabel, pattern strin
 	conn.Signal(sigCh)
 	defer conn.RemoveSignal(sigCh)
 
+	// Register the Request.Response match on the interface/member before calling
+	// the portal so legacy portals that return an actualPath != reqPath cannot
+	// emit Response before a second match rule is added (eliminating TOCTOU).
 	matchOpts := []dbus.MatchOption{
-		dbus.WithMatchObjectPath(reqPath),
 		dbus.WithMatchInterface(portalRequestIF),
 		dbus.WithMatchMember("Response"),
 	}
@@ -103,17 +105,6 @@ func runPortalFileChooser(method, title, defaultName, filterLabel, pattern strin
 	call := obj.Call(portalChooserIF+"."+method, 0, "", stripNUL(title), options)
 	if err := call.Store(&actualPath); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
-
-	if actualPath != "" && actualPath != reqPath {
-		altMatch := []dbus.MatchOption{
-			dbus.WithMatchObjectPath(actualPath),
-			dbus.WithMatchInterface(portalRequestIF),
-			dbus.WithMatchMember("Response"),
-		}
-		if addErr := conn.AddMatchSignal(altMatch...); addErr == nil {
-			defer func() { _ = conn.RemoveMatchSignal(altMatch...) }()
-		}
 	}
 
 	for sig := range sigCh {
