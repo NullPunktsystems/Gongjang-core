@@ -443,11 +443,15 @@ func EvaluatePipePressureDrop(spec OpenPartSpec, flowLPM, densityKgM3, viscosity
 
 // EvaluatePumpShaftPowerW returns shaft/electrical input power (Watts) required
 // for flowLPM against deltaPBar at overall efficiency eff in (0, 1].
+//syubil:requires finite(flowLPM) && flowLPM >= 0 && flowLPM <= 1e6 && finite(deltaPBar) && deltaPBar >= 0 && deltaPBar <= 1e4 && finite(eff)
+//syubil:ensures finite(result) && result >= 0
+//syubil:no_nan
+//syubil:no_div_zero
 func EvaluatePumpShaftPowerW(flowLPM, deltaPBar, eff float64) float64 {
-	if flowLPM <= 0 || deltaPBar <= 0 {
+	if math.IsNaN(flowLPM) || math.IsNaN(deltaPBar) || flowLPM <= 0 || deltaPBar <= 0 {
 		return 0
 	}
-	if eff <= 0.05 || eff > 1.0 {
+	if math.IsNaN(eff) || eff <= 0.05 || eff > 1.0 {
 		eff = 0.72
 	}
 	qM3S := flowLPM / 60000.0

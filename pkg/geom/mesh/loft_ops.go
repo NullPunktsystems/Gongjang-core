@@ -16,8 +16,10 @@ func isFiniteVec3(v math3d.Vec3) bool {
 	return isFiniteFloat(v.X) && isFiniteFloat(v.Y) && isFiniteFloat(v.Z)
 }
 
+//syubil:ensures finite(result)
+//syubil:no_nan
 func sanitizeOBJFloat(v float64) float64 {
-	if !isFiniteFloat(v) || math.Abs(v) < 0.5e-6 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) < 0.5e-6 {
 		return 0
 	}
 	return v

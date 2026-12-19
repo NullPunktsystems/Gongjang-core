@@ -109,12 +109,16 @@ func EarClip2D(pts [][2]float64) [][3]int {
 	}
 	refreshReflex()
 
-	isEar := func(pos int, allowCollinear bool) (bool, float64) {
+	isEar := func(pos int, allowCollinear bool, maxDiag float64) (bool, float64) {
 		m := len(idx)
 		prevIdx := idx[(pos-1+m)%m]
 		currIdx := idx[pos]
 		nextIdx := idx[(pos+1)%m]
 		a, b, c := pts[prevIdx], pts[currIdx], pts[nextIdx]
+		diagSq := distSq2D(a, c)
+		if diagSq >= maxDiag {
+			return false, 0
+		}
 		cr := cross2D(a, b, c)
 		if allowCollinear {
 			if cr < -areaEps {
@@ -125,19 +129,28 @@ func EarClip2D(pts [][2]float64) [][3]int {
 				return false, 0
 			}
 		}
-		for _, vIdx := range reflex {
-			if vIdx == prevIdx || vIdx == currIdx || vIdx == nextIdx {
-				continue
-			}
-			p := pts[vIdx]
-			if distSq2D(p, a) <= dupEpsSq || distSq2D(p, b) <= dupEpsSq || distSq2D(p, c) <= dupEpsSq {
-				continue
-			}
-			if pointInTriCCW2D(p, a, b, c, areaEps) {
-				return false, 0
+		if len(reflex) > 0 {
+			minX := min(a[0], min(b[0], c[0])) - 1e-9
+			maxX := max(a[0], max(b[0], c[0])) + 1e-9
+			minY := min(a[1], min(b[1], c[1])) - 1e-9
+			maxY := max(a[1], max(b[1], c[1])) + 1e-9
+			for _, vIdx := range reflex {
+				if vIdx == prevIdx || vIdx == currIdx || vIdx == nextIdx {
+					continue
+				}
+				p := pts[vIdx]
+				if p[0] < minX || p[0] > maxX || p[1] < minY || p[1] > maxY {
+					continue
+				}
+				if distSq2D(p, a) <= dupEpsSq || distSq2D(p, b) <= dupEpsSq || distSq2D(p, c) <= dupEpsSq {
+					continue
+				}
+				if pointInTriCCW2D(p, a, b, c, areaEps) {
+					return false, 0
+				}
 			}
 		}
-		return true, distSq2D(a, c)
+		return true, diagSq
 	}
 
 	for len(idx) > 3 {
@@ -146,7 +159,7 @@ func EarClip2D(pts [][2]float64) [][3]int {
 
 		// Pass 1: strictly convex empty ear with shortest closing diagonal.
 		for i := 0; i < len(idx); i++ {
-			if ok, diagSq := isEar(i, false); ok && diagSq < bestDiag {
+			if ok, diagSq := isEar(i, false, bestDiag); ok {
 				bestDiag = diagSq
 				bestPos = i
 			}
@@ -155,7 +168,7 @@ func EarClip2D(pts [][2]float64) [][3]int {
 		// Pass 2: allow collinear ears along straight polygon edges.
 		if bestPos < 0 {
 			for i := 0; i < len(idx); i++ {
-				if ok, diagSq := isEar(i, true); ok && diagSq < bestDiag {
+				if ok, diagSq := isEar(i, true, bestDiag); ok {
 					bestDiag = diagSq
 					bestPos = i
 				}
