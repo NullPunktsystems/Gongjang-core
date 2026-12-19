@@ -376,7 +376,7 @@ func isFiniteVec2(v math3d.Vec2) bool {
 }
 
 func clampFloat(v, lo, hi float64) float64 {
-	if v < lo {
+	if math.IsNaN(v) || v < lo {
 		return lo
 	}
 	if v > hi {

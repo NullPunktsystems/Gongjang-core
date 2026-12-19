@@ -43,8 +43,13 @@ type ClassISizingResult struct {
 
 // SolveClassI runs Raymer's iterative empty-weight fraction regression (SI internal).
 func SolveClassI(in ClassISizingInput) (ClassISizingResult, error) {
-	if in.FuelFraction <= 0 || in.FuelFraction >= 0.85 {
+	if math.IsNaN(in.FuelFraction) || math.IsInf(in.FuelFraction, 0) || in.FuelFraction <= 0 || in.FuelFraction >= 0.85 {
 		return ClassISizingResult{}, errors.New("mass: invalid fuel fraction")
+	}
+	if math.IsNaN(in.CrewKg) || math.IsInf(in.CrewKg, 0) || in.CrewKg < 0 ||
+		math.IsNaN(in.PayloadKg) || math.IsInf(in.PayloadKg, 0) || in.PayloadKg < 0 ||
+		in.CrewKg+in.PayloadKg <= 0 {
+		return ClassISizingResult{}, errors.New("mass: invalid non-finite or non-positive crew/payload mass")
 	}
 	var a, c float64
 	switch in.Class {

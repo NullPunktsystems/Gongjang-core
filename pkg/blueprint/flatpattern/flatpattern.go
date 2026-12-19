@@ -73,11 +73,28 @@ type FlatPattern struct {
 
 // BendAllowance computes BA = theta_rad * (R_inside + K * t).
 func BendAllowance(angleDeg, insideRadiusM, thicknessM, kFactor float64) float64 {
+	if math.IsNaN(angleDeg) || math.IsInf(angleDeg, 0) ||
+		math.IsNaN(insideRadiusM) || math.IsInf(insideRadiusM, 0) ||
+		math.IsNaN(thicknessM) || math.IsInf(thicknessM, 0) ||
+		math.IsNaN(kFactor) || math.IsInf(kFactor, 0) {
+		return 0
+	}
 	return (angleDeg * math.Pi / 180.0) * (insideRadiusM + kFactor*thicknessM)
 }
 
 // BendDeduction computes BD = 2*(R_inside + t)*tan(theta/2) - BA.
 func BendDeduction(angleDeg, insideRadiusM, thicknessM, kFactor float64) float64 {
+	if math.IsNaN(angleDeg) || math.IsInf(angleDeg, 0) ||
+		math.IsNaN(insideRadiusM) || math.IsInf(insideRadiusM, 0) ||
+		math.IsNaN(thicknessM) || math.IsInf(thicknessM, 0) ||
+		math.IsNaN(kFactor) || math.IsInf(kFactor, 0) {
+		return 0
+	}
+	if angleDeg > 179.5 {
+		angleDeg = 179.5
+	} else if angleDeg < -179.5 {
+		angleDeg = -179.5
+	}
 	theta := angleDeg * math.Pi / 180.0
 	ossb := (insideRadiusM + thicknessM) * math.Tan(theta*0.5)
 	return 2.0*ossb - BendAllowance(angleDeg, insideRadiusM, thicknessM, kFactor)
