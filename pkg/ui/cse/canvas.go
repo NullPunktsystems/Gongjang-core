@@ -55,7 +55,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		e.viewStationIdx = sIdx
 	}
 	pxPerM := e.viewPxPerM
-	if e.dragVert >= 0 && e.dragPxPerM > 0 {
+	if (e.dragVert >= 0 || e.dragTanVert >= 0) && e.dragPxPerM > 0 {
 		pxPerM = e.dragPxPerM
 	}
 
@@ -75,12 +75,13 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	for i, pt := range contourPts {
 		verts[i] = toScreen(pt[0], pt[1])
 	}
+	tanHandles := collectVisibleTangentHandles(sec, e.selectedVerts, e.activeVert, e.dragTanVert, toScreen)
 
 	area := clip.Rect{Max: sz}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &e.canvasTag)
 	if e.panning {
 		pointer.CursorGrabbing.Add(gtx.Ops)
-	} else if e.hoverVert >= 0 || e.hoverEdge >= 0 {
+	} else if e.hoverVert >= 0 || e.hoverEdge >= 0 || e.hoverTanVert >= 0 {
 		pointer.CursorPointer.Add(gtx.Ops)
 	}
 
@@ -98,7 +99,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	}
 
 	// Escape cancels an active vertex drag or marquee and restores exact pre-drag coords (#20).
-	if e.focused || e.dragVert >= 0 || e.marqueeActive {
+	if e.focused || e.dragVert >= 0 || e.dragTanVert >= 0 || e.marqueeActive {
 		for {
 			ev, ok := gtx.Event(key.Filter{Focus: &e.canvasTag, Name: key.NameEscape})
 			if !ok {
@@ -119,6 +120,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				key.Filter{Focus: &e.canvasTag, Name: key.NameDeleteForward},
 				key.Filter{Focus: &e.canvasTag, Name: key.NameDeleteBackward},
 				key.Filter{Focus: &e.canvasTag, Name: "I"},
+				key.Filter{Focus: &e.canvasTag, Name: "C"},
 			)
 			if !ok {
 				break
@@ -135,6 +137,11 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				}
 			case "I":
 				if e.InsertVertex() {
+					sec = e.currentSection(sIdx)
+					gtx.Execute(op.InvalidateCmd{})
+				}
+			case "C":
+				if e.ToggleSelectedHardCorner() {
 					sec = e.currentSection(sIdx)
 					gtx.Execute(op.InvalidateCmd{})
 				}
@@ -207,20 +214,29 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				e.viewPanZ = zM - float64(cy-pe.Position.Y)/newPxPerM
 				e.viewPxPerM = newPxPerM
 				pxPerM = newPxPerM
-				if e.dragVert >= 0 {
+				if e.dragVert >= 0 || e.dragTanVert >= 0 {
 					e.dragPxPerM = newPxPerM
 				}
 				gtx.Execute(op.InvalidateCmd{})
 			}
 		case pointer.Move:
-			hv := nearestVertex(verts, pe.Position, 11)
-			he := -1
-			if hv < 0 {
-				he, _, _ = nearestEdge(verts, open, pe.Position, 10)
+			htv, hto, hitTan := nearestTangentHandle(tanHandles, pe.Position, 10)
+			if !hitTan {
+				htv = -1
 			}
-			if e.hoverVert != hv || e.hoverEdge != he {
+			hv := -1
+			he := -1
+			if !hitTan {
+				hv = nearestVertex(verts, pe.Position, 11)
+				if hv < 0 {
+					he, _, _ = nearestEdge(verts, open, pe.Position, 10)
+				}
+			}
+			if e.hoverVert != hv || e.hoverEdge != he || e.hoverTanVert != htv || e.hoverTanOut != hto {
 				e.hoverVert = hv
 				e.hoverEdge = he
+				e.hoverTanVert = htv
+				e.hoverTanOut = hto
 				if e.cb.OnVertexFocus != nil {
 					e.cb.OnVertexFocus(e.activeVert, e.hoverVert)
 				}
@@ -236,6 +252,27 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				e.panStartScreen = pe.Position
 				e.panStartY = e.viewPanY
 				e.panStartZ = e.viewPanZ
+				e.marqueeActive = false
+				continue
+			}
+
+			// Check visible Bezier tangent handles first when in smooth mode.
+			if tv, tout, ok := nearestTangentHandle(tanHandles, pe.Position, 10); ok {
+				e.lastClickEdge = -1
+				e.dragVert = -1
+				e.dragTanVert = tv
+				e.dragTanOut = tout
+				e.dragPxPerM = pxPerM
+				e.dragStaIdx = sIdx
+				e.dragOrigSec = sec.Clone()
+				e.dragCurSec = sec.Clone()
+				e.dragDirty = false
+				if e.pendingSec != nil {
+					cp := e.pendingSec.Clone()
+					e.dragOrigPending = &cp
+				} else {
+					e.dragOrigPending = nil
+				}
 				e.marqueeActive = false
 				continue
 			}
@@ -343,7 +380,28 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			if e.dragCanceled {
 				continue
 			}
-			if e.dragVert >= 0 {
+			if e.dragTanVert >= 0 {
+				breakC1 := pe.Modifiers.Contain(key.ModAlt)
+				origPts := ContourPoints(e.dragOrigSec, e.vertexCount())
+				if e.dragTanVert < len(origPts) {
+					anchor := origPts[e.dragTanVert]
+					updated := setVertexTangentWithCount(
+						e.dragOrigSec,
+						e.dragTanVert,
+						e.dragTanOut,
+						yM-anchor[0],
+						zM-anchor[1],
+						breakC1,
+						e.xMirror,
+						e.yMirror,
+						len(origPts),
+					)
+					sec = updated
+					e.dragCurSec = updated.Clone()
+					e.dragDirty = true
+					dragMoved = true
+				}
+			} else if e.dragVert >= 0 {
 				altHeld := pe.Modifiers.Contain(key.ModAlt)
 				var updated Section
 				if len(e.selectedVerts) > 1 && e.selectedVerts[e.dragVert] {
@@ -409,11 +467,15 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 				}
 				e.marqueeActive = false
 			}
-			if e.dragVert >= 0 {
+			if e.dragVert >= 0 || e.dragTanVert >= 0 {
+				desc := "Sculpt Cross-Section"
+				if e.dragTanVert >= 0 {
+					desc = "Edit Curve Tangent"
+				}
 				dragMoved = false
 				if e.autoApply {
 					if e.dragDirty {
-						e.commitStation(e.dragStaIdx, e.dragCurSec, "Sculpt Cross-Section")
+						e.commitStation(e.dragStaIdx, e.dragCurSec, desc)
 					}
 				} else if e.dragDirty {
 					cp := e.dragCurSec.Clone()
@@ -432,7 +494,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		}
 	}
 
-	if dragMoved && e.dragVert >= 0 {
+	if dragMoved && (e.dragVert >= 0 || e.dragTanVert >= 0) {
 		if e.autoApply {
 			e.previewStation(e.dragStaIdx, e.dragCurSec)
 		} else {
@@ -452,6 +514,7 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	canvasRR := clip.UniformRRect(rect, gtx.Dp(th.RadiusCard))
 	canvasClip := canvasRR.Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, bgCol, canvasRR.Op(gtx.Ops))
+	e.underlay.drawOnCanvas(gtx.Ops, sz, toScreen)
 
 	originPt := toScreen(0, 0)
 	gridStepPx := float32(math.Max(18, pxPerM*0.25))
@@ -532,44 +595,12 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 		verts[i] = toScreen(pt[0], pt[1])
 	}
 
-	// Cross-section contour polyline.
-	var ring clip.Path
-	ring.Begin(gtx.Ops)
-	if len(sec.ContourYZ) >= 3 {
-		for i, pt := range verts {
-			if i == 0 {
-				ring.MoveTo(pt)
-			} else {
-				ring.LineTo(pt)
-			}
-		}
-		if !open {
-			ring.Close()
-		}
-	} else {
-		const smoothN = 64
-		startRad := startDeg * math.Pi / 180.0
-		endRad := endDeg * math.Pi / 180.0
-		for i := 0; i <= smoothN; i++ {
-			var thAng float64
-			if open {
-				thAng = startRad + (endRad-startRad)*float64(i)/smoothN
-			} else {
-				thAng = 2.0 * math.Pi * float64(i) / smoothN
-			}
-			y, z := EvaluatePoint(sec, thAng)
-			pt := toScreen(y, z)
-			if i == 0 {
-				ring.MoveTo(pt)
-			} else {
-				ring.LineTo(pt)
-			}
-		}
-		if !open {
-			ring.Close()
-		}
+	// Cross-section contour curve (smooth cubic Bezier / polyline / parametric).
+	drawContourCurve(gtx.Ops, sec, verts, open, startDeg, endDeg, toScreen, contourCol)
+	tanHandles = collectVisibleTangentHandles(sec, e.selectedVerts, e.activeVert, e.dragTanVert, toScreen)
+	if len(tanHandles) > 0 {
+		drawTangentHandles(gtx.Ops, th, tanHandles, verts, e.dragTanVert, e.dragTanOut, e.hoverTanVert, e.hoverTanOut)
 	}
-	paint.FillShape(gtx.Ops, contourCol, clip.Stroke{Path: ring.End(), Width: 1.8}.Op())
 
 	// Highlight hovered edge when ready for double-click vertex insertion (#59).
 	if e.hoverVert < 0 && e.hoverEdge >= 0 && len(verts) >= 2 {
@@ -608,8 +639,16 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			r = 4
 			handleCol = highlightCol
 		}
-		handleBox := image.Rect(int(pt.X)-r, int(pt.Y)-r, int(pt.X)+r, int(pt.Y)+r)
-		paint.FillShape(gtx.Ops, handleCol, clip.Rect(handleBox).Op())
+		isHard := vertexMetaAt(sec, i).HardCorner
+		if isHard {
+			if i != e.dragVert && !e.selectedVerts[i] && e.activeVert != i && i != e.hoverVert {
+				handleCol = endCapCol
+			}
+			drawHardCornerDiamond(gtx.Ops, pt, float32(r+2), handleCol)
+		} else {
+			handleBox := image.Rect(int(pt.X)-r, int(pt.Y)-r, int(pt.X)+r, int(pt.Y)+r)
+			paint.FillShape(gtx.Ops, handleCol, clip.Rect(handleBox).Op())
+		}
 
 		if i%labelStride != 0 && i != e.dragVert && i != e.hoverVert && !(open && i == len(verts)-1) {
 			continue
@@ -708,6 +747,8 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 
 func (e *Editor) resetDragState() {
 	e.dragVert = -1
+	e.dragTanVert = -1
+	e.dragTanOut = false
 	e.dragPartners = MirrorPartners{XIdx: -1, YIdx: -1, XYIdx: -1}
 	e.dragStartPts = nil
 	e.dragMultiPartners = nil

@@ -56,8 +56,10 @@ type Section struct {
 	OpenLoop        bool         `json:"open_loop,omitempty"`
 	OpenArcStartDeg float64      `json:"open_arc_start_deg,omitempty"`
 	OpenArcEndDeg   float64      `json:"open_arc_end_deg,omitempty"`
-	ContourYZ       [][2]float64 `json:"contour_yz,omitempty"`
-	PanelMaterial   string       `json:"panel_material,omitempty"`
+	ContourYZ       [][2]float64        `json:"contour_yz,omitempty"`
+	SmoothContour   bool                `json:"smooth_contour,omitempty"`
+	VertexMeta      []ContourVertexMeta `json:"vertex_meta,omitempty"`
+	PanelMaterial   string              `json:"panel_material,omitempty"`
 }
 
 // Clone returns a deep copy of s including its freeform ContourYZ slice.
@@ -67,6 +69,7 @@ func (s Section) Clone() Section {
 		cp.ContourYZ = make([][2]float64, len(s.ContourYZ))
 		copy(cp.ContourYZ, s.ContourYZ)
 	}
+	cp.VertexMeta = cloneVertexMeta(s.VertexMeta)
 	return cp
 }
 
@@ -94,7 +97,13 @@ func (s Section) EffectiveOpenArc() (open bool, startDeg, endDeg float64) {
 // by arc length anchored at top-dead-center (theta = pi/2).
 func EvaluatePoint(s Section, theta float64) (float64, float64) {
 	if len(s.ContourYZ) >= 3 {
-		y, z := sampleContourYZ(s.ContourYZ, (theta-math.Pi*0.5)/(2.0*math.Pi), true)
+		frac := (theta - math.Pi*0.5) / (2.0 * math.Pi)
+		var y, z float64
+		if s.SmoothContour {
+			y, z = evaluateSmoothContourLocal(s, frac)
+		} else {
+			y, z = sampleContourYZ(s.ContourYZ, frac, true)
+		}
 		return applyTransformYZ(s, y, z)
 	}
 	rx := math.Max(s.Width*0.5, 0.005)
@@ -281,6 +290,7 @@ func bakeContourTransform(out *Section, src Section, vertCount int) {
 		out.RotateDeg = 0
 		out.OffsetY = 0
 	} else if out.RotateDeg != 0 || out.OffsetY != 0 {
+		rotateVertexMetaTangents(out, out.RotateDeg)
 		out.ContourYZ = ContourPoints(*out, len(out.ContourYZ))
 		out.RotateDeg = 0
 		out.OffsetY = 0
@@ -583,6 +593,7 @@ func deleteVerticesWithDefault(sec Section, selected []int, defaultCount int) (S
 		}
 	}
 	out.ContourYZ = kept
+	out.VertexMeta = filterVertexMetaOnDelete(out.VertexMeta, delSet, n-len(valid))
 	recomputeSectionBounds(&out)
 	return out, true
 }
@@ -614,6 +625,7 @@ func NudgeVertices(sec Section, selected []int, dy, dz float64) Section {
 func PresetSection(base Section, kind PresetKind, clipboard *Section) Section {
 	target := base.Clone()
 	target.ContourYZ = nil
+	target.VertexMeta = nil
 	switch kind {
 	case PresetCircle:
 		target.Shape = "ellipse"
@@ -758,33 +770,6 @@ func applyTransformYZ(s Section, y, z float64) (float64, float64) {
 		y, z = y*cr-z*sr, y*sr+z*cr
 	}
 	return y + s.OffsetY, z
-}
-
-func signPow(x, p float64) float64 {
-	if x < 0 {
-		return -math.Pow(-x, p)
-	}
-	return math.Pow(x, p)
-}
-
-func clampF64(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
-}
-
-func clampInt(v, lo, hi int) int {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
 }
 
 type contourArcTable struct {
