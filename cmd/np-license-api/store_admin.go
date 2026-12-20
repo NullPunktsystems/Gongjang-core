@@ -338,9 +338,10 @@ func (s *Store) ListAdminUsers(ctx context.Context, query string, now time.Time)
 		}
 		baseUsers = append(baseUsers, u)
 	}
+	rowsErr := rows.Err()
 	_ = rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if rowsErr != nil {
+		return nil, rowsErr
 	}
 
 	out := make([]AdminUserSummary, 0, len(baseUsers))
