@@ -511,12 +511,13 @@ func (r *Renderer) prepareFrameLocked(s *scene.Scene, opts swrast.Options, scene
 	}
 	if opts.DarkTheme {
 		params.darkTheme = 1
-		// Linear-space ring-free dark obsidian-charcoal studio backdrop:
-		// whisper-smooth vertical falloff (#11141B -> #0D1016) with TPDF IGN dithering
-		// in bg.frag (zero radial bullseye steps in 8-bit UNORM + sRGB compositing).
-		params.bgTop = [4]C.float{0.0052, 0.0064, 0.0088, C.float(horizonY)}
-		params.bgMid = [4]C.float{0.0044, 0.0054, 0.0074, 1.0}
-		params.bgBot = [4]C.float{0.0039, 0.0048, 0.0066, C.float(aspect)}
+		// True 8-bit sRGB neutral deep obsidian-graphite studio backdrop:
+		// #0E1014 -> #0A0C0F with full-amplitude 1.0/255 TPDF IGN dithering in bg.frag.
+		// Matches mesh.frag sRGB output and DMABUF SRGB:true import with zero green/purple
+		// quantization bands and identical color across DMABUF and CPU fallback.
+		params.bgTop = [4]C.float{14.0 / 255.0, 16.0 / 255.0, 20.0 / 255.0, C.float(horizonY)}
+		params.bgMid = [4]C.float{12.0 / 255.0, 14.0 / 255.0, 18.0 / 255.0, 1.0}
+		params.bgBot = [4]C.float{10.0 / 255.0, 12.0 / 255.0, 15.0 / 255.0, C.float(aspect)}
 	} else {
 		params.darkTheme = 0
 		// Crisp warm drafting vellum viewport (#E8E6DF)

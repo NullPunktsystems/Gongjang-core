@@ -54,7 +54,7 @@ func ExternalHandleFromDMABUF(exp gpuvk.ExportedDMABUF) paint.ExternalImageHandl
 		DMABUFModifier: exp.Modifier,
 		Size:           exp.Size(),
 		Stride:         exp.Stride,
-		Format:         paint.ExternalFormatRGBA8,
+		Format:         paint.ExternalFormatSRGBA,
 		Generation:     exp.ResizeGen,
 	}
 }
@@ -317,6 +317,7 @@ func (b *ZeroCopyBridge) UpdateFromDMABUF(exp gpuvk.ExportedDMABUF, fallback *im
 		Offset:   exp.Offset,
 		FourCC:   exp.FourCC,
 		Modifier: exp.Modifier,
+		SRGB:     true,
 	}
 	handle, err := desc.Handle()
 	if err != nil {

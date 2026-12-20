@@ -1,9 +1,9 @@
 #version 450
 
 layout(push_constant) uniform BgPC {
-    vec4 topColor; // rgb = top backdrop color (linear), a = horizonY
-    vec4 midColor; // rgb = mid backdrop color (linear), a = isDark (1.0 dark, 0.0 light)
-    vec4 botColor; // rgb = bottom backdrop color (linear), a = aspect (w/h)
+    vec4 topColor; // rgb = top backdrop color (sRGB), a = horizonY
+    vec4 midColor; // rgb = mid backdrop color (sRGB), a = isDark (1.0 dark, 0.0 light)
+    vec4 botColor; // rgb = bottom backdrop color (sRGB), a = aspect (w/h)
 } pc;
 
 layout(location = 0) in vec2 vUV;
@@ -22,7 +22,7 @@ void main() {
         col = mix(top, bot, t);
         float n1 = ign(gl_FragCoord.xy);
         float n2 = ign(gl_FragCoord.xy + vec2(17.0, 31.0));
-        float dither = (n1 - n2) * (0.5 / 255.0);
+        float dither = (n1 - n2) * (1.0 / 255.0);
         col = clamp(col + vec3(dither), 0.0, 1.0);
     }
     outColor = vec4(col, 1.0);

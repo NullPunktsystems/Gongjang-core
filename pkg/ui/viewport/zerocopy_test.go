@@ -253,6 +253,32 @@ func TestZeroCopyBridgePresentZeroAllocs(t *testing.T) {
 	}
 }
 
+func TestZeroCopyBridgeDMABUFSRGB(t *testing.T) {
+	exp := gpuvk.ExportedDMABUF{
+		FD:        42,
+		Width:     1920,
+		Height:    1080,
+		Stride:    1920 * 4,
+		Offset:    0,
+		FourCC:    0x34324241, // DRM_FORMAT_ABGR8888
+		Modifier:  0,
+		ResizeGen: 1,
+	}
+	if h := ExternalHandleFromDMABUF(exp); h.Format != paint.ExternalFormatSRGBA {
+		t.Fatalf("ExternalHandleFromDMABUF Format = %v, want ExternalFormatSRGBA", h.Format)
+	}
+
+	bridge := NewZeroCopyBridge(nil, 9, nil)
+	defer bridge.Close()
+	if _, err := bridge.UpdateFromDMABUF(exp, nil); err != nil {
+		t.Fatalf("UpdateFromDMABUF: %v", err)
+	}
+	h := bridge.ExternalHandle()
+	if h == nil || h.Format != paint.ExternalFormatSRGBA {
+		t.Fatalf("UpdateFromDMABUF handle = %+v, want Format ExternalFormatSRGBA", h)
+	}
+}
+
 func BenchmarkViewportPresentZeroCopy(b *testing.B) {
 	bridge := NewZeroCopyBridge(nil, 1, nil)
 	defer bridge.Close()
