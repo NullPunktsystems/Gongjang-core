@@ -426,6 +426,7 @@ type ButtonOpts struct {
 	Disabled   bool
 	Pill       bool // Use stadium capsule radius (th.RadiusPill) even for ButtonStandard
 	AccentTint bool // When active, render soft AccentPrimary tinted pill (e.g. X-Ray / tool-rail toggles)
+	Machined   bool // Use crisp 4dp machined CAD corners, 1px hairline border, and high-legibility disabled contrast
 }
 
 // Button renders the canonical iOS-26 Liquid Glass button with rounded
@@ -463,7 +464,14 @@ func Button(
 	padX := unit.Dp(12)
 	radDp := th.RadiusButton
 	radFallback := unit.Dp(10)
-	if size == ButtonCompact {
+	if opt.Machined {
+		radDp = unit.Dp(4)
+		radFallback = unit.Dp(4)
+		if size == ButtonCompact {
+			btnH = gtx.Dp(unit.Dp(24))
+			padX = unit.Dp(8)
+		}
+	} else if size == ButtonCompact {
 		btnH = gtx.Dp(unit.Dp(22))
 		padX = unit.Dp(10)
 		radDp = th.RadiusPill
@@ -500,6 +508,9 @@ func Button(
 
 		if disabled {
 			fg = th.Pal.TextMuted
+			if opt.Machined {
+				fg = withAlpha(th.Pal.TextSecondary, 0xB8)
+			}
 			weight = font.Normal
 			if variant != ButtonGhost {
 				bg = th.Pal.BgCardInset
@@ -599,6 +610,17 @@ func Button(
 		}
 		if showActiveTopEdge {
 			drawActivePillTopEdge(gtx.Ops, th, rect, radius)
+		}
+		if opt.Machined && variant != ButtonGhost {
+			borderCol := th.Pal.BorderSubtle
+			if !disabled {
+				if active || hovered || pressed {
+					borderCol = th.Pal.BorderStrong
+				} else if variant == ButtonDanger {
+					borderCol = withAlpha(th.Pal.StatusCritical, 0x70)
+				}
+			}
+			DrawCADBorder(gtx.Ops, gtx, th, rect, radius, borderCol)
 		}
 		if clk != nil && !disabled {
 			addPointerCursor(gtx, rect)

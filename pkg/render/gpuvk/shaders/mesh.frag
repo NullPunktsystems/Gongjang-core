@@ -553,9 +553,15 @@ void main() {
     // Clean 3-light camera-space CAD rig + satin Blinn-Phong specular; zero HDRI,
     // zero metallic blackening, zero ACES black crush, ambient >= 0.28.
     if (cadSolidMode) {
-        vec3 upRef    = (abs(V.z) > 0.98) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
-        vec3 camRight = normalize(cross(upRef, V));
-        vec3 camUp    = cross(V, camRight);
+        // Derive camera-space right/up continuously from pc.mvp (rows 0 & 1 of Proj*View)
+        // instead of per-fragment cross(upRef, V), eliminating the circular 11.5-deg
+        // lighting flip cone when viewing near top-down or bottom-up.
+        vec3 rawRight = vec3(pc.mvp[0][0], pc.mvp[1][0], pc.mvp[2][0]);
+        vec3 rawUp    = vec3(pc.mvp[0][1], pc.mvp[1][1], pc.mvp[2][1]);
+        float rLen    = length(rawRight);
+        float uLen    = length(rawUp);
+        vec3 camRight = (rLen > 1e-6) ? (rawRight / rLen) : vec3(1.0, 0.0, 0.0);
+        vec3 camUp    = (uLen > 1e-6) ? (rawUp / uLen) : vec3(0.0, 0.0, 1.0);
         vec3 lKey     = normalize(V * 0.62 - camRight * 0.52 + camUp * 0.58);
         vec3 lFill    = normalize(V * 0.35 + camRight * 0.72 - camUp * 0.48);
 

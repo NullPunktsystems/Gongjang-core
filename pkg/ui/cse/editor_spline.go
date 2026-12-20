@@ -109,11 +109,11 @@ func (e *Editor) layoutCurveModeControls(
 		}
 	}
 
-	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(2), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, []string{"Polyline", "Smooth Spline"}, modeIdx, e.curveModeClicks[:], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+				return layout.Inset{Bottom: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.SegmentedControl(gtx, th, []string{"Polyline", "Smooth Spline"}, modeIdx, e.curveModeClicks[:], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(24)}, func(idx int) {
 						e.SetSmoothContour(idx == 1)
 					})
 				})
@@ -125,7 +125,7 @@ func (e *Editor) layoutCurveModeControls(
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
 							return components.Button(gtx, th, &e.btnHardCorner, "Chine Crease (C)", components.ButtonSecondary, components.ButtonCompact, anyHard, func() {
 								e.ToggleSelectedHardCorner()
-							}, components.ButtonOpts{Disabled: len(sel) == 0})
+							}, components.ButtonOpts{Disabled: len(sel) == 0, Machined: true})
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -133,7 +133,7 @@ func (e *Editor) layoutCurveModeControls(
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
 							return components.Button(gtx, th, &e.btnResetTangents, "Auto Tangents", components.ButtonSecondary, components.ButtonCompact, false, func() {
 								e.ResetSelectedTangents()
-							}, components.ButtonOpts{Disabled: !sec.SmoothContour || len(sel) == 0 || !hasExplicitTan})
+							}, components.ButtonOpts{Disabled: !sec.SmoothContour || len(sel) == 0 || !hasExplicitTan, Machined: true})
 						})
 					}),
 				)
