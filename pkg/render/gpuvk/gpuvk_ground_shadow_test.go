@@ -21,4 +21,7 @@ func TestMeshFragGroundShadowCulledBelowGround(t *testing.T) {
 	if !strings.Contains(text, "falloff * vColor.a * above") {
 		t.Fatal("expected mesh.frag ground contact-shadow alpha to be modulated by above elevation fade")
 	}
+	if !strings.Contains(text, "exp(-4.5 * r2)") {
+		t.Fatal("expected mesh.frag ground contact-shadow to use smooth Gaussian radial falloff reaching 0 before r=1")
+	}
 }

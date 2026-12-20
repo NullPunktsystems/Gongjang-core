@@ -461,11 +461,15 @@ void main() {
             discard;
         }
         float r2 = dot(vColor.rg, vColor.rg);
-        if (r2 >= 1.0) {
+        if (r2 >= 0.92) {
             discard;
         }
-        float falloff = smoothstep(1.0, 0.0, r2);
-        falloff = falloff * falloff;
+        // Smooth Gaussian radial falloff reaching 0.0 well before r = 1.0 so
+        // zero hard circular rim ever appears from any viewing angle.
+        float falloff = exp(-4.5 * r2) * smoothstep(0.92, 0.35, r2);
+        if (falloff <= 0.001) {
+            discard;
+        }
         outColor = vec4(0.02, 0.025, 0.035, falloff * vColor.a * above);
         return;
     }

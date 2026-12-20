@@ -7953,6 +7953,13 @@
       "message": "unguarded dereference of pointer parameter ops"
     },
     {
+      "fingerprint": "91cc8f81de47e81e",
+      "rule_id": "SYUBIL035",
+      "file": "pkg/controller/eval.go",
+      "function": "(Runtime).Reset",
+      "message": "incomplete Reset() on Runtime: resets 4/5 mutable fields but misses prog"
+    },
+    {
       "fingerprint": "bcedcf67b175f781",
       "rule_id": "SYUBIL001",
       "file": "pkg/controls/loop.go",
@@ -17403,6 +17410,13 @@
       "message": "unguarded division/modulo by c.maxEntries"
     },
     {
+      "fingerprint": "591ed7d57cbc6cc2",
+      "rule_id": "SYUBIL035",
+      "file": "pkg/render/scene/component_cache.go",
+      "function": "(ComponentCache).Reset",
+      "message": "incomplete Reset() on ComponentCache: resets 6/10 mutable fields but misses ring, hits, misses, evictions"
+    },
+    {
       "fingerprint": "14798f8131b8cd97",
       "rule_id": "SYUBIL002",
       "file": "pkg/render/scene/export3d/export3d.go",
@@ -18360,6 +18374,20 @@
       "file": "pkg/render/swrast/liquid_lens_batch.go",
       "function": "(*LiquidLensCache).GetBatch",
       "message": "unguarded slice index reqs[index]"
+    },
+    {
+      "fingerprint": "5ceb474be4511c24",
+      "rule_id": "SYUBIL005",
+      "file": "pkg/render/swrast/liquid_lens_batch.go",
+      "function": "(*LiquidLensCache).Get",
+      "message": "passing nil to parameter 0 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast.RenderLiquidLens -> github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast.prepareLiquidLensTask)"
+    },
+    {
+      "fingerprint": "12e13f9d125ed011",
+      "rule_id": "SYUBIL033",
+      "file": "pkg/render/swrast/liquid_lens_batch.go",
+      "function": "(*LiquidLensCache).Get",
+      "message": "passing nil to parameter 0 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast.RenderLiquidLens -> github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast.prepareLiquidLensTask)"
     },
     {
       "fingerprint": "cec14f5fb853ab48",
@@ -20308,6 +20336,13 @@
       "message": "unguarded division/modulo by denominator"
     },
     {
+      "fingerprint": "a85cb5afbe293293",
+      "rule_id": "SYUBIL005",
+      "file": "pkg/server/server.go",
+      "function": "New",
+      "message": "possible nil pointer dereference of licStatus (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/server.resolveAndVerifyLicense which may return nil, nil)"
+    },
+    {
       "fingerprint": "62c5d804f77816a9",
       "rule_id": "SYUBIL017",
       "file": "pkg/server/server.go",
@@ -20385,6 +20420,13 @@
       "message": "error return value of Close() is explicitly discarded with _"
     },
     {
+      "fingerprint": "124ade77aa2c97bc",
+      "rule_id": "SYUBIL033",
+      "file": "pkg/server/server.go",
+      "function": "New",
+      "message": "possible nil pointer dereference of licStatus (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/server.resolveAndVerifyLicense which may return nil, nil)"
+    },
+    {
       "fingerprint": "b9e4db70e96277cd",
       "rule_id": "SYUBIL034",
       "file": "pkg/server/server.go",
@@ -20446,6 +20488,13 @@
       "file": "pkg/server/signoff.go",
       "function": "ComputeBundleDigests",
       "message": "short variable declaration := shadows outer err variable"
+    },
+    {
+      "fingerprint": "24d4b9feb923c2ca",
+      "rule_id": "SYUBIL035",
+      "file": "pkg/server/signoff.go",
+      "function": "(Server).RegisterTrustedSignOffKey",
+      "message": "write to potentially nil map s.signOffKeys (omitted in New() and not lazily initialized)"
     },
     {
       "fingerprint": "02b7e06ac4d8a62e",
@@ -22709,6 +22758,13 @@
       "message": "unguarded field access state.View on pointer parameter"
     },
     {
+      "fingerprint": "baded88f8b94c007",
+      "rule_id": "SYUBIL005",
+      "file": "pkg/ui/charts/chart.go",
+      "function": "Layout",
+      "message": "passing nil to parameter 2 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/ui/charts.LayoutInteractive)"
+    },
+    {
       "fingerprint": "ea0bf82211681dcc",
       "rule_id": "SYUBIL005",
       "file": "pkg/ui/charts/chart.go",
@@ -22721,6 +22777,13 @@
       "file": "pkg/ui/charts/chart.go",
       "function": "drawTitlesAndLegend",
       "message": "slice \"items\" is appended inside a loop with known bound (len(spec.Series)) without preallocated capacity"
+    },
+    {
+      "fingerprint": "ccdc0fa787742dce",
+      "rule_id": "SYUBIL033",
+      "file": "pkg/ui/charts/chart.go",
+      "function": "Layout",
+      "message": "passing nil to parameter 2 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/ui/charts.LayoutInteractive)"
     },
     {
       "fingerprint": "0e5c44f09c6cddaa",
@@ -22968,6 +23031,20 @@
       "message": "unguarded field access clk.Hovered on pointer parameter"
     },
     {
+      "fingerprint": "d02c481b9348299a",
+      "rule_id": "SYUBIL005",
+      "file": "pkg/ui/components/ide.go",
+      "function": "MenuDropdown",
+      "message": "passing nil to parameter 4 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/ui/components.MenuDropdownWithState -> github.com/NullPunktsystems/Gongjang-core/pkg/ui/components.MenuDropdownWithStateAt)"
+    },
+    {
+      "fingerprint": "1e7165b2832f8b9d",
+      "rule_id": "SYUBIL033",
+      "file": "pkg/ui/components/ide.go",
+      "function": "MenuDropdown",
+      "message": "passing nil to parameter 4 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/ui/components.MenuDropdownWithState -> github.com/NullPunktsystems/Gongjang-core/pkg/ui/components.MenuDropdownWithStateAt)"
+    },
+    {
       "fingerprint": "98170485aec7ef4e",
       "rule_id": "SYUBIL005",
       "file": "pkg/ui/components/ide_part3.go",
@@ -23164,6 +23241,13 @@
       "message": "unguarded division/modulo by hz"
     },
     {
+      "fingerprint": "686ea2706f1bb47d",
+      "rule_id": "SYUBIL035",
+      "file": "pkg/ui/components/live_hud.go",
+      "function": "(FrameTimer).Reset",
+      "message": "incomplete Reset() on FrameTimer: resets 4/6 mutable fields but misses ring, scratch"
+    },
+    {
       "fingerprint": "2d34c1dfc0144581",
       "rule_id": "SYUBIL009",
       "file": "pkg/ui/components/mass_editor.go",
@@ -23281,6 +23365,13 @@
       "file": "pkg/ui/components/menu_dropdown_ext.go",
       "function": "MenuDropdownWithStateAt",
       "message": "unguarded field access state.blockerTag on pointer parameter"
+    },
+    {
+      "fingerprint": "d556214c621eba3d",
+      "rule_id": "SYUBIL035",
+      "file": "pkg/ui/components/menu_dropdown_ext.go",
+      "function": "(MenuDropdownState).Reset",
+      "message": "incomplete Reset() on MenuDropdownState: resets 5/10 mutable fields but misses List, LastBoxHeight, rowY, blockerTag, curRowFn"
     },
     {
       "fingerprint": "2a073c954baf698d",
@@ -26587,6 +26678,13 @@
       "message": "unguarded division/modulo by denominator"
     },
     {
+      "fingerprint": "5602d9d1183ec26a",
+      "rule_id": "SYUBIL005",
+      "file": "pkg/vehiclesim/plant.go",
+      "function": "(*VehiclePlant).QuickStartReadyForTakeoff",
+      "message": "passing nil to parameter 2 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim.(*VehiclePlant).stepLocked -> github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim.(*VehiclePlant).buildFeedback)"
+    },
+    {
       "fingerprint": "56e3fb985504db7f",
       "rule_id": "SYUBIL005",
       "file": "pkg/vehiclesim/plant.go",
@@ -26662,6 +26760,13 @@
       "file": "pkg/vehiclesim/plant.go",
       "function": "(VehiclePlant).stepEngines",
       "message": "fmt.Sprintf(\"ENGINE_START: %s light-off at %.0f RPM\", ...) inside loop allocates via reflection on every iteration"
+    },
+    {
+      "fingerprint": "926b14c0d3a66aae",
+      "rule_id": "SYUBIL033",
+      "file": "pkg/vehiclesim/plant.go",
+      "function": "(*VehiclePlant).QuickStartReadyForTakeoff",
+      "message": "passing nil to parameter 2 unconditionally dereferenced (inferred via github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim.(*VehiclePlant).stepLocked -> github.com/NullPunktsystems/Gongjang-core/pkg/vehiclesim.(*VehiclePlant).buildFeedback)"
     },
     {
       "fingerprint": "bc7d1118b5ddae85",
