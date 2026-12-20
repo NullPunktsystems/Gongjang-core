@@ -20,7 +20,6 @@ import (
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
@@ -143,13 +142,21 @@ type Renderer struct {
 	ptAccumKey    ptAccumKey
 	ptSampleCount int
 
-	lastFrameValid bool
-	resolveGen     uint64
-	lastParams     C.VkFrameParams
-	mappedPtr      *C.uint8_t
-	mappedBytes    C.size_t
-	usedDirect     C.int
-	hostImportPin  []byte
+	lastFrameValid   bool
+	lastSceneVersion uint64
+	pickUploadGen    uint64
+	pickCacheValid   bool
+	pickCacheKey     pickCacheKey
+	pickCacheW       int
+	pickCacheH       int
+	pickCacheBuf     []uint32
+	pickSubmissions  uint64
+	resolveGen       uint64
+	lastParams       C.VkFrameParams
+	mappedPtr        *C.uint8_t
+	mappedBytes      C.size_t
+	usedDirect       C.int
+	hostImportPin    []byte
 }
 
 var (
@@ -547,75 +554,8 @@ func (r *Renderer) prepareFrameLocked(s *scene.Scene, opts swrast.Options, scene
 		params.skipTranslucentPick = 1
 	}
 	params.selLineStart = C.uint32_t(r.selLineStart)
+	r.lastSceneVersion = sceneVersion
 	return params, nil
-}
-
-// PickAt performs a lazy hardware R32_UINT pick pass for the most recently
-// rendered frame and returns (componentID, panelID) at pixel (x, y).
-func (r *Renderer) PickAt(x, y int) (uint32, uint32) {
-	if r == nil {
-		return 0, 0
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.eng == nil || !r.lastFrameValid {
-		return 0, 0
-	}
-	var id C.uint32_t
-	if C.vk_engine_pick(r.eng, &r.lastParams, C.int(x), C.int(y), &id) != 0 {
-		return 0, 0
-	}
-	return pick.DecodePickID(uint32(id))
-}
-
-// PickRect performs a single hardware R32_UINT pick pass for the most recently
-// rendered frame and reads back all encoded pick IDs within [x0..x1, y0..y1].
-func (r *Renderer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
-	if r == nil {
-		return nil, 0, 0
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.eng == nil || !r.lastFrameValid {
-		return nil, 0, 0
-	}
-	w := int(r.lastParams.width)
-	h := int(r.lastParams.height)
-	if w < 1 || h < 1 {
-		return nil, 0, 0
-	}
-	if x0 > x1 {
-		x0, x1 = x1, x0
-	}
-	if y0 > y1 {
-		y0, y1 = y1, y0
-	}
-	if x0 < 0 {
-		x0 = 0
-	}
-	if y0 < 0 {
-		y0 = 0
-	}
-	if x1 >= w {
-		x1 = w - 1
-	}
-	if y1 >= h {
-		y1 = h - 1
-	}
-	rw := x1 - x0 + 1
-	rh := y1 - y0 + 1
-	if rw <= 0 || rh <= 0 {
-		return nil, 0, 0
-	}
-	buf := make([]uint32, rw*rh)
-	var pinner runtime.Pinner
-	pinner.Pin(&buf[0])
-	rc := C.vk_engine_pick_rect(r.eng, &r.lastParams, C.int(x0), C.int(y0), C.int(rw), C.int(rh), (*C.uint32_t)(unsafe.Pointer(&buf[0])))
-	pinner.Unpin()
-	if rc != 0 {
-		return nil, 0, 0
-	}
-	return buf, rw, rh
 }
 
 // Close releases all Vulkan device resources cleanly.
@@ -630,6 +570,10 @@ func (r *Renderer) Close() error {
 		r.eng = nil
 	}
 	r.lastFrameValid = false
+	r.pickCacheValid = false
+	r.pickCacheBuf = nil
+	r.pickCacheW = 0
+	r.pickCacheH = 0
 	r.hostImportPin = nil
 	return nil
 }
@@ -676,6 +620,8 @@ func (r *Renderer) uploadSceneLocked(g *builtSceneGeometry) error {
 	if rc := C.vk_engine_upload_decals(r.eng, (*C.VkDecalUBO)(unsafe.Pointer(&ubo)), atlasPtr, atlasW, atlasH); rc != 0 {
 		return fmt.Errorf("gpuvk: vk_engine_upload_decals failed (%d)", int(rc))
 	}
+	r.pickUploadGen++
+	r.pickCacheValid = false
 	return nil
 }
 
@@ -702,6 +648,8 @@ func (r *Renderer) uploadThemeBuffersLocked(translucent []gpuVertex, grid, overl
 	if rc := C.vk_engine_upload_theme_buffers(r.eng, trPtr, trN, grPtr, grN, ovPtr, ovN); rc != 0 {
 		return fmt.Errorf("gpuvk: vk_engine_upload_theme_buffers failed (%d)", int(rc))
 	}
+	r.pickUploadGen++
+	r.pickCacheValid = false
 	return nil
 }
 
@@ -956,6 +904,7 @@ func (r *Renderer) syncPickStateForPathTraceLocked(
 	}
 	params.selLineStart = C.uint32_t(r.selLineStart)
 	r.lastParams = params
+	r.lastSceneVersion = sceneVersion
 	r.lastFrameValid = true
 }
 

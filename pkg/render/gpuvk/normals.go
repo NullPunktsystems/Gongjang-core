@@ -6,7 +6,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
-const defaultCreaseAngleDeg = 28.0
+const defaultCreaseAngleDeg = 42.0
 
 type weldKey struct {
 	comp uint32
