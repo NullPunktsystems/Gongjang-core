@@ -447,7 +447,11 @@ func (s *Server) handleDesktopAuthorize(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
-	redir, _ := url.Parse(strings.TrimSpace(req.RedirectURI))
+	redir, err := url.Parse(strings.TrimSpace(req.RedirectURI))
+	if err != nil || redir == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_redirect_uri"})
+		return
+	}
 	q := redir.Query()
 	q.Set("code", code)
 	if strings.TrimSpace(req.State) != "" {

@@ -367,6 +367,10 @@ func parsePriceAppMap(raw string) map[string]string {
 }
 
 func main() {
+	os.Exit(runMain())
+}
+
+func runMain() int {
 	var (
 		listenAddr   = flag.String("listen", envOrDefault("NP_LICENSE_LISTEN", "127.0.0.1:8787"), "HTTP listen address")
 		dbPath       = flag.String("db", envOrDefault("NP_LICENSE_DB", "np-license.db"), "SQLite WAL database path")
@@ -430,7 +434,7 @@ func main() {
 	})
 	if err != nil {
 		logger.Error("failed to initialize np-license-api server", "err", err)
-		os.Exit(1)
+		return 1
 	}
 	defer func() { _ = srv.Close() }()
 
@@ -481,12 +485,15 @@ func main() {
 		if serveErr != nil {
 			logger.Error("http server terminated", "err", serveErr)
 			close(stopPurge)
-			os.Exit(1)
+			return 1
 		}
 	}
 
 	close(stopPurge)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = httpServer.Shutdown(shutdownCtx)
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		logger.Error("http server shutdown failed", "err", err)
+	}
+	return 0
 }
