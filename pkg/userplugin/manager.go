@@ -234,11 +234,11 @@ func (m *Manager) Reload() error {
 // List returns all discovered PluginRecords sorted deterministically by ID.
 func (m *Manager) List() []PluginRecord {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	out := make([]PluginRecord, 0, len(m.plugins))
 	for _, rec := range m.plugins {
 		out = append(out, cloneRecord(rec))
 	}
+	m.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.ID < out[j].Manifest.ID })
 	return out
 }

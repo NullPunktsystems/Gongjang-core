@@ -140,14 +140,20 @@ func deferTooltipOverlay(
 	text string,
 	opt TooltipOpts,
 ) {
+	if th == nil {
+		return
+	}
 	maxW := gtx.Dp(unit.Dp(240))
 	if opt.MaxWidthDp > 0 {
 		maxW = gtx.Dp(opt.MaxWidthDp)
 	}
 	gap := gtx.Dp(unit.Dp(6))
-	padX := gtx.Dp(unit.Dp(8))
+	padX := gtx.Dp(unit.Dp(10))
 	padY := gtx.Dp(unit.Dp(5))
-	radius := gtx.Dp(unit.Dp(2))
+	radius := gtx.Dp(unit.Dp(10))
+	if th.RadiusCADControl > 0 {
+		radius = gtx.Dp(th.RadiusCADControl)
+	}
 
 	m := op.Record(gtx.Ops)
 

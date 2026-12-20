@@ -54,7 +54,7 @@ func ExternalHandleFromDMABUF(exp gpuvk.ExportedDMABUF) paint.ExternalImageHandl
 		DMABUFModifier: exp.Modifier,
 		Size:           exp.Size(),
 		Stride:         exp.Stride,
-		Format:         paint.ExternalFormatRGBA8,
+		Format:         paint.ExternalFormatSRGBA,
 		Generation:     exp.ResizeGen,
 	}
 }
@@ -138,6 +138,7 @@ type ZeroCopyBridge struct {
 	registered     bool
 	hasExternal    bool
 	externalSize   image.Point
+	activeHandle   paint.ExternalImageHandle
 	lastDMABUFFD   int
 	lastDMABUFGen  uint64
 	lastRegistered uint64
@@ -251,6 +252,7 @@ func (b *ZeroCopyBridge) UpdateExternal(handle paint.ExternalImageHandle, fallba
 		}
 		b.hasExternal = false
 		b.externalSize = image.Point{}
+		b.activeHandle = paint.ExternalImageHandle{}
 		return 0, nil
 	}
 
@@ -271,6 +273,7 @@ func (b *ZeroCopyBridge) UpdateExternal(handle paint.ExternalImageHandle, fallba
 	}
 	b.hasExternal = true
 	b.externalSize = handle.Size
+	b.activeHandle = handle
 	b.lastDMABUFFD = -1
 	b.lastDMABUFGen = 0
 	return gen, nil
@@ -314,6 +317,7 @@ func (b *ZeroCopyBridge) UpdateFromDMABUF(exp gpuvk.ExportedDMABUF, fallback *im
 		Offset:   exp.Offset,
 		FourCC:   exp.FourCC,
 		Modifier: exp.Modifier,
+		SRGB:     true,
 	}
 	handle, err := desc.Handle()
 	if err != nil {
@@ -334,6 +338,7 @@ func (b *ZeroCopyBridge) UpdateFromDMABUF(exp gpuvk.ExportedDMABUF, fallback *im
 	}
 	b.hasExternal = true
 	b.externalSize = exp.Size()
+	b.activeHandle = handle
 	b.lastDMABUFFD = exp.FD
 	b.lastDMABUFGen = exp.ResizeGen
 	b.lastRegistered = gen
@@ -391,6 +396,7 @@ func (b *ZeroCopyBridge) UpdateFallback(img *image.RGBA) error {
 	}
 	b.hasExternal = false
 	b.externalSize = image.Point{}
+	b.activeHandle = paint.ExternalImageHandle{}
 	b.lastDMABUFFD = -1
 	b.lastDMABUFGen = 0
 	if img != nil {
@@ -414,6 +420,22 @@ func (b *ZeroCopyBridge) HasExternal() bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return !b.closed && b.hasExternal
+}
+
+// ExternalHandle returns a snapshot pointer to the active zero-copy GPU texture
+// handle (e.g. DMABUF) when one is bound, or nil otherwise. Safe for concurrent
+// use between render and UI goroutines.
+func (b *ZeroCopyBridge) ExternalHandle() *paint.ExternalImageHandle {
+	if b == nil {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.closed || !b.hasExternal || !b.activeHandle.Valid() {
+		return nil
+	}
+	h := b.activeHandle
+	return &h
 }
 
 // Present records the current viewport frame into ops. When a valid external
@@ -514,6 +536,7 @@ func (b *ZeroCopyBridge) Close() {
 	}
 	b.hasExternal = false
 	b.externalSize = image.Point{}
+	b.activeHandle = paint.ExternalImageHandle{}
 	b.lastDMABUFFD = -1
 	b.lastDMABUFGen = 0
 	b.hasFallback = false

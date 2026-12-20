@@ -395,8 +395,6 @@ func (st *orgLibraryStore) publish(req PublishLibraryItemRequest, author string)
 
 func (st *orgLibraryStore) listLatest(catFilter LibraryCategory) []OrgLibraryEntry {
 	st.mu.RLock()
-	defer st.mu.RUnlock()
-
 	var out []OrgLibraryEntry
 	for cat, byCat := range st.items {
 		if catFilter != "" && cat != catFilter {
@@ -414,6 +412,7 @@ func (st *orgLibraryStore) listLatest(catFilter LibraryCategory) []OrgLibraryEnt
 			}
 		}
 	}
+	st.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Category != out[j].Category {
 			return out[i].Category < out[j].Category
@@ -425,20 +424,21 @@ func (st *orgLibraryStore) listLatest(catFilter LibraryCategory) []OrgLibraryEnt
 
 func (st *orgLibraryStore) listVersions(cat LibraryCategory, slug string) ([]OrgLibraryEntry, error) {
 	st.mu.RLock()
-	defer st.mu.RUnlock()
-
 	byCat := st.items[cat]
 	if byCat == nil {
+		st.mu.RUnlock()
 		return nil, ErrLibraryNotFound
 	}
 	bySlug := byCat[sanitizeLibrarySlug(slug)]
 	if len(bySlug) == 0 {
+		st.mu.RUnlock()
 		return nil, ErrLibraryNotFound
 	}
 	out := make([]OrgLibraryEntry, 0, len(bySlug))
 	for _, item := range bySlug {
 		out = append(out, cloneLibraryEntry(item, false))
 	}
+	st.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool {
 		return compareLibraryVersions(out[i].Version, out[j].Version) > 0
 	})

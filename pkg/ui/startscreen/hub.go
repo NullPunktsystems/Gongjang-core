@@ -32,9 +32,9 @@ const (
 )
 
 const (
-	hubPanelRadius   = unit.Dp(4)
-	hubControlRadius = unit.Dp(3)
-	hubRowRadius     = unit.Dp(3)
+	hubPanelRadius   = unit.Dp(16)
+	hubControlRadius = unit.Dp(10)
+	hubRowRadius     = unit.Dp(10)
 	narrowStageDp    = 760
 )
 

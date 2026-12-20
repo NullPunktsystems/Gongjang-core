@@ -363,9 +363,15 @@ func StatusCell(gtx layout.Context, th *theme.Theme, text string, accent color.N
 // FloatingHUDPlate renders a floating iOS-26 Liquid Glass HUD container
 // over the 3D viewport.
 func FloatingHUDPlate(gtx layout.Context, th *theme.Theme, body layout.Widget) layout.Dimensions {
+	if th == nil {
+		return layout.Dimensions{}
+	}
 	return GlassSurface(gtx, th, GlassOpts{
-		Radius:   th.RadiusCard,
+		Radius:   th.RadiusCADPanel,
 		Elevated: true,
+		UseStyle: true,
+		Style:    GlassStyleFrosted,
+		NoBorder: true,
 		Padding:  layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)},
 	}, body)
 }

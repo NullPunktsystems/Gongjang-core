@@ -481,12 +481,10 @@ func Button(
 
 		var bg, fg color.NRGBA
 		showActiveTopEdge := false
+		useGlassActivePill := false
+		useGlassHoverPill := false
 		weight := font.SemiBold
 
-		activeBg := th.Pal.BgActive
-		if activeBg.A == 0 {
-			activeBg = th.Pal.BgSelection
-		}
 		ctrlBg := th.Pal.BgControl
 		if ctrlBg.A == 0 {
 			ctrlBg = th.Pal.BgElevated
@@ -533,15 +531,12 @@ func Button(
 				case active && opt.AccentTint:
 					bg = accentTintBg
 					fg = accentTintFg
-				case active:
-					bg = activeBg
-					fg = th.Pal.TextPrimary
 					showActiveTopEdge = true
-				case pressed:
-					bg = activeBg
+				case active || pressed:
+					useGlassActivePill = true
 					fg = th.Pal.TextPrimary
 				case hovered:
-					bg = th.Pal.BgHover
+					useGlassHoverPill = true
 					fg = th.Pal.TextPrimary
 				}
 			case ButtonDanger:
@@ -563,13 +558,12 @@ func Button(
 				case active && opt.AccentTint:
 					bg = accentTintBg
 					fg = accentTintFg
-				case active:
-					bg = activeBg
 					showActiveTopEdge = true
-				case pressed:
-					bg = activeBg
+				case active || pressed:
+					bg = color.NRGBA{}
+					useGlassActivePill = true
 				case hovered:
-					bg = th.Pal.BgHover
+					bg = GlassHoverFill(th)
 				}
 			}
 		}
@@ -595,7 +589,12 @@ func Button(
 		rect := image.Rect(0, 0, w, btnH)
 		radius := themeRadiusPx(gtx, radDp, radFallback, w, btnH)
 		rr := clip.UniformRRect(rect, radius)
-		if bg.A > 0 {
+		switch {
+		case useGlassActivePill:
+			GlassActivePill(gtx.Ops, gtx, th, rect, radius, false)
+		case useGlassHoverPill:
+			GlassHoverPill(gtx.Ops, th, rect, radius)
+		case bg.A > 0:
 			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
 		}
 		if showActiveTopEdge {

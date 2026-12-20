@@ -331,3 +331,75 @@ func TestZoomAtCursorWorldPointInvariance(t *testing.T) {
 		t.Fatalf("invalid ZoomAtCursor inputs mutated camera: got %+v want %+v", cam, orig)
 	}
 }
+
+func TestOffsetViewProjRayAndZoomRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	const aspect = 16.0 / 9.0
+	offsets := [][2]float64{
+		{0.18, 0.0},
+		{-0.22, 0.12},
+		{0.35, -0.25},
+	}
+	ndcSamples := [][2]float64{
+		{0.0, 0.0},
+		{0.42, -0.31},
+		{-0.65, 0.50},
+	}
+
+	for _, proj := range []Projection{Perspective, Orthographic} {
+		for _, off := range offsets {
+			cam := DefaultIso()
+			cam.Proj = proj
+			cam.OffsetX = off[0]
+			cam.OffsetY = off[1]
+
+			vp := cam.ViewProj(aspect)
+			// Verify Target projects to (+2*OffsetX, +2*OffsetY).
+			tcx, tcy, _, tcw := vp.TransformPoint(float32(cam.Target.X), float32(cam.Target.Y), float32(cam.Target.Z))
+			wantTX, wantTY := off[0]*2.0, off[1]*2.0
+			if math.Abs(float64(tcx/tcw)-wantTX) > 1e-4 || math.Abs(float64(tcy/tcw)-wantTY) > 1e-4 {
+				t.Fatalf("proj=%v off=%v target projected to (%.5f, %.5f), want (%.5f, %.5f)",
+					proj, off, float64(tcx/tcw), float64(tcy/tcw), wantTX, wantTY)
+			}
+
+			// Verify ViewProj + RayFromNDC round-trip across multiple NDC samples.
+			for _, pt := range ndcSamples {
+				orig, dir := cam.RayFromNDC(pt[0], pt[1], aspect)
+				worldPt := orig.Add(dir.Scale(cam.Distance))
+				cx, cy, _, cw := vp.TransformPoint(float32(worldPt.X), float32(worldPt.Y), float32(worldPt.Z))
+				gotX, gotY := float64(cx/cw), float64(cy/cw)
+				if math.Abs(gotX-pt[0]) > 1e-4 || math.Abs(gotY-pt[1]) > 1e-4 {
+					t.Fatalf("proj=%v off=%v ndc=%v round-trip got (%.5f, %.5f)",
+						proj, off, pt, gotX, gotY)
+				}
+			}
+
+			// Verify ZoomAtCursor invariance under non-zero OffsetX/OffsetY.
+			orig, dir := cam.RayFromNDC(0.30, -0.20, aspect)
+			_, _, fwd := cam.Basis()
+			denom := dir.Dot(fwd)
+			tHit := cam.Target.Sub(orig).Dot(fwd) / denom
+			anchor := orig.Add(dir.Scale(tHit))
+
+			cam.ZoomAtCursor(0.30, -0.20, 0.75, aspect)
+			vp2 := cam.ViewProj(aspect)
+			cx, cy, _, cw := vp2.TransformPoint(float32(anchor.X), float32(anchor.Y), float32(anchor.Z))
+			if math.Abs(float64(cx/cw)-0.30) > 1e-4 || math.Abs(float64(cy/cw)-(-0.20)) > 1e-4 {
+				t.Fatalf("proj=%v off=%v ZoomAtCursor drifted anchor to (%.5f, %.5f), want (0.30, -0.20)",
+					proj, off, float64(cx/cw), float64(cy/cw))
+			}
+		}
+	}
+
+	// Non-finite OffsetX/OffsetY must produce finite ProjMatrix.
+	cam := DefaultIso()
+	cam.OffsetX = math.NaN()
+	cam.OffsetY = math.Inf(1)
+	pm := cam.ProjMatrix(aspect)
+	for i, v := range pm {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			t.Fatalf("ProjMatrix with non-finite offset produced invalid [%d]=%v", i, v)
+		}
+	}
+}

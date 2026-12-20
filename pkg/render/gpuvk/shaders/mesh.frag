@@ -454,13 +454,23 @@ void main() {
     bool cadSolidMode = (pc.flags.z == 2 || pc.flags.z == 3);
     // Special tag: soft elliptical ground contact shadow quad under aircraft
     if (vMat.x < -2.5) {
-        float r2 = dot(vColor.rg, vColor.rg);
-        if (r2 >= 1.0) {
+        // Fade and discard when camera orbits underneath the ground plane so
+        // the contact shadow never slices across the aircraft belly/wings.
+        float above = smoothstep(0.0, 0.25, pc.eyePos.z - vWorldPos.z);
+        if (above <= 0.001) {
             discard;
         }
-        float falloff = smoothstep(1.0, 0.0, r2);
-        falloff = falloff * falloff;
-        outColor = vec4(0.02, 0.025, 0.035, falloff * vColor.a);
+        float r2 = dot(vColor.rg, vColor.rg);
+        if (r2 >= 0.92) {
+            discard;
+        }
+        // Smooth Gaussian radial falloff reaching 0.0 well before r = 1.0 so
+        // zero hard circular rim ever appears from any viewing angle.
+        float falloff = exp(-4.5 * r2) * smoothstep(0.92, 0.35, r2);
+        if (falloff <= 0.001) {
+            discard;
+        }
+        outColor = vec4(0.02, 0.025, 0.035, falloff * vColor.a * above);
         return;
     }
     if (vMat.x < -1.5) {

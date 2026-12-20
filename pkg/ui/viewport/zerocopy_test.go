@@ -96,6 +96,10 @@ func TestZeroCopyBridgeAllNativeHandleKinds(t *testing.T) {
 			if !bridge.HasExternal() {
 				t.Fatalf("expected HasExternal() == true")
 			}
+			extH := bridge.ExternalHandle()
+			if extH == nil || !extH.Valid() || extH.Backend != tc.backend || extH.Size != size {
+				t.Fatalf("ExternalHandle() = %+v, want valid backend=%v size=%v", extH, tc.backend, size)
+			}
 
 			var ops op.Ops
 			bridge.BeginFrame(1)
@@ -201,13 +205,17 @@ func TestZeroCopyBridgeConcurrentRaceAndClose(t *testing.T) {
 		defer wg.Done()
 		for i := 0; i < 50; i++ {
 			_ = bridge.HasExternal()
+			_ = bridge.ExternalHandle()
 		}
 		bridge.Close()
 	}()
 
 	wg.Wait()
 
-	// After Close, Present returns (false, false) and mutators return ErrBridgeClosed.
+	// After Close, Present returns (false, false), ExternalHandle is nil, and mutators return ErrBridgeClosed.
+	if extH := bridge.ExternalHandle(); extH != nil {
+		t.Fatalf("ExternalHandle after Close = %+v, want nil", extH)
+	}
 	var ops op.Ops
 	if usedExt, ok := bridge.Present(&ops); usedExt || ok {
 		t.Fatalf("Present after Close = (%v, %v), want (false, false)", usedExt, ok)
@@ -242,6 +250,32 @@ func TestZeroCopyBridgePresentZeroAllocs(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("Present allocated %.2f allocs/frame, want 0", allocs)
+	}
+}
+
+func TestZeroCopyBridgeDMABUFSRGB(t *testing.T) {
+	exp := gpuvk.ExportedDMABUF{
+		FD:        42,
+		Width:     1920,
+		Height:    1080,
+		Stride:    1920 * 4,
+		Offset:    0,
+		FourCC:    0x34324241, // DRM_FORMAT_ABGR8888
+		Modifier:  0,
+		ResizeGen: 1,
+	}
+	if h := ExternalHandleFromDMABUF(exp); h.Format != paint.ExternalFormatSRGBA {
+		t.Fatalf("ExternalHandleFromDMABUF Format = %v, want ExternalFormatSRGBA", h.Format)
+	}
+
+	bridge := NewZeroCopyBridge(nil, 9, nil)
+	defer bridge.Close()
+	if _, err := bridge.UpdateFromDMABUF(exp, nil); err != nil {
+		t.Fatalf("UpdateFromDMABUF: %v", err)
+	}
+	h := bridge.ExternalHandle()
+	if h == nil || h.Format != paint.ExternalFormatSRGBA {
+		t.Fatalf("UpdateFromDMABUF handle = %+v, want Format ExternalFormatSRGBA", h)
 	}
 }
 

@@ -385,8 +385,11 @@ func PropRowEnum(
 					mgtx := gtx
 					mgtx.Constraints = layout.Exact(image.Pt(fw, menuH))
 					GlassSurface(mgtx, th, GlassOpts{
-						Radius:   th.RadiusCard,
+						Radius:   th.RadiusCADPanel,
 						Elevated: true,
+						UseStyle: true,
+						Style:    GlassStyleFrosted,
+						NoBorder: true,
 					}, func(gtx layout.Context) layout.Dimensions {
 						for i, opt := range options {
 							oy := padV + i*optH
@@ -398,12 +401,11 @@ func PropRowEnum(
 								hovered, _ := trackHover(gtx, &state.OptClicks[i])
 								inX := min(gtx.Dp(unit.Dp(4)), max(0, fw/6))
 								r := image.Rect(inX, 1, max(inX, fw-inX), max(1, optH-1))
-								rowR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), r.Dx(), r.Dy())
-								rowRR := clip.UniformRRect(r, rowR)
+								rowR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(10), r.Dx(), r.Dy())
 								if isSel {
-									paint.FillShape(gtx.Ops, th.Pal.BgSelection, rowRR.Op(gtx.Ops))
+									GlassActivePill(gtx.Ops, gtx, th, r, rowR, false)
 								} else if hovered {
-									paint.FillShape(gtx.Ops, th.Pal.BgHover, rowRR.Op(gtx.Ops))
+									GlassHoverPill(gtx.Ops, th, r, rowR)
 								}
 								addPointerCursor(gtx, r)
 								layout.Inset{Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

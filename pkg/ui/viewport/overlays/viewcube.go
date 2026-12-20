@@ -411,15 +411,17 @@ func (v *ViewCube) LayoutWithOpts(
 	defer off.Pop()
 
 	bOff := opts.BackdropOffset
-	if bOff == (image.Point{}) && (opts.BackdropOp.Size().X > 0 || opts.BackdropImg != nil) {
+	if bOff == (image.Point{}) {
 		bOff = image.Pt(ox, oy)
 	}
 
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(image.Pt(boxW, boxH))
 	return components.GlassSurface(cgtx, th, components.GlassOpts{
-		Radius:           th.RadiusCard,
-		Clear:            true,
+		Radius:           th.RadiusCADPanel,
+		UseStyle:         true,
+		Style:            components.GlassStyleFrosted,
+		NoBorder:         true,
 		BackdropOp:       opts.BackdropOp,
 		BackdropImg:      opts.BackdropImg,
 		BackdropVersion:  opts.BackdropVersion,
@@ -829,12 +831,7 @@ func viewCubeBtn(
 			w = gtx.Dp(unit.Dp(48))
 		}
 		rect := image.Rect(0, 0, w, h)
-		radDp := th.RadiusRow
-		if radDp <= 0 {
-			radDp = unit.Dp(8)
-		}
-		r := min(gtx.Dp(radDp), min(w, h)/2)
-		rr := clip.UniformRRect(rect, r)
+		r := min(w, h) / 2
 		cl := clip.Rect(rect).Push(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		hovered := clk.Hovered()
@@ -842,18 +839,10 @@ func viewCubeBtn(
 			*prevHover = hovered
 			gtx.Execute(op.InvalidateCmd{})
 		}
-		var bg color.NRGBA
 		if active {
-			if th.Pal.BgActive.A > 0 {
-				bg = th.Pal.BgActive
-			} else {
-				bg = th.Pal.BgSelection
-			}
+			components.GlassActivePill(gtx.Ops, gtx, th, rect, r, false)
 		} else if hovered {
-			bg = th.Pal.BgHover
-		}
-		if bg.A > 0 {
-			paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+			components.GlassHoverPill(gtx.Ops, th, rect, r)
 		}
 		cl.Pop()
 		lbl := material.Body2(th.Mat, label)

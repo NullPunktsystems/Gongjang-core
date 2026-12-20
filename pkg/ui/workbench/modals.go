@@ -154,12 +154,34 @@ func (m *FilePathModal) Layout(gtx layout.Context, th *theme.Theme, spec FilePat
 			})
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			modalW := min(gtx.Dp(unit.Dp(maxWDp)), max(gtx.Dp(unit.Dp(320)), gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32))))
+			full := gtx.Constraints.Max
+			modalW := min(gtx.Dp(unit.Dp(maxWDp)), max(gtx.Dp(unit.Dp(320)), full.X-gtx.Dp(unit.Dp(32))))
 			cgtx := gtx
 			cgtx.Constraints.Min.X = modalW
 			cgtx.Constraints.Max.X = modalW
-			return components.Card(cgtx, th, spec.Title, func(gtx layout.Context) layout.Dimensions {
+			modalPos := image.Pt(max(0, (full.X-modalW)/2), max(0, (full.Y-gtx.Dp(unit.Dp(180)))/2))
+			return components.GlassSurface(cgtx, th, components.GlassOpts{
+				Radius:         th.RadiusCADPanel,
+				Elevated:       true,
+				UseStyle:       true,
+				Style:          components.GlassStyleFrosted,
+				NoBorder:       true,
+				BackdropOffset: modalPos,
+				Padding:        layout.UniformInset(unit.Dp(16)),
+			}, func(gtx layout.Context) layout.Dimensions {
 				var rows []layout.FlexChild
+				if spec.Title != "" {
+					rows = append(rows,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							lbl := components.Label(th, spec.Title)
+							lbl.TextSize = unit.Sp(13)
+							lbl.Font.Weight = font.SemiBold
+							lbl.Color = th.Pal.TextPrimary
+							return lbl.Layout(gtx, th)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					)
+				}
 				if spec.Description != "" {
 					rows = append(rows,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -270,13 +292,19 @@ func (m *GlassModal) Layout(
 			})
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			modalW := min(gtx.Dp(maxW), max(gtx.Dp(unit.Dp(420)), gtx.Constraints.Max.X-gtx.Dp(unit.Dp(48))))
-			modalH := min(gtx.Dp(maxH), max(gtx.Dp(unit.Dp(320)), gtx.Constraints.Max.Y-gtx.Dp(unit.Dp(64))))
+			full := gtx.Constraints.Max
+			modalW := min(gtx.Dp(maxW), max(gtx.Dp(unit.Dp(420)), full.X-gtx.Dp(unit.Dp(48))))
+			modalH := min(gtx.Dp(maxH), max(gtx.Dp(unit.Dp(320)), full.Y-gtx.Dp(unit.Dp(64))))
+			modalPos := image.Pt(max(0, (full.X-modalW)/2), max(0, (full.Y-modalH)/2))
 			mgtx := gtx
 			mgtx.Constraints = layout.Exact(image.Pt(modalW, modalH))
 			return components.GlassSurface(mgtx, th, components.GlassOpts{
-				Radius:   th.RadiusCard,
-				Elevated: true,
+				Radius:         th.RadiusCADPanel,
+				Elevated:       true,
+				UseStyle:       true,
+				Style:          components.GlassStyleFrosted,
+				NoBorder:       true,
+				BackdropOffset: modalPos,
 			}, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -382,7 +410,7 @@ func (p *HeaderPickerPopover) Layout(
 	dropW := gtx.Dp(unit.Dp(widthDp))
 	xOff := max(gtx.Dp(unit.Dp(4)), gtx.Constraints.Max.X-dropW-gtx.Dp(unit.Dp(8)))
 	off := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
-	dims := components.MenuDropdown(gtx, th, widthDp, menuItems)
+	dims := components.MenuDropdownWithStateAt(gtx, th, widthDp, menuItems, nil, image.Pt(xOff, yOff))
 	off.Pop()
 	return dims
 }

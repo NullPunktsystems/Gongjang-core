@@ -6,7 +6,6 @@ import (
 	"github.com/NullPunktsystems/santokki/font"
 	"github.com/NullPunktsystems/santokki/layout"
 	"github.com/NullPunktsystems/santokki/op/clip"
-	"github.com/NullPunktsystems/santokki/op/paint"
 	"github.com/NullPunktsystems/santokki/unit"
 	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/santokki/widget/material"
@@ -59,23 +58,12 @@ func SelectableListRow(
 		insetX := min(gtx.Dp(unit.Dp(4)), max(0, w/6))
 		insetY := min(gtx.Dp(unit.Dp(1)), max(0, h/6))
 		pillRect := image.Rect(insetX, insetY, max(insetX, w-insetX), max(insetY, h-insetY))
-		pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
-		pillRR := clip.UniformRRect(pillRect, pillR)
+		pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(10), pillRect.Dx(), pillRect.Dy())
 		switch {
-		case opts.Selected:
-			selBg := th.Pal.BgActive
-			if selBg.A == 0 {
-				selBg = th.Pal.BgSelection
-			}
-			paint.FillShape(gtx.Ops, selBg, pillRR.Op(gtx.Ops))
-		case pressed:
-			pressBg := th.Pal.BgActive
-			if pressBg.A == 0 {
-				pressBg = th.Pal.BgSelection
-			}
-			paint.FillShape(gtx.Ops, pressBg, pillRR.Op(gtx.Ops))
+		case opts.Selected || pressed:
+			GlassActivePill(gtx.Ops, gtx, th, pillRect, pillR, false)
 		case hovered:
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
+			GlassHoverPill(gtx.Ops, th, pillRect, pillR)
 		}
 		if !opts.Disabled && click != nil {
 			addPointerCursor(gtx, rect)

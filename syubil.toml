@@ -1,0 +1,71 @@
+# Nullpunkt Gongjang-core Syubil (v0.7.0) mandatory formal verification configuration.
+# Enforced fail-closed by scripts/np-vv Gate 4 (pre-commit diff + verify/full/release check).
+
+[check]
+profile = "balanced"
+fail_on = "error"
+max_workers = 0
+timeout_ms = 30000
+cache_dir = ".syubil-cache"
+include_tests = false
+exclude = [
+  "vendor/**",
+  "testdata/**",
+  ".nix-bin/**",
+  "**/*.pb.go",
+  "**/*_gen.go",
+  "**/*_generated.go",
+  "**/*_string.go",
+]
+
+[baseline]
+file = ".syubil-baseline.json"
+ratchet = true
+
+[arch]
+check_cycles = true
+forbid_replace = true
+
+[test]
+race = true
+repeat = 1
+proptest = true
+fail_fast_static = true
+
+[lineguard]
+max_lines = 1000
+
+[rules]
+SYUBIL001 = { enabled = true, severity = "error" }
+SYUBIL002 = { enabled = true, severity = "error" }
+SYUBIL003 = { enabled = true, severity = "error" }
+SYUBIL004 = { enabled = true, severity = "error" }
+SYUBIL005 = { enabled = true, severity = "error" }
+SYUBIL006 = { enabled = true, severity = "warning" }
+SYUBIL007 = { enabled = true, severity = "error" }
+SYUBIL008 = { enabled = true, severity = "warning" }
+SYUBIL009 = { enabled = true, severity = "error" }
+SYUBIL010 = { enabled = true, severity = "warning" }
+SYUBIL011 = { enabled = true, severity = "error" }
+SYUBIL012 = { enabled = true, severity = "error" }
+SYUBIL013 = { enabled = true, severity = "error" }
+SYUBIL014 = { enabled = true, severity = "error" }
+SYUBIL015 = { enabled = true, severity = "warning" }
+SYUBIL016 = { enabled = true, severity = "error" }
+SYUBIL017 = { enabled = true, severity = "warning" }
+SYUBIL018 = { enabled = true, severity = "error" }
+SYUBIL019 = { enabled = true, severity = "error" }
+SYUBIL020 = { enabled = true, severity = "warning" }
+SYUBIL021 = { enabled = true, severity = "warning" }
+SYUBIL022 = { enabled = true, severity = "warning" }
+SYUBIL023 = { enabled = true, severity = "warning" }
+SYUBIL024 = { enabled = true, severity = "error" }
+SYUBIL025 = { enabled = true, severity = "error" }
+SYUBIL026 = { enabled = true, severity = "warning" }
+SYUBIL027 = { enabled = true, severity = "error" }
+SYUBIL028 = { enabled = true, severity = "warning" }
+SYUBIL029 = { enabled = true, severity = "error" }
+SYUBIL030 = { enabled = true, severity = "error" }
+SYUBIL031 = { enabled = true, severity = "error" }
+SYUBIL032 = { enabled = true, severity = "warning" }
+SYUBIL033 = { enabled = true, severity = "error" }

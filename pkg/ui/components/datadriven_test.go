@@ -78,8 +78,8 @@ func TestSchemaToolRailLayout(t *testing.T) {
 	for _, th := range bothThemes() {
 		gtx := newTestGtx(400, 500)
 		dims := components.SchemaToolRail(gtx, th, &rail, defs, "select", nil)
-		if dims.Size.X != 36 || dims.Size.Y != 500 {
-			t.Fatalf("SchemaToolRail dims = %+v, want (36, 500)", dims.Size)
+		if dims.Size.X != 42 || dims.Size.Y != 500 {
+			t.Fatalf("SchemaToolRail dims = %+v, want (42, 500)", dims.Size)
 		}
 	}
 }

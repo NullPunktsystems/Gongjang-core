@@ -104,7 +104,7 @@ func (s *SchemaToolRailState) ensureClicks(n int) {
 	}
 }
 
-// SchemaToolRail renders a 36dp vertical Left Tool Rail directly from
+// SchemaToolRail renders a 42dp vertical Left Tool Rail directly from
 // tool_rail.json using pkg/ui/icons.Draw and floating plain-English hover
 // tooltips (Nullpunkt Law 1 & Law 10).
 func SchemaToolRail(
@@ -115,11 +115,12 @@ func SchemaToolRail(
 	activeID string,
 	onTrigger func(commandID string),
 ) layout.Dimensions {
-	w := gtx.Dp(unit.Dp(36))
+	w := gtx.Dp(unit.Dp(42))
 	if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < w {
 		w = gtx.Constraints.Max.X
 	}
-	itemH := gtx.Dp(unit.Dp(32))
+	insetPad := gtx.Dp(unit.Dp(3))
+	itemH := gtx.Dp(unit.Dp(36))
 	sepH := gtx.Dp(unit.Dp(7))
 	iconPx := float32(gtx.Dp(unit.Dp(18)))
 
@@ -190,26 +191,22 @@ func SchemaToolRail(
 		drawBtn := func(gtx layout.Context) layout.Dimensions {
 			hovered, _ = trackHover(gtx, clk)
 			rect := image.Rect(0, 0, w, itemH)
-			btnSz := min(w, itemH)
+			hitW := max(1, w-insetPad*2)
+			hitH := max(1, itemH-gtx.Dp(unit.Dp(2)))
+			btnSz := min(hitW, hitH)
 			bx := (w - btnSz) / 2
 			by := (itemH - btnSz) / 2
 			pillRect := image.Rect(bx, by, bx+btnSz, by+btnSz)
-			pillR := btnSz / 2
-			pillRR := clip.UniformRRect(pillRect, pillR)
 			iconCol := th.Pal.TextSecondary
 			switch {
 			case isActive:
-				accentBg := withAlpha(th.Pal.AccentPrimary, 28)
-				if !th.Dark {
-					accentBg = withAlpha(th.Pal.AccentPrimary, 36)
-				}
-				paint.FillShape(gtx.Ops, accentBg, pillRR.Op(gtx.Ops))
-				iconCol = th.Pal.SelectionCAD
-				if iconCol.A == 0 || !th.Dark {
-					iconCol = th.Pal.AccentPrimary
+				GlassActivePill(gtx.Ops, gtx, th, pillRect, 0, true)
+				iconCol = th.Pal.AccentPrimary
+				if th.Dark && th.Pal.SelectionCAD.A > 0 {
+					iconCol = th.Pal.SelectionCAD
 				}
 			case hovered:
-				paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
+				GlassHoverPill(gtx.Ops, th, pillRect, 0)
 				iconCol = th.Pal.TextPrimary
 			}
 			if clk != nil {
@@ -292,15 +289,21 @@ func SchemaToolRail(
 }
 
 func drawRailTooltip(gtx layout.Context, th *theme.Theme, text string) {
+	if th == nil {
+		return
+	}
 	tipH := gtx.Dp(unit.Dp(24))
 	tgtx := gtx
 	tgtx.Constraints.Min = image.Point{}
 	tgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(260)), tipH)
 
 	GlassSurface(tgtx, th, GlassOpts{
-		Radius:   th.RadiusInput,
+		Radius:   th.RadiusPill,
 		Elevated: true,
-		Padding:  layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)},
+		UseStyle: true,
+		Style:    GlassStyleFrosted,
+		NoBorder: true,
+		Padding:  layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)},
 	}, func(gtx layout.Context) layout.Dimensions {
 		lbl := material.Body2(th.Mat, text)
 		lbl.TextSize = unit.Sp(12)

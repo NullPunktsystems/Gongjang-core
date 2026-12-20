@@ -214,16 +214,11 @@ func MenuBarItem(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, lab
 		}
 		rect := image.Rect(0, 0, w, h)
 		pillRect := image.Rect(0, gtx.Dp(unit.Dp(2)), w, max(gtx.Dp(unit.Dp(2)), h-gtx.Dp(unit.Dp(2))))
-		pillR := themeRadiusPx(gtx, th.RadiusRow, unit.Dp(8), pillRect.Dx(), pillRect.Dy())
-		pillRR := clip.UniformRRect(pillRect, pillR)
+		pillR := min(pillRect.Dx(), pillRect.Dy()) / 2
 		if open {
-			bg := th.Pal.BgActive
-			if bg.A == 0 {
-				bg = th.Pal.BgSelection
-			}
-			paint.FillShape(gtx.Ops, bg, pillRR.Op(gtx.Ops))
+			GlassActivePill(gtx.Ops, gtx, th, pillRect, pillR, false)
 		} else if hovered {
-			paint.FillShape(gtx.Ops, th.Pal.BgHover, pillRR.Op(gtx.Ops))
+			GlassHoverPill(gtx.Ops, th, pillRect, pillR)
 		}
 		if clk != nil {
 			addPointerCursor(gtx, rect)

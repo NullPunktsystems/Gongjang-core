@@ -58,7 +58,7 @@ func CADSurface(gtx layout.Context, th *theme.Theme, opts CADSurfaceOpts, body l
 	if radDp <= 0 {
 		radDp = th.RadiusCADPanel
 		if radDp <= 0 {
-			radDp = unit.Dp(3)
+			radDp = unit.Dp(16)
 		}
 	}
 

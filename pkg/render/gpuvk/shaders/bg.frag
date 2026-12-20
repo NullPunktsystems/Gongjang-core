@@ -1,23 +1,29 @@
 #version 450
 
 layout(push_constant) uniform BgPC {
-    vec4 topColor; // rgb = radial center lift color (dark: #090A0E, light: #E8E6DF), a = unused
-    vec4 midColor; // rgb = unused, a = isDark (1.0 dark, 0.0 light)
-    vec4 botColor; // rgb = outer backdrop color (dark: #000000, light: #E8E6DF), a = aspect (w/h)
+    vec4 topColor; // rgb = top backdrop color (sRGB), a = horizonY
+    vec4 midColor; // rgb = mid backdrop color (sRGB), a = isDark (1.0 dark, 0.0 light)
+    vec4 botColor; // rgb = bottom backdrop color (sRGB), a = aspect (w/h)
 } pc;
 
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
 void main() {
-    vec3 outer = clamp(pc.botColor.rgb, 0.0, 1.0);
+    vec3 top = clamp(pc.topColor.rgb, 0.0, 1.0);
+    vec3 bot = clamp(pc.botColor.rgb, 0.0, 1.0);
+    vec3 col = bot;
     if (pc.midColor.a > 0.5) {
-        vec3 center = clamp(pc.topColor.rgb, 0.0, 1.0);
-        vec2 d = (vUV - vec2(0.5)) * 2.0;
-        float r = clamp(length(d), 0.0, 1.0);
-        float lift = 1.0 - smoothstep(0.0, 1.0, r);
-        outColor = vec4(mix(outer, center, lift * lift), 1.0);
-        return;
+        float t = smoothstep(0.0, 1.0, clamp(vUV.y, 0.0, 1.0));
+        col = mix(top, bot, t);
+        float n1 = ign(gl_FragCoord.xy);
+        float n2 = ign(gl_FragCoord.xy + vec2(17.0, 31.0));
+        float dither = (n1 - n2) * (1.0 / 255.0);
+        col = clamp(col + vec3(dither), 0.0, 1.0);
     }
-    outColor = vec4(outer, 1.0);
+    outColor = vec4(col, 1.0);
 }

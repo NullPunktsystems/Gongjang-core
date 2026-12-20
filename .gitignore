@@ -22,6 +22,7 @@ result-*
 # Runtime / scratch
 *.log
 /tmp/
+.syubil-cache/
 
 __pycache__/
 *.pyc

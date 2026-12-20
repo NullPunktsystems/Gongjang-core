@@ -6,7 +6,6 @@ import (
 	"github.com/NullPunktsystems/santokki/font"
 	"github.com/NullPunktsystems/santokki/layout"
 	"github.com/NullPunktsystems/santokki/op"
-	"github.com/NullPunktsystems/santokki/op/clip"
 	"github.com/NullPunktsystems/santokki/op/paint"
 	"github.com/NullPunktsystems/santokki/unit"
 
@@ -56,10 +55,15 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 			backdropSize = sz
 		}
 	}
+	extHandle, _, extVer := components.FrameExternalBackdrop()
+	if backdropVer == 0 {
+		backdropVer = extVer
+	}
 	lens := floatingBackdrop{
 		op:       backdropOp,
 		sharp:    sharpImg,
 		img:      frostedImg,
+		external: extHandle,
 		version:  backdropVer,
 		fullSize: backdropSize,
 	}
@@ -68,7 +72,7 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	gap := gtx.Dp(unit.Dp(8))
 	splitPx := max(6, gtx.Dp(unit.Dp(6)))
 	railW := gtx.Dp(unit.Dp(42))
-	railPad := gtx.Dp(unit.Dp(5))
+	railPadY := gtx.Dp(unit.Dp(4))
 
 	showLeft := s.left.open && frame.Left != nil
 	showRight := s.right.open && frame.Right != nil
@@ -108,29 +112,28 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	s.right.splitter.InvisibleIdle = true
 	s.bottom.splitter.InvisibleIdle = true
 
-	// 3A. Left Floating Tool Rail (42dp vertical shrink-wrapped pill with 5dp concentric padding).
+	// 3A. Left Floating Tool Rail (42dp vertical shrink-wrapped full capsule with 4dp vertical padding).
 	if frame.LeftRailSlot != nil && sheetH > 0 {
-		innerW := max(1, railW-railPad*2)
 		// Measure with Max.Y=0 first so widgets like SchemaToolRail shrink-wrap to
 		// their natural content height instead of stretching across the full viewport.
 		m := op.Record(gtx.Ops)
 		rgtx := gtx
-		rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(innerW, 0)}
+		rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(railW, 0)}
 		rd := frame.LeftRailSlot(rgtx, th)
 		call := m.Stop()
 		if rd.Size.Y <= 0 {
 			m = op.Record(gtx.Ops)
 			rgtx = gtx
-			rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(innerW, max(1, sheetH-railPad*2))}
+			rgtx.Constraints = layout.Constraints{Min: image.Pt(0, 0), Max: image.Pt(railW, max(1, sheetH-railPadY*2))}
 			rd = frame.LeftRailSlot(rgtx, th)
 			call = m.Stop()
 		}
 		if rd.Size.Y > 0 {
-			railH := min(rd.Size.Y+railPad*2, sheetH)
+			railH := min(rd.Size.Y+railPadY*2, sheetH)
 			railY := max(margin, (totalH-railH)/2)
-			offX := max(railPad, (railW-rd.Size.X)/2)
-			offY := max(railPad, (railH-rd.Size.Y)/2)
-			s.layoutFloatingPill(gtx, th, image.Pt(margin, railY), image.Pt(railW, railH), lens, func(gtx layout.Context) layout.Dimensions {
+			offX := max(0, (railW-rd.Size.X)/2)
+			offY := max(railPadY, (railH-rd.Size.Y)/2)
+			s.layoutFloatingPillWithRadius(gtx, th, originY, image.Pt(margin, railY), image.Pt(railW, railH), th.RadiusPill, lens, func(gtx layout.Context) layout.Dimensions {
 				off := op.Offset(image.Pt(offX, offY)).Push(gtx.Ops)
 				call.Add(gtx.Ops)
 				off.Pop()
@@ -142,7 +145,7 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	// 3B. Left Floating Explorer Sheet + subtle resize splitter.
 	if showLeft && leftPx > 0 && sheetH > 0 {
 		metrics.LeftDock = image.Rect(leftX, originY+sheetTop, leftX+leftPx, originY+sheetTop+sheetH)
-		s.layoutFloatingGlassSheet(gtx, th, image.Pt(leftX, sheetTop), image.Pt(leftPx, sheetH), lens, frame.Left)
+		s.layoutFloatingGlassSheet(gtx, th, originY, image.Pt(leftX, sheetTop), image.Pt(leftPx, sheetH), lens, frame.Left)
 
 		splitX := leftX + leftPx
 		off := op.Offset(image.Pt(splitX, sheetTop)).Push(gtx.Ops)
@@ -163,7 +166,7 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 	rightX := max(margin, totalW-margin-rightPx)
 	if showRight && rightPx > 0 && sheetH > 0 {
 		metrics.RightDock = image.Rect(rightX, originY+sheetTop, rightX+rightPx, originY+sheetTop+sheetH)
-		s.layoutFloatingGlassSheet(gtx, th, image.Pt(rightX, sheetTop), image.Pt(rightPx, sheetH), lens, frame.Right)
+		s.layoutFloatingGlassSheet(gtx, th, originY, image.Pt(rightX, sheetTop), image.Pt(rightPx, sheetH), lens, frame.Right)
 
 		splitX := max(0, rightX-splitPx)
 		off := op.Offset(image.Pt(splitX, sheetTop)).Push(gtx.Ops)
@@ -220,14 +223,14 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 			}
 
 			metrics.BottomDock = image.Rect(availLeftX, originY+botY, availLeftX+availCenterW, originY+botY+actualBotH)
-			s.layoutFloatingGlassSheet(gtx, th, image.Pt(availLeftX, botY), image.Pt(availCenterW, actualBotH), lens, frame.Bottom)
+			s.layoutFloatingGlassSheet(gtx, th, originY, image.Pt(availLeftX, botY), image.Pt(availCenterW, actualBotH), lens, frame.Bottom)
 			bottomClearY = splitY - gap
 		}
 	}
 
 	if (frame.BottomLeftSlot != nil || frame.BottomCenterSlot != nil || frame.BottomSecondarySlot != nil) && availCenterW > 0 {
-		padX := gtx.Dp(unit.Dp(4))
-		padY := gtx.Dp(unit.Dp(4))
+		padX := gtx.Dp(unit.Dp(3))
+		padY := gtx.Dp(unit.Dp(3))
 		pillMinH := gtx.Dp(unit.Dp(34))
 		type botPill struct {
 			w, h, innerH int
@@ -257,9 +260,9 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 		centerMinX := availLeftX
 		if lp, ok := measurePill(frame.BottomLeftSlot, availCenterW); ok {
 			pillY := max(margin, bottomClearY-lp.h)
-			innerOffY := max(padY, (lp.h-lp.innerH)/2)
+			innerOffY := max(0, (lp.h-lp.innerH)/2)
 			call := lp.call
-			s.layoutFloatingPill(gtx, th, image.Pt(availLeftX, pillY), image.Pt(lp.w, lp.h), lens, func(gtx layout.Context) layout.Dimensions {
+			s.layoutFloatingPill(gtx, th, originY, image.Pt(availLeftX, pillY), image.Pt(lp.w, lp.h), lens, func(gtx layout.Context) layout.Dimensions {
 				off := op.Offset(image.Pt(padX, innerOffY)).Push(gtx.Ops)
 				call.Add(gtx.Ops)
 				off.Pop()
@@ -291,8 +294,8 @@ func (s *Shell) layoutFloatingOverlayWorkspace(
 				pw := min(p.w, availRightX-curX)
 				pillY := max(margin, bottomClearY-p.h)
 				call := p.call
-				innerOffY := max(padY, (p.h-p.innerH)/2)
-				s.layoutFloatingPill(gtx, th, image.Pt(curX, pillY), image.Pt(pw, p.h), lens, func(gtx layout.Context) layout.Dimensions {
+				innerOffY := max(0, (p.h-p.innerH)/2)
+				s.layoutFloatingPill(gtx, th, originY, image.Pt(curX, pillY), image.Pt(pw, p.h), lens, func(gtx layout.Context) layout.Dimensions {
 					off := op.Offset(image.Pt(padX, innerOffY)).Push(gtx.Ops)
 					call.Add(gtx.Ops)
 					off.Pop()
@@ -319,33 +322,35 @@ func (s *Shell) layoutFloatingTopBar(
 		return
 	}
 	pillH := gtx.Dp(unit.Dp(34))
-	slotPadX := gtx.Dp(unit.Dp(4))
-	slotPadY := gtx.Dp(unit.Dp(4))
+	slotPadX := gtx.Dp(unit.Dp(3))
+	slotPadY := gtx.Dp(unit.Dp(3))
 
 	// Measure optional TopLeftSlot & TopRightSlot.
 	var leftCall, rightCall op.CallOp
-	leftW, leftH := 0, 0
+	leftW, leftH, leftInnerH := 0, 0, 0
 	if frame.TopLeftSlot != nil {
 		m := op.Record(gtx.Ops)
 		lgtx := gtx
-		lgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(availW/2, pillH)}
+		lgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(availW/2, max(1, pillH-slotPadY*2))}
 		ld := frame.TopLeftSlot(lgtx, th)
 		leftCall = m.Stop()
 		if ld.Size.X > 0 && ld.Size.Y > 0 {
 			leftW = ld.Size.X + slotPadX*2
 			leftH = max(pillH, ld.Size.Y+slotPadY*2)
+			leftInnerH = ld.Size.Y
 		}
 	}
-	rightW, rightH := 0, 0
+	rightW, rightH, rightInnerH := 0, 0, 0
 	if frame.TopRightSlot != nil {
 		m := op.Record(gtx.Ops)
 		rgtx := gtx
-		rgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(availW/2, pillH)}
+		rgtx.Constraints = layout.Constraints{Min: image.Point{}, Max: image.Pt(availW/2, max(1, pillH-slotPadY*2))}
 		rd := frame.TopRightSlot(rgtx, th)
 		rightCall = m.Stop()
 		if rd.Size.X > 0 && rd.Size.Y > 0 {
 			rightW = rd.Size.X + slotPadX*2
 			rightH = max(pillH, rd.Size.Y+slotPadY*2)
+			rightInnerH = rd.Size.Y
 		}
 	}
 
@@ -382,7 +387,7 @@ func (s *Shell) layoutFloatingTopBar(
 		tabsTotalW += tabWidths[i]
 	}
 
-	capPadX := gtx.Dp(unit.Dp(4))
+	capPadX := gtx.Dp(unit.Dp(3))
 	wantTabsW := 0
 	if len(frame.Tabs) > 0 {
 		wantTabsW = tabsTotalW + capPadX*2
@@ -409,8 +414,8 @@ func (s *Shell) layoutFloatingTopBar(
 		if stackLeftBelow {
 			ly = topY + pillH + gap
 		}
-		s.layoutFloatingPill(gtx, th, image.Pt(lx, ly), image.Pt(min(leftW, availW), leftH), lens, func(gtx layout.Context) layout.Dimensions {
-			off := op.Offset(image.Pt(slotPadX, max(0, (leftH-(leftH-slotPadY*2))/2))).Push(gtx.Ops)
+		s.layoutFloatingPill(gtx, th, originY, image.Pt(lx, ly), image.Pt(min(leftW, availW), leftH), lens, func(gtx layout.Context) layout.Dimensions {
+			off := op.Offset(image.Pt(slotPadX, max(0, (leftH-leftInnerH)/2))).Push(gtx.Ops)
 			leftCall.Add(gtx.Ops)
 			off.Pop()
 			return layout.Dimensions{Size: image.Pt(min(leftW, availW), leftH)}
@@ -421,8 +426,8 @@ func (s *Shell) layoutFloatingTopBar(
 	if rightW > 0 {
 		rw := min(rightW, availW)
 		rx := availRightX - rw
-		s.layoutFloatingPill(gtx, th, image.Pt(rx, topY), image.Pt(rw, rightH), lens, func(gtx layout.Context) layout.Dimensions {
-			off := op.Offset(image.Pt(slotPadX, max(0, (rightH-(rightH-slotPadY*2))/2))).Push(gtx.Ops)
+		s.layoutFloatingPill(gtx, th, originY, image.Pt(rx, topY), image.Pt(rw, rightH), lens, func(gtx layout.Context) layout.Dimensions {
+			off := op.Offset(image.Pt(slotPadX, max(0, (rightH-rightInnerH)/2))).Push(gtx.Ops)
 			rightCall.Add(gtx.Ops)
 			off.Pop()
 			return layout.Dimensions{Size: image.Pt(rw, rightH)}
@@ -476,11 +481,10 @@ func (s *Shell) layoutFloatingTopBar(
 	pillX := clampInt((totalW-totalTabsPillW)/2, tabsMinX, max(tabsMinX, tabsMaxX-totalTabsPillW))
 	metrics.TabStrip = image.Rect(pillX, originY+topY, pillX+totalTabsPillW, originY+topY+pillH)
 
-	s.layoutFloatingPill(gtx, th, image.Pt(pillX, topY), image.Pt(capW, pillH), lens, func(gtx layout.Context) layout.Dimensions {
+	s.layoutFloatingPill(gtx, th, originY, image.Pt(pillX, topY), image.Pt(capW, pillH), lens, func(gtx layout.Context) layout.Dimensions {
 		innerW := max(0, capW-capPadX*2)
 		innerPadY := gtx.Dp(unit.Dp(3))
 		innerH := max(1, pillH-innerPadY*2)
-		innerRad := min(gtx.Dp(th.RadiusCADControl), innerH/2)
 
 		visCount := endIdx - startIdx
 		if cap(s.tabVisOffsets) < visCount {
@@ -505,9 +509,7 @@ func (s *Shell) layoutFloatingTopBar(
 			ax, aw := s.updateTabAnim(gtx, frame.ActiveTab, startIdx, visOffsets, visWidths)
 			if aw > 0 {
 				aRect := image.Rect(ax, innerPadY, ax+aw, innerPadY+innerH)
-				aRR := clip.UniformRRect(aRect, innerRad)
-				paint.FillShape(gtx.Ops, th.Pal.BgActive, aRR.Op(gtx.Ops))
-				components.DrawCADIndicatorBar(gtx.Ops, gtx, th, aRect, false, th.Pal.AccentPrimary)
+				components.GlassActivePill(gtx.Ops, gtx, th, aRect, 0, false)
 			}
 		}
 
@@ -537,8 +539,7 @@ func (s *Shell) layoutFloatingTopBar(
 				}
 				if !isActive && hovered {
 					pillRect := image.Rect(0, innerPadY, tw, innerPadY+innerH)
-					rr := clip.UniformRRect(pillRect, innerRad)
-					paint.FillShape(gtx.Ops, th.Pal.BgHover, rr.Op(gtx.Ops))
+					components.GlassHoverPill(gtx.Ops, th, pillRect, 0)
 				}
 				if !tab.Disabled {
 					addPointerCursor(gtx, image.Rect(0, 0, tw, pillH))
@@ -597,6 +598,7 @@ type floatingBackdrop struct {
 	op       paint.ImageOp
 	sharp    *image.RGBA
 	img      *image.RGBA
+	external *paint.ExternalImageHandle
 	version  uint64
 	fullSize image.Point
 }
@@ -604,10 +606,14 @@ type floatingBackdrop struct {
 func (s *Shell) layoutFloatingGlassSheet(
 	gtx layout.Context,
 	th *theme.Theme,
+	originY int,
 	pos, size image.Point,
 	lens floatingBackdrop,
 	slot SlotFunc,
 ) {
+	if th == nil {
+		return
+	}
 	if size.X <= 0 || size.Y <= 0 {
 		return
 	}
@@ -615,24 +621,24 @@ func (s *Shell) layoutFloatingGlassSheet(
 	if sheetImg == nil {
 		sheetImg = lens.img
 	}
-	sheetStyle := components.GlassStyleDarkObsidian
-	if th != nil && !th.Dark {
-		sheetStyle = components.GlassStyleFrosted
+	rad := unit.Dp(16)
+	if th.RadiusCADPanel > 0 {
+		rad = th.RadiusCADPanel
 	}
 	off := op.Offset(pos).Push(gtx.Ops)
 	pgtx := gtx
 	pgtx.Constraints = layout.Exact(size)
 	components.CADSurface(pgtx, th, components.CADSurfaceOpts{
-		Radius:           th.RadiusCADPanel,
+		Radius:           rad,
 		UseStyle:         true,
-		Style:            sheetStyle,
+		Style:            components.GlassStyleFrosted,
 		NoBorder:         true,
 		BackdropOp:       lens.op,
 		SharpBackdropImg: lens.sharp,
 		BackdropImg:      sheetImg,
 		BackdropVersion:  lens.version,
 		BackdropFullSize: lens.fullSize,
-		BackdropOffset:   pos,
+		BackdropOffset:   image.Pt(pos.X, originY+pos.Y),
 	}, func(gtx layout.Context) layout.Dimensions {
 		if slot != nil {
 			sgtx := gtx
@@ -647,7 +653,27 @@ func (s *Shell) layoutFloatingGlassSheet(
 func (s *Shell) layoutFloatingPill(
 	gtx layout.Context,
 	th *theme.Theme,
+	originY int,
 	pos, size image.Point,
+	lens floatingBackdrop,
+	body layout.Widget,
+) {
+	if th == nil {
+		return
+	}
+	rad := unit.Dp(999)
+	if th.RadiusPill > 0 {
+		rad = th.RadiusPill
+	}
+	s.layoutFloatingPillWithRadius(gtx, th, originY, pos, size, rad, lens, body)
+}
+
+func (s *Shell) layoutFloatingPillWithRadius(
+	gtx layout.Context,
+	th *theme.Theme,
+	originY int,
+	pos, size image.Point,
+	radius unit.Dp,
 	lens floatingBackdrop,
 	body layout.Widget,
 ) {
@@ -658,7 +684,7 @@ func (s *Shell) layoutFloatingPill(
 	pgtx := gtx
 	pgtx.Constraints = layout.Exact(size)
 	components.CADSurface(pgtx, th, components.CADSurfaceOpts{
-		Radius:           th.RadiusCADControl,
+		Radius:           radius,
 		Translucent:      true,
 		UseStyle:         true,
 		Style:            components.GlassStyleClear,
@@ -668,7 +694,7 @@ func (s *Shell) layoutFloatingPill(
 		BackdropImg:      lens.img,
 		BackdropVersion:  lens.version,
 		BackdropFullSize: lens.fullSize,
-		BackdropOffset:   pos,
+		BackdropOffset:   image.Pt(pos.X, originY+pos.Y),
 	}, body)
 	off.Pop()
 }

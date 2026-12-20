@@ -59,11 +59,11 @@ func (r *Registry) Register(spec ToolSpec, fn ToolHandler) error {
 // List returns all registered tools sorted deterministically by name.
 func (r *Registry) List() []ToolSpec {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	out := make([]ToolSpec, 0, len(r.specs))
 	for _, s := range r.specs {
 		out = append(out, s)
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }

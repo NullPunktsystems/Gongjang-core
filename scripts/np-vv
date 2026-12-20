@@ -3,9 +3,9 @@
 
 Canonical: Gongjang-core/scripts/np-vv (Aperture/Trace invoke via thin launchers).
 Gates: 0=License/Gate Guard, 1=Lineguard (<=1000L), 2=Secrets (gitleaks+custom),
-3=UI Slop (detect.js), 4=go vet + tests, 5=External Oracles + Fuzz (full/release) + ELF Hygiene.
+3=UI Slop (detect.js), 4=Syubil + Lean 4 + go vet + tests, 5=External Oracles + Fuzz (full/release) + ELF Hygiene.
 Modes: pre-commit | verify (alias: test) | pre-push (Gate 0 + fail-closed stamp check) | full | release.
-Env: NP_VV_RUNS_DIR, NP_DOCS_SYNC_SCRIPT, NP_DETECT_JS, NP_FORBIDDEN_HOME_USER, NP_DOCS_DIR, NP_CORE_DIR, NP_VV_RUN_ON_PUSH=1.
+Env: NP_VV_RUNS_DIR, NP_DOCS_SYNC_SCRIPT, NP_DETECT_JS, NP_SYUBIL_BIN, NP_FORBIDDEN_HOME_USER, NP_DOCS_DIR, NP_CORE_DIR, NP_VV_RUN_ON_PUSH=1.
 """
 
 from __future__ import annotations
@@ -125,53 +125,40 @@ REPO_PROFILES = {
 class TeeLogger:
     def __init__(self, buffered: bool = False) -> None:
         self.buf, self.buffered, self._records = io.StringIO(), buffered, []
-
     def info(self, msg: str) -> None:
         self.buf.write(msg + "\n")
         self._records.append(("out", msg + "\n")) if self.buffered else print(msg, flush=True)
-
     def err(self, msg: str) -> None:
         self.buf.write(msg + "\n")
         self._records.append(("err", msg + "\n")) if self.buffered else print(msg, file=sys.stderr, flush=True)
-
     def raw(self, text: str) -> None:
-        if not text:
-            return
+        if not text: return
         line = text if text.endswith("\n") else text + "\n"
         self.buf.write(line)
-        if self.buffered:
-            self._records.append(("out", line))
-        else:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-
+        if self.buffered: self._records.append(("out", line))
+        else: sys.stdout.write(line); sys.stdout.flush()
     def flush_to(self, target: TeeLogger) -> None:
         for stream, text in self._records:
             target.err(text.rstrip("\n")) if stream == "err" else target.raw(text)
         self._records.clear()
-
 
 def resolve_docs_dir(root: Path) -> Path | None:
     if env_dir := os.environ.get("NP_DOCS_DIR", "").strip():
         return p if (p := Path(env_dir).expanduser()).is_dir() else None
     for ancestor in (root.parent, root.parent.parent, root.parent.parent.parent):
         cand = ancestor / "Docs"
-        if (cand / "swarm-board").is_dir() or (cand / ".git").exists():
-            return cand
+        if (cand / "swarm-board").is_dir() or (cand / ".git").exists(): return cand
     return None
-
 
 def resolve_vv_runs_dir(docs_dir: Path | None) -> tuple[Path | None, str]:
     if env_dir := os.environ.get("NP_VV_RUNS_DIR", "").strip():
         return (p, "") if (p := Path(env_dir).expanduser()).is_dir() else (None, f"NP_VV_RUNS_DIR={env_dir!r} does not exist or is not a directory")
     return (docs_dir / "swarm-board" / "vv-runs", "") if docs_dir is not None else (None, "sibling Docs repo not present; set NP_VV_RUNS_DIR or NP_DOCS_DIR to enable")
 
-
 def resolve_docs_sync_script(docs_dir: Path | None) -> Path | None:
     if env_p := os.environ.get("NP_DOCS_SYNC_SCRIPT", "").strip():
         return p if (p := Path(env_p).expanduser()).is_file() else None
     return cand if (docs_dir is not None and (cand := docs_dir / "scripts" / "sync_swarm_board.py").is_file()) else None
-
 
 def resolve_detect_js() -> Path | None:
     if env_p := os.environ.get("NP_DETECT_JS", "").strip():
@@ -179,18 +166,30 @@ def resolve_detect_js() -> Path | None:
     cand = Path.home() / ".gemini" / "config" / "skills" / "unslop-anything" / "scripts" / "detect.js"
     return cand if cand.is_file() else None
 
-
 def resolve_bin(name: str, nix_glob: str, env_var: str = "", required: bool = True) -> str | None:
-    if env_var and (val := os.environ.get(env_var, "").strip()) and os.path.isfile(val) and os.access(val, os.X_OK):
-        return val
-    if found := shutil.which(name):
-        return found
+    if env_var and (val := os.environ.get(env_var, "").strip()) and os.path.isfile(val) and os.access(val, os.X_OK): return val
+    if found := shutil.which(name): return found
     for cand in reversed(sorted(glob.glob(f"/nix/store/{nix_glob}/bin/{name}"))):
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
-    if required:
-        raise RuntimeError(f"missing required tool '{name}' (checked PATH and /nix/store/{nix_glob})")
+        if os.path.isfile(cand) and os.access(cand, os.X_OK): return cand
+    if required: raise RuntimeError(f"missing required tool '{name}' (checked PATH and /nix/store/{nix_glob})")
     return None
+
+def resolve_syubil(root: Path) -> str:
+    if found := resolve_bin("syubil", "*-syubil-*", "NP_SYUBIL_BIN", required=False): return found
+    syubil_dir = next((c for anc in (root.parent, root.parent.parent, root.parent.parent.parent) if ((c := anc / "syubil") / "cmd" / "syubil").is_dir()), None)
+    if syubil_dir is None: raise RuntimeError("missing required tool 'syubil' (checked NP_SYUBIL_BIN, PATH, /nix/store/*-syubil-*/bin/syubil, and sibling ../syubil)")
+    rc, sha = git_out(["rev-parse", "--short=12", "HEAD"], syubil_dir)
+    cache_bin = Path.home() / ".cache" / "nullpunkt" / f"syubil-{sha if rc == 0 and sha else 'local'}"
+    if cache_bin.is_file() and os.access(cache_bin, os.X_OK): return str(cache_bin)
+    cache_bin.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = cache_bin.with_suffix(f".tmp.{os.getpid()}")
+    env = {**os.environ, "CGO_ENABLED": "0", "NULLPUNKT_LINEGUARD_ACTIVE": "1", "NULLPUNKT_ALLOW_UNSTAMPED_BUILD": "1"}
+    p = subprocess.run(["go", "build", "-trimpath", "-o", str(tmp_out), "./cmd/syubil"], cwd=str(syubil_dir), env=env, capture_output=True, text=True)
+    if p.returncode != 0:
+        tmp_out.unlink(missing_ok=True)
+        raise RuntimeError(f"failed to auto-build syubil from {syubil_dir} (rc={p.returncode}): {(p.stdout + p.stderr)[:400]}")
+    os.chmod(tmp_out, 0o755); os.replace(tmp_out, cache_bin)
+    return str(cache_bin)
 
 
 def redact_text(text: str, docs_dir: Path | None) -> str:
@@ -461,35 +460,25 @@ def gate1_lineguard(root: Path, log: TeeLogger) -> None:
     _, out = git_out(["ls-files", "-co", "--exclude-standard"], root)
     bad, checked = [], 0
     for rel in out.splitlines():
-        if not rel or rel.endswith(("_generated.go", ".pb.go", "_string.go")) or rel.startswith("pkg/evo/neural/weights/") or any(p in skip_dirs for p in rel.split("/")) or Path(rel).suffix not in exts:
-            continue
+        if not rel or rel.endswith(("_generated.go", ".pb.go", "_string.go")) or rel.startswith("pkg/evo/neural/weights/") or any(p in skip_dirs for p in rel.split("/")) or Path(rel).suffix not in exts: continue
         fp = root / rel
-        if not fp.is_file():
-            continue
+        if not fp.is_file(): continue
         checked += 1
-        with fp.open("rb") as fh:
-            lines = sum(1 for _ in fh)
-        if lines > 1000:
-            bad.append((rel, lines))
+        with fp.open("rb") as fh: lines = sum(1 for _ in fh)
+        if lines > 1000: bad.append((rel, lines))
     if bad:
-        for rel, lines in bad:
-            log.err(f"FAIL: Lineguard violation: {rel} has {lines} lines (max 1000)")
+        for rel, lines in bad: log.err(f"FAIL: Lineguard violation: {rel} has {lines} lines (max 1000)")
         raise RuntimeError(f"Lineguard blocked ({len(bad)} file(s) > 1000 lines)")
     log.info(f"[Gate 1/5] Lineguard: PASS ({checked} files <= 1000 lines)")
 
-
 def scan_bytes_for_secrets(rel: str, data: bytes) -> list[tuple[str, int, str]]:
-    if b"\x00" in data[:4096]:
-        return []
+    if b"\x00" in data[:4096]: return []
     hits = []
     for lineno, line in enumerate(data.decode("utf-8", errors="ignore").splitlines(), 1):
-        if "gitleaks:allow" in line:
-            continue
+        if "gitleaks:allow" in line: continue
         for pname, rx in SECRET_PATTERNS:
-            if rx.search(line):
-                hits.append((rel, lineno, pname))
+            if rx.search(line): hits.append((rel, lineno, pname))
     return hits
-
 
 def gate2_secrets(root: Path, mode: str, gitleaks_bin: str, log: TeeLogger) -> None:
     tmp_cfg = write_temp_gitleaks_cfg()
@@ -505,40 +494,28 @@ def gate2_secrets(root: Path, mode: str, gitleaks_bin: str, log: TeeLogger) -> N
                 cmd = [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--config", tmp_cfg, "--source", str(root)]
             _, flist = git_out(["-c", "core.quotePath=false", "ls-files"], root)
         p = subprocess.run(cmd, capture_output=True, text=True)
-        if p.returncode != 0:
-            log.err(p.stdout + p.stderr)
-            raise RuntimeError("gitleaks detected a secret")
+        if p.returncode != 0: log.err(p.stdout + p.stderr); raise RuntimeError("gitleaks detected a secret")
     finally:
         Path(tmp_cfg).unlink(missing_ok=True)
-
     binary_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".gz", ".zip", ".pdf", ".step", ".stp", ".stl"}
     hits: list[tuple[str, int, str]] = []
     for rel in flist.splitlines():
-        if not rel or Path(rel).suffix.lower() in binary_exts:
-            continue
+        if not rel or Path(rel).suffix.lower() in binary_exts: continue
         data = git_blob_bytes(rel, root) if mode == "pre-commit" else ((root / rel).read_bytes() if (root / rel).is_file() else None)
-        if data is not None:
-            hits.extend(scan_bytes_for_secrets(rel, data))
+        if data is not None: hits.extend(scan_bytes_for_secrets(rel, data))
     if hits:
-        for rel, lineno, pname in hits:
-            log.err(f"FAIL: Secret pattern ({pname}) matched in {rel}:{lineno}")
+        for rel, lineno, pname in hits: log.err(f"FAIL: Secret pattern ({pname}) matched in {rel}:{lineno}")
         raise RuntimeError(f"Secret scanner blocked ({len(hits)} hit(s))")
-    scope = "staged Git index blobs" if mode == "pre-commit" else "tracked files"
-    log.info(f"[Gate 2/5] Secret scanner: PASS (gitleaks + Nullpunkt regexes clean on {scope}, incl. *_test.go)")
-
+    log.info(f"[Gate 2/5] Secret scanner: PASS (gitleaks + Nullpunkt regexes clean on {'staged Git index blobs' if mode == 'pre-commit' else 'tracked files'}, incl. *_test.go)")
 
 def gate3_ui_slop(root: Path, profile: dict, node_bin: str | None, log: TeeLogger) -> None:
     detect_js = resolve_detect_js()
     if detect_js is None or node_bin is None:
-        log.info("[Gate 3/5] UI slop: SKIP (detect.js or node not available in this environment; set NP_DETECT_JS to enforce)")
-        return
+        log.info("[Gate 3/5] UI slop: SKIP (detect.js or node not available in this environment; set NP_DETECT_JS to enforce)"); return
     dirs = [d for d in profile["ui_dirs"] if (root / d).exists()]
-    if not dirs:
-        log.info("[Gate 3/5] UI slop: PASS (no UI dirs)")
-        return
+    if not dirs: log.info("[Gate 3/5] UI slop: PASS (no UI dirs)"); return
     p = subprocess.run([node_bin, str(detect_js), *dirs, "--platform", "desktop", "--json"], cwd=str(root), capture_output=True, text=True)
-    if p.returncode != 0:
-        log.err(p.stdout + p.stderr); raise RuntimeError("detect.js exited non-zero")
+    if p.returncode != 0: log.err(p.stdout + p.stderr); raise RuntimeError("detect.js exited non-zero")
     data = json.loads(p.stdout)
     findings = data.get("findings", data if isinstance(data, list) else [])
     if findings:
@@ -754,8 +731,22 @@ def gate4_lean_formal(root: Path, log: TeeLogger, timer: StepTimer) -> None:
     log.info(f"[Gate 4/5] Lean 4 formal proofs ({len(lean_files)} files, 0 sorry, 0 custom axioms): PASS [{timer.record('Gate 4: Lean 4 formal proofs', t0)} ms]")
 
 
+def gate4_syubil(root: Path, mode: str, log: TeeLogger, timer: StepTimer) -> None:
+    """Mandatory fail-closed Syubil static formal verifier gate."""
+    t0, syubil_bin = time.perf_counter(), resolve_syubil(root)
+    bl_args = ["--baseline", str(bl)] if (bl := root / ".syubil-baseline.json").is_file() else []
+    cmd = [syubil_bin, "diff", "--base", "HEAD", *bl_args] if mode == "pre-commit" else [syubil_bin, "check", *bl_args, "./..."]
+    p = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True)
+    if p.stdout: log.raw(p.stdout)
+    if p.stderr: log.raw(p.stderr)
+    if p.returncode != 0:
+        timer.record(f"Gate 4: Syubil ({mode}, FAILED)", t0)
+        raise RuntimeError(f"Syubil {'diff' if mode == 'pre-commit' else 'check'} failed (rc={p.returncode})")
+    log.info(f"[Gate 4/5] Syubil ({mode}): PASS [{timer.record(f'Gate 4: Syubil ({mode})', t0)} ms]")
+
 def exec_gate4(root: Path, mode: str, profile: dict, log: TeeLogger, timer: StepTimer) -> None:
-    log.info(f"[Gate 4/5] Go vet, Lean 4 proofs & tests (mode={mode})...")
+    log.info(f"[Gate 4/5] Syubil, Lean 4 proofs, go vet & tests (mode={mode})...")
+    gate4_syubil(root, mode, log, timer)
     gate4_lean_formal(root, log, timer)
     t0 = time.perf_counter()
     run_go(root, ["vet", "./..."], log)
@@ -830,7 +821,7 @@ def write_verified_stamp(root: Path, repo: str, wall_ms: int) -> Path:
     sp = stamp_path(root, head)
     sp.parent.mkdir(parents=True, exist_ok=True)
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    sp.write_text(json.dumps({"repo": repo, "head_sha": head, "tree_sha": tree, "upstream_sha": up, "verified_at_utc": ts, "wall_ms": wall_ms, "status": "PASS"}, indent=2) + "\n", encoding="utf-8")
+    sp.write_text(json.dumps({"repo": repo, "head_sha": head, "tree_sha": tree, "upstream_sha": up, "verified_at_utc": ts, "wall_ms": wall_ms, "status": "PASS", "syubil": "PASS"}, indent=2) + "\n", encoding="utf-8")
     return sp
 
 def clear_verified_stamp(root: Path) -> None:
@@ -841,22 +832,19 @@ def check_verified_stamp(root: Path, repo: str, log: TeeLogger, push_refs: list[
     head, tree, up = current_git_refs(root)
     short = head[:7] if head else "UNKNOWN"
     for sp in (stamp_path(root, head), stamp_path(root)):
-        if not sp.is_file():
-            continue
-        try:
-            d = json.loads(sp.read_text(encoding="utf-8"))
-        except Exception:
-            d = {}
+        if not sp.is_file(): continue
+        try: d = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception: d = {}
         up_ok = (not up) or (up == head) or (d.get("upstream_sha") == up)
-        if d.get("status") == "PASS" and d.get("repo") == repo and head and d.get("head_sha") == head and tree and d.get("tree_sha") == tree and up_ok:
-            log.info(f"[pre-push] PASS: verified V&V stamp matched HEAD {short} (verified at {d.get('verified_at_utc', '?')}, {d.get('wall_ms', 0)} ms) - skipping duplicate test run")
+        if d.get("status") == "PASS" and d.get("syubil") == "PASS" and d.get("repo") == repo and head and d.get("head_sha") == head and tree and d.get("tree_sha") == tree and up_ok:
+            log.info(f"[pre-push] PASS: verified V&V+Syubil stamp matched HEAD {short} (verified at {d.get('verified_at_utc', '?')}, {d.get('wall_ms', 0)} ms) - skipping duplicate test run")
             return True
     if head and up and head == up and git_out(["merge-base", "--is-ancestor", head, "origin/main"], root)[0] == 0:
         refs = [lsha for _, lsha, _, _ in (push_refs or [])]
         if all(s == ZERO_SHA or git_out(["merge-base", "--is-ancestor", f"{s}^{{commit}}", "origin/main"], root)[0] == 0 for s in refs):
             log.info(f"[pre-push] PASS: pushed ref(s) already verified on origin/main (HEAD {short}, 0 new commits)")
             return True
-    log.err(f"BLOCKED: Full V&V verification has not passed for HEAD {short}. Run './scripts/np-vv verify' first (all tests + external oracles must pass before git push).")
+    log.err(f"BLOCKED: Full V&V + Syubil verification has not passed for HEAD {short}. Run './scripts/np-vv verify' first (Syubil + all tests + external oracles must pass before git push).")
     return False
 
 

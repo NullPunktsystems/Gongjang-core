@@ -52,8 +52,11 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 	}
 
 	return GlassSurface(mgtx, th, GlassOpts{
-		Radius:   th.RadiusCard,
+		Radius:   th.RadiusCADPanel,
 		Elevated: true,
+		UseStyle: true,
+		Style:    GlassStyleFrosted,
+		NoBorder: true,
 		Padding:  layout.UniformInset(unit.Dp(4)),
 	}, func(gtx layout.Context) layout.Dimensions {
 		innerW := gtx.Constraints.Max.X
@@ -87,12 +90,12 @@ func FloatingContextMenu(gtx layout.Context, th *theme.Theme, items []ContextMen
 				hovered, _ = trackHover(gtx, it.Click)
 			}
 			if hovered {
-				hoverBg := th.Pal.BgHover
 				if it.Danger {
-					hoverBg = dangerHoverBg
+					rr := clip.UniformRRect(rowRect, rowR)
+					paint.FillShape(gtx.Ops, dangerHoverBg, rr.Op(gtx.Ops))
+				} else {
+					GlassHoverPill(gtx.Ops, th, rowRect, rowR)
 				}
-				rr := clip.UniformRRect(rowRect, rowR)
-				paint.FillShape(gtx.Ops, hoverBg, rr.Op(gtx.Ops))
 			}
 			if !it.Disabled && it.Click != nil {
 				addPointerCursor(gtx, rowRect)

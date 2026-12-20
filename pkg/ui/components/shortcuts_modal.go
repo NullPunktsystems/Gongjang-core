@@ -140,9 +140,15 @@ func (m *ShortcutsModal) layoutCard(
 	title string,
 	rows []shortcutRow,
 ) layout.Dimensions {
+	if th == nil {
+		return layout.Dimensions{}
+	}
 	return GlassSurface(gtx, th, GlassOpts{
-		Radius:   th.RadiusCard,
+		Radius:   th.RadiusCADPanel,
 		Elevated: true,
+		UseStyle: true,
+		Style:    GlassStyleFrosted,
+		NoBorder: true,
 	}, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -171,7 +177,6 @@ func (m *ShortcutsModal) layoutCard(
 func (m *ShortcutsModal) layoutHeader(gtx layout.Context, th *theme.Theme, title string) layout.Dimensions {
 	h := gtx.Dp(unit.Dp(34))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, h)}.Op())
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, max(0, h-1)), Max: image.Pt(w, h)}.Op())
 
 	hgtx := gtx

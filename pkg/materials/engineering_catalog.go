@@ -145,7 +145,6 @@ func (c *EngineeringCatalog) Search(
 	}
 
 	c.mu.RLock()
-	defer c.mu.RUnlock()
 
 	type scored struct {
 		mat   EngineeringMaterial
@@ -189,8 +188,9 @@ func (c *EngineeringCatalog) Search(
 				score += 20
 			}
 		}
-		matches = append(matches, scored{mat: m, score: score})
+		matches = append(matches, scored{mat: cloneMaterial(m), score: score})
 	}
+	c.mu.RUnlock()
 
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].score != matches[j].score {
@@ -205,7 +205,7 @@ func (c *EngineeringCatalog) Search(
 
 	out := make([]EngineeringMaterial, len(matches))
 	for i, sc := range matches {
-		out[i] = cloneMaterial(sc.mat)
+		out[i] = sc.mat
 	}
 	return out
 }
