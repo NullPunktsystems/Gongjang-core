@@ -78,6 +78,14 @@ type Editor struct {
 	xMirror    bool
 	yMirror    bool
 
+	// Collapsible section headers (all open by default).
+	secVertexClick   widget.Clickable
+	secMaterialClick widget.Clickable
+	secShapeClick    widget.Clickable
+	secVertexOpen    bool
+	secMaterialOpen  bool
+	secShapeOpen     bool
+
 	// Topology action buttons
 	btnDelSeg  widget.Clickable
 	btnSplit   widget.Clickable
@@ -194,15 +202,18 @@ func NewEditor(cfg Config, cb Callbacks) *Editor {
 		cfg:            cfg,
 		cb:             cb,
 		list:           widget.List{List: layout.List{Axis: layout.Vertical}},
-		autoApply:      true,
-		xMirror:        true,
-		yMirror:        false,
-		matTagClicks:   make([]widget.Clickable, len(cfg.MaterialTags)),
-		edVertY:        widget.Editor{SingleLine: true, Submit: true},
-		edVertZ:        widget.Editor{SingleLine: true, Submit: true},
-		edVertSyncSta:  -1,
-		edVertSyncIdx:  -1,
-		canvasHeightDp: 286,
+		autoApply:       true,
+		xMirror:         true,
+		yMirror:         false,
+		secVertexOpen:   true,
+		secMaterialOpen: true,
+		secShapeOpen:    true,
+		matTagClicks:    make([]widget.Clickable, len(cfg.MaterialTags)),
+		edVertY:         widget.Editor{SingleLine: true, Submit: true},
+		edVertZ:         widget.Editor{SingleLine: true, Submit: true},
+		edVertSyncSta:   -1,
+		edVertSyncIdx:   -1,
+		canvasHeightDp:  248,
 		viewStationIdx: -1,
 		dragVert:       -1,
 		dragTanVert:    -1,
@@ -345,7 +356,7 @@ func (e *Editor) FitView() {
 // CanvasHeightDp returns the current resizable 2D canvas height in dp.
 func (e *Editor) CanvasHeightDp() int {
 	if e.canvasHeightDp <= 0 {
-		return 286
+		return 248
 	}
 	return e.canvasHeightDp
 }
@@ -516,9 +527,9 @@ func (e *Editor) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 				}
 				switch row {
 				case 0:
-					return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(8), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						if e.canvasHeightDp <= 0 {
-							e.canvasHeightDp = 286
+							e.canvasHeightDp = 248
 						}
 						h := gtx.Dp(unit.Dp(e.canvasHeightDp))
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -584,7 +595,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 
 	bgtx := gtx
 	bgtx.Constraints = layout.Exact(image.Pt(w, h))
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(bgtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -596,7 +607,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 								e.copiedSec = e.currentSection(sIdx).Clone()
 								e.hasCopied = true
 							}
-						})
+						}, components.ButtonOpts{Machined: true})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -627,7 +638,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 									s.ContourYZ = nil
 								}
 							})
-						}, components.ButtonOpts{Disabled: !e.hasCopied})
+						}, components.ButtonOpts{Disabled: !e.hasCopied, Machined: true})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -637,7 +648,7 @@ func (e *Editor) layoutUtilityBar(gtx layout.Context, th *theme.Theme) layout.Di
 					return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &e.btnApply, "Apply", components.ButtonPrimary, components.ButtonCompact, false, func() {
 							e.applyPending()
-						})
+						}, components.ButtonOpts{Machined: true})
 					})
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -664,22 +675,24 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 		endLabel = e.cfg.StationEndLabels[2]
 	}
 
-	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.Button(gtx, th, &e.btnPrevSta, "<", components.ButtonSecondary, components.ButtonCompact, false, func() {
 					if e.activeStation > 0 {
 						e.SetActiveStation(e.activeStation - 1)
 					}
-				})
+				}, components.ButtonOpts{Disabled: sIdx <= 0, Machined: true})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				boxW := gtx.Dp(unit.Dp(82))
-				boxH := gtx.Dp(unit.Dp(30))
+				boxH := gtx.Dp(unit.Dp(24))
 				return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					rect := image.Rect(0, 0, boxW, boxH)
-					rr := clip.UniformRRect(rect, gtx.Dp(th.RadiusInput))
+					rad := gtx.Dp(unit.Dp(4))
+					rr := clip.UniformRRect(rect, rad)
 					paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
+					components.DrawCADBorder(gtx.Ops, gtx, th, rect, rad, th.Pal.BorderSubtle)
 					cgtx := gtx
 					cgtx.Constraints = layout.Exact(rect.Max)
 					layout.Center.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
@@ -698,7 +711,7 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 					if e.activeStation+1 < nSta {
 						e.SetActiveStation(e.activeStation + 1)
 					}
-				})
+				}, components.ButtonOpts{Disabled: sIdx+1 >= nSta, Machined: true})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{}
@@ -720,50 +733,51 @@ func (e *Editor) layoutStepperAndMirrorRow(gtx layout.Context, th *theme.Theme, 
 }
 
 func (e *Editor) layoutTopologyActions(gtx layout.Context, th *theme.Theme, sIdx int) layout.Dimensions {
-	return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return components.Button(gtx, th, &e.btnDelSeg, "Delete Station", components.ButtonSecondary, components.ButtonCompact, false, func() {
-									e.pendingSec = nil
-									if e.cb.OnDeleteStation != nil {
-										e.cb.OnDeleteStation(sIdx)
-									} else if len(e.sections) > 2 {
-										e.sections = append(e.sections[:sIdx], e.sections[sIdx+1:]...)
-										e.activeStation = clampInt(sIdx, 0, len(e.sections)-1)
-									}
-								})
-							})
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return components.Button(gtx, th, &e.btnSplit, "Insert Station", components.ButtonSecondary, components.ButtonCompact, false, func() {
-									e.pendingSec = nil
-									if e.cb.OnSplitStation != nil {
-										e.cb.OnSplitStation(sIdx)
-									} else {
-										e.splitStationLocally(sIdx)
-									}
-								})
-							})
-						}),
-					)
+	canDelete := len(e.sections) > 2
+	delVariant := components.ButtonSecondary
+	if canDelete {
+		delVariant = components.ButtonDanger
+	}
+	return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(2), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return components.Button(gtx, th, &e.btnSplit, "+ Insert", components.ButtonSecondary, components.ButtonCompact, false, func() {
+						e.pendingSec = nil
+						if e.cb.OnSplitStation != nil {
+							e.cb.OnSplitStation(sIdx)
+						} else {
+							e.splitStationLocally(sIdx)
+						}
+					}, components.ButtonOpts{Machined: true})
 				})
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return components.Button(gtx, th, &e.btnExtrude, "Extrude End", components.ButtonSecondary, components.ButtonCompact, false, func() {
-					e.pendingSec = nil
-					if e.cb.OnExtrudeStation != nil {
-						e.cb.OnExtrudeStation(sIdx)
-					} else {
-						e.extrudeStationLocally(sIdx)
-					}
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(2), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return components.Button(gtx, th, &e.btnExtrude, "Extrude", components.ButtonSecondary, components.ButtonCompact, false, func() {
+						e.pendingSec = nil
+						if e.cb.OnExtrudeStation != nil {
+							e.cb.OnExtrudeStation(sIdx)
+						} else {
+							e.extrudeStationLocally(sIdx)
+						}
+					}, components.ButtonOpts{Machined: true})
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return components.Button(gtx, th, &e.btnDelSeg, "Delete", delVariant, components.ButtonCompact, false, func() {
+						e.pendingSec = nil
+						if e.cb.OnDeleteStation != nil {
+							e.cb.OnDeleteStation(sIdx)
+						} else if len(e.sections) > 2 {
+							e.sections = append(e.sections[:sIdx], e.sections[sIdx+1:]...)
+							e.activeStation = clampInt(sIdx, 0, len(e.sections)-1)
+						}
+					}, components.ButtonOpts{Disabled: !canDelete, Machined: true})
 				})
 			}),
 		)

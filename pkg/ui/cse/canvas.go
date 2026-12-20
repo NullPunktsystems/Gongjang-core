@@ -35,7 +35,7 @@ func autoFitPxPerM(sz image.Point, sec Section) float64 {
 	for _, pt := range sec.ContourYZ {
 		maxHalf = math.Max(maxHalf, math.Max(math.Abs(pt[0]), math.Abs(pt[1])))
 	}
-	maxHalf *= 1.46
+	maxHalf *= 1.54
 	return clampF64(float64(min(sz.X, sz.Y))*0.38/maxHalf, minCanvasPxPerM, maxCanvasPxPerM)
 }
 
@@ -555,12 +555,20 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	}
 
 	// Orientation axis tags: TOP (+Z), BTM (-Z), L (-Y), R (+Y).
-	drawAxisTag := func(txt string, px, py int) {
+	// Record placed tag rectangles so vertex index labels never overlap them.
+	reservedRects := make([]image.Rectangle, 0, 6)
+	reservedRects = append(reservedRects,
+		// Top-right "Fit" button safe zone.
+		image.Rect(max(4, sz.X-gtx.Dp(unit.Dp(56))), 4, max(4, sz.X-4), gtx.Dp(unit.Dp(32))),
+		// Bottom-left coordinate readout safe zone.
+		image.Rect(4, max(4, sz.Y-gtx.Dp(unit.Dp(28))), min(sz.X-4, gtx.Dp(unit.Dp(156))), sz.Y-4),
+	)
+	drawAxisTag := func(txt string, px, py int, rightAlign bool) {
 		m := op.Record(gtx.Ops)
 		agtx := gtx
 		agtx.Constraints.Min = image.Point{}
 		agtx.Constraints.Max = image.Pt(sz.X-8, gtx.Dp(unit.Dp(18)))
-		d := layout.Inset{Left: unit.Dp(3), Right: unit.Dp(3)}.Layout(agtx, func(gtx layout.Context) layout.Dimensions {
+		d := layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(agtx, func(gtx layout.Context) layout.Dimensions {
 			lbl := components.Label(th, txt)
 			lbl.TextSize = unit.Sp(12)
 			lbl.Font.Weight = font.SemiBold
@@ -569,17 +577,22 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			return lbl.Layout(gtx, th)
 		})
 		c := m.Stop()
+		if rightAlign {
+			px = sz.X - d.Size.X - 4
+		}
 		lx := clampInt(px, 4, max(4, sz.X-d.Size.X-4))
 		ly := clampInt(py, 4, max(4, sz.Y-d.Size.Y-4))
+		reservedRects = append(reservedRects, image.Rect(lx, ly, lx+d.Size.X, ly+d.Size.Y))
 		st := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
-		paint.FillShape(gtx.Ops, th.Pal.GlassFill, clip.UniformRRect(image.Rect(0, 0, d.Size.X, d.Size.Y), gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, th.Pal.GlassFill, clip.UniformRRect(image.Rect(0, 0, d.Size.X, d.Size.Y), gtx.Dp(unit.Dp(3))).Op(gtx.Ops))
 		c.Add(gtx.Ops)
 		st.Pop()
 	}
-	drawAxisTag("TOP (+Z)", clampInt(int(originPt.X)+6, 6, sz.X-80), 4)
-	drawAxisTag("BTM (-Z)", clampInt(int(originPt.X)+6, 6, sz.X-80), sz.Y-gtx.Dp(unit.Dp(22)))
-	drawAxisTag("L (-Y)", 6, clampInt(int(originPt.Y)-gtx.Dp(unit.Dp(18)), 22, sz.Y-42))
-	drawAxisTag("R (+Y)", sz.X-gtx.Dp(unit.Dp(54)), clampInt(int(originPt.Y)-gtx.Dp(unit.Dp(18)), 28, sz.Y-42))
+	tagH := gtx.Dp(unit.Dp(18))
+	drawAxisTag("TOP (+Z)", clampInt(int(originPt.X)+6, 6, sz.X-80), 4, false)
+	drawAxisTag("BTM (-Z)", clampInt(int(originPt.X)+6, 6, sz.X-80), sz.Y-tagH-4, false)
+	drawAxisTag("L (-Y)", 4, clampInt(int(originPt.Y)-tagH-6, 22, max(22, sz.Y-tagH-28)), false)
+	drawAxisTag("R (+Y)", 0, clampInt(int(originPt.Y)-tagH-6, 30, max(30, sz.Y-tagH-28)), true)
 
 	// Square precision origin reticle (industrial CAD crosshair).
 	for _, rad := range []int{5, 10} {
@@ -654,12 +667,6 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			continue
 		}
 
-		dx := pt.X - originPt.X
-		dy := pt.Y - originPt.Y
-		dist := float32(math.Hypot(float64(dx), float64(dy)))
-		if dist < 1 {
-			dist = 1
-		}
 		radOff := float32(gtx.Dp(unit.Dp(18)))
 		numMacro := op.Record(gtx.Ops)
 		lgtx := gtx
@@ -676,17 +683,14 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 			return numLbl.Layout(gtx, th)
 		})
 		numCall := numMacro.Stop()
-		lx := int(pt.X+dx/dist*radOff) - numDims.Size.X/2
-		ly := int(pt.Y+dy/dist*radOff) - numDims.Size.Y/2
-		lx = clampInt(lx, 4, max(4, sz.X-numDims.Size.X-4))
-		ly = clampInt(ly, 4, max(4, sz.Y-numDims.Size.Y-gtx.Dp(unit.Dp(26))))
-		off := op.Offset(image.Pt(lx, ly)).Push(gtx.Ops)
-		paint.FillShape(gtx.Ops, th.Pal.GlassFill, clip.UniformRRect(image.Rect(0, 0, numDims.Size.X, numDims.Size.Y), gtx.Dp(unit.Dp(4))).Op(gtx.Ops))
+		lblRect := placeVertexLabelRect(pt, originPt, numDims.Size, sz, radOff, gtx.Dp(unit.Dp(26)), reservedRects)
+		off := op.Offset(lblRect.Min).Push(gtx.Ops)
+		paint.FillShape(gtx.Ops, th.Pal.GlassFill, clip.UniformRRect(image.Rect(0, 0, numDims.Size.X, numDims.Size.Y), gtx.Dp(unit.Dp(3))).Op(gtx.Ops))
 		numCall.Add(gtx.Ops)
 		off.Pop()
 	}
 
-	// Bottom-left coordinate readout with crisp 1dp backing box.
+	// Bottom-left coordinate readout with crisp machined CAD backing box.
 	coordTxt := fmt.Sprintf("W: %.2fm  H: %.2fm  X: %.2fm", sec.Width, sec.Height, sec.StationX)
 	if e.cursorValid {
 		coordTxt = fmt.Sprintf("Y: %+.2f  Z: %+.2f", e.cursorYM, e.cursorZM)
@@ -704,8 +708,9 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	cCall := cMacro.Stop()
 	off := op.Offset(image.Pt(8, sz.Y-cDims.Size.Y-6)).Push(gtx.Ops)
 	cRect := image.Rect(0, 0, cDims.Size.X, cDims.Size.Y)
-	cRR := clip.UniformRRect(cRect, min(gtx.Dp(th.RadiusPill), cDims.Size.Y/2))
+	cRR := clip.UniformRRect(cRect, gtx.Dp(unit.Dp(4)))
 	paint.FillShape(gtx.Ops, th.Pal.GlassFill, cRR.Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: cRR.Path(gtx.Ops), Width: 1}.Op())
 	cCall.Add(gtx.Ops)
 	off.Pop()
 
@@ -729,20 +734,92 @@ func (e *Editor) layoutInteractiveCanvas(gtx layout.Context, th *theme.Theme, sI
 	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: canvasRR.Path(gtx.Ops), Width: 1}.Op())
 	area.Pop()
 
-	// Top-right "Fit" reset pill laid out above the canvas pointer area (#60).
+	// Top-right "Fit" reset button laid out above the canvas pointer area (#60).
 	fitMacro := op.Record(gtx.Ops)
 	fgtx := gtx
 	fgtx.Constraints.Min = image.Point{}
 	fgtx.Constraints.Max = image.Pt(gtx.Dp(unit.Dp(64)), gtx.Dp(unit.Dp(26)))
 	fitDims := components.Button(fgtx, th, &e.btnFit, "Fit", components.ButtonSecondary, components.ButtonCompact, false, func() {
 		e.FitView()
-	})
+	}, components.ButtonOpts{Machined: true})
 	fitCall := fitMacro.Stop()
 	fitOff := op.Offset(image.Pt(max(4, sz.X-fitDims.Size.X-6), 6)).Push(gtx.Ops)
 	fitCall.Add(gtx.Ops)
 	fitOff.Pop()
 
 	return layout.Dimensions{Size: sz}
+}
+
+// placeVertexLabelRect computes a non-overlapping screen rectangle for a 2D
+// contour vertex label, keeping it clear of the vertical Z axis line (e.g.
+// vertices 0 and 16), the horizontal Y axis line (e.g. vertices 8 and 24),
+// and reserved canvas chrome rectangles (axis tags, Fit button, coord pill).
+func placeVertexLabelRect(
+	pt, originPt f32.Point,
+	labelSz, canvasSz image.Point,
+	radOff float32,
+	bottomMargin int,
+	reserved []image.Rectangle,
+) image.Rectangle {
+	dx := pt.X - originPt.X
+	dy := pt.Y - originPt.Y
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	var ux, uy float32
+	if dist >= 1 {
+		ux, uy = dx/dist, dy/dist
+	}
+
+	clampRect := func(lx, ly int) image.Rectangle {
+		lx = clampInt(lx, 4, max(4, canvasSz.X-labelSz.X-4))
+		ly = clampInt(ly, 4, max(4, canvasSz.Y-labelSz.Y-bottomMargin))
+		return image.Rect(lx, ly, lx+labelSz.X, ly+labelSz.Y)
+	}
+	overlapsAny := func(r image.Rectangle) bool {
+		padded := r.Inset(-2)
+		for _, res := range reserved {
+			if padded.Overlaps(res) {
+				return true
+			}
+		}
+		return false
+	}
+
+	lx := int(pt.X+ux*radOff) - labelSz.X/2
+	ly := int(pt.Y+uy*radOff) - labelSz.Y/2
+
+	// Keep labels near the vertical Z axis (e.g. vertex 0 / 16) clear of the blue axis line.
+	if math.Abs(float64(dx)) < float64(labelSz.X)*0.65+4 {
+		leftX := int(originPt.X) - labelSz.X - 6
+		if leftX >= 4 {
+			lx = leftX
+		} else {
+			lx = int(originPt.X) + 6
+		}
+	}
+
+	// Keep labels near the horizontal Y axis (e.g. vertex 8 / 24) strictly below the red axis,
+	// clear of L (-Y) and R (+Y) which sit above the horizontal axis.
+	if math.Abs(float64(dy)) < float64(labelSz.Y)*0.65+3 {
+		ly = int(originPt.Y) + 5
+	}
+
+	primary := clampRect(lx, ly)
+	if !overlapsAny(primary) {
+		return primary
+	}
+
+	// Fallback candidates: inward radial, below vertex, above vertex.
+	candidates := []image.Rectangle{
+		clampRect(int(pt.X-ux*radOff)-labelSz.X/2, int(pt.Y-uy*radOff)-labelSz.Y/2),
+		clampRect(lx, int(pt.Y)+8),
+		clampRect(lx, int(pt.Y)-labelSz.Y-8),
+	}
+	for _, cand := range candidates {
+		if !overlapsAny(cand) {
+			return cand
+		}
+	}
+	return primary
 }
 
 func (e *Editor) resetDragState() {
