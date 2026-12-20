@@ -271,9 +271,10 @@ func TestMeshFragSelectionRimZeroAmberWashoutAndSPIRVUpToDate(t *testing.T) {
 		"vec3(0.961, 0.620, 0.043)",
 		"vec3(0.980, 0.800, 0.082)",
 		"mix(col, gold",
+		"abs(V.z) > 0.98",
 	} {
 		if strings.Contains(src, forbidden) {
-			t.Fatalf("%s must not apply amber/gold surface washout (found %q)", srcPath, forbidden)
+			t.Fatalf("%s must not contain forbidden pattern %q", srcPath, forbidden)
 		}
 	}
 
@@ -285,6 +286,7 @@ func TestMeshFragSelectionRimZeroAmberWashoutAndSPIRVUpToDate(t *testing.T) {
 		"if (!isSelAccent && vRim.a > 0.001)",
 		"vec3 applyCADSilhouetteContour(",
 		"float silGate = smoothstep(",
+		"vec3 rawRight = vec3(pc.mvp[0][0], pc.mvp[1][0], pc.mvp[2][0]);",
 	} {
 		if !strings.Contains(src, required) {
 			t.Fatalf("%s missing required guard %q", srcPath, required)
