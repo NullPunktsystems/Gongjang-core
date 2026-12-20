@@ -46,7 +46,7 @@ func (m ViewportShadingMode) String() string {
 
 // DefaultCADCreaseAngleDeg is the default dihedral angle threshold (degrees)
 // above which an edge between two adjacent faces is emitted as a CAD hard edge.
-const DefaultCADCreaseAngleDeg = 28.0
+const DefaultCADCreaseAngleDeg = 42.0
 
 const (
 	cadEdgeWeldScale  = 10000.0 // 1e-4 m (0.1 mm) vertex welding precision
