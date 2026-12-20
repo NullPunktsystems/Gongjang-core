@@ -287,6 +287,7 @@ func TestMeshFragSelectionRimZeroAmberWashoutAndSPIRVUpToDate(t *testing.T) {
 		"vec3 applyCADSilhouetteContour(",
 		"float silGate = smoothstep(",
 		"vec3 rawRight = vec3(pc.mvp[0][0], pc.mvp[1][0], pc.mvp[2][0]);",
+		"float iKey  = 0.5 + 0.5 * dot(N, lKey);",
 	} {
 		if !strings.Contains(src, required) {
 			t.Fatalf("%s missing required guard %q", srcPath, required)

@@ -565,9 +565,10 @@ void main() {
         vec3 lKey     = normalize(V * 0.62 - camRight * 0.52 + camUp * 0.58);
         vec3 lFill    = normalize(V * 0.35 + camRight * 0.72 - camUp * 0.48);
 
+        const float cadWrap = 0.30;
         float dHead = ndotv;
-        float dKey  = max(0.0, dot(N, lKey));
-        float dFill = max(0.0, dot(N, lFill));
+        float dKey  = max(0.0, (dot(N, lKey) + cadWrap) / (1.0 + cadWrap));
+        float dFill = max(0.0, (dot(N, lFill) + cadWrap) / (1.0 + cadWrap));
         float shade = 0.28 + 0.08 * hemi + 0.28 * dHead + 0.34 * dKey + 0.16 * dFill;
 
         vec3 hCadRaw = lKey + V;
@@ -599,8 +600,12 @@ void main() {
         }
         float specCad = pow(ndothCad, 28.0) * 0.22;
         if (isInteriorWall) {
-            shade   *= 0.90;
-            specCad *= 0.35;
+            // Smooth Half-Lambert cavity lighting eliminates diagonal terminator
+            // seams across concave inner nose domes and hollow tubes.
+            float iKey  = 0.5 + 0.5 * dot(N, lKey);
+            float iFill = 0.5 + 0.5 * dot(N, lFill);
+            shade   = (0.30 + 0.08 * hemi + 0.26 * dHead + 0.24 * iKey + 0.12 * iFill) * 0.92;
+            specCad *= 0.18;
         }
         vec3 srgbCol = clamp(baseSrgb * shade + vec3(specCad), 0.0, 1.0);
 

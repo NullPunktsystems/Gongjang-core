@@ -37,6 +37,41 @@ func TestExtractCADHardEdges_CubeEmits12CreasesZeroDiagonals(t *testing.T) {
 	}
 }
 
+func TestExtractCADHardEdges_EllipticalFlareNoPartialCrease(t *testing.T) {
+	// Elliptical loft transitioning from a 35-deg horizontal flare (10-deg vertical)
+	// into a level cylinder must NOT emit broken partial crease edges partway around the ring.
+	const nSeg = 32
+	ring := func(x, ry, rz float64) [][3]float32 {
+		pts := make([][3]float32, nSeg)
+		for k := 0; k < nSeg; k++ {
+			a := 2.0 * math.Pi * float64(k) / nSeg
+			pts[k] = [3]float32{float32(x), float32(ry * math.Cos(a)), float32(rz * math.Sin(a))}
+		}
+		return pts
+	}
+	r0 := ring(0.0, 1.30, 0.78) // flared aft ring (~35 deg on ±Y, ~10 deg on ±Z)
+	r1 := ring(1.0, 0.60, 0.60) // junction ring
+	r2 := ring(2.0, 0.60, 0.60) // level forward bay
+	var tris []CADTriangle
+	addBay := func(a, b [][3]float32) {
+		for k := 0; k < nSeg; k++ {
+			kn := (k + 1) % nSeg
+			tris = append(tris,
+				CADTriangle{V0: a[k], V1: a[kn], V2: b[kn], ComponentID: 1},
+				CADTriangle{V0: a[k], V1: b[kn], V2: b[k], ComponentID: 1},
+			)
+		}
+	}
+	addBay(r0, r1)
+	addBay(r1, r2)
+	edges := ExtractCADHardEdges(tris, DefaultCADCreaseAngleDeg)
+	for _, e := range edges {
+		if e.IsCrease {
+			t.Fatalf("unexpected partial crease edge on 35-deg elliptical flare: A=%v B=%v", e.A, e.B)
+		}
+	}
+}
+
 func TestExtractCADHardEdges_IndustrialAssemblyAndVulkanRender(t *testing.T) {
 	mesh := scene.BuildSampleIndustrialAssembly(0.62, 0.36, 0.14)
 	edges := ExtractMeshCADHardEdges(mesh, DefaultCADCreaseAngleDeg)

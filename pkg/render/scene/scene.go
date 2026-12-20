@@ -39,7 +39,7 @@ type MeshBuffer struct {
 	BBox          math3d.BBox3
 }
 
-const defaultSmoothCreaseAngleDeg = 28.0
+const defaultSmoothCreaseAngleDeg = 42.0
 
 // High-bit panel flags stored in MeshBuffer.PanelID (bits 0..15 remain the
 // 16-bit pick panel index masked by pick.EncodePickID).
