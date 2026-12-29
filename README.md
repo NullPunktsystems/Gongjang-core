@@ -78,3 +78,7 @@ go get github.com/NullPunktsystems/Gongjang-core@v0.3.0 && go test -race ./...
 `internal/archcheck/dag_test.go` enforces two strict rules on every test run:
 1. **Strict DAG acyclicity** across all packages.
 2. **Headless core isolation**: `gioui.org/*` may only be imported under `pkg/ui/...` and `cmd/...`, keeping every math, rendering, blueprint, neural, and vault package buildable with `CGO_ENABLED=0` (except Linux Vulkan CGO in `pkg/render/gpuvk`).
+
+## License
+
+Gongjang Core is licensed under the **Apache License, Version 2.0** (`Apache-2.0`, Copyright 2026 Nullpunkt Systems; see [LICENSE](LICENSE)).
